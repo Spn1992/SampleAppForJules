@@ -76,6 +76,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
 import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
@@ -740,19 +741,14 @@ class ComposeViewModel(
     private var cachedRecentCandidateAddresses: List<String>? = null
     private var hasLoadedRecentContacts: Boolean = false
 
-    private val initialRecipients = savedStateHandle.get<String>(ComposeDestination.ARG_RECIPIENTS).orEmpty()
-    private val initialBody = savedStateHandle.get<String>(ComposeDestination.ARG_BODY).orEmpty()
+    private val initialRoute = savedStateHandle.toRoute<ComposeDestination>()
+    private val initialRecipients = initialRoute.recipients
+    private val initialBody = initialRoute.body
     private val initialScheduleUuid =
-        savedStateHandle
-            .get<String>(ComposeDestination.ARG_SCHEDULE_UUID)
-            ?.takeIf { it.isNotBlank() }
-    private val initialOpenScheduleSheet =
-        savedStateHandle.get<Boolean>(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET)
-            ?: false
+        initialRoute.scheduleUuid.takeIf { it.isNotBlank() }
+    private val initialOpenScheduleSheet = initialRoute.openSchedule
     private val initialAttachmentUris =
-        ComposeDestination.decodeAttachmentUris(
-            savedStateHandle.get<String>(ComposeDestination.ARG_ATTACHMENT_URIS),
-        )
+        ComposeDestination.decodeAttachmentUris(initialRoute.attachmentUris)
 
     private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
         systemCapabilityCoordinator

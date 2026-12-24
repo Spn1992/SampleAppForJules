@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -173,188 +174,192 @@ class WaveENotificationsTest {
     }
 
     @Test
-    fun `ScheduleNotificationHelper attaches Reminders deep link with bill-specific actions and flexible snooze extra`() {
-        val helper = ScheduleNotificationHelper(context)
-        val customSnoozeMillis = 30L * 60_000L
-        helper.postHydratedReminderAlert(
-            scheduleId = UUID.randomUUID().toString(),
-            reminderType = com.mysmsapp.privatesms.core.model.ReminderType.BILL,
-            title = "Pay electricity bill",
-            subtitle = "Due tomorrow",
-            reminderId = "rem-123",
-            snoozeDurationMillis = customSnoozeMillis,
-        )
+    fun `ScheduleNotificationHelper attaches Reminders deep link with bill-specific actions and flexible snooze extra`() =
+        runTest {
+            val helper = ScheduleNotificationHelper(context)
+            val customSnoozeMillis = 30L * 60_000L
+            helper.postHydratedReminderAlert(
+                scheduleId = UUID.randomUUID().toString(),
+                reminderType = com.mysmsapp.privatesms.core.model.ReminderType.BILL,
+                title = "Pay electricity bill",
+                subtitle = "Due tomorrow",
+                reminderId = "rem-123",
+                snoozeDurationMillis = customSnoozeMillis,
+            )
 
-        val manager = context.getSystemService(NotificationManager::class.java)!!
-        val billNotif =
-            shadowOf(manager)
-                .allNotifications
-                .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pay electricity bill" }
-        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, billNotif.visibility)
-        val reminderContent = shadowOf(billNotif.contentIntent)
-        assertTrue((reminderContent.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
-        assertEquals(
-            NotificationActionContract.DESTINATION_REMINDERS,
-            reminderContent.savedIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
-        )
-        assertEquals(3, billNotif.actions.size)
-        val snoozeAction = billNotif.actions.firstOrNull { it.title?.toString() == "Snooze" }
-        val markPaidAction = billNotif.actions.firstOrNull { it.title?.toString() == "Mark as paid" }
-        val payBillAction = billNotif.actions.firstOrNull { it.title?.toString() == "Pay bill" }
-        assertNotNull(snoozeAction)
-        assertNotNull(markPaidAction)
-        assertNotNull(payBillAction)
-        assertEquals(
-            NotificationActionContract.ACTION_SNOOZE_REMINDER,
-            shadowOf(snoozeAction!!.actionIntent).savedIntent.action,
-        )
-        assertEquals(
-            "rem-123",
-            shadowOf(snoozeAction.actionIntent).savedIntent.getStringExtra(NotificationActionContract.EXTRA_REMINDER_ID),
-        )
-        assertEquals(
-            customSnoozeMillis,
-            shadowOf(snoozeAction.actionIntent)
-                .savedIntent
-                .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
-        )
-        assertEquals(
-            NotificationActionContract.ACTION_MARK_REMINDER_DONE,
-            shadowOf(markPaidAction!!.actionIntent).savedIntent.action,
-        )
-        val payBillIntent = shadowOf(payBillAction!!.actionIntent).savedIntent
-        assertEquals(Intent.ACTION_VIEW, payBillIntent.action)
-        assertEquals(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL, payBillIntent.dataString)
-    }
-
-    @Test
-    fun `ScheduleNotificationHelper uses UPI intent when a CATEGORY_DEFAULT handler exists and falls back otherwise`() {
-        val helper = ScheduleNotificationHelper(context)
-        val shadowPm = shadowOf(context.packageManager)
-        val nonDefaultUpiComponent = ComponentName("com.example.upi.nondefault", "com.example.upi.NonDefaultActivity")
-        shadowPm.addActivityIfNotPresent(nonDefaultUpiComponent)
-        shadowPm.addIntentFilterForActivity(
-            nonDefaultUpiComponent,
-            IntentFilter(Intent.ACTION_VIEW).apply {
-                addDataScheme("upi")
-            },
-        )
-
-        helper.postHydratedReminderAlert(
-            scheduleId = UUID.randomUUID().toString(),
-            reminderType = com.mysmsapp.privatesms.core.model.ReminderType.BILL,
-            title = "Pay gas bill",
-            subtitle = "Due today",
-            reminderId = "rem-gas-1",
-        )
-        val manager = context.getSystemService(NotificationManager::class.java)!!
-        val fallbackNotif =
-            shadowOf(manager)
-                .allNotifications
-                .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pay gas bill" }
-        val fallbackPayIntent =
-            shadowOf(fallbackNotif.actions.first { it.title?.toString() == "Pay bill" }.actionIntent).savedIntent
-        assertEquals(Intent.ACTION_VIEW, fallbackPayIntent.action)
-        assertEquals(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL, fallbackPayIntent.dataString)
-
-        val defaultUpiComponent = ComponentName("com.example.upi.defaultapp", "com.example.upi.UpiPayActivity")
-        shadowPm.addActivityIfNotPresent(defaultUpiComponent)
-        shadowPm.addIntentFilterForActivity(
-            defaultUpiComponent,
-            IntentFilter(Intent.ACTION_VIEW).apply {
-                addCategory(Intent.CATEGORY_DEFAULT)
-                addDataScheme("upi")
-            },
-        )
-
-        helper.postHydratedReminderAlert(
-            scheduleId = UUID.randomUUID().toString(),
-            reminderType = com.mysmsapp.privatesms.core.model.ReminderType.BILL,
-            title = "Pay water bill",
-            subtitle = "Due tomorrow",
-            reminderId = "rem-water-2",
-        )
-        val upiNotif =
-            shadowOf(manager)
-                .allNotifications
-                .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pay water bill" }
-        val upiPayIntent =
-            shadowOf(upiNotif.actions.first { it.title?.toString() == "Pay bill" }.actionIntent).savedIntent
-        assertEquals(Intent.ACTION_VIEW, upiPayIntent.action)
-        assertEquals(NotificationActionContract.BILL_PAY_UPI_URI, upiPayIntent.dataString)
-    }
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val billNotif =
+                shadowOf(manager)
+                    .allNotifications
+                    .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pay electricity bill" }
+            assertEquals(NotificationCompat.VISIBILITY_PRIVATE, billNotif.visibility)
+            val reminderContent = shadowOf(billNotif.contentIntent)
+            assertTrue((reminderContent.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
+            assertEquals(
+                NotificationActionContract.DESTINATION_REMINDERS,
+                reminderContent.savedIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+            )
+            assertEquals(3, billNotif.actions.size)
+            val snoozeAction = billNotif.actions.firstOrNull { it.title?.toString() == "Snooze" }
+            val markPaidAction = billNotif.actions.firstOrNull { it.title?.toString() == "Mark as paid" }
+            val payBillAction = billNotif.actions.firstOrNull { it.title?.toString() == "Pay bill" }
+            assertNotNull(snoozeAction)
+            assertNotNull(markPaidAction)
+            assertNotNull(payBillAction)
+            assertEquals(
+                NotificationActionContract.ACTION_SNOOZE_REMINDER,
+                shadowOf(snoozeAction!!.actionIntent).savedIntent.action,
+            )
+            assertEquals(
+                "rem-123",
+                shadowOf(snoozeAction.actionIntent).savedIntent.getStringExtra(NotificationActionContract.EXTRA_REMINDER_ID),
+            )
+            assertEquals(
+                customSnoozeMillis,
+                shadowOf(snoozeAction.actionIntent)
+                    .savedIntent
+                    .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+            )
+            assertEquals(
+                NotificationActionContract.ACTION_MARK_REMINDER_DONE,
+                shadowOf(markPaidAction!!.actionIntent).savedIntent.action,
+            )
+            val payBillIntent = shadowOf(payBillAction!!.actionIntent).savedIntent
+            assertEquals(Intent.ACTION_VIEW, payBillIntent.action)
+            assertEquals(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL, payBillIntent.dataString)
+        }
 
     @Test
-    fun `ScheduleNotificationHelper uses Mark done and default snooze for non-bill reminders`() {
-        val helper = ScheduleNotificationHelper(context)
-        helper.postHydratedReminderAlert(
-            scheduleId = UUID.randomUUID().toString(),
-            reminderType = com.mysmsapp.privatesms.core.model.ReminderType.TRAVEL,
-            title = "Flight to BLR",
-            subtitle = "Boarding at 7 AM",
-            reminderId = "rem-456",
-            snoozeDurationMillis = -5L,
-        )
+    fun `ScheduleNotificationHelper uses UPI intent when a CATEGORY_DEFAULT handler exists and falls back otherwise`() =
+        runTest {
+            val helper = ScheduleNotificationHelper(context)
+            val shadowPm = shadowOf(context.packageManager)
+            val nonDefaultUpiComponent = ComponentName("com.example.upi.nondefault", "com.example.upi.NonDefaultActivity")
+            shadowPm.addActivityIfNotPresent(nonDefaultUpiComponent)
+            shadowPm.addIntentFilterForActivity(
+                nonDefaultUpiComponent,
+                IntentFilter(Intent.ACTION_VIEW).apply {
+                    addDataScheme("upi")
+                },
+            )
 
-        val manager = context.getSystemService(NotificationManager::class.java)!!
-        val travelNotif =
-            shadowOf(manager)
-                .allNotifications
-                .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Flight to BLR" }
-        assertEquals(2, travelNotif.actions.size)
-        val travelSnooze = travelNotif.actions.firstOrNull { it.title?.toString() == "Snooze" }
-        val travelDone = travelNotif.actions.firstOrNull { it.title?.toString() == "Mark done" }
-        assertNotNull(travelSnooze)
-        assertNotNull(travelDone)
-        assertNull(travelNotif.actions.firstOrNull { it.title?.toString() == "Pay bill" })
-        assertEquals(
-            NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
-            shadowOf(travelSnooze!!.actionIntent)
-                .savedIntent
-                .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
-        )
-    }
+            helper.postHydratedReminderAlert(
+                scheduleId = UUID.randomUUID().toString(),
+                reminderType = com.mysmsapp.privatesms.core.model.ReminderType.BILL,
+                title = "Pay gas bill",
+                subtitle = "Due today",
+                reminderId = "rem-gas-1",
+            )
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val fallbackNotif =
+                shadowOf(manager)
+                    .allNotifications
+                    .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pay gas bill" }
+            val fallbackPayIntent =
+                shadowOf(fallbackNotif.actions.first { it.title?.toString() == "Pay bill" }.actionIntent).savedIntent
+            assertEquals(Intent.ACTION_VIEW, fallbackPayIntent.action)
+            assertEquals(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL, fallbackPayIntent.dataString)
+
+            val defaultUpiComponent = ComponentName("com.example.upi.defaultapp", "com.example.upi.UpiPayActivity")
+            shadowPm.addActivityIfNotPresent(defaultUpiComponent)
+            shadowPm.addIntentFilterForActivity(
+                defaultUpiComponent,
+                IntentFilter(Intent.ACTION_VIEW).apply {
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                    addDataScheme("upi")
+                },
+            )
+
+            helper.postHydratedReminderAlert(
+                scheduleId = UUID.randomUUID().toString(),
+                reminderType = com.mysmsapp.privatesms.core.model.ReminderType.BILL,
+                title = "Pay water bill",
+                subtitle = "Due tomorrow",
+                reminderId = "rem-water-2",
+            )
+            val upiNotif =
+                shadowOf(manager)
+                    .allNotifications
+                    .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pay water bill" }
+            val upiPayIntent =
+                shadowOf(upiNotif.actions.first { it.title?.toString() == "Pay bill" }.actionIntent).savedIntent
+            assertEquals(Intent.ACTION_VIEW, upiPayIntent.action)
+            assertEquals(NotificationActionContract.BILL_PAY_UPI_URI, upiPayIntent.dataString)
+        }
 
     @Test
-    fun `ScheduleNotificationHelper attaches Scheduler deep link and Retry only on failure`() {
-        val helper = ScheduleNotificationHelper(context)
-        val failedScheduleUuid = UUID.randomUUID().toString()
+    fun `ScheduleNotificationHelper uses Mark done and default snooze for non-bill reminders`() =
+        runTest {
+            val helper = ScheduleNotificationHelper(context)
+            helper.postHydratedReminderAlert(
+                scheduleId = UUID.randomUUID().toString(),
+                reminderType = com.mysmsapp.privatesms.core.model.ReminderType.TRAVEL,
+                title = "Flight to BLR",
+                subtitle = "Boarding at 7 AM",
+                reminderId = "rem-456",
+                snoozeDurationMillis = -5L,
+            )
 
-        helper.postScheduledSmsOutcomeAlert(
-            scheduleUuid = failedScheduleUuid,
-            succeeded = false,
-            summaryText = "Tap Retry to resend",
-            isVaultedConversation = false,
-        )
-        helper.postScheduledSmsOutcomeAlert(
-            scheduleUuid = UUID.randomUUID().toString(),
-            succeeded = true,
-            summaryText = "Delivered to outbox",
-            isVaultedConversation = false,
-        )
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val travelNotif =
+                shadowOf(manager)
+                    .allNotifications
+                    .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Flight to BLR" }
+            assertEquals(2, travelNotif.actions.size)
+            val travelSnooze = travelNotif.actions.firstOrNull { it.title?.toString() == "Snooze" }
+            val travelDone = travelNotif.actions.firstOrNull { it.title?.toString() == "Mark done" }
+            assertNotNull(travelSnooze)
+            assertNotNull(travelDone)
+            assertNull(travelNotif.actions.firstOrNull { it.title?.toString() == "Pay bill" })
+            assertEquals(
+                NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
+                shadowOf(travelSnooze!!.actionIntent)
+                    .savedIntent
+                    .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+            )
+        }
 
-        val all = shadowOf(context.getSystemService(NotificationManager::class.java)!!).allNotifications
-        val failedSchedNotif =
-            all.first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Scheduled message needs attention" }
-        assertEquals(
-            NotificationActionContract.DESTINATION_SCHEDULER,
-            shadowOf(failedSchedNotif.contentIntent)
-                .savedIntent
-                .getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
-        )
-        val retryAction = failedSchedNotif.actions.firstOrNull { it.title?.toString() == "Retry" }
-        assertNotNull(retryAction)
-        assertEquals(
-            NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS,
-            shadowOf(retryAction!!.actionIntent).savedIntent.action,
-        )
-        assertEquals(
-            failedScheduleUuid,
-            shadowOf(retryAction.actionIntent).savedIntent.getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID),
-        )
+    @Test
+    fun `ScheduleNotificationHelper attaches Scheduler deep link and Retry only on failure`() =
+        runTest {
+            val helper = ScheduleNotificationHelper(context)
+            val failedScheduleUuid = UUID.randomUUID().toString()
 
-        val okSchedNotif =
-            all.first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Scheduled message sent" }
-        assertNull(okSchedNotif.actions?.firstOrNull { it.title?.toString() == "Retry" })
-    }
+            helper.postScheduledSmsOutcomeAlert(
+                scheduleUuid = failedScheduleUuid,
+                succeeded = false,
+                summaryText = "Tap Retry to resend",
+                isVaultedConversation = false,
+            )
+            helper.postScheduledSmsOutcomeAlert(
+                scheduleUuid = UUID.randomUUID().toString(),
+                succeeded = true,
+                summaryText = "Delivered to outbox",
+                isVaultedConversation = false,
+            )
+
+            val all = shadowOf(context.getSystemService(NotificationManager::class.java)!!).allNotifications
+            val failedSchedNotif =
+                all.first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Scheduled message needs attention" }
+            assertEquals(
+                NotificationActionContract.DESTINATION_SCHEDULER,
+                shadowOf(failedSchedNotif.contentIntent)
+                    .savedIntent
+                    .getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+            )
+            val retryAction = failedSchedNotif.actions.firstOrNull { it.title?.toString() == "Retry" }
+            assertNotNull(retryAction)
+            assertEquals(
+                NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS,
+                shadowOf(retryAction!!.actionIntent).savedIntent.action,
+            )
+            assertEquals(
+                failedScheduleUuid,
+                shadowOf(retryAction.actionIntent).savedIntent.getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID),
+            )
+
+            val okSchedNotif =
+                all.first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Scheduled message sent" }
+            assertNull(okSchedNotif.actions?.firstOrNull { it.title?.toString() == "Retry" })
+        }
 }

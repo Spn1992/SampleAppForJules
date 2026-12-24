@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.privatesms.android.feature)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -9,6 +10,7 @@ android {
 dependencies {
     implementation(project(":core:security"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.kotlinx.serialization.json)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 

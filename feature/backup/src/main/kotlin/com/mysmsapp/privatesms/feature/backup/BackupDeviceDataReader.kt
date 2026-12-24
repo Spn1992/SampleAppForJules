@@ -303,4 +303,5 @@ internal fun FinancialTransactionEntity.toFinanceTransactionRecord(account: Fina
         counterpartyAccountId = counterpartyAccountId,
         supersededByTransactionId = supersededByTransactionId,
         matchedMandateId = matchedMandateId,
+        parsedAmountPaise = parsedAmountPaise,
     )

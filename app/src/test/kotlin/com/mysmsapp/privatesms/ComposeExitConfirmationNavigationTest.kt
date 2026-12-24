@@ -52,6 +52,7 @@ import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeTestTags
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
 import com.mysmsapp.privatesms.feature.compose.SchedulePresetOption
+import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -194,7 +195,7 @@ class ComposeExitConfirmationNavigationTest {
         composeRule.setContent {
             TestMultiDestinationComposeNavHost(
                 viewModel = viewModel,
-                intermediateRoute = "conversation_stub",
+                intermediateRoute = AppRoutes.Conversation(senderAddress = "+919876543210"),
             )
         }
 
@@ -238,7 +239,7 @@ class ComposeExitConfirmationNavigationTest {
         composeRule.setContent {
             TestMultiDestinationComposeNavHost(
                 viewModel = viewModel,
-                intermediateRoute = AppRoutes.SCHEDULER,
+                intermediateRoute = SchedulerDestination(),
             )
         }
 
@@ -272,15 +273,15 @@ class ComposeExitConfirmationNavigationTest {
     @Composable
     private fun TestMultiDestinationComposeNavHost(
         viewModel: ComposeViewModel,
-        intermediateRoute: String,
+        intermediateRoute: Any,
     ) {
         MySmsTheme(darkTheme = false) {
             val navController = rememberNavController()
             NavHost(
                 navController = navController,
-                startDestination = AppRoutes.INBOX,
+                startDestination = AppRoutes.Inbox,
             ) {
-                composable(AppRoutes.INBOX) { inboxBackStackEntry ->
+                composable<AppRoutes.Inbox> { inboxBackStackEntry ->
                     var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
                     ConsumeComposeExitConfirmationEffect(
                         backStackEntry = inboxBackStackEntry,
@@ -312,39 +313,26 @@ class ComposeExitConfirmationNavigationTest {
                             statusBannerMessage = inboxStatusBanner,
                             onDismissStatusBanner = { inboxStatusBanner = null },
                             onOpenSettingsClick = {},
-                            onOpenComposeClick = { navController.navigate(ComposeDestination.ROUTE) },
+                            onOpenComposeClick = { navController.navigate(ComposeDestination()) },
                             onOpenVaultAndRecycleBinClick = {},
                         )
                     }
                 }
-                composable(intermediateRoute) { intermediateEntry ->
-                    var confirmation by remember { mutableStateOf<String?>(null) }
-                    ConsumeComposeExitConfirmationEffect(
+                composable<AppRoutes.Conversation> { intermediateEntry ->
+                    IntermediateStubScreen(
                         backStackEntry = intermediateEntry,
-                        onConfirmation = { message -> confirmation = message },
+                        onOpenCompose = { navController.navigate(ComposeDestination()) },
+                        onBack = { navController.popBackStack() },
                     )
-                    Column {
-                        confirmation?.let { message ->
-                            Text(
-                                text = message,
-                                modifier = Modifier.testTag("intermediate_confirmation_text"),
-                            )
-                        }
-                        TextButton(
-                            onClick = { navController.navigate(ComposeDestination.ROUTE) },
-                            modifier = Modifier.testTag("intermediate_open_compose_button"),
-                        ) {
-                            Text("Open Compose")
-                        }
-                        TextButton(
-                            onClick = { navController.popBackStack() },
-                            modifier = Modifier.testTag("intermediate_back_to_inbox_button"),
-                        ) {
-                            Text("Back to Inbox")
-                        }
-                    }
                 }
-                composable(ComposeDestination.ROUTE) {
+                composable<SchedulerDestination> { intermediateEntry ->
+                    IntermediateStubScreen(
+                        backStackEntry = intermediateEntry,
+                        onOpenCompose = { navController.navigate(ComposeDestination()) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable<ComposeDestination> {
                     val exitComposeWithConfirmation: (String) -> Unit = { confirmation ->
                         deliverComposeExitConfirmation(
                             navController = navController,
@@ -365,14 +353,47 @@ class ComposeExitConfirmationNavigationTest {
     }
 
     @Composable
+    private fun IntermediateStubScreen(
+        backStackEntry: androidx.navigation.NavBackStackEntry,
+        onOpenCompose: () -> Unit,
+        onBack: () -> Unit,
+    ) {
+        var confirmation by remember { mutableStateOf<String?>(null) }
+        ConsumeComposeExitConfirmationEffect(
+            backStackEntry = backStackEntry,
+            onConfirmation = { message -> confirmation = message },
+        )
+        Column {
+            confirmation?.let { message ->
+                Text(
+                    text = message,
+                    modifier = Modifier.testTag("intermediate_confirmation_text"),
+                )
+            }
+            TextButton(
+                onClick = onOpenCompose,
+                modifier = Modifier.testTag("intermediate_open_compose_button"),
+            ) {
+                Text("Open Compose")
+            }
+            TextButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("intermediate_back_to_inbox_button"),
+            ) {
+                Text("Back to Inbox")
+            }
+        }
+    }
+
+    @Composable
     private fun TestInboxComposeNavHost(viewModel: ComposeViewModel) {
         MySmsTheme(darkTheme = false) {
             val navController = rememberNavController()
             NavHost(
                 navController = navController,
-                startDestination = AppRoutes.INBOX,
+                startDestination = AppRoutes.Inbox,
             ) {
-                composable(AppRoutes.INBOX) { inboxBackStackEntry ->
+                composable<AppRoutes.Inbox> { inboxBackStackEntry ->
                     var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
                     ConsumeComposeExitConfirmationEffect(
                         backStackEntry = inboxBackStackEntry,
@@ -397,11 +418,11 @@ class ComposeExitConfirmationNavigationTest {
                         statusBannerMessage = inboxStatusBanner,
                         onDismissStatusBanner = { inboxStatusBanner = null },
                         onOpenSettingsClick = {},
-                        onOpenComposeClick = { navController.navigate(ComposeDestination.ROUTE) },
+                        onOpenComposeClick = { navController.navigate(ComposeDestination()) },
                         onOpenVaultAndRecycleBinClick = {},
                     )
                 }
-                composable(ComposeDestination.ROUTE) {
+                composable<ComposeDestination> {
                     val exitComposeWithConfirmation: (String) -> Unit = { confirmation ->
                         deliverComposeExitConfirmation(
                             navController = navController,

@@ -131,6 +131,31 @@ class WaveR2OnboardingStringsTest {
     }
 
     @Test
+    fun onboardingBackupRestoreResources_usePlainCopyAndFormatAppName() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val customAppName = "VaultSMS"
+
+        assertEquals(
+            "Encrypted app backups",
+            OnboardingUiText.Resource(R.string.onboarding_backup_restore_psmsbak_title).resolve(context),
+        )
+        assertEquals(
+            "Restore a password-protected backup created by $customAppName, including messages, vault items, and reminders.",
+            OnboardingUiText
+                .Resource(R.string.onboarding_backup_restore_psmsbak_body, listOf(customAppName))
+                .resolve(context),
+        )
+        assertEquals(
+            "SMS Backup & Restore imports",
+            OnboardingUiText.Resource(R.string.onboarding_backup_restore_xml_title).resolve(context),
+        )
+        assertEquals(
+            "Import standard SMS Backup & Restore files locally on your device without uploading anything.",
+            OnboardingUiText.Resource(R.string.onboarding_backup_restore_xml_body).resolve(context),
+        )
+    }
+
+    @Test
     fun onboardingStepLabels_resolveThroughStringResources() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val guardedSource = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 4)

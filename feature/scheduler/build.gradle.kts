@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.privatesms.android.feature)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -10,6 +11,7 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:security"))
     implementation(project(":core:telephony"))
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(project(":core:notifications"))
     testImplementation(testFixtures(project(":core:designsystem")))

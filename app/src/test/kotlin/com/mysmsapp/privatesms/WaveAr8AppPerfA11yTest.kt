@@ -131,7 +131,7 @@ class WaveAr8AppPerfA11yTest {
         assertFalse(source.contains("observeAllHiddenMessages"))
         assertTrue(source.contains("hasExistingProtectedVaultItems()"))
         assertTrue(source.contains("onOpenSpamAndBlockedClick ="))
-        assertTrue(source.contains("BlockingDestination.createRoute()"))
+        assertTrue(source.contains("BlockingDestination()"))
         assertFalse(source.contains("ExperimentalFoundationApi"))
     }
 

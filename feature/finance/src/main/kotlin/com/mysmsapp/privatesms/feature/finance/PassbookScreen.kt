@@ -282,6 +282,9 @@ fun PassbookScreen(
     var localSelectionModeActive by rememberSaveable { mutableStateOf(false) }
     var localBulkFeedback by remember { mutableStateOf<PassbookBulkActionFeedback?>(null) }
     var localBulkFeedbackSeq by remember { mutableStateOf(0L) }
+    var localFilteredDismissedBudgetAlerts by remember {
+        mutableStateOf<Set<FilteredBudgetAlertDismissalKey>>(emptySet())
+    }
     val effectiveOnSetCategoryOverride: (String, PassbookExpenseCategory?) -> Unit =
         onSetCategoryOverride ?: { txnId, category ->
             PassbookCategoryOverrideStoreRegistry.getOrCreate(context).setCategoryOverride(txnId, category)
@@ -317,6 +320,10 @@ fun PassbookScreen(
                     ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
             val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
             PassbookBudgetStoreRegistry.getOrCreate(context).setBudget(scopeKey, ym, limitPaise)
+            if (onDismissBudgetAlert == null && localFilteredDismissedBudgetAlerts.isNotEmpty()) {
+                localFilteredDismissedBudgetAlerts =
+                    localFilteredDismissedBudgetAlerts.filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }.toSet()
+            }
         }
     val effectiveOnClearBudget: (PassbookExpenseCategory?, Boolean) -> Unit =
         onClearBudget ?: { category, monthOnly ->
@@ -325,6 +332,10 @@ fun PassbookScreen(
                     ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
             val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
             PassbookBudgetStoreRegistry.getOrCreate(context).clearBudget(scopeKey, ym)
+            if (onDismissBudgetAlert == null && localFilteredDismissedBudgetAlerts.isNotEmpty()) {
+                localFilteredDismissedBudgetAlerts =
+                    localFilteredDismissedBudgetAlerts.filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }.toSet()
+            }
         }
     val effectiveOnSaveBudgetForKey: (PassbookCategoryKey?, Long, Boolean) -> Unit =
         onSaveBudgetForKey ?: { categoryKey, limitPaise, monthOnly ->
@@ -334,6 +345,12 @@ fun PassbookScreen(
                 val scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(categoryKey.rawKey)
                 val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
                 PassbookBudgetStoreRegistry.getOrCreate(context).setBudget(scopeKey, ym, limitPaise)
+                if (onDismissBudgetAlert == null && localFilteredDismissedBudgetAlerts.isNotEmpty()) {
+                    localFilteredDismissedBudgetAlerts =
+                        localFilteredDismissedBudgetAlerts
+                            .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
+                            .toSet()
+                }
             }
         }
     val effectiveOnClearBudgetForKey: (PassbookCategoryKey?, Boolean) -> Unit =
@@ -344,11 +361,29 @@ fun PassbookScreen(
                 val scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(categoryKey.rawKey)
                 val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
                 PassbookBudgetStoreRegistry.getOrCreate(context).clearBudget(scopeKey, ym)
+                if (onDismissBudgetAlert == null && localFilteredDismissedBudgetAlerts.isNotEmpty()) {
+                    localFilteredDismissedBudgetAlerts =
+                        localFilteredDismissedBudgetAlerts
+                            .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
+                            .toSet()
+                }
             }
         }
     val effectiveOnDismissBudgetAlert: (String, String, BudgetAlertLevel) -> Unit =
         onDismissBudgetAlert ?: { scopeKey, yearMonth, level ->
-            PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(scopeKey, yearMonth, level)
+            val activeAccountId = state.selectedAccountId
+            if (activeAccountId != null) {
+                localFilteredDismissedBudgetAlerts =
+                    localFilteredDismissedBudgetAlerts +
+                    FilteredBudgetAlertDismissalKey(
+                        accountId = activeAccountId,
+                        scopeKey = scopeKey,
+                        yearMonth = yearMonth,
+                        alertLevel = level,
+                    )
+            } else {
+                PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(scopeKey, yearMonth, level)
+            }
         }
     val effectiveOnSetBudgetAlertNotificationsEnabled: (Boolean) -> Unit =
         onSetBudgetAlertNotificationsEnabled ?: { enabled ->
@@ -614,6 +649,12 @@ fun PassbookScreen(
             PassbookLocalMetadataStoreRegistry.getOrCreate(context).setFinancialMonthStartDay(normalized)
         }
     }
+    val effectiveFilteredDismissedBudgetAlerts =
+        if (onDismissBudgetAlert == null && localFilteredDismissedBudgetAlerts.isNotEmpty()) {
+            state.filteredDismissedBudgetAlerts + localFilteredDismissedBudgetAlerts
+        } else {
+            state.filteredDismissedBudgetAlerts
+        }
     val effectiveState =
         remember(
             state,
@@ -621,10 +662,12 @@ fun PassbookScreen(
             effectiveActivityViewMode,
             effectiveSelectedCalendarDate,
             effectiveCalendarDisplayedYearMonth,
+            effectiveFilteredDismissedBudgetAlerts,
         ) {
             val matchesBaseConfig =
                 effectiveFinancialMonthStartDay == state.financialMonthStartDay &&
-                    effectiveActivityViewMode == state.activityViewMode
+                    effectiveActivityViewMode == state.activityViewMode &&
+                    effectiveFilteredDismissedBudgetAlerts == state.filteredDismissedBudgetAlerts
             val matchesCalendarSelection =
                 effectiveSelectedCalendarDate == state.selectedCalendarDate &&
                     effectiveCalendarDisplayedYearMonth == state.calendarDisplayedYearMonth
@@ -636,6 +679,7 @@ fun PassbookScreen(
                     activityViewMode = effectiveActivityViewMode,
                     selectedCalendarDate = effectiveSelectedCalendarDate,
                     calendarDisplayedYearMonth = effectiveCalendarDisplayedYearMonth,
+                    filteredDismissedBudgetAlerts = effectiveFilteredDismissedBudgetAlerts,
                 )
             }
         }
@@ -941,6 +985,8 @@ fun PassbookScreen(
     val effectiveCsvFeedback = resolvedCsvFeedback ?: localCsvFeedback
     val showExportCsvDialog = state.showExportCsvDialog || showLocalExportDialog
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
+    val selectedAccountDisplayName =
+        selectedAccount?.let { resolveAccountDisplayName(it, state.accountNicknames) }
     val canShowFinanceIntrusionAudit = state.isFinanceLockEnabled && !state.isFinanceLocked
     var showIntrusionLogSheet by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(canShowFinanceIntrusionAudit, intrusionAuditEntries.isEmpty()) {
@@ -1042,8 +1088,6 @@ fun PassbookScreen(
                     listState.scrollToItem(0)
                 }
             }
-            val selectedAccountDisplayName =
-                selectedAccount?.let { resolveAccountDisplayName(it, state.accountNicknames) }
             val activePrecomputedAnalytics =
                 if (effectiveState === state) effectiveState.precomputedAnalytics else null
             val combinedSettledActivity =
@@ -1379,6 +1423,7 @@ fun PassbookScreen(
                                             budgetEditorInitialCategoryKey = null
                                             showBudgetEditor = true
                                         },
+                                        selectedAccountDisplayName = selectedAccountDisplayName,
                                         foreignCurrencySpendByCode = effectiveState.activePeriodForeignCurrencySpendByCode,
                                         selectedCurrencyCode = effectiveState.selectedCurrencyCode,
                                         onToggleCurrencyFilter = { code ->
@@ -1638,6 +1683,7 @@ fun PassbookScreen(
                                     onSwitchToMonth = {
                                         effectiveOnSelectPeriodScopeKind(PassbookPeriodScopeKind.MONTH)
                                     },
+                                    selectedAccountDisplayName = selectedAccountDisplayName,
                                     modifier =
                                         Modifier
                                             .padding(horizontal = 16.dp)
@@ -1653,6 +1699,7 @@ fun PassbookScreen(
                                             onDismiss = {
                                                 effectiveOnDismissBudgetAlert(alert.scopeKey, alert.yearMonth, alert.alertLevel)
                                             },
+                                            selectedAccountDisplayName = selectedAccountDisplayName,
                                             modifier =
                                                 Modifier
                                                     .padding(horizontal = 16.dp)
@@ -1675,6 +1722,7 @@ fun PassbookScreen(
                                             budgetEditorInitialCategoryKey = categoryKey
                                             showBudgetEditor = true
                                         },
+                                        selectedAccountDisplayName = selectedAccountDisplayName,
                                         modifier =
                                             Modifier
                                                 .padding(horizontal = 16.dp)
@@ -1791,6 +1839,11 @@ fun PassbookScreen(
                 onClearByKey = effectiveOnClearBudgetForKey,
                 budgetAlertNotificationsEnabled = state.budgetAlertNotificationsEnabled,
                 onSetBudgetAlertNotificationsEnabled = effectiveOnSetBudgetAlertNotificationsEnabled,
+                selectedAccountDisplayName = selectedAccountDisplayName,
+                onClearAccountFilter =
+                    effectiveState.selectedAccountId?.let { activeAccountId ->
+                        { onToggleAccountFilter(activeAccountId) }
+                    },
             )
         }
 
@@ -2857,6 +2910,7 @@ private fun NetSpendHeroCard(
     overallBudgetProgress: PassbookBudgetProgress? = null,
     hasAnyBudget: Boolean = false,
     onOpenBudgetEditor: () -> Unit = {},
+    selectedAccountDisplayName: String? = null,
     foreignCurrencySpendByCode: Map<String, Long> = emptyMap(),
     selectedCurrencyCode: String? = null,
     onToggleCurrencyFilter: (String) -> Unit = {},
@@ -2951,6 +3005,7 @@ private fun NetSpendHeroCard(
                     monthLabel = monthLabel,
                     hideBalances = hideBalances,
                     onOpenBudgetEditor = onOpenBudgetEditor,
+                    selectedAccountDisplayName = selectedAccountDisplayName,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }

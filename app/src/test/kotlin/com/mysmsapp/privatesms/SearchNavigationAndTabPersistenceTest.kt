@@ -11,7 +11,6 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -49,9 +48,9 @@ class SearchNavigationAndTabPersistenceTest {
                 threadId = 42L,
                 highlightSmsId = "sms:701",
             )
-        assertTrue(smsRoute.contains("senderAddress=AX-HDFCBK-T"))
-        assertTrue(smsRoute.contains("threadId=42"))
-        assertTrue(smsRoute.contains("highlightSmsId=sms%3A701"))
+        assertEquals("AX-HDFCBK-T", smsRoute.senderAddress)
+        assertEquals(42L, smsRoute.threadId)
+        assertEquals("sms:701", smsRoute.highlightSmsId)
 
         val mmsRoute =
             AppRoutes.conversationRoute(
@@ -59,7 +58,7 @@ class SearchNavigationAndTabPersistenceTest {
                 threadId = 99L,
                 highlightSmsId = "mms:802",
             )
-        assertTrue(mmsRoute.contains("highlightSmsId=mms%3A802"))
+        assertEquals("mms:802", mmsRoute.highlightSmsId)
     }
 
     @Test

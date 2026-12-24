@@ -24,11 +24,39 @@ private val MISSING_ATTACHMENTS_FALLBACK_FORMAT =
             "1<Warning: %d media attachments missing (make sure the attachments folder is copied alongside the backup file)",
     )
 
-private object RestoreStatusFormatter {
+internal data class RestoredPluralSpec(
+    val count: Int,
+    val pluralRes: Int,
+    val fallbackSingular: String,
+    val fallbackPlural: String,
+)
+
+internal object RestoreStatusFormatter {
+    fun hasMessageRestores(summary: RestoreSummary): Boolean =
+        summary.messagesInserted > 0 ||
+            summary.mmsMessagesInserted > 0 ||
+            summary.attachmentsRestored > 0 ||
+            summary.vaultItemsRestored > 0 ||
+            summary.trashItemsRestored > 0
+
+    fun totalNonMessageRestoredItems(
+        summary: RestoreSummary,
+        organizationCounts: RestoredOrganizationCounts?,
+    ): Int =
+        summary.rulesMerged.coerceAtLeast(0) +
+            summary.remindersMerged.coerceAtLeast(0) +
+            summary.financeRecordsMerged.coerceAtLeast(0) +
+            (organizationCounts?.totalItems ?: 0).coerceAtLeast(0)
+
     fun formatBase(
         summary: RestoreSummary,
+        organizationCounts: RestoredOrganizationCounts?,
         resources: Resources?,
     ): String {
+        val nonMessageTotal = totalNonMessageRestoredItems(summary, organizationCounts)
+        if (!hasMessageRestores(summary) && nonMessageTotal > 0) {
+            return formatAdaptiveNonMessageBase(nonMessageTotal, summary.duplicatesSkipped, resources)
+        }
         if (resources == null) {
             return "Restored ${summary.messagesInserted} messages (${summary.duplicatesSkipped} duplicates skipped)"
         }
@@ -47,6 +75,38 @@ private object RestoreStatusFormatter {
         return resources.getString(R.string.backup_restore_status_summary_base, insertedText, duplicatesText)
     }
 
+    private fun formatAdaptiveNonMessageBase(
+        nonMessageTotal: Int,
+        duplicatesSkipped: Int,
+        resources: Resources?,
+    ): String {
+        if (duplicatesSkipped <= 0) {
+            return resources?.getQuantityString(
+                R.plurals.backup_restore_summary_items,
+                nonMessageTotal,
+                nonMessageTotal,
+            ) ?: if (nonMessageTotal == 1) "Restored 1 item" else "Restored $nonMessageTotal items"
+        }
+        if (resources == null) {
+            val itemUnit = if (nonMessageTotal == 1) "item" else "items"
+            val duplicateUnit = if (duplicatesSkipped == 1) "duplicate" else "duplicates"
+            return "Restored $nonMessageTotal $itemUnit ($duplicatesSkipped $duplicateUnit skipped)"
+        }
+        val itemsText =
+            resources.getQuantityString(
+                R.plurals.backup_restore_status_items_restored,
+                nonMessageTotal,
+                nonMessageTotal,
+            )
+        val duplicatesText =
+            resources.getQuantityString(
+                R.plurals.backup_restore_status_duplicates_skipped,
+                duplicatesSkipped,
+                duplicatesSkipped,
+            )
+        return resources.getString(R.string.backup_restore_status_summary_base, itemsText, duplicatesText)
+    }
+
     fun formatMissingAttachments(
         missingAttachments: Int,
         resources: Resources?,
@@ -61,17 +121,139 @@ private object RestoreStatusFormatter {
             missingAttachments,
         )
 
-    fun addOrgPlural(
+    fun addPlurals(
         parts: MutableList<String>,
-        count: Int,
-        pluralRes: Int,
-        fallbackUnit: String,
+        specs: List<RestoredPluralSpec>,
         resources: Resources?,
     ) {
-        if (count > 0) {
-            parts.add(resources?.getQuantityString(pluralRes, count, count) ?: "$count $fallbackUnit")
+        specs.forEach { spec ->
+            if (spec.count > 0) {
+                val fallbackUnit = if (spec.count == 1) spec.fallbackSingular else spec.fallbackPlural
+                parts.add(
+                    resources?.getQuantityString(spec.pluralRes, spec.count, spec.count)
+                        ?: "${spec.count} $fallbackUnit",
+                )
+            }
         }
     }
+
+    fun coreOrganizationSpecs(counts: RestoredOrganizationCounts): List<RestoredPluralSpec> {
+        val passbookOverrides = counts.passbookTransactionOverridesRestored + counts.passbookCategoryOverridesRestored
+        return listOf(
+            RestoredPluralSpec(counts.singleMessageOverridesRestored, R.plurals.backup_restore_org_overrides, "override", "overrides"),
+            RestoredPluralSpec(
+                counts.threadTriageStatesRestored,
+                R.plurals.backup_restore_org_thread_states,
+                "thread state",
+                "thread states",
+            ),
+            RestoredPluralSpec(counts.settingsRestored, R.plurals.backup_restore_org_settings, "setting", "settings"),
+            RestoredPluralSpec(
+                passbookOverrides,
+                R.plurals.backup_restore_org_passbook_overrides,
+                "passbook override",
+                "passbook overrides",
+            ),
+            RestoredPluralSpec(
+                counts.passbookManualCashExpensesRestored,
+                R.plurals.backup_restore_org_cash_expenses,
+                "cash expense",
+                "cash expenses",
+            ),
+            RestoredPluralSpec(
+                counts.passbookTransactionAnnotationsRestored,
+                R.plurals.backup_restore_org_transaction_notes,
+                "transaction note",
+                "transaction notes",
+            ),
+            RestoredPluralSpec(
+                counts.passbookHiddenAccountsRestored,
+                R.plurals.backup_restore_org_hidden_accounts,
+                "hidden account",
+                "hidden accounts",
+            ),
+            RestoredPluralSpec(
+                counts.passbookAccountNicknamesRestored,
+                R.plurals.backup_restore_org_account_nicknames,
+                "account nickname",
+                "account nicknames",
+            ),
+        )
+    }
+
+    fun extendedMessagingSpecs(counts: RestoredOrganizationCounts): List<RestoredPluralSpec> =
+        listOf(
+            RestoredPluralSpec(
+                counts.keywordSortingRulesRestored,
+                R.plurals.backup_restore_org_keyword_rules,
+                "keyword rule",
+                "keyword rules",
+            ),
+            RestoredPluralSpec(
+                counts.pinnedMessagesRestored,
+                R.plurals.backup_restore_org_pinned_messages,
+                "pinned message",
+                "pinned messages",
+            ),
+            RestoredPluralSpec(
+                counts.conversationNotificationPreferencesRestored,
+                R.plurals.backup_restore_org_notification_prefs,
+                "notification preference",
+                "notification preferences",
+            ),
+            RestoredPluralSpec(
+                counts.pendingScheduledSmsRestored,
+                R.plurals.backup_restore_org_scheduled_messages,
+                "scheduled message",
+                "scheduled messages",
+            ),
+            RestoredPluralSpec(
+                counts.trustedSendersRestored,
+                R.plurals.backup_restore_org_trusted_senders,
+                "trusted sender",
+                "trusted senders",
+            ),
+            RestoredPluralSpec(
+                counts.threadCustomizationsRestored,
+                R.plurals.backup_restore_org_thread_customizations,
+                "thread customization",
+                "thread customizations",
+            ),
+        )
+
+    fun extendedPassbookAndOfferSpecs(counts: RestoredOrganizationCounts): List<RestoredPluralSpec> =
+        listOf(
+            RestoredPluralSpec(
+                counts.passbookMonthlyBudgetsRestored,
+                R.plurals.backup_restore_org_monthly_budgets,
+                "monthly budget",
+                "monthly budgets",
+            ),
+            RestoredPluralSpec(
+                counts.savedOfferBookmarksRestored,
+                R.plurals.backup_restore_org_saved_offers,
+                "saved offer",
+                "saved offers",
+            ),
+            RestoredPluralSpec(
+                counts.passbookRefundLinksRestored,
+                R.plurals.backup_restore_org_refund_links,
+                "refund link",
+                "refund links",
+            ),
+            RestoredPluralSpec(
+                counts.passbookRecurringCommitmentsRestored,
+                R.plurals.backup_restore_org_recurring_commitments,
+                "recurring commitment",
+                "recurring commitments",
+            ),
+            RestoredPluralSpec(
+                counts.passbookSmartRemindersRestored,
+                R.plurals.backup_restore_org_smart_reminders,
+                "smart reminder",
+                "smart reminders",
+            ),
+        )
 }
 
 internal fun formatRestoreCompletedStatus(
@@ -79,7 +261,7 @@ internal fun formatRestoreCompletedStatus(
     organizationCounts: RestoredOrganizationCounts = RestoredOrganizationCounts(),
     resources: Resources? = null,
 ): String {
-    val parts = mutableListOf(RestoreStatusFormatter.formatBase(summary, resources))
+    val parts = mutableListOf(RestoreStatusFormatter.formatBase(summary, organizationCounts, resources))
     if (summary.mmsMessagesInserted > 0) {
         parts.add(
             resources?.getString(R.string.backup_restore_status_mms_count, summary.mmsMessagesInserted)
@@ -111,7 +293,7 @@ internal fun formatRestoreCompletedStatus(
                 ?: "${summary.trashItemsRestored} Trash",
         )
     }
-    formatOrganizationCountsDetail(organizationCounts, resources)?.let { parts.add(it) }
+    formatRestoredDatasetDetails(summary, organizationCounts, resources)?.let { parts.add(it) }
     if (summary.missingAttachments > 0) {
         parts.add(RestoreStatusFormatter.formatMissingAttachments(summary.missingAttachments, resources))
     }
@@ -121,41 +303,65 @@ internal fun formatRestoreCompletedStatus(
     return parts.joinToString(" · ")
 }
 
+internal fun formatRestoredDatasetDetails(
+    summary: RestoreSummary,
+    organizationCounts: RestoredOrganizationCounts?,
+    resources: Resources? = null,
+): String? {
+    val parts = mutableListOf<String>()
+    RestoreStatusFormatter.addPlurals(
+        parts = parts,
+        specs =
+            listOf(
+                RestoredPluralSpec(
+                    summary.rulesMerged,
+                    R.plurals.backup_restore_summary_sorting_rules,
+                    "sorting rule",
+                    "sorting rules",
+                ),
+                RestoredPluralSpec(
+                    summary.remindersMerged,
+                    R.plurals.backup_restore_summary_reminders,
+                    "reminder",
+                    "reminders",
+                ),
+                RestoredPluralSpec(
+                    summary.financeRecordsMerged,
+                    R.plurals.backup_restore_summary_finance_records,
+                    "finance record",
+                    "finance records",
+                ),
+            ),
+        resources = resources,
+    )
+    formatOrganizationCountsDetail(organizationCounts, resources)?.let { parts.add(it) }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
+}
+
 internal fun formatOrganizationCountsDetail(
     counts: RestoredOrganizationCounts?,
     resources: Resources? = null,
 ): String? {
     if (counts == null || counts.totalItems <= 0) return null
     val orgParts = mutableListOf<String>()
-    val passbookOverrides = counts.passbookTransactionOverridesRestored + counts.passbookCategoryOverridesRestored
-    val leadingPlurals =
-        listOf(
-            Triple(counts.customFoldersRestored, R.plurals.backup_restore_org_folders, "folders"),
-            Triple(counts.blockRulesRestored, R.plurals.backup_restore_org_block_rules, "block rules"),
-        )
-    leadingPlurals.forEach { (count, pluralRes, fallback) ->
-        RestoreStatusFormatter.addOrgPlural(orgParts, count, pluralRes, fallback, resources)
-    }
+    RestoreStatusFormatter.addPlurals(
+        parts = orgParts,
+        specs =
+            listOf(
+                RestoredPluralSpec(counts.customFoldersRestored, R.plurals.backup_restore_org_folders, "folder", "folders"),
+                RestoredPluralSpec(counts.blockRulesRestored, R.plurals.backup_restore_org_block_rules, "block rule", "block rules"),
+            ),
+        resources = resources,
+    )
     if (counts.starredMessagesRestored > 0) {
         orgParts.add(
             resources?.getString(R.string.backup_restore_org_starred, counts.starredMessagesRestored)
                 ?: "${counts.starredMessagesRestored} starred",
         )
     }
-    val trailingPlurals =
-        listOf(
-            Triple(counts.singleMessageOverridesRestored, R.plurals.backup_restore_org_overrides, "overrides"),
-            Triple(counts.threadTriageStatesRestored, R.plurals.backup_restore_org_thread_states, "thread states"),
-            Triple(counts.settingsRestored, R.plurals.backup_restore_org_settings, "settings"),
-            Triple(passbookOverrides, R.plurals.backup_restore_org_passbook_overrides, "passbook overrides"),
-            Triple(counts.passbookManualCashExpensesRestored, R.plurals.backup_restore_org_cash_expenses, "cash expenses"),
-            Triple(counts.passbookTransactionAnnotationsRestored, R.plurals.backup_restore_org_transaction_notes, "transaction notes"),
-            Triple(counts.passbookHiddenAccountsRestored, R.plurals.backup_restore_org_hidden_accounts, "hidden accounts"),
-            Triple(counts.passbookAccountNicknamesRestored, R.plurals.backup_restore_org_account_nicknames, "account nicknames"),
-        )
-    trailingPlurals.forEach { (count, pluralRes, fallback) ->
-        RestoreStatusFormatter.addOrgPlural(orgParts, count, pluralRes, fallback, resources)
-    }
+    RestoreStatusFormatter.addPlurals(orgParts, RestoreStatusFormatter.coreOrganizationSpecs(counts), resources)
+    RestoreStatusFormatter.addPlurals(orgParts, RestoreStatusFormatter.extendedMessagingSpecs(counts), resources)
+    RestoreStatusFormatter.addPlurals(orgParts, RestoreStatusFormatter.extendedPassbookAndOfferSpecs(counts), resources)
     return orgParts.takeIf { it.isNotEmpty() }?.joinToString(", ")
 }
 

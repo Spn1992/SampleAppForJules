@@ -809,24 +809,6 @@ private fun QuarantinedMessagesTabContent(
 
         is QuarantinedContentState.Populated -> {
             Column(modifier = Modifier.fillMaxSize()) {
-                QuarantineSearchAndFilterBar(
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = onSearchQueryChange,
-                    selectedReasonFilter = selectedReasonFilter,
-                    onSelectReasonFilter = onSelectReasonFilter,
-                    showEmptyQuarantineAction = quarantinedState.messages.isNotEmpty(),
-                    isFilteredScope = hasActiveFilters,
-                    onEmptyQuarantineClick = onEmptyQuarantine,
-                    isSelectionMode = isSelectionMode,
-                    showSelectAction = quarantinedState.messages.isNotEmpty(),
-                    onToggleSelectionMode = {
-                        if (isSelectionMode) {
-                            onClearSelection()
-                        } else {
-                            onEnterSelectionMode()
-                        }
-                    },
-                )
                 if (isSelectionMode) {
                     QuarantineSelectionBarSlot(
                         selectedQuarantinedIdsState = selectedQuarantinedIdsState,
@@ -844,23 +826,43 @@ private fun QuarantinedMessagesTabContent(
                             .testTag("blocking_quarantined_list"),
                     contentPadding =
                         PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 8.dp,
+                            top = 4.dp,
                             bottom = 24.dp,
                         ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(quarantinedState.messages, key = { it.smsId }) { item ->
-                        QuarantinedMessageCardSelectionSlot(
-                            item = item,
+                    item(key = "quarantine_search_and_filter_bar") {
+                        QuarantineSearchAndFilterBar(
+                            searchQuery = searchQuery,
+                            onSearchQueryChange = onSearchQueryChange,
+                            selectedReasonFilter = selectedReasonFilter,
+                            onSelectReasonFilter = onSelectReasonFilter,
+                            showEmptyQuarantineAction = quarantinedState.messages.isNotEmpty(),
+                            isFilteredScope = hasActiveFilters,
+                            onEmptyQuarantineClick = onEmptyQuarantine,
                             isSelectionMode = isSelectionMode,
-                            selectionState = selectionState,
-                            onToggleSelection = onToggleSelection,
-                            onReviewMessage = onReviewMessage,
-                            onRestoreMessage = onRestoreMessage,
-                            onDeleteMessage = onDeleteMessage,
+                            showSelectAction = quarantinedState.messages.isNotEmpty(),
+                            onToggleSelectionMode = {
+                                if (isSelectionMode) {
+                                    onClearSelection()
+                                } else {
+                                    onEnterSelectionMode()
+                                }
+                            },
                         )
+                    }
+                    items(quarantinedState.messages, key = { it.smsId }) { item ->
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            QuarantinedMessageCardSelectionSlot(
+                                item = item,
+                                isSelectionMode = isSelectionMode,
+                                selectionState = selectionState,
+                                onToggleSelection = onToggleSelection,
+                                onReviewMessage = onReviewMessage,
+                                onRestoreMessage = onRestoreMessage,
+                                onDeleteMessage = onDeleteMessage,
+                            )
+                        }
                     }
                 }
             }
@@ -1269,7 +1271,8 @@ private fun BlockRulesTabContent(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 96.dp),
             ) {
                 BlockRulesHeaderSection(
                     state = state,
@@ -1293,16 +1296,15 @@ private fun BlockRulesTabContent(
                     ) {
                         Text(stringResource(R.string.blocking_add_rule_cta))
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TrustedSendersAllowlistCard(
-                        trustedSenders = state.trustedSenders,
-                        inputValue = state.trustedSenderInput,
-                        inputError = resolvedTrustedSenderError,
-                        onInputChanged = onTrustedSenderInputChanged,
-                        onAddClick = onAddTrustedSender,
-                        onRemoveClick = onRemoveTrustedSender,
-                    )
                 }
+                TrustedSendersAllowlistCard(
+                    trustedSenders = state.trustedSenders,
+                    inputValue = state.trustedSenderInput,
+                    inputError = resolvedTrustedSenderError,
+                    onInputChanged = onTrustedSenderInputChanged,
+                    onAddClick = onAddTrustedSender,
+                    onRemoveClick = onRemoveTrustedSender,
+                )
             }
         }
 

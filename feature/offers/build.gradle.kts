@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.privatesms.android.feature)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -8,6 +9,7 @@ android {
 
 dependencies {
     implementation(project(":core:database"))
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

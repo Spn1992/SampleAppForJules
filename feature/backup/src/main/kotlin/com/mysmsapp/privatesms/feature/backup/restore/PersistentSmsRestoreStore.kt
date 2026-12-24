@@ -3328,6 +3328,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 createdAt = tx.timestampEpochMs,
                 updatedAt = tx.timestampEpochMs,
                 currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(tx.currency),
+                parsedAmountPaise = tx.parsedAmountPaise?.takeIf { it > 0L },
             )
         return meta to entity
     }

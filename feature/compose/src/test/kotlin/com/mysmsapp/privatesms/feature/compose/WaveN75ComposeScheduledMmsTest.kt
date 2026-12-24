@@ -625,7 +625,7 @@ class WaveN75ComposeScheduledMmsTest {
             }
 
         return ComposeViewModel(
-            savedStateHandle = SavedStateHandle(mapOf(ComposeDestination.ARG_SCHEDULE_UUID to scheduleUuid)),
+            savedStateHandle = SavedStateHandle(mapOf(ComposeDestination::scheduleUuid.name to scheduleUuid)),
             smsRoleController = roleController,
             outboundSmsCustodyHandler = OutboundSmsCustodyHandler(context, gateway, notifications, sorter),
             activeSimProvider = simProvider,

@@ -12,6 +12,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -323,6 +325,181 @@ class BackupRestorePreviewAndSummaryControlsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("restore_summary_sim_remapping_warning").assertIsDisplayed()
+    }
+
+    @Test
+    fun restoreSummaryCard_selectiveNonMessageRestore_showsAdaptiveHeadlineAndReflowsAt200PercentFontScale() {
+        val summary =
+            RestoreSummary(
+                totalInArchive = 0,
+                messagesInserted = 0,
+                duplicatesSkipped = 0,
+                conflictsPreserved = 0,
+                conflictsOverwritten = 0,
+                rulesMerged = 0,
+                remindersMerged = 0,
+                financeRecordsMerged = 1,
+                verifiedPayloadSha256 = "selective-1",
+            )
+        val orgCounts =
+            RestoredOrganizationCounts(
+                passbookMonthlyBudgetsRestored = 2,
+                passbookSmartRemindersRestored = 3,
+            )
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        RestoreSummaryCard(
+                            summary = summary,
+                            organizationCounts = orgCounts,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val countsNode =
+            composeRule
+                .onNodeWithTag("restore_summary_counts_text")
+                .assertIsDisplayed()
+                .assertTextEquals("Restored 6 items")
+        composeRule.onNodeWithText("Restored 0 SMS", substring = true).assertDoesNotExist()
+
+        val orgNode =
+            composeRule
+                .onNodeWithTag("restore_summary_org_counts_text")
+                .assertIsDisplayed()
+                .assertTextContains("1 finance record", substring = true)
+                .assertTextContains("2 monthly budgets", substring = true)
+                .assertTextContains("3 smart reminders", substring = true)
+
+        val countsBounds = countsNode.getUnclippedBoundsInRoot()
+        val orgBounds = orgNode.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Counts headline must fit inside 320dp viewport at 200% font scale, right=${countsBounds.right}",
+            countsBounds.right <= 321.dp,
+        )
+        assertTrue(
+            "Organization details must fit inside 320dp viewport at 200% font scale, right=${orgBounds.right}",
+            orgBounds.right <= 321.dp,
+        )
+    }
+
+    @Test
+    fun restoreSummaryCard_duplicateOnlyAndMixedDuplicateRestores_displayExpectedHeadlines() {
+        val duplicateOnlySummary =
+            RestoreSummary(
+                totalInArchive = 4,
+                messagesInserted = 0,
+                duplicatesSkipped = 4,
+                conflictsPreserved = 0,
+                conflictsOverwritten = 0,
+                rulesMerged = 0,
+                remindersMerged = 0,
+                financeRecordsMerged = 0,
+                verifiedPayloadSha256 = "dup-only",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(320.dp)) {
+                    RestoreSummaryCard(summary = duplicateOnlySummary)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("restore_summary_counts_text")
+            .assertIsDisplayed()
+            .assertTextEquals("Restored 0 SMS")
+        composeRule.onNodeWithText("4 duplicate messages skipped").assertIsDisplayed()
+        composeRule.onNodeWithTag("restore_summary_org_counts_text").assertDoesNotExist()
+    }
+
+    @Test
+    fun restoreSummaryCard_duplicatesSkippedWithNonMessageRestore_showsAdaptiveHeadlineAndDuplicates() {
+        val mixedSummary =
+            RestoreSummary(
+                totalInArchive = 5,
+                messagesInserted = 0,
+                duplicatesSkipped = 5,
+                conflictsPreserved = 0,
+                conflictsOverwritten = 0,
+                rulesMerged = 0,
+                remindersMerged = 0,
+                financeRecordsMerged = 0,
+                verifiedPayloadSha256 = "dup-mixed",
+            )
+        val orgCounts = RestoredOrganizationCounts(passbookSmartRemindersRestored = 3)
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(320.dp)) {
+                    RestoreSummaryCard(
+                        summary = mixedSummary,
+                        organizationCounts = orgCounts,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("restore_summary_counts_text")
+            .assertIsDisplayed()
+            .assertTextEquals("Restored 3 items")
+        composeRule.onNodeWithText("5 duplicate messages skipped").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("restore_summary_org_counts_text")
+            .assertIsDisplayed()
+            .assertTextEquals("3 smart reminders")
+    }
+
+    @Test
+    fun restoreSummaryCard_fullRestore_preservesSmsMmsHeadlineAndDisplaysMergedAndOrgDatasets() {
+        val summary =
+            RestoreSummary(
+                totalInArchive = 20,
+                messagesInserted = 18,
+                duplicatesSkipped = 2,
+                conflictsPreserved = 0,
+                conflictsOverwritten = 0,
+                rulesMerged = 1,
+                remindersMerged = 0,
+                financeRecordsMerged = 0,
+                verifiedPayloadSha256 = "full-1",
+                mmsMessagesInArchive = 1,
+                mmsMessagesInserted = 1,
+                attachmentsRestored = 2,
+            )
+        val orgCounts = RestoredOrganizationCounts(passbookSmartRemindersRestored = 3)
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(320.dp)) {
+                    RestoreSummaryCard(
+                        summary = summary,
+                        organizationCounts = orgCounts,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("restore_summary_counts_text")
+            .assertIsDisplayed()
+            .assertTextEquals("Restored 18 SMS, 1 MMS, 2 media attachments")
+        composeRule.onNodeWithText("2 duplicate messages skipped").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("restore_summary_org_counts_text")
+            .assertIsDisplayed()
+            .assertTextEquals("1 sorting rule, 3 smart reminders")
     }
 
     private fun buildPendingPreview(

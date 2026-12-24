@@ -133,13 +133,13 @@ import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
 /**
  * Typed navigation destination descriptor and screen entrypoint for `:feature:reminders`.
  */
-object RemindersDestination {
-    const val ROUTE = "reminders"
-}
+@Serializable
+data object RemindersDestination
 
 object RemindersTestTags {
     const val EMPTY_STATE = "reminders_empty_state"
