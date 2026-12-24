@@ -208,19 +208,19 @@ class WaveN188IndexedVaultQueriesTest {
 
             val ledgerDao = db.scheduledMessageLedgerDao()
             assertTrue(
-                ledgerDao.isThreadOrNormalizedAddressesVaultedForDispatch(
+                ledgerDao.isThreadOrNormalizedAddressesVaulted(
                     threadId = 10L,
                     normalizedAddressKeys = emptyList(),
                 ),
             )
             assertTrue(
-                ledgerDao.isThreadOrNormalizedAddressesVaultedForDispatch(
+                ledgerDao.isThreadOrNormalizedAddressesVaulted(
                     threadId = null,
                     normalizedAddressKeys = listOf("+919999999999", "+919811122233"),
                 ),
             )
             assertFalse(
-                ledgerDao.isThreadOrNormalizedAddressesVaultedForDispatch(
+                ledgerDao.isThreadOrNormalizedAddressesVaulted(
                     threadId = 999L,
                     normalizedAddressKeys = listOf("+919999999999"),
                 ),

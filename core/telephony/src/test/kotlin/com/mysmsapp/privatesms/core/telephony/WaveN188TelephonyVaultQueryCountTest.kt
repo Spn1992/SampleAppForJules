@@ -278,7 +278,7 @@ class WaveN188TelephonyVaultQueryCountTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `ScheduledSmsRadioDispatcher uses indexed vault lookups without getAllVaultedThreads or getAllVaultedThreadsForDispatch`() =
+    fun `ScheduledSmsRadioDispatcher uses indexed vault lookups without getAllVaultedThreads`() =
         runTest {
             val now = System.currentTimeMillis()
             db.vaultTrashDao().upsertVaultedThread(
@@ -314,17 +314,17 @@ class WaveN188TelephonyVaultQueryCountTest {
                 }
             val countingLedgerDao =
                 object : ScheduledMessageLedgerDao by realLedgerDao {
-                    override suspend fun getAllVaultedThreadsForDispatch(): List<VaultedThreadEntity> {
+                    override suspend fun getAllVaultedThreads(): List<VaultedThreadEntity> {
                         ledgerGetAllCalls.incrementAndGet()
-                        error("ScheduledSmsRadioDispatcher must not call getAllVaultedThreadsForDispatch()")
+                        error("ScheduledSmsRadioDispatcher must not call getAllVaultedThreads()")
                     }
 
-                    override suspend fun isThreadOrNormalizedAddressesVaultedForDispatch(
+                    override suspend fun isThreadOrNormalizedAddressesVaulted(
                         threadId: Long?,
                         normalizedAddressKeys: Collection<String>,
                     ): Boolean {
                         ledgerIndexedCalls.incrementAndGet()
-                        return realLedgerDao.isThreadOrNormalizedAddressesVaultedForDispatch(
+                        return realLedgerDao.isThreadOrNormalizedAddressesVaulted(
                             threadId,
                             normalizedAddressKeys,
                         )

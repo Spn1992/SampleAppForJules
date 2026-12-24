@@ -898,7 +898,7 @@ interface ReminderScheduleDao {
 
 @Dao
 @Suppress("TooManyFunctions")
-interface ScheduledMessageLedgerDao {
+interface ScheduledMessageLedgerDao : VaultedThreadLookupDao {
     @Upsert
     suspend fun upsertMessageRow(message: ScheduledMessageEntity)
 
@@ -1102,83 +1102,6 @@ interface ScheduledMessageLedgerDao {
         """,
     )
     fun observeScheduledMessagesByState(state: String): Flow<List<ScheduledMessageEntity>>
-
-    @Query("SELECT * FROM vaulted_thread_rule")
-    suspend fun getAllVaultedThreadsForDispatch(): List<VaultedThreadEntity>
-
-    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId)")
-    suspend fun existsVaultedThreadByIdForDispatch(threadId: Long): Boolean
-
-    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key = :normalizedAddressKey)")
-    suspend fun existsVaultedThreadByNormalizedAddressForDispatch(normalizedAddressKey: String): Boolean
-
-    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key IN (:normalizedAddressKeys))")
-    suspend fun existsVaultedThreadByNormalizedAddressesForDispatchChunk(normalizedAddressKeys: List<String>): Boolean
-
-    @Query(
-        """
-        SELECT EXISTS(
-            SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId
-            UNION ALL
-            SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key = :normalizedAddressKey
-        )
-        """,
-    )
-    suspend fun existsVaultedThreadByIdOrNormalizedAddressForDispatch(
-        threadId: Long,
-        normalizedAddressKey: String,
-    ): Boolean
-
-    @Query(
-        """
-        SELECT EXISTS(
-            SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId
-            UNION ALL
-            SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key IN (:normalizedAddressKeys)
-        )
-        """,
-    )
-    suspend fun existsVaultedThreadByIdOrNormalizedAddressesForDispatchChunk(
-        threadId: Long,
-        normalizedAddressKeys: List<String>,
-    ): Boolean
-
-    @Suppress("ReturnCount")
-    suspend fun isThreadOrNormalizedAddressesVaultedForDispatch(
-        threadId: Long?,
-        normalizedAddressKeys: Collection<String>,
-    ): Boolean {
-        val validThreadId = threadId?.takeIf { it > 0L }
-        val distinctKeys =
-            normalizedAddressKeys
-                .asSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .toList()
-        if (validThreadId == null && distinctKeys.isEmpty()) return false
-        if (distinctKeys.isEmpty()) return existsVaultedThreadByIdForDispatch(validThreadId!!)
-        if (distinctKeys.size == 1) {
-            return if (validThreadId != null) {
-                existsVaultedThreadByIdOrNormalizedAddressForDispatch(validThreadId, distinctKeys[0])
-            } else {
-                existsVaultedThreadByNormalizedAddressForDispatch(distinctKeys[0])
-            }
-        }
-        if (distinctKeys.size <= REMINDER_SQLITE_IN_CHUNK_SIZE) {
-            return if (validThreadId != null) {
-                existsVaultedThreadByIdOrNormalizedAddressesForDispatchChunk(validThreadId, distinctKeys)
-            } else {
-                existsVaultedThreadByNormalizedAddressesForDispatchChunk(distinctKeys)
-            }
-        }
-        if (validThreadId != null && existsVaultedThreadByIdForDispatch(validThreadId)) {
-            return true
-        }
-        return distinctKeys.chunked(REMINDER_SQLITE_IN_CHUNK_SIZE).any { chunk ->
-            existsVaultedThreadByNormalizedAddressesForDispatchChunk(chunk)
-        }
-    }
 
     @Transaction
     @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
@@ -1611,8 +1534,7 @@ class ScheduledMessageVaultGuard(
 
     fun isVaultLocked(): Boolean = vaultAuthSessionManager?.isUnlocked?.value != true
 
-    suspend fun loadVaultedThreads(): List<VaultedThreadEntity> =
-        vaultTrashDao?.getAllVaultedThreads() ?: ledgerDao.getAllVaultedThreadsForDispatch()
+    suspend fun loadVaultedThreads(): List<VaultedThreadEntity> = vaultTrashDao?.getAllVaultedThreads() ?: ledgerDao.getAllVaultedThreads()
 
     suspend fun isScheduleUuidVaulted(scheduleUuid: String): Boolean =
         withContext(ioDispatcher) {

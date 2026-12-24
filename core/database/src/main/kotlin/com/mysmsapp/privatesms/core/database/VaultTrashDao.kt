@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.map
 
 @Dao
 @Suppress("TooManyFunctions", "LargeClass")
-interface VaultTrashDao {
+interface VaultTrashDao : VaultedThreadLookupDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessageMeta(entity: MessageMetaEntity): Long
 
@@ -755,43 +755,6 @@ interface VaultTrashDao {
     @Query("SELECT * FROM vaulted_thread_rule WHERE thread_id = :threadId LIMIT 1")
     suspend fun getVaultedThread(threadId: Long): VaultedThreadEntity?
 
-    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId)")
-    suspend fun existsVaultedThreadById(threadId: Long): Boolean
-
-    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key = :normalizedAddressKey)")
-    suspend fun existsVaultedThreadByNormalizedAddress(normalizedAddressKey: String): Boolean
-
-    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key IN (:normalizedAddressKeys))")
-    suspend fun existsVaultedThreadByNormalizedAddressesChunk(normalizedAddressKeys: List<String>): Boolean
-
-    @Query(
-        """
-        SELECT EXISTS(
-            SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId
-            UNION ALL
-            SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key = :normalizedAddressKey
-        )
-        """,
-    )
-    suspend fun existsVaultedThreadByIdOrNormalizedAddress(
-        threadId: Long,
-        normalizedAddressKey: String,
-    ): Boolean
-
-    @Query(
-        """
-        SELECT EXISTS(
-            SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId
-            UNION ALL
-            SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key IN (:normalizedAddressKeys)
-        )
-        """,
-    )
-    suspend fun existsVaultedThreadByIdOrNormalizedAddressesChunk(
-        threadId: Long,
-        normalizedAddressKeys: List<String>,
-    ): Boolean
-
     suspend fun isThreadOrNormalizedAddressVaulted(
         threadId: Long?,
         normalizedAddressKey: String?,
@@ -806,46 +769,6 @@ interface VaultTrashDao {
             else -> false
         }
     }
-
-    @Suppress("ReturnCount")
-    suspend fun isThreadOrNormalizedAddressesVaulted(
-        threadId: Long?,
-        normalizedAddressKeys: Collection<String>,
-    ): Boolean {
-        val validThreadId = threadId?.takeIf { it > 0L }
-        val distinctKeys =
-            normalizedAddressKeys
-                .asSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .toList()
-        if (validThreadId == null && distinctKeys.isEmpty()) return false
-        if (distinctKeys.isEmpty()) return existsVaultedThreadById(validThreadId!!)
-        if (distinctKeys.size == 1) {
-            return if (validThreadId != null) {
-                existsVaultedThreadByIdOrNormalizedAddress(validThreadId, distinctKeys[0])
-            } else {
-                existsVaultedThreadByNormalizedAddress(distinctKeys[0])
-            }
-        }
-        if (distinctKeys.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
-            return if (validThreadId != null) {
-                existsVaultedThreadByIdOrNormalizedAddressesChunk(validThreadId, distinctKeys)
-            } else {
-                existsVaultedThreadByNormalizedAddressesChunk(distinctKeys)
-            }
-        }
-        if (validThreadId != null && existsVaultedThreadById(validThreadId)) {
-            return true
-        }
-        return distinctKeys.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE).any { chunk ->
-            existsVaultedThreadByNormalizedAddressesChunk(chunk)
-        }
-    }
-
-    @Query("SELECT * FROM vaulted_thread_rule")
-    suspend fun getAllVaultedThreads(): List<VaultedThreadEntity>
 
     @Query("DELETE FROM vaulted_thread_rule WHERE thread_id IN (:threadIds)")
     suspend fun deleteVaultedThreadsByIds(threadIds: List<Long>)

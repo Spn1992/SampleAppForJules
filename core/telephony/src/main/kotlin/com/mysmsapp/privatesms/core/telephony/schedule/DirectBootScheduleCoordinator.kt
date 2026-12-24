@@ -2306,7 +2306,7 @@ class DirectBootScheduleCoordinator(
             reason == ReconcileReason.BOOT_COMPLETED || reason == ReconcileReason.USER_UNLOCKED
         val inFlightMessages = ledgerDao.getInFlightSendingMessagesWithParts()
         if (inFlightMessages.isEmpty()) return
-        val vaultedThreads = ledgerDao.getAllVaultedThreadsForDispatch()
+        val vaultedThreads = ledgerDao.getAllVaultedThreads()
         for (bundle in inFlightMessages) {
             val inFlightParts =
                 bundle.orderedParts.filter {
