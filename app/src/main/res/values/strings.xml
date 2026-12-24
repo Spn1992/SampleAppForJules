@@ -331,6 +331,10 @@
     <string name="widget_empty_subtitle">No unread conversations right now</string>
     <string name="widget_locked_title">App Lock enabled</string>
     <string name="widget_locked_subtitle">Tap to unlock and view unread messages</string>
+    <string name="widget_previews_hidden_title">Message previews hidden</string>
+    <string name="widget_previews_hidden_subtitle">Tap to open unread messages</string>
+    <string name="widget_load_error_title">Unable to load unread messages</string>
+    <string name="widget_load_error_subtitle">Tap to open inbox</string>
     <string name="widget_unread_overflow">99+</string>
 
     <!-- Disguised launcher activity-alias labels -->
