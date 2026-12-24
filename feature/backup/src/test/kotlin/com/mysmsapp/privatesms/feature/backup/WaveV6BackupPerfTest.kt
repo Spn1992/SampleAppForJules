@@ -274,11 +274,12 @@ class WaveV6BackupPerfTest {
             assertEquals(1, pending.size)
             assertEquals("sched-1", pending.single().scheduleUuid)
             assertEquals(1, pending.single().parts.size)
+            val stateInWhereRegex = Regex("\\bWHERE\\s+(?:[a-z_][a-z0-9_]*\\.)?state\\s+IN\\b", RegexOption.IGNORE_CASE)
             assertTrue(
                 "Expected SQLite state filter query on scheduled_messages, got: $executedSqlQueries",
                 executedSqlQueries.any {
                     it.contains("scheduled_messages", ignoreCase = true) &&
-                        it.contains("WHERE state IN", ignoreCase = true)
+                        stateInWhereRegex.containsMatchIn(it)
                 },
             )
         }
@@ -367,9 +368,11 @@ class WaveV6BackupPerfTest {
                 executedSqlQueries.filter {
                     it.contains("extracted_offers", ignoreCase = true) && it.trimStart().startsWith("SELECT", ignoreCase = true)
                 }
+            val savedOfferWhereRegex =
+                Regex("\\bWHERE\\s+(?:[a-z_][a-z0-9_]*\\.)?is_saved\\s*=\\s*1\\b", RegexOption.IGNORE_CASE)
             assertTrue(
                 "Expected SQLite WHERE is_saved = 1 query on extracted_offers, got: $offerSelects",
-                offerSelects.any { it.contains("WHERE is_saved = 1", ignoreCase = true) },
+                offerSelects.any { savedOfferWhereRegex.containsMatchIn(it) },
             )
             assertFalse(
                 "Must not execute capped LIMIT 500 snapshot query on extracted_offers: $offerSelects",
