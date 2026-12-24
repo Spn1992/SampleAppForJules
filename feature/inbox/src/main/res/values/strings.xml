@@ -112,6 +112,7 @@
     <string name="inbox_gallery_empty_links">No links shared in this conversation yet.</string>
     <string name="inbox_gallery_empty_files">No files shared in this conversation yet.</string>
     <string name="inbox_gallery_show_in_chat">Show in chat</string>
+    <string name="inbox_gallery_show_item_in_chat_cd">Show %1$s in chat</string>
     <string name="inbox_simple_characters_label">Simple characters</string>
     <string name="inbox_delete_messages_title">Delete message?</string>
     <string name="inbox_delete_messages_body">This message will be moved to Trash.</string>
