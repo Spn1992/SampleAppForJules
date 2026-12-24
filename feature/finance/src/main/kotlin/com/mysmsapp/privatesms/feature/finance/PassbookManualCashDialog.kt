@@ -375,8 +375,11 @@ internal fun PassbookManualCashEditorSheet(
     }
 
     if (showDatePicker) {
-        ManualCashDatePickerModal(
+        CashDatePickerModal(
             initialEpochMillis = selectedEpochMillis,
+            confirmButtonTestTag = PassbookManualCashTestTags.DATE_PICKER_CONFIRM,
+            cancelButtonTestTag = PassbookManualCashTestTags.DATE_PICKER_CANCEL,
+            mapSelectedUtcMillis = ::fromUtcCashDatePickerSelectedMillis,
             onDismiss = { showDatePicker = false },
             onConfirmEpochMillis = { pickedMillis ->
                 selectedEpochMillis = pickedMillis
@@ -508,9 +511,13 @@ internal fun ManualCashDateSelectorField(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ManualCashDatePickerModal(
+internal fun CashDatePickerModal(
     initialEpochMillis: Long,
+    confirmButtonTestTag: String,
+    cancelButtonTestTag: String,
+    mapSelectedUtcMillis: (Long) -> Long,
     onDismiss: () -> Unit,
     onConfirmEpochMillis: (Long) -> Unit,
 ) {
@@ -523,7 +530,7 @@ private fun ManualCashDatePickerModal(
                 onClick = {
                     val selectedUtc = datePickerState.selectedDateMillis
                     if (selectedUtc != null) {
-                        onConfirmEpochMillis(fromUtcCashDatePickerSelectedMillis(selectedUtc))
+                        onConfirmEpochMillis(mapSelectedUtcMillis(selectedUtc))
                     } else {
                         onDismiss()
                     }
@@ -531,7 +538,7 @@ private fun ManualCashDatePickerModal(
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(PassbookManualCashTestTags.DATE_PICKER_CONFIRM),
+                        .testTag(confirmButtonTestTag),
             ) {
                 Text(stringResource(R.string.passbook_cash_date_picker_ok))
             }
@@ -542,7 +549,7 @@ private fun ManualCashDatePickerModal(
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(PassbookManualCashTestTags.DATE_PICKER_CANCEL),
+                        .testTag(cancelButtonTestTag),
             ) {
                 Text(stringResource(R.string.passbook_cancel))
             }
