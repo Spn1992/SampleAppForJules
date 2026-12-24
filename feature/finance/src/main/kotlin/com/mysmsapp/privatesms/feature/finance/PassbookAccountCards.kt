@@ -10,36 +10,47 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -117,6 +128,21 @@ object PassbookAccountCardsTestTags {
     const val CARD_SETTINGS_CLEAR_CONFIRM_DIALOG = "passbook_card_settings_clear_confirm_dialog"
     const val CARD_SETTINGS_CLEAR_CONFIRM_BUTTON = "passbook_card_settings_clear_confirm_button"
     const val CARD_SETTINGS_CLEAR_DISMISS_BUTTON = "passbook_card_settings_clear_dismiss_button"
+
+    const val CASH_OPENING_BALANCE_BUTTON = "passbook_cash_opening_balance_button"
+    const val CASH_OPENING_BALANCE_SUMMARY = "passbook_cash_opening_balance_summary"
+    const val CASH_OPENING_BALANCE_INPUT = "passbook_cash_opening_balance_input"
+    const val CASH_OPENING_BALANCE_ERROR = "passbook_cash_opening_balance_error"
+    const val CASH_OPENING_BALANCE_REVEAL_BUTTON = "passbook_cash_opening_balance_reveal_button"
+    const val CASH_OPENING_BALANCE_PRIVACY_HINT = "passbook_cash_opening_balance_privacy_hint"
+    const val CASH_EFFECTIVE_DATE_BUTTON = "passbook_cash_effective_date_button"
+    const val CASH_EFFECTIVE_DATE_CONFIRM = "passbook_cash_effective_date_confirm"
+    const val CASH_EFFECTIVE_DATE_CANCEL = "passbook_cash_effective_date_cancel"
+    const val CASH_OPENING_BALANCE_SAVE_BUTTON = "passbook_cash_opening_balance_save_button"
+    const val CASH_OPENING_BALANCE_CLEAR_BUTTON = "passbook_cash_opening_balance_clear_button"
+    const val CASH_OPENING_BALANCE_CLEAR_CONFIRM_DIALOG = "passbook_cash_opening_balance_clear_confirm_dialog"
+    const val CASH_OPENING_BALANCE_CLEAR_CONFIRM_BUTTON = "passbook_cash_opening_balance_clear_confirm_button"
+    const val CASH_OPENING_BALANCE_CLEAR_DISMISS_BUTTON = "passbook_cash_opening_balance_clear_dismiss_button"
 }
 
 @Suppress("LongParameterList")
@@ -874,6 +900,60 @@ internal fun formatCardBillDueCountdown(dueDaysDelta: Long): String =
         }
     }
 
+private data class WalletBalancePresentation(
+    val dateDisclosure: String,
+    val balanceVisualLabel: String,
+    val balanceSpokenText: String,
+    val balanceColor: Color,
+)
+
+@Composable
+private fun resolveWalletBalancePresentation(
+    wallet: FinancialAccountRef,
+    hideBalances: Boolean,
+): WalletBalancePresentation {
+    val isManualCash = wallet.accountId == MANUAL_CASH_ACCOUNT_ID
+    val dateDisclosure =
+        if (isManualCash) {
+            stringResource(R.string.passbook_manual_balance_disclosure)
+        } else {
+            stringResource(
+                R.string.passbook_as_per_last_sms,
+                PassbookDateFormatters.formatDayMonth(wallet.lastSmsTimestampMillis),
+            )
+        }
+    val balancePaise = wallet.reportedBalancePaise
+    if (balancePaise == null) {
+        val label =
+            if (isManualCash) {
+                stringResource(R.string.passbook_cash_wallet_set_opening_balance_prompt)
+            } else {
+                stringResource(R.string.passbook_account_balance_unavailable)
+            }
+        return WalletBalancePresentation(
+            dateDisclosure = dateDisclosure,
+            balanceVisualLabel =
+                if (isManualCash) label else stringResource(R.string.passbook_account_bal_short, label),
+            balanceSpokenText = label,
+            balanceColor =
+                if (isManualCash) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+    val balanceDisplay = passbookMaskedAmountDisplay(balancePaise, hideBalances)
+    val balanceColor =
+        if (!hideBalances && balancePaise < 0L) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+    return WalletBalancePresentation(
+        dateDisclosure = dateDisclosure,
+        balanceVisualLabel = stringResource(R.string.passbook_account_bal_short, balanceDisplay.visualText),
+        balanceSpokenText = balanceDisplay.spokenText,
+        balanceColor = balanceColor,
+    )
+}
+
 @Composable
 private fun WalletAccountStrip(
     wallet: FinancialAccountRef,
@@ -882,18 +962,11 @@ private fun WalletAccountStrip(
     hideBalances: Boolean,
     onClick: () -> Unit,
 ) {
-    val dateDisclosure =
-        stringResource(
-            R.string.passbook_as_per_last_sms,
-            PassbookDateFormatters.formatDayMonth(wallet.lastSmsTimestampMillis),
-        )
-    val unavailableBalance = stringResource(R.string.passbook_account_balance_unavailable)
-    val balanceDisplay =
-        wallet.reportedBalancePaise?.let { paise ->
-            passbookMaskedAmountDisplay(paise, hideBalances)
-        }
-    val balanceText = balanceDisplay?.visualText ?: unavailableBalance
-    val balanceSpokenText = balanceDisplay?.spokenText ?: unavailableBalance
+    val presentation = resolveWalletBalancePresentation(wallet = wallet, hideBalances = hideBalances)
+    val dateDisclosure = presentation.dateDisclosure
+    val balanceVisualLabel = presentation.balanceVisualLabel
+    val balanceSpokenText = presentation.balanceSpokenText
+    val balanceColor = presentation.balanceColor
     val filterActionHint =
         if (isSelected) {
             stringResource(R.string.passbook_account_selected_hint)
@@ -950,9 +1023,9 @@ private fun WalletAccountStrip(
                 modifier = Modifier.padding(end = 8.dp),
             )
             Text(
-                text = stringResource(R.string.passbook_account_bal_short, balanceText),
+                text = balanceVisualLabel,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
+                color = balanceColor,
             )
         }
     }
@@ -971,11 +1044,17 @@ internal fun PassbookManageAccountsSheet(
     onSetAccountNickname: (String, String) -> Unit = { _, _ -> },
     onSetCreditCardConfig: (String, Long?, Int?) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
+    cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
+    referenceTimeMillis: Long = System.currentTimeMillis(),
+    onSetCashWalletOpeningBalance: (Long, Long) -> Unit = { _, _ -> },
+    onClearCashWalletOpeningBalance: () -> Unit = {},
 ) {
     val allEntries =
         remember(visibleAccounts, hiddenAccounts) {
             visibleAccounts.map { it to false } + hiddenAccounts.map { it to true }
         }
+    val hasCashWalletEntry =
+        remember(allEntries) { allEntries.any { (acc, _) -> acc.accountId == MANUAL_CASH_ACCOUNT_ID } }
     val accountsById = remember(allEntries) { allEntries.associate { (acc, _) -> acc.accountId to acc } }
     var editingAccountId by remember { mutableStateOf<String?>(null) }
     var nicknameDraft by remember { mutableStateOf("") }
@@ -984,6 +1063,19 @@ internal fun PassbookManageAccountsSheet(
     var billingCycleDayDraft by remember { mutableStateOf("") }
     var totalLimitInvalid by remember { mutableStateOf(false) }
     var billingCycleDayInvalid by remember { mutableStateOf(false) }
+    var isEditingCashOpeningBalance by remember { mutableStateOf(false) }
+    var cashConfigEditSession by remember { mutableIntStateOf(0) }
+    val defaultCashEffectiveDateMillis =
+        remember(cashWalletOpeningBalance, referenceTimeMillis) {
+            cashWalletOpeningBalance?.effectiveDateEpochMillis
+                ?: toCashDateStartOfDayMillis(referenceTimeMillis)
+        }
+    var cashEffectiveDateDraft by remember(defaultCashEffectiveDateMillis, cashConfigEditSession) {
+        mutableLongStateOf(defaultCashEffectiveDateMillis)
+    }
+    var cashOpeningBalanceInvalid by remember { mutableStateOf(false) }
+    var showCashDatePicker by remember { mutableStateOf(false) }
+    var showClearCashConfirm by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var pendingClearCardConfigAccount by remember { mutableStateOf<FinancialAccountRef?>(null) }
 
@@ -994,6 +1086,14 @@ internal fun PassbookManageAccountsSheet(
             hideBalances = hideBalances,
             editingCardConfigAccountId,
             cardConfigEditSession,
+        )
+    val cashOpeningBalanceState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = cashWalletOpeningBalance?.openingBalancePaise,
+            hideBalances = hideBalances,
+            isEditingCashOpeningBalance,
+            cashConfigEditSession,
+            allowZero = true,
         )
 
     val hasUnsavedNicknameEdit =
@@ -1006,13 +1106,41 @@ internal fun PassbookManageAccountsSheet(
             val initialCycle = current?.billingCycleDay?.toString().orEmpty()
             totalLimitState.isDirty || billingCycleDayDraft.trim() != initialCycle
         } == true
+    val hasUnsavedCashConfigEdit =
+        isEditingCashOpeningBalance &&
+            (cashOpeningBalanceState.isDirty || cashEffectiveDateDraft != defaultCashEffectiveDateMillis)
 
     val requestDismiss: () -> Unit = {
-        if (hasUnsavedNicknameEdit || hasUnsavedCardConfigEdit) {
+        if (hasUnsavedNicknameEdit || hasUnsavedCardConfigEdit || hasUnsavedCashConfigEdit) {
             showDiscardConfirm = true
         } else {
             onDismiss()
         }
+    }
+
+    val startEditingCashOpeningBalance: () -> Unit = {
+        editingAccountId = null
+        editingCardConfigAccountId = null
+        isEditingCashOpeningBalance = true
+        cashConfigEditSession++
+        cashEffectiveDateDraft = defaultCashEffectiveDateMillis
+        cashOpeningBalanceInvalid = false
+    }
+    val saveCashOpeningBalance: () -> Unit = {
+        val paise = cashOpeningBalanceState.resolveRequiredPaise()
+        if (paise != null) {
+            onSetCashWalletOpeningBalance(paise, cashEffectiveDateDraft)
+            isEditingCashOpeningBalance = false
+            cashConfigEditSession++
+            cashOpeningBalanceInvalid = false
+        } else {
+            cashOpeningBalanceInvalid = true
+        }
+    }
+    val cancelCashOpeningBalanceEdit: () -> Unit = {
+        isEditingCashOpeningBalance = false
+        cashConfigEditSession++
+        cashOpeningBalanceInvalid = false
     }
 
     MySmsModalBottomSheet(onDismissRequest = requestDismiss) {
@@ -1047,6 +1175,7 @@ internal fun PassbookManageAccountsSheet(
                 val currentNickname = accountNicknames[account.accountId].orEmpty()
                 val isEditing = editingAccountId == account.accountId
                 val isEditingCardConfig = editingCardConfigAccountId == account.accountId
+                val isManualCash = account.accountId == MANUAL_CASH_ACCOUNT_ID
                 ManageAccountRow(
                     account = account,
                     displayLabel = resolveAccountDisplayName(account, accountNicknames),
@@ -1060,8 +1189,14 @@ internal fun PassbookManageAccountsSheet(
                     billingCycleDayDraft = if (isEditingCardConfig) billingCycleDayDraft else "",
                     totalLimitInvalid = isEditingCardConfig && totalLimitInvalid,
                     billingCycleDayInvalid = isEditingCardConfig && billingCycleDayInvalid,
+                    cashWalletOpeningBalance = if (isManualCash) cashWalletOpeningBalance else null,
+                    isEditingCashOpeningBalance = isManualCash && isEditingCashOpeningBalance,
+                    cashOpeningBalanceState = if (isManualCash && isEditingCashOpeningBalance) cashOpeningBalanceState else null,
+                    cashEffectiveDateDraft = cashEffectiveDateDraft,
+                    cashOpeningBalanceInvalid = isManualCash && isEditingCashOpeningBalance && cashOpeningBalanceInvalid,
                     onStartEdit = {
                         editingCardConfigAccountId = null
+                        isEditingCashOpeningBalance = false
                         editingAccountId = account.accountId
                         nicknameDraft = currentNickname
                     },
@@ -1078,6 +1213,7 @@ internal fun PassbookManageAccountsSheet(
                     onCancelEdit = { editingAccountId = null },
                     onStartEditCardConfig = {
                         editingAccountId = null
+                        isEditingCashOpeningBalance = false
                         editingCardConfigAccountId = account.accountId
                         cardConfigEditSession++
                         billingCycleDayDraft = account.billingCycleDay?.toString().orEmpty()
@@ -1109,7 +1245,38 @@ internal fun PassbookManageAccountsSheet(
                         totalLimitInvalid = false
                         billingCycleDayInvalid = false
                     },
+                    onStartEditCashOpeningBalance = startEditingCashOpeningBalance,
+                    onClearCashOpeningBalanceError = { cashOpeningBalanceInvalid = false },
+                    onOpenCashDatePicker = { showCashDatePicker = true },
+                    onSaveCashOpeningBalance = saveCashOpeningBalance,
+                    onClearCashOpeningBalance = { showClearCashConfirm = true },
+                    onCancelCashOpeningBalanceEdit = cancelCashOpeningBalanceEdit,
                     onToggleHidden = { onSetAccountHidden(account.accountId, !isHidden) },
+                )
+            }
+
+            if (!hasCashWalletEntry) {
+                if (allEntries.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                CashWalletSetupSection(
+                    displayLabel =
+                        accountNicknames[MANUAL_CASH_ACCOUNT_ID]
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: MANUAL_CASH_DISPLAY_NAME,
+                    cashWalletOpeningBalance = cashWalletOpeningBalance,
+                    hideBalances = hideBalances,
+                    isEditing = isEditingCashOpeningBalance,
+                    openingBalanceState = if (isEditingCashOpeningBalance) cashOpeningBalanceState else null,
+                    effectiveDateDraft = cashEffectiveDateDraft,
+                    openingBalanceInvalid = isEditingCashOpeningBalance && cashOpeningBalanceInvalid,
+                    onStartEdit = startEditingCashOpeningBalance,
+                    onClearAmountError = { cashOpeningBalanceInvalid = false },
+                    onOpenDatePicker = { showCashDatePicker = true },
+                    onSave = saveCashOpeningBalance,
+                    onClear = { showClearCashConfirm = true },
+                    onCancel = cancelCashOpeningBalanceEdit,
                 )
             }
 
@@ -1137,6 +1304,46 @@ internal fun PassbookManageAccountsSheet(
                 Text(text = stringResource(R.string.passbook_accounts_done))
             }
         }
+    }
+
+    if (showCashDatePicker) {
+        CashWalletEffectiveDatePickerModal(
+            initialEpochMillis = cashEffectiveDateDraft,
+            onDismiss = { showCashDatePicker = false },
+            onConfirmEpochMillis = { chosen ->
+                cashEffectiveDateDraft = chosen
+                showCashDatePicker = false
+            },
+        )
+    }
+
+    if (showClearCashConfirm) {
+        val cashLabel =
+            accountNicknames[MANUAL_CASH_ACCOUNT_ID]
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: MANUAL_CASH_DISPLAY_NAME
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_accounts_cash_opening_balance_clear_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.passbook_accounts_cash_opening_balance_clear_confirm_impact,
+                    cashLabel,
+                ),
+            confirmLabel = stringResource(R.string.passbook_accounts_cash_opening_balance_clear_confirm_action),
+            cancelLabel = stringResource(R.string.passbook_cancel),
+            onConfirm = {
+                showClearCashConfirm = false
+                onClearCashWalletOpeningBalance()
+                isEditingCashOpeningBalance = false
+                cashOpeningBalanceInvalid = false
+                cashConfigEditSession++
+            },
+            onDismiss = { showClearCashConfirm = false },
+            dialogTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_CLEAR_CONFIRM_DIALOG,
+            confirmTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_CLEAR_CONFIRM_BUTTON,
+            dismissTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_CLEAR_DISMISS_BUTTON,
+        )
     }
 
     val accountPendingClear = pendingClearCardConfigAccount
@@ -1173,8 +1380,10 @@ internal fun PassbookManageAccountsSheet(
             onDiscard = {
                 showDiscardConfirm = false
                 pendingClearCardConfigAccount = null
+                showClearCashConfirm = false
                 editingAccountId = null
                 editingCardConfigAccountId = null
+                isEditingCashOpeningBalance = false
                 onDismiss()
             },
         )
@@ -1196,6 +1405,11 @@ private fun ManageAccountRow(
     billingCycleDayDraft: String,
     totalLimitInvalid: Boolean,
     billingCycleDayInvalid: Boolean,
+    cashWalletOpeningBalance: CashWalletOpeningBalance?,
+    isEditingCashOpeningBalance: Boolean,
+    cashOpeningBalanceState: PassbookPrivacyAmountState?,
+    cashEffectiveDateDraft: Long,
+    cashOpeningBalanceInvalid: Boolean,
     onStartEdit: () -> Unit,
     onNicknameDraftChange: (String) -> Unit,
     onSaveNickname: () -> Unit,
@@ -1207,8 +1421,15 @@ private fun ManageAccountRow(
     onSaveCardConfig: () -> Unit,
     onClearCardConfig: () -> Unit,
     onCancelCardConfigEdit: () -> Unit,
+    onStartEditCashOpeningBalance: () -> Unit,
+    onClearCashOpeningBalanceError: () -> Unit,
+    onOpenCashDatePicker: () -> Unit,
+    onSaveCashOpeningBalance: () -> Unit,
+    onClearCashOpeningBalance: () -> Unit,
+    onCancelCashOpeningBalanceEdit: () -> Unit,
     onToggleHidden: () -> Unit,
 ) {
+    val isManualCash = account.accountId == MANUAL_CASH_ACCOUNT_ID
     val limitDisplay =
         if (account.accountKind.isCreditCard) {
             account.totalCreditLimitPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
@@ -1235,6 +1456,21 @@ private fun ManageAccountRow(
             cycleDay != null ->
                 stringResource(R.string.passbook_accounts_card_cycle_only_summary, cycleDay)
             else -> null
+        }
+    val cashOpeningDisplay =
+        if (isManualCash) {
+            cashWalletOpeningBalance?.openingBalancePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+        } else {
+            null
+        }
+    val cashEffectiveDateFormatted =
+        if (isManualCash && cashWalletOpeningBalance != null) {
+            formatEpochMillisForCashDateDisplay(
+                cashWalletOpeningBalance.effectiveDateEpochMillis,
+                LocalLocale.current.platformLocale,
+            )
+        } else {
+            null
         }
 
     Column(
@@ -1273,6 +1509,35 @@ private fun ManageAccountRow(
                         modifier = Modifier.testTag(PassbookAccountCardsTestTags.accountCardConfigSummary(account.accountId)),
                     )
                 }
+                if (isManualCash) {
+                    if (cashOpeningDisplay != null && cashEffectiveDateFormatted != null) {
+                        PassbookMaskedText(
+                            visualText =
+                                stringResource(
+                                    R.string.passbook_accounts_cash_opening_balance_summary,
+                                    cashOpeningDisplay.visualText,
+                                    cashEffectiveDateFormatted,
+                                ),
+                            spokenText =
+                                stringResource(
+                                    R.string.passbook_accounts_cash_opening_balance_summary,
+                                    cashOpeningDisplay.spokenText,
+                                    cashEffectiveDateFormatted,
+                                ),
+                            isMasked = hideBalances,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.passbook_accounts_cash_opening_balance_unset),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
+                        )
+                    }
+                }
                 Text(
                     text =
                         stringResource(
@@ -1296,6 +1561,17 @@ private fun ManageAccountRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
+                if (isManualCash) {
+                    TextButton(
+                        onClick = onStartEditCashOpeningBalance,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON),
+                    ) {
+                        Text(text = stringResource(R.string.passbook_accounts_cash_opening_balance_action))
+                    }
+                }
                 if (account.accountKind.isCreditCard) {
                     TextButton(
                         onClick = onStartEditCardConfig,
@@ -1362,6 +1638,265 @@ private fun ManageAccountRow(
                 onCancelEdit = onCancelCardConfigEdit,
             )
         }
+        if (isEditingCashOpeningBalance && cashOpeningBalanceState != null) {
+            CashWalletOpeningBalanceEditorRow(
+                openingBalanceState = cashOpeningBalanceState,
+                effectiveDateMillis = cashEffectiveDateDraft,
+                amountInvalid = cashOpeningBalanceInvalid,
+                hasExistingConfig = cashWalletOpeningBalance != null,
+                onClearAmountError = onClearCashOpeningBalanceError,
+                onOpenDatePicker = onOpenCashDatePicker,
+                onSave = onSaveCashOpeningBalance,
+                onClear = onClearCashOpeningBalance,
+                onCancelEdit = onCancelCashOpeningBalanceEdit,
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun CashWalletSetupSection(
+    displayLabel: String,
+    cashWalletOpeningBalance: CashWalletOpeningBalance?,
+    hideBalances: Boolean,
+    isEditing: Boolean,
+    openingBalanceState: PassbookPrivacyAmountState?,
+    effectiveDateDraft: Long,
+    openingBalanceInvalid: Boolean,
+    onStartEdit: () -> Unit,
+    onClearAmountError: () -> Unit,
+    onOpenDatePicker: () -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val cashOpeningDisplay =
+        cashWalletOpeningBalance?.openingBalancePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+    val effectiveDateFormatted =
+        cashWalletOpeningBalance?.let {
+            formatEpochMillisForCashDateDisplay(
+                it.effectiveDateEpochMillis,
+                LocalLocale.current.platformLocale,
+            )
+        }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = displayLabel,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (cashOpeningDisplay != null && effectiveDateFormatted != null) {
+                    PassbookMaskedText(
+                        visualText =
+                            stringResource(
+                                R.string.passbook_accounts_cash_opening_balance_summary,
+                                cashOpeningDisplay.visualText,
+                                effectiveDateFormatted,
+                            ),
+                        spokenText =
+                            stringResource(
+                                R.string.passbook_accounts_cash_opening_balance_summary,
+                                cashOpeningDisplay.spokenText,
+                                effectiveDateFormatted,
+                            ),
+                        isMasked = hideBalances,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.passbook_accounts_cash_opening_balance_unset),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
+                    )
+                }
+            }
+            TextButton(
+                onClick = onStartEdit,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON),
+            ) {
+                Text(text = stringResource(R.string.passbook_accounts_cash_opening_balance_set_action))
+            }
+        }
+        if (isEditing && openingBalanceState != null) {
+            CashWalletOpeningBalanceEditorRow(
+                openingBalanceState = openingBalanceState,
+                effectiveDateMillis = effectiveDateDraft,
+                amountInvalid = openingBalanceInvalid,
+                hasExistingConfig = cashWalletOpeningBalance != null,
+                onClearAmountError = onClearAmountError,
+                onOpenDatePicker = onOpenDatePicker,
+                onSave = onSave,
+                onClear = onClear,
+                onCancelEdit = onCancel,
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun CashWalletOpeningBalanceEditorRow(
+    openingBalanceState: PassbookPrivacyAmountState,
+    effectiveDateMillis: Long,
+    amountInvalid: Boolean,
+    hasExistingConfig: Boolean,
+    onClearAmountError: () -> Unit,
+    onOpenDatePicker: () -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit,
+    onCancelEdit: () -> Unit,
+) {
+    val formattedDate =
+        formatEpochMillisForCashDateDisplay(
+            effectiveDateMillis,
+            LocalLocale.current.platformLocale,
+        )
+    val effectiveDateCd = stringResource(R.string.passbook_accounts_cash_effective_date_cd, formattedDate)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PassbookPrivacyAmountField(
+            state = openingBalanceState,
+            label = stringResource(R.string.passbook_accounts_cash_opening_balance_label),
+            placeholder = stringResource(R.string.passbook_accounts_cash_opening_balance_placeholder),
+            privacyHint = stringResource(R.string.passbook_accounts_cash_opening_balance_privacy_hint),
+            revealContentDescription = stringResource(R.string.passbook_accounts_cash_opening_balance_privacy_reveal_cd),
+            hideContentDescription = stringResource(R.string.passbook_accounts_cash_opening_balance_privacy_hide_cd),
+            errorMessage =
+                if (amountInvalid) {
+                    stringResource(R.string.passbook_accounts_cash_opening_balance_error)
+                } else {
+                    null
+                },
+            onUserValueChange = onClearAmountError,
+            inputTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_INPUT,
+            errorTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_ERROR,
+            revealButtonTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_REVEAL_BUTTON,
+            hintTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_PRIVACY_HINT,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedButton(
+            onClick = onOpenDatePicker,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = effectiveDateCd }
+                    .testTag(PassbookAccountCardsTestTags.CASH_EFFECTIVE_DATE_BUTTON),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CalendarToday,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.passbook_accounts_cash_effective_date_label, formattedDate),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = onSave,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SAVE_BUTTON),
+            ) {
+                Text(text = stringResource(R.string.passbook_accounts_card_settings_save))
+            }
+            if (hasExistingConfig) {
+                OutlinedButton(
+                    onClick = onClear,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_CLEAR_BUTTON),
+                ) {
+                    Text(text = stringResource(R.string.passbook_accounts_card_settings_clear))
+                }
+            }
+            TextButton(
+                onClick = onCancelEdit,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(text = stringResource(R.string.passbook_cancel))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CashWalletEffectiveDatePickerModal(
+    initialEpochMillis: Long,
+    onDismiss: () -> Unit,
+    onConfirmEpochMillis: (Long) -> Unit,
+) {
+    val initialUtcMillis = remember(initialEpochMillis) { toUtcCashDatePickerInitialMillis(initialEpochMillis) }
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val selectedUtc = datePickerState.selectedDateMillis
+                    if (selectedUtc != null) {
+                        onConfirmEpochMillis(fromUtcCashDatePickerStartOfDayMillis(selectedUtc))
+                    } else {
+                        onDismiss()
+                    }
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookAccountCardsTestTags.CASH_EFFECTIVE_DATE_CONFIRM),
+            ) {
+                Text(stringResource(R.string.passbook_cash_date_picker_ok))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookAccountCardsTestTags.CASH_EFFECTIVE_DATE_CANCEL),
+            ) {
+                Text(stringResource(R.string.passbook_cancel))
+            }
+        },
+    ) {
+        DatePicker(state = datePickerState)
     }
 }
 

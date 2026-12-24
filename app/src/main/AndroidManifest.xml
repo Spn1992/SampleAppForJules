@@ -222,6 +222,8 @@
                 <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_COPY_OTP" />
                 <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_COPY_AND_DELETE_OTP" />
                 <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_BLOCK_SENDER" />
+                <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_MUTE_CONVERSATION" />
+                <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_ARCHIVE_CONVERSATION" />
                 <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_SNOOZE_REMINDER" />
                 <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_MARK_REMINDER_DONE" />
                 <action android:name="com.mysmsapp.privatesms.action.NOTIFICATION_RETRY_SCHEDULED_SMS" />

@@ -60,12 +60,14 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
@@ -423,6 +425,15 @@ fun PrivateVaultManagementScreen(
     val canShowSelectAction =
         isRealUnlocked && !showPinSheet && !showDecoyPinSheet && !isLoading && visibleVaultMessages.isNotEmpty() && !isSelectionMode
 
+    SearchFilterBackHandler(
+        hasActiveQuery = isRealUnlocked && effectiveSearchQuery.isNotBlank(),
+        hasActiveFilters = false,
+        onClearQuery = {
+            onUserInteraction()
+            updateSearchQuery("")
+        },
+        onClearFilters = {},
+    )
     BackHandler(enabled = isSelectionMode) {
         onUserInteraction()
         isSelectionMode = false
@@ -975,7 +986,7 @@ private fun shouldShowLockedVaultPinSheet(
  * trashed messages completely while Vault is locked to preserve plausible deniability, and
  * allowing restoration of visible items.
  */
-@Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList", "UNUSED_PARAMETER")
+@Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
 @Composable
 fun RecycleBinReviewScreen(
     trashedMessages: List<MessageMetaRecord>,
@@ -985,7 +996,6 @@ fun RecycleBinReviewScreen(
     onRestoreToVault: (Long) -> Unit,
     onEmptyBinClick: () -> Unit,
     isVaultUnlocked: Boolean = true,
-    lockedVaultTrashCount: Int = 0,
     isPinConfigured: Boolean = false,
     isBiometricAvailable: Boolean = true,
     showPinSheet: Boolean = false,
@@ -994,7 +1004,6 @@ fun RecycleBinReviewScreen(
     isVerifyingPin: Boolean = false,
     onRequestBiometricUnlock: () -> Unit = {},
     onRequestDeviceLockRecovery: () -> Unit = onRequestBiometricUnlock,
-    onOpenPinSheet: () -> Unit = {},
     onClosePinSheet: () -> Unit = {},
     onSubmitPinForUnlock: (CharArray) -> Unit = {},
     onConfigureNewPin: (CharArray) -> Unit = {},
@@ -1006,6 +1015,7 @@ fun RecycleBinReviewScreen(
     onRestoreAllVisible: (List<Long>) -> Unit = { ids -> ids.forEach(onRestoreToInbox) },
     onDeleteMessagesForever: (List<Long>) -> Unit = {},
     onUserInteraction: () -> Unit = {},
+    recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
 ) {
     // Always enforce FLAG_SECURE on Recycle Bin so trashed metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
@@ -1061,6 +1071,18 @@ fun RecycleBinReviewScreen(
         }
     val visibleById = remember(visibleMessages) { visibleMessages.associateBy { it.messageMetaId } }
 
+    SearchFilterBackHandler(
+        hasActiveQuery = searchQuery.isNotBlank(),
+        hasActiveFilters = selectedFilter != RecycleBinFilter.ALL,
+        onClearQuery = {
+            onUserInteraction()
+            searchQuery = ""
+        },
+        onClearFilters = {
+            onUserInteraction()
+            selectedFilter = RecycleBinFilter.ALL
+        },
+    )
     BackHandler(enabled = isSelectionMode) {
         onUserInteraction()
         isSelectionMode = false
@@ -1294,7 +1316,11 @@ fun RecycleBinReviewScreen(
                                             modifier = Modifier.semantics { heading() },
                                         )
                                         Text(
-                                            text = stringResource(R.string.bin_detail_empty_body),
+                                            text =
+                                                stringResource(
+                                                    R.string.bin_detail_empty_body,
+                                                    recycleBinRetentionWindow.days,
+                                                ),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

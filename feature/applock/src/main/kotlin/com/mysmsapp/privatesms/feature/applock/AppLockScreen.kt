@@ -93,7 +93,6 @@ import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 
 object AppLockTestTags {
     const val SWITCH = "app_lock_switch"
-    const val STATUS_TEXT = "app_lock_status_text"
     const val TIMEOUT_CARD = "app_lock_timeout_card"
     const val SETUP_PIN_BUTTON = "app_lock_setup_pin_button"
     const val RECOVER_HIDDEN_VAULT_CARD = "app_lock_recover_hidden_vault_card"

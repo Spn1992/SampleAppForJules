@@ -9,6 +9,8 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.assertIsDisplayed
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -32,10 +35,13 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -47,6 +53,12 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -183,6 +195,192 @@ class InboxStarredMessageListTest {
         }
     }
 
+    @Test
+    fun formatStarredMessageTimestamp_matchesExpectedBucketsAcrossLocalesAndReusesCachedFormatters() {
+        val zoneId = ZoneId.of("UTC")
+        val nowMs = ZonedDateTime.of(2026, 12, 23, 14, 30, 45, 0, zoneId).toInstant().toEpochMilli()
+        val earlierTodayMs = ZonedDateTime.of(2026, 12, 23, 9, 15, 0, 0, zoneId).toInstant().toEpochMilli()
+        val yesterdayMs = ZonedDateTime.of(2026, 12, 22, 18, 0, 0, 0, zoneId).toInstant().toEpochMilli()
+        val sameYearMs = ZonedDateTime.of(2026, 7, 4, 12, 0, 0, 0, zoneId).toInstant().toEpochMilli()
+        val priorYearMs = ZonedDateTime.of(2025, 11, 19, 12, 0, 0, 0, zoneId).toInstant().toEpochMilli()
+
+        for (locale in listOf(Locale.US, Locale.FRANCE, Locale.JAPAN)) {
+            assertEquals("", formatStarredMessageTimestamp(0L, nowMs, zoneId, locale))
+            assertEquals("Now", formatStarredMessageTimestamp(nowMs - 30_000L, nowMs, zoneId, locale))
+            assertEquals("15m", formatStarredMessageTimestamp(nowMs - 15 * 60_000L, nowMs, zoneId, locale))
+            assertEquals(
+                TelephonyTimeFormatters.formatTimeOnly(earlierTodayMs, zoneId, locale),
+                formatStarredMessageTimestamp(earlierTodayMs, nowMs, zoneId, locale),
+            )
+            assertEquals("Yesterday", formatStarredMessageTimestamp(yesterdayMs, nowMs, zoneId, locale))
+            assertEquals(
+                DateTimeFormatter.ofPattern("MMM d", locale).format(Instant.ofEpochMilli(sameYearMs).atZone(zoneId)),
+                formatStarredMessageTimestamp(sameYearMs, nowMs, zoneId, locale),
+            )
+            assertEquals(
+                DateTimeFormatter.ofPattern("MMM d, yyyy", locale).format(Instant.ofEpochMilli(priorYearMs).atZone(zoneId)),
+                formatStarredMessageTimestamp(priorYearMs, nowMs, zoneId, locale),
+            )
+            assertSame(
+                StarredMessageTimeFormatters.monthDayFormatter(locale),
+                StarredMessageTimeFormatters.monthDayFormatter(locale),
+            )
+            assertSame(
+                StarredMessageTimeFormatters.monthDayYearFormatter(locale),
+                StarredMessageTimeFormatters.monthDayYearFormatter(locale),
+            )
+        }
+    }
+
+    @Test
+    fun shouldObserveStarredMessageItems_gatesOnMessagesSectionNoHighlightAndActiveStarredTab() {
+        assertTrue(shouldObserveStarredMessageItems(PrimarySectionTab.MESSAGES, null, true))
+        assertFalse(shouldObserveStarredMessageItems(PrimarySectionTab.MESSAGES, null, false))
+        assertFalse(shouldObserveStarredMessageItems(PrimarySectionTab.MESSAGES, "sms:501", true))
+        assertFalse(shouldObserveStarredMessageItems(PrimarySectionTab.FINANCE, null, true))
+        assertFalse(shouldObserveStarredMessageItems(PrimarySectionTab.REMINDERS, null, true))
+        assertFalse(shouldObserveStarredMessageItems(PrimarySectionTab.SEARCH, null, true))
+    }
+
+    @Test
+    fun mainWorkspaceShell_gatesStarredFtsObserverWhenStarredTabIsInactive() {
+        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            runBlocking { seedStarredMessagesDatabase(db) }
+            val subscriptionCount = AtomicInteger(0)
+            val emissionCount = AtomicInteger(0)
+            var activeSection by mutableStateOf(PrimarySectionTab.MESSAGES)
+            var lastReportedStarredActive = false
+
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                launchGatedStarredWorkspace(
+                    scenario = scenario,
+                    db = db,
+                    activeSectionProvider = { activeSection },
+                    onSelectSection = { activeSection = it },
+                    onStarredActiveReported = { lastReportedStarredActive = it },
+                    subscriptionCount = subscriptionCount,
+                    emissionCount = emissionCount,
+                )
+                assertFalse(lastReportedStarredActive)
+                assertEquals(0, subscriptionCount.get())
+
+                runBlocking {
+                    db.vaultTrashDao().insertMessageMeta(
+                        metaEntity(505L, "+14155550505", 901L, 1_796_460_000_000L, displayTitle = "Bg", previewSummary = "No wake"),
+                    )
+                }
+                composeRule.waitForIdle()
+                assertEquals(0, subscriptionCount.get())
+                assertEquals(0, emissionCount.get())
+
+                composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.STARRED)).performScrollTo().performClick()
+                composeRule.waitForIdle()
+                assertTrue(lastReportedStarredActive)
+                composeRule.waitUntil(timeoutMillis = 5_000L) { emissionCount.get() >= 1 }
+                composeRule.waitForIdle()
+                assertEquals(1, subscriptionCount.get())
+                composeRule.onNodeWithText("Gate code for Saturday is 4829#").assertIsDisplayed()
+
+                val emissionsBeforeDeactivate = emissionCount.get()
+                activeSection = PrimarySectionTab.FINANCE
+                composeRule.waitForIdle()
+                runBlocking {
+                    db.vaultTrashDao().insertMessageMeta(
+                        metaEntity(506L, "+14155550506", 902L, 1_796_470_000_000L, displayTitle = "Fin", previewSummary = "No wake"),
+                    )
+                }
+                composeRule.waitForIdle()
+                assertEquals(1, subscriptionCount.get())
+                assertEquals(emissionsBeforeDeactivate, emissionCount.get())
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun inboxHomeScreen_starredTabStabilizesNowEpochMsInsteadOfCallingProviderPerRow() {
+        val baseNowMs = 1_796_450_000_000L
+        val clockCalls = AtomicInteger(0)
+        val clockProvider: () -> Long = {
+            clockCalls.incrementAndGet()
+            baseNowMs
+        }
+        var bannerMessage by mutableStateOf<String?>(null)
+        val items =
+            listOf(
+                InboxStarredMessageItem("sms:601", 11L, "+919876543210", "Aarav Sharma", "Recent note", baseNowMs - 20_000L),
+                InboxStarredMessageItem("sms:602", 12L, "+919811112222", "Priya Nair", "Five min note", baseNowMs - 5 * 60_000L),
+            )
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            launchStarredInbox(
+                scenario = scenario,
+                threads = sampleThreadsForStarredMessageUi(),
+                starredIndex = StarredMessageThreadIndex(threadIds = setOf(11L, 12L)),
+                starredMessagesProvider = { items },
+                statusBannerProvider = { bannerMessage },
+                nowEpochMsProvider = clockProvider,
+            )
+            composeRule.onNodeWithText("Now").assertIsDisplayed()
+            composeRule.onNodeWithText("5m").assertIsDisplayed()
+            val callsAfterInitialComposition = clockCalls.get()
+
+            bannerMessage = "Recompose trigger"
+            composeRule.waitForIdle()
+            assertEquals(callsAfterInitialComposition, clockCalls.get())
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun launchGatedStarredWorkspace(
+        scenario: ActivityScenario<ComponentActivity>,
+        db: PrivateSmsDatabase,
+        activeSectionProvider: () -> PrimarySectionTab,
+        onSelectSection: (PrimarySectionTab) -> Unit,
+        onStarredActiveReported: (Boolean) -> Unit,
+        subscriptionCount: AtomicInteger,
+        emissionCount: AtomicInteger,
+    ) {
+        scenario.onActivity { activity ->
+            activity.setContentView(
+                ComposeView(activity).apply {
+                    setContent {
+                        MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                            var isStarredActive by remember { mutableStateOf(false) }
+                            val shouldObserve = shouldObserveStarredMessageItems(activeSectionProvider(), null, isStarredActive)
+                            val starredMessages by produceState(emptyList<InboxStarredMessageItem>(), shouldObserve) {
+                                if (!shouldObserve) return@produceState
+                                subscriptionCount.incrementAndGet()
+                                observeStarredMessageItems(db, Dispatchers.IO).collect { nextItems ->
+                                    emissionCount.incrementAndGet()
+                                    if (nextItems != value) value = nextItems
+                                }
+                            }
+                            MainWorkspaceShell(
+                                appName = "PrivateSMS",
+                                isSmsRoleHeld = true,
+                                sortingState = InboxSortingState.UpToDate(categorizedMessages = 3),
+                                activeSection = activeSectionProvider(),
+                                onSelectSection = onSelectSection,
+                                onOpenSettingsClick = {},
+                                threads = sampleThreadsForStarredMessageUi(),
+                                starredMessageIndex = StarredMessageThreadIndex(threadIds = setOf(101L, 404L)),
+                                starredMessages = starredMessages,
+                                defaultInboxTab = InboxFilterTab.ALL_MESSAGES,
+                                onStarredTabActiveChange = { active ->
+                                    isStarredActive = active
+                                    onStarredActiveReported(active)
+                                },
+                            )
+                        }
+                    }
+                },
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
     private fun assertStarredMessageRowsAndThreadFallbackDisplayed() {
         composeRule.onNodeWithTag(InboxTestTags.STARRED_MESSAGES_SECTION_HEADER).assertIsDisplayed()
         composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertIsDisplayed()
@@ -204,6 +402,8 @@ class InboxStarredMessageListTest {
         availableSims: List<ActiveSimSlot> = emptyList(),
         onOpenStarredMessageClick: (InboxStarredMessageItem) -> Unit = {},
         onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
+        statusBannerProvider: () -> String? = { null },
+        nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     ) {
         scenario.onActivity { activity ->
             activity.setContentView(
@@ -219,9 +419,11 @@ class InboxStarredMessageListTest {
                                 starredMessageIndex = starredIndex,
                                 starredMessages = starredMessagesProvider(),
                                 defaultInboxTab = InboxFilterTab.STARRED,
+                                statusBannerMessage = statusBannerProvider(),
                                 availableSims = availableSims,
                                 onOpenStarredMessageClick = onOpenStarredMessageClick,
                                 onUnstarMessageClick = onUnstarMessageClick,
+                                nowEpochMsProvider = nowEpochMsProvider,
                             )
                         }
                     }
@@ -340,120 +542,120 @@ class InboxStarredMessageListTest {
             createdAtMillis = timestampMillis,
             updatedAtMillis = timestampMillis,
         )
+}
 
-    private fun sampleThreadsForStarredMessageUi(): List<InboxThreadSummary> =
-        listOf(
-            InboxThreadSummary(
-                threadKey = "aarav",
-                threadId = 11L,
-                senderAddress = "+919876543210",
-                displayTitle = "Aarav Sharma",
-                avatarInitials = "AS",
-                snippet = "Latest casual reply (not the starred text)",
-                isMms = false,
-                timestampEpochMs = 1_796_450_000_000L,
-                formattedTimestamp = "2m",
-                unreadCount = 0,
-                simBadgeLabel = "SIM 1",
-                isStarred = false,
-                category = SmsCategory.PERSONAL,
-            ),
-            InboxThreadSummary(
-                threadKey = "priya",
-                threadId = 12L,
-                senderAddress = "+919811112222",
-                displayTitle = "Priya Nair",
-                avatarInitials = "PN",
-                snippet = "Talk soon!",
-                isMms = true,
-                timestampEpochMs = 1_796_440_000_000L,
-                formattedTimestamp = "15m",
-                unreadCount = 0,
-                simBadgeLabel = "SIM 1",
-                isStarred = false,
-                category = SmsCategory.PERSONAL,
-            ),
-            InboxThreadSummary(
-                threadKey = "hdfc",
-                threadId = 13L,
-                senderAddress = "AX-HDFCBK",
-                displayTitle = "HDFC Bank",
-                avatarInitials = "HB",
-                snippet = "Statement ready for December.",
-                isMms = false,
-                timestampEpochMs = 1_796_430_000_000L,
-                formattedTimestamp = "10:15 AM",
-                unreadCount = 1,
-                simBadgeLabel = "SIM 2",
-                isStarred = true,
-                category = SmsCategory.TRANSACTIONS,
-            ),
-        )
+private fun sampleThreadsForStarredMessageUi(): List<InboxThreadSummary> =
+    listOf(
+        InboxThreadSummary(
+            threadKey = "aarav",
+            threadId = 11L,
+            senderAddress = "+919876543210",
+            displayTitle = "Aarav Sharma",
+            avatarInitials = "AS",
+            snippet = "Latest casual reply (not the starred text)",
+            isMms = false,
+            timestampEpochMs = 1_796_450_000_000L,
+            formattedTimestamp = "2m",
+            unreadCount = 0,
+            simBadgeLabel = "SIM 1",
+            isStarred = false,
+            category = SmsCategory.PERSONAL,
+        ),
+        InboxThreadSummary(
+            threadKey = "priya",
+            threadId = 12L,
+            senderAddress = "+919811112222",
+            displayTitle = "Priya Nair",
+            avatarInitials = "PN",
+            snippet = "Talk soon!",
+            isMms = true,
+            timestampEpochMs = 1_796_440_000_000L,
+            formattedTimestamp = "15m",
+            unreadCount = 0,
+            simBadgeLabel = "SIM 1",
+            isStarred = false,
+            category = SmsCategory.PERSONAL,
+        ),
+        InboxThreadSummary(
+            threadKey = "hdfc",
+            threadId = 13L,
+            senderAddress = "AX-HDFCBK",
+            displayTitle = "HDFC Bank",
+            avatarInitials = "HB",
+            snippet = "Statement ready for December.",
+            isMms = false,
+            timestampEpochMs = 1_796_430_000_000L,
+            formattedTimestamp = "10:15 AM",
+            unreadCount = 1,
+            simBadgeLabel = "SIM 2",
+            isStarred = true,
+            category = SmsCategory.TRANSACTIONS,
+        ),
+    )
 
-    private fun sampleStarredMessagesForUi(): List<InboxStarredMessageItem> =
-        listOf(
-            InboxStarredMessageItem(
-                messageId = "sms:502",
-                threadId = 11L,
-                senderAddress = "+919876543210",
-                senderDisplayName = "Aarav Sharma",
-                bodySnippet = "Wi-Fi password: sunset-valley-99",
-                timestampEpochMs = 1_796_445_000_000L,
-                formattedTimestamp = "10:42 AM",
-                isUnread = true,
-                subscriptionId = 1,
-                simSlot = 1,
-                simBadgeLabel = "SIM 1",
-            ),
-            InboxStarredMessageItem(
-                messageId = "mms:801",
-                threadId = 12L,
-                senderAddress = "+919811112222",
-                senderDisplayName = "Priya Nair",
-                bodySnippet = "",
-                timestampEpochMs = 1_796_435_000_000L,
-                formattedTimestamp = "Yesterday",
-                isUnread = false,
-                isMms = true,
-                attachmentCount = 2,
-                mmsPhotoCount = 2,
-                subscriptionId = 1,
-                simSlot = 1,
-                simBadgeLabel = "SIM 1",
-            ),
-            InboxStarredMessageItem(
-                messageId = "sms:501",
-                threadId = 11L,
-                senderAddress = "+919876543210",
-                senderDisplayName = "Aarav Sharma",
-                bodySnippet = "Gate code for Saturday is 4829#",
-                timestampEpochMs = 1_796_425_000_000L,
-                formattedTimestamp = "Mon",
-                isUnread = false,
-                subscriptionId = 2,
-                simSlot = 2,
-                simBadgeLabel = "SIM 2",
-            ),
-        )
+private fun sampleStarredMessagesForUi(): List<InboxStarredMessageItem> =
+    listOf(
+        InboxStarredMessageItem(
+            messageId = "sms:502",
+            threadId = 11L,
+            senderAddress = "+919876543210",
+            senderDisplayName = "Aarav Sharma",
+            bodySnippet = "Wi-Fi password: sunset-valley-99",
+            timestampEpochMs = 1_796_445_000_000L,
+            formattedTimestamp = "10:42 AM",
+            isUnread = true,
+            subscriptionId = 1,
+            simSlot = 1,
+            simBadgeLabel = "SIM 1",
+        ),
+        InboxStarredMessageItem(
+            messageId = "mms:801",
+            threadId = 12L,
+            senderAddress = "+919811112222",
+            senderDisplayName = "Priya Nair",
+            bodySnippet = "",
+            timestampEpochMs = 1_796_435_000_000L,
+            formattedTimestamp = "Yesterday",
+            isUnread = false,
+            isMms = true,
+            attachmentCount = 2,
+            mmsPhotoCount = 2,
+            subscriptionId = 1,
+            simSlot = 1,
+            simBadgeLabel = "SIM 1",
+        ),
+        InboxStarredMessageItem(
+            messageId = "sms:501",
+            threadId = 11L,
+            senderAddress = "+919876543210",
+            senderDisplayName = "Aarav Sharma",
+            bodySnippet = "Gate code for Saturday is 4829#",
+            timestampEpochMs = 1_796_425_000_000L,
+            formattedTimestamp = "Mon",
+            isUnread = false,
+            subscriptionId = 2,
+            simSlot = 2,
+            simBadgeLabel = "SIM 2",
+        ),
+    )
 
-    private fun sampleDualSims(): List<ActiveSimSlot> =
-        listOf(
-            ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, displayName = "SIM 1", carrierName = "Jio"),
-            ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, displayName = "SIM 2", carrierName = "Airtel"),
-        )
+private fun sampleDualSims(): List<ActiveSimSlot> =
+    listOf(
+        ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, displayName = "SIM 1", carrierName = "Jio"),
+        ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, displayName = "SIM 2", carrierName = "Airtel"),
+    )
 
-    private fun captureViewToPng(
-        view: View,
-        outputFile: File,
-    ) {
-        val width = view.width.coerceAtLeast(1)
-        val height = view.height.coerceAtLeast(1)
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        view.draw(canvas)
-        outputFile.parentFile?.mkdirs()
-        FileOutputStream(outputFile).use { stream ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-        }
+private fun captureViewToPng(
+    view: View,
+    outputFile: File,
+) {
+    val width = view.width.coerceAtLeast(1)
+    val height = view.height.coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    view.draw(canvas)
+    outputFile.parentFile?.mkdirs()
+    FileOutputStream(outputFile).use { stream ->
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
     }
 }

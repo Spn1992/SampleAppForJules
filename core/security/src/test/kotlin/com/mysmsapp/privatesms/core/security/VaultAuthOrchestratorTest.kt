@@ -19,7 +19,9 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -218,49 +220,62 @@ class VaultAuthOrchestratorTest {
         val gate = CompletableDeferred<Unit>()
 
         runBlocking {
-            val orchestrator =
-                VaultAuthOrchestrator(
-                    context = activity,
-                    scope = this,
-                    authSessionManager = session,
-                    biometricAuthenticator = biometric,
-                    mainDispatcher = Dispatchers.Unconfined,
-                    computationDispatcher = Dispatchers.Default,
+            val orchestratorJob = Job()
+            val orchestratorScope = CoroutineScope(coroutineContext + orchestratorJob)
+            try {
+                val orchestrator =
+                    VaultAuthOrchestrator(
+                        context = activity,
+                        scope = orchestratorScope,
+                        authSessionManager = session,
+                        biometricAuthenticator = biometric,
+                        mainDispatcher = Dispatchers.Unconfined,
+                        computationDispatcher = Dispatchers.Default,
+                    )
+
+                val firstPin = "1234".toCharArray()
+                val secondPin = "5678".toCharArray()
+                var secondInvoked = false
+                val verifyStarted = CompletableDeferred<Unit>()
+                val firstCompleted = CompletableDeferred<Unit>()
+
+                orchestrator.submitPin(
+                    pin = firstPin,
+                    verify = {
+                        verifyStarted.complete(Unit)
+                        runBlocking { gate.await() }
+                        true
+                    },
+                    onSuccess = { firstCompleted.complete(Unit) },
+                    onFailure = { firstCompleted.complete(Unit) },
                 )
 
-            val firstPin = "1234".toCharArray()
-            val secondPin = "5678".toCharArray()
-            var secondInvoked = false
-            val firstCompleted = CompletableDeferred<Unit>()
+                withTimeout(5_000L) { verifyStarted.await() }
+                assertTrue(orchestrator.isBusy)
+                orchestrator.submitPin(
+                    pin = secondPin,
+                    verify = {
+                        secondInvoked = true
+                        true
+                    },
+                    onSuccess = { secondInvoked = true },
+                    onFailure = { secondInvoked = true },
+                )
 
-            orchestrator.submitPin(
-                pin = firstPin,
-                verify = {
-                    runBlocking { gate.await() }
-                    true
-                },
-                onSuccess = { firstCompleted.complete(Unit) },
-                onFailure = { firstCompleted.complete(Unit) },
-            )
+                assertFalse("Second concurrent PIN attempt must be ignored while busy", secondInvoked)
+                assertTrue("Rejected PIN must still be zeroized immediately", secondPin.all { it == '\u0000' })
 
-            assertTrue(orchestrator.isBusy)
-            orchestrator.submitPin(
-                pin = secondPin,
-                verify = {
-                    secondInvoked = true
-                    true
-                },
-                onSuccess = { secondInvoked = true },
-                onFailure = { secondInvoked = true },
-            )
-
-            assertFalse("Second concurrent PIN attempt must be ignored while busy", secondInvoked)
-            assertTrue("Rejected PIN must still be zeroized immediately", secondPin.all { it == '\u0000' })
-
-            gate.complete(Unit)
-            firstCompleted.await()
-            assertTrue("First PIN must be zeroized in finally", firstPin.all { it == '\u0000' })
-            assertFalse(orchestrator.isBusy)
+                gate.complete(Unit)
+                withTimeout(5_000L) {
+                    firstCompleted.await()
+                    orchestratorJob.children.toList().forEach { it.join() }
+                }
+                assertTrue("First PIN must be zeroized in finally", firstPin.all { it == '\u0000' })
+                assertFalse(orchestrator.isBusy)
+            } finally {
+                gate.complete(Unit)
+                orchestratorJob.cancel()
+            }
         }
     }
 

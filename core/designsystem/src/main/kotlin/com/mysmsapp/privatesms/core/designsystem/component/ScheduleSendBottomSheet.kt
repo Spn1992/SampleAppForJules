@@ -1121,11 +1121,14 @@ fun ScheduleSendRecurrenceSelector(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ScheduleSendRecurrenceOption.entries.forEach { option ->
-                ScheduleSendRecurrenceOptionChip(
-                    option = option,
-                    isSelected = option == selectedOption,
-                    selectedSuffix = selectedSuffix,
-                    testTags = testTags,
+                val isSelected = option == selectedOption
+                val label = stringResource(option.labelRes)
+                val baseCd = stringResource(R.string.schedule_send_repeat_option_cd_format, label)
+                ScheduleSendRadioOptionChip(
+                    label = label,
+                    isSelected = isSelected,
+                    contentDescription = if (isSelected) "$baseCd$selectedSuffix" else baseCd,
+                    testTag = testTags.repeatTagFor(option),
                     onClick = { onSelectOption(option) },
                 )
             }
@@ -1134,19 +1137,15 @@ fun ScheduleSendRecurrenceSelector(
 }
 
 @Composable
-private fun ScheduleSendRecurrenceOptionChip(
-    option: ScheduleSendRecurrenceOption,
+internal fun ScheduleSendRadioOptionChip(
+    label: String,
     isSelected: Boolean,
-    selectedSuffix: String,
-    testTags: ScheduleSendSheetTestTags,
+    contentDescription: String,
+    testTag: String,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val extendedColors = LocalPrivateSmsExtendedColors.current
-    val label = stringResource(option.labelRes)
-    val optionTag = testTags.repeatTagFor(option)
-    val baseCd = stringResource(R.string.schedule_send_repeat_option_cd_format, label)
-    val fullCd = if (isSelected) "$baseCd$selectedSuffix" else baseCd
     Surface(
         shape = CircleShape,
         color = if (isSelected) colors.primaryContainer else colors.surfaceContainerLow,
@@ -1158,13 +1157,13 @@ private fun ScheduleSendRecurrenceOptionChip(
         modifier =
             Modifier
                 .heightIn(min = 48.dp)
-                .testTag(optionTag)
+                .testTag(testTag)
                 .selectable(
                     selected = isSelected,
                     onClick = onClick,
                     role = Role.RadioButton,
                 ).semantics(mergeDescendants = true) {
-                    contentDescription = fullCd
+                    this.contentDescription = contentDescription
                 },
     ) {
         Row(

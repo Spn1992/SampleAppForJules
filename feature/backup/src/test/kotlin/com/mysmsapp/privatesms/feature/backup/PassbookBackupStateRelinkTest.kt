@@ -243,6 +243,123 @@ class PassbookBackupStateRelinkTest {
 
     @Test
     @Suppress("LongMethod")
+    fun cashWalletOpeningBalance_validatesJsonAndGatesByIncludeFinance() =
+        runBlocking {
+            val key = BackupSettingsAllowlist.PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY
+            assertEquals(PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE, key)
+            assertTrue(key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS)
+            assertTrue(BackupSettingsAllowlist.isAllowedKey(key))
+
+            val validJson =
+                """{"openingBalancePaise":500000,"effectiveDateEpochMillis":1762000000000,"updatedAtEpochMillis":1762050000000}"""
+            val zeroJson =
+                """{"openingBalancePaise":0,"effectiveDateEpochMillis":1762000000000,"updatedAtEpochMillis":1762000000000}"""
+            assertEquals(mapOf(key to validJson), BackupSettingsAllowlist.filterAllowed(mapOf(key to validJson)))
+            assertEquals(mapOf(key to zeroJson), BackupSettingsAllowlist.filterAllowed(mapOf(key to zeroJson)))
+
+            for (invalid in listOf(
+                "",
+                "{}",
+                "[]",
+                """{"openingBalancePaise":-100,"effectiveDateEpochMillis":1762000000000}""",
+                """{"openingBalancePaise":1000,"effectiveDateEpochMillis":0}""",
+                "not-json",
+            )) {
+                assertTrue(
+                    "Expected '$invalid' to be rejected",
+                    BackupSettingsAllowlist.filterAllowed(mapOf(key to invalid)).isEmpty(),
+                )
+            }
+
+            val now = 1_766_500_000_000L
+            sourceDb.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = key,
+                    metadataValue = validJson,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+
+            // Finance-only export + finance-only restore preserves cash wallet opening balance.
+            val financeOnlyArchive =
+                runOrchestratorBackup(
+                    db = sourceDb,
+                    safDir = tempFolder.newFolder("cash_wallet_finance_only"),
+                    contentSelection =
+                        BackupContentSelection(
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = true,
+                            includeSettings = false,
+                        ),
+                    now = now,
+                )
+            val financeRestore =
+                restoreArchiveToDb(
+                    archiveFile = financeOnlyArchive,
+                    db = targetDb,
+                    contentSelection =
+                        RestoreContentSelection(
+                            includeSms = false,
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = true,
+                            includeSettings = false,
+                        ),
+                )
+            assertEquals(1, financeRestore.organizationCounts.settingsRestored)
+            assertEquals(validJson, targetDb.appMetadataDao().getByKey(key)?.metadataValue)
+
+            // Export with includeFinance = false omits cash wallet opening balance.
+            val noFinanceExportArchive =
+                runOrchestratorBackup(
+                    db = sourceDb,
+                    safDir = tempFolder.newFolder("cash_wallet_no_finance_export"),
+                    contentSelection =
+                        BackupContentSelection(
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = false,
+                            includeSettings = true,
+                        ),
+                    now = now,
+                )
+            val freshTarget1 = buildInMemoryDb()
+            try {
+                restoreArchiveToDb(archiveFile = noFinanceExportArchive, db = freshTarget1)
+                assertNull(freshTarget1.appMetadataDao().getByKey(key))
+            } finally {
+                freshTarget1.close()
+            }
+
+            // Restore with includeFinance = false omits cash wallet opening balance even if in archive.
+            val freshTarget2 = buildInMemoryDb()
+            try {
+                restoreArchiveToDb(
+                    archiveFile = financeOnlyArchive,
+                    db = freshTarget2,
+                    contentSelection =
+                        RestoreContentSelection(
+                            includeSms = false,
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = false,
+                            includeSettings = true,
+                        ),
+                )
+                assertNull(freshTarget2.appMetadataDao().getByKey(key))
+            } finally {
+                freshTarget2.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
     fun passbookRecurringCommitments_ndjsonCodec_andFullEncryptedRoundTrip_respectsIncludeFinance() =
         runBlocking {
             val now = 1_766_600_000_000L

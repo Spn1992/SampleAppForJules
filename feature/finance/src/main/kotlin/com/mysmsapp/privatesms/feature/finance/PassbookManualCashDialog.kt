@@ -42,8 +42,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -108,6 +108,24 @@ internal fun fromUtcCashDatePickerSelectedMillis(utcMillis: Long): Long =
         .toLocalDate()
         .atTime(12, 0)
         .atZone(CASH_DATE_ZONE)
+        .toInstant()
+        .toEpochMilli()
+
+internal fun fromUtcCashDatePickerStartOfDayMillis(utcMillis: Long): Long =
+    Instant
+        .ofEpochMilli(utcMillis)
+        .atZone(ZoneOffset.UTC)
+        .toLocalDate()
+        .atStartOfDay(CASH_DATE_ZONE)
+        .toInstant()
+        .toEpochMilli()
+
+internal fun toCashDateStartOfDayMillis(epochMillis: Long): Long =
+    Instant
+        .ofEpochMilli(epochMillis)
+        .atZone(CASH_DATE_ZONE)
+        .toLocalDate()
+        .atStartOfDay(CASH_DATE_ZONE)
         .toInstant()
         .toEpochMilli()
 
@@ -554,42 +572,16 @@ internal fun ManualCashDeleteConfirmDialog(
             expense.merchantName,
             amountDisplay.spokenText,
         )
-    PrivateSmsAlertDialog(
-        modifier = Modifier.testTag(PassbookManualCashTestTags.DELETE_CONFIRM_DIALOG),
-        onDismissRequest = onDismiss,
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.passbook_cash_delete_confirm_title),
-        text = {
-            PassbookMaskedText(
-                visualText = visualBody,
-                spokenText = spokenBody,
-                isMasked = hideBalances,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirmDelete,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookManualCashTestTags.DELETE_CONFIRM_BUTTON),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_cash_delete_confirm_action),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookManualCashTestTags.DELETE_CANCEL_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_cancel))
-            }
-        },
+        impactSummary = visualBody,
+        impactSummaryContentDescription = if (hideBalances) spokenBody else null,
+        confirmLabel = stringResource(R.string.passbook_cash_delete_confirm_action),
+        cancelLabel = stringResource(R.string.passbook_cancel),
+        onConfirm = onConfirmDelete,
+        onDismiss = onDismiss,
+        dialogTestTag = PassbookManualCashTestTags.DELETE_CONFIRM_DIALOG,
+        confirmTestTag = PassbookManualCashTestTags.DELETE_CONFIRM_BUTTON,
+        dismissTestTag = PassbookManualCashTestTags.DELETE_CANCEL_BUTTON,
     )
 }

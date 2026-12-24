@@ -33,8 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 
@@ -427,41 +427,15 @@ private fun RecurringResetConfirmDialog(
     onDismiss: () -> Unit,
     onConfirmReset: () -> Unit,
 ) {
-    PrivateSmsAlertDialog(
-        modifier = Modifier.testTag(PassbookRecurringSheetTestTags.RESET_CONFIRM_DIALOG),
-        onDismissRequest = onDismiss,
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.passbook_recurring_sheet_reset_confirm_title),
-        text = {
-            Text(
-                text = stringResource(R.string.passbook_recurring_sheet_reset_confirm_body, merchantName),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirmReset,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookRecurringSheetTestTags.RESET_CONFIRM_BUTTON),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_recurring_sheet_reset_confirm_action),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookRecurringSheetTestTags.RESET_CANCEL_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.passbook_cancel))
-            }
-        },
+        impactSummary = stringResource(R.string.passbook_recurring_sheet_reset_confirm_body, merchantName),
+        confirmLabel = stringResource(R.string.passbook_recurring_sheet_reset_confirm_action),
+        cancelLabel = stringResource(R.string.passbook_cancel),
+        onConfirm = onConfirmReset,
+        onDismiss = onDismiss,
+        dialogTestTag = PassbookRecurringSheetTestTags.RESET_CONFIRM_DIALOG,
+        confirmTestTag = PassbookRecurringSheetTestTags.RESET_CONFIRM_BUTTON,
+        dismissTestTag = PassbookRecurringSheetTestTags.RESET_CANCEL_BUTTON,
     )
 }

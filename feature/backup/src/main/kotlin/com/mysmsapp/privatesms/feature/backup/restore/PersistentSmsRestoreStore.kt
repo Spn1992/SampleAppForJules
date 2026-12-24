@@ -74,6 +74,10 @@ import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.getIntOrDefault
+import com.mysmsapp.privatesms.core.telephony.getLongOrDefault
+import com.mysmsapp.privatesms.core.telephony.getLongOrNull
+import com.mysmsapp.privatesms.core.telephony.getStringOrEmpty
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
@@ -1883,20 +1887,6 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
         }
     }
-
-    private fun Cursor.getLongOrNull(col: Int): Long? = if (col >= 0 && !isNull(col)) getLong(col) else null
-
-    private fun Cursor.getLongOrDefault(
-        col: Int,
-        default: Long,
-    ): Long = if (col >= 0 && !isNull(col)) getLong(col) else default
-
-    private fun Cursor.getIntOrDefault(
-        col: Int,
-        default: Int,
-    ): Int = if (col >= 0 && !isNull(col)) getInt(col) else default
-
-    private fun Cursor.getStringOrEmpty(col: Int): String = if (col >= 0 && !isNull(col)) getString(col).orEmpty() else ""
 
     override suspend fun currentSenderRules(): List<SenderRuleRecord> =
         withRestoreIoContext {
