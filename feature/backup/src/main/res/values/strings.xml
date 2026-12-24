@@ -145,6 +145,10 @@
     </plurals>
     <string name="backup_export_plaintext_zero_match_notice">No messages match this date range. Choose a wider range to export.</string>
     <string name="backup_restore_summary_sms">Restored %1$d SMS</string>
+    <plurals name="backup_restore_summary_items">
+        <item quantity="one">Restored %1$d item</item>
+        <item quantity="other">Restored %1$d items</item>
+    </plurals>
     <string name="backup_restore_summary_mms">, %1$d MMS</string>
     <string name="backup_restore_summary_vault"> · %1$d Vault</string>
     <string name="backup_restore_summary_trash"> · %1$d Trash</string>
@@ -301,6 +305,10 @@
         <item quantity="one">%1$d message</item>
         <item quantity="other">%1$d messages</item>
     </plurals>
+    <plurals name="backup_restore_status_items_restored">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
     <plurals name="backup_restore_status_duplicates_skipped">
         <item quantity="one">%1$d duplicate skipped</item>
         <item quantity="other">%1$d duplicates skipped</item>
@@ -349,6 +357,62 @@
     <plurals name="backup_restore_org_account_nicknames">
         <item quantity="one">%1$d account nickname</item>
         <item quantity="other">%1$d account nicknames</item>
+    </plurals>
+    <plurals name="backup_restore_org_keyword_rules">
+        <item quantity="one">%1$d keyword rule</item>
+        <item quantity="other">%1$d keyword rules</item>
+    </plurals>
+    <plurals name="backup_restore_org_pinned_messages">
+        <item quantity="one">%1$d pinned message</item>
+        <item quantity="other">%1$d pinned messages</item>
+    </plurals>
+    <plurals name="backup_restore_org_notification_prefs">
+        <item quantity="one">%1$d notification preference</item>
+        <item quantity="other">%1$d notification preferences</item>
+    </plurals>
+    <plurals name="backup_restore_org_scheduled_messages">
+        <item quantity="one">%1$d scheduled message</item>
+        <item quantity="other">%1$d scheduled messages</item>
+    </plurals>
+    <plurals name="backup_restore_org_trusted_senders">
+        <item quantity="one">%1$d trusted sender</item>
+        <item quantity="other">%1$d trusted senders</item>
+    </plurals>
+    <plurals name="backup_restore_org_monthly_budgets">
+        <item quantity="one">%1$d monthly budget</item>
+        <item quantity="other">%1$d monthly budgets</item>
+    </plurals>
+    <plurals name="backup_restore_org_saved_offers">
+        <item quantity="one">%1$d saved offer</item>
+        <item quantity="other">%1$d saved offers</item>
+    </plurals>
+    <plurals name="backup_restore_org_thread_customizations">
+        <item quantity="one">%1$d thread customization</item>
+        <item quantity="other">%1$d thread customizations</item>
+    </plurals>
+    <plurals name="backup_restore_org_refund_links">
+        <item quantity="one">%1$d refund link</item>
+        <item quantity="other">%1$d refund links</item>
+    </plurals>
+    <plurals name="backup_restore_org_recurring_commitments">
+        <item quantity="one">%1$d recurring commitment</item>
+        <item quantity="other">%1$d recurring commitments</item>
+    </plurals>
+    <plurals name="backup_restore_org_smart_reminders">
+        <item quantity="one">%1$d smart reminder</item>
+        <item quantity="other">%1$d smart reminders</item>
+    </plurals>
+    <plurals name="backup_restore_summary_sorting_rules">
+        <item quantity="one">%1$d sorting rule</item>
+        <item quantity="other">%1$d sorting rules</item>
+    </plurals>
+    <plurals name="backup_restore_summary_reminders">
+        <item quantity="one">%1$d reminder</item>
+        <item quantity="other">%1$d reminders</item>
+    </plurals>
+    <plurals name="backup_restore_summary_finance_records">
+        <item quantity="one">%1$d finance record</item>
+        <item quantity="other">%1$d finance records</item>
     </plurals>
 
     <string name="backup_credential_recovery_notice">Local backup keys were reset after a device security storage error. Save your new printable recovery key and reconnect Google Drive if cloud sync is enabled.</string>

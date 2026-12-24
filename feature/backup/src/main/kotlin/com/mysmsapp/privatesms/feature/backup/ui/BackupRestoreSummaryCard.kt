@@ -41,7 +41,7 @@ internal fun RestoreSummaryCard(
     simRemappingReport: RestoreSimRemappingReport? = null,
     onDismiss: (() -> Unit)? = null,
 ) {
-    val primarySummaryText = formatRestorePrimarySummaryText(summary)
+    val primarySummaryText = formatRestorePrimarySummaryText(summary, organizationCounts)
     val simPositiveText = formatPositiveSimRemappingSummary(simRemappingReport)
     val simWarningText = formatFallbackSimRemappingWarning(simRemappingReport)
     val hasWarnings = summary.missingAttachments > 0 || summary.warnings.isNotEmpty() || simWarningText != null
@@ -90,7 +90,7 @@ internal fun RestoreSummaryCard(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
-                    val orgDetail = formatOrganizationCountsDetail(organizationCounts, LocalResources.current)
+                    val orgDetail = formatRestoredDatasetDetails(summary, organizationCounts, LocalResources.current)
                     if (orgDetail != null) {
                         Text(
                             text = orgDetail,
@@ -136,7 +136,18 @@ internal fun RestoreSummaryCard(
 }
 
 @Composable
-private fun formatRestorePrimarySummaryText(summary: RestoreSummary): String {
+private fun formatRestorePrimarySummaryText(
+    summary: RestoreSummary,
+    organizationCounts: RestoredOrganizationCounts?,
+): String {
+    val nonMessageTotal = RestoreStatusFormatter.totalNonMessageRestoredItems(summary, organizationCounts)
+    if (!RestoreStatusFormatter.hasMessageRestores(summary) && nonMessageTotal > 0) {
+        return pluralStringResource(
+            R.plurals.backup_restore_summary_items,
+            nonMessageTotal,
+            nonMessageTotal,
+        )
+    }
     val mediaLabel =
         pluralStringResource(
             R.plurals.backup_restore_summary_media_attachments,
