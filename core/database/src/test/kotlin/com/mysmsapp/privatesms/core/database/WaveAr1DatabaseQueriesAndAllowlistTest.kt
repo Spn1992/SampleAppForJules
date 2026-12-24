@@ -265,4 +265,53 @@ class WaveAr1DatabaseQueriesAndAllowlistTest {
             assertTrue(sample0.isMuted)
             assertEquals(9_999L, sample0.updatedAtMillis)
         }
+
+    @Test
+    fun `TrustedSenderDao deleteByIds chunks over 500 ids and replaceAll swaps rows atomically`() =
+        runTest {
+            val trustedSenderDao = db.trustedSenderDao()
+            val now = 1_765_000_000_000L
+
+            assertEquals(0, trustedSenderDao.deleteByIds(emptyList()))
+
+            val initial =
+                (1..520).map { index ->
+                    TrustedSenderEntity(
+                        trustedId = "ts-$index",
+                        displayAddress = "SENDER$index",
+                        normalizedAddress = "SENDER$index",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    )
+                }
+            trustedSenderDao.upsertAll(initial)
+            assertEquals(520, trustedSenderDao.getAll().size)
+
+            val deleted = trustedSenderDao.deleteByIds(initial.map { it.trustedId })
+            assertEquals(520, deleted)
+            assertTrue(trustedSenderDao.getAll().isEmpty())
+
+            val replacement =
+                listOf(
+                    TrustedSenderEntity(
+                        trustedId = "rep-1",
+                        displayAddress = "HDFCBK",
+                        normalizedAddress = "HDFCBK",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                    TrustedSenderEntity(
+                        trustedId = "rep-2",
+                        displayAddress = "ICICIB",
+                        normalizedAddress = "ICICIB",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            trustedSenderDao.replaceAll(replacement)
+            assertEquals(setOf("HDFCBK", "ICICIB"), trustedSenderDao.getAll().map { it.displayAddress }.toSet())
+
+            trustedSenderDao.replaceAll(emptyList())
+            assertTrue(trustedSenderDao.getAll().isEmpty())
+        }
 }

@@ -154,6 +154,19 @@ class WaveAs5BlockingFixesTest {
             return before - state.value.size
         }
 
+        override suspend fun deleteByIdsChunk(trustedIds: List<String>): Int {
+            val ids = trustedIds.toSet()
+            val before = state.value.size
+            state.value = state.value.filterNot { it.trustedId in ids }
+            return before - state.value.size
+        }
+
+        override suspend fun deleteAll(): Int {
+            val before = state.value.size
+            state.value = emptyList()
+            return before
+        }
+
         override suspend fun existsByNormalizedAddress(normalizedAddress: String): Boolean =
             state.value.any { it.normalizedAddress == normalizedAddress }
     }

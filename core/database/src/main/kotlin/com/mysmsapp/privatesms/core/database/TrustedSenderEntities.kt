@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -53,6 +54,36 @@ interface TrustedSenderDao {
     @Query("DELETE FROM trusted_senders WHERE trusted_id = :trustedId")
     suspend fun deleteById(trustedId: String): Int
 
+    @Query("DELETE FROM trusted_senders WHERE trusted_id IN (:trustedIds)")
+    suspend fun deleteByIdsChunk(trustedIds: List<String>): Int
+
+    @Transaction
+    suspend fun deleteByIds(trustedIds: List<String>): Int {
+        if (trustedIds.isEmpty()) return 0
+        val distinctIds = trustedIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
+            return deleteByIdsChunk(distinctIds)
+        }
+        var deletedRows = 0
+        for (chunk in distinctIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            deletedRows += deleteByIdsChunk(chunk)
+        }
+        return deletedRows
+    }
+
+    @Query("DELETE FROM trusted_senders")
+    suspend fun deleteAll(): Int
+
+    @Transaction
+    suspend fun replaceAll(entities: List<TrustedSenderEntity>) {
+        deleteAll()
+        if (entities.isNotEmpty()) {
+            upsertAll(entities)
+        }
+    }
+
     @Query("SELECT EXISTS(SELECT 1 FROM trusted_senders WHERE normalized_address = :normalizedAddress LIMIT 1)")
     suspend fun existsByNormalizedAddress(normalizedAddress: String): Boolean
 }
+
+private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500

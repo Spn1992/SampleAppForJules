@@ -161,6 +161,21 @@ class WaveS2BlockingFixesTest {
             items.value = items.value.filterNot { it.trustedId == trustedId }
             return before - items.value.size
         }
+
+        override suspend fun deleteByIdsChunk(trustedIds: List<String>): Int {
+            if (throwOnDelete) throw IllegalStateException("Simulated DB delete failure")
+            val ids = trustedIds.toSet()
+            val before = items.value.size
+            items.value = items.value.filterNot { it.trustedId in ids }
+            return before - items.value.size
+        }
+
+        override suspend fun deleteAll(): Int {
+            if (throwOnDelete) throw IllegalStateException("Simulated DB delete failure")
+            val before = items.value.size
+            items.value = emptyList()
+            return before
+        }
     }
 
     private fun fakePassbookDao(

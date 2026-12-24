@@ -241,6 +241,17 @@ class BlocklistTransferCodecAndRepositoryTest {
                     override suspend fun upsert(entity: TrustedSenderEntity) {
                         error("Simulated mid-transaction disk failure")
                     }
+
+                    override suspend fun upsertAll(entities: List<TrustedSenderEntity>) {
+                        error("Simulated mid-transaction disk failure")
+                    }
+
+                    override suspend fun replaceAll(entities: List<TrustedSenderEntity>) {
+                        deleteAll()
+                        if (entities.isNotEmpty()) {
+                            upsertAll(entities)
+                        }
+                    }
                 }
             val failingRepository =
                 BlockingRepository(
