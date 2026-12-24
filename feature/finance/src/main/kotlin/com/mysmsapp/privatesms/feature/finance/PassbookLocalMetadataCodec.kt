@@ -119,6 +119,42 @@ internal object PassbookLocalMetadataCodec {
             financialMonthStartDay = readFinancialMonthStartDay(appMetadataDao),
         )
 
+    fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookLocalMetadata {
+        val valuesByKey = entities.associate { it.metadataKey to it.metadataValue }
+        val expenses =
+            decodeManualExpenses(
+                valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES],
+            )
+        val annotations =
+            seedAnnotations(
+                expenses = expenses,
+                annotations =
+                    decodeAnnotations(
+                        valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS],
+                    ),
+            )
+        return PersistedPassbookLocalMetadata(
+            expenses = expenses,
+            annotations = annotations,
+            hiddenAccountIds =
+                decodeHiddenAccountIds(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS],
+                ),
+            accountNicknames =
+                decodeAccountNicknames(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES],
+                ),
+            refundLinks =
+                decodeRefundLinks(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS],
+                ),
+            financialMonthStartDay =
+                PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY],
+                ),
+        )
+    }
+
     @Suppress("LongParameterList")
     suspend fun writeSnapshot(
         appMetadataDao: AppMetadataDao,

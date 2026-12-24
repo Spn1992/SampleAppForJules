@@ -4,7 +4,6 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -18,18 +17,11 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -469,18 +461,14 @@ class InMemoryPassbookLocalMetadataStore(
 class RoomPassbookLocalMetadataStore(
     context: Context,
     private val appMetadataDao: AppMetadataDao,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val legacyPrefsName: String = LEGACY_PREFS_NAME,
 ) : PassbookLocalMetadataStore {
     private val appContext: Context = context.applicationContext
-    private val lock = Any()
-    private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val persistMutex = Mutex()
     private val migrationCompleted = AtomicBoolean(false)
     private var isHydrated: Boolean = false
     private val pendingMutations = ArrayDeque<MutationCommand>()
-    private var lastPersistJob: Job? = null
 
     private val _manualCashExpenses = MutableStateFlow<List<ManualCashExpense>>(emptyList())
     override val manualCashExpenses: StateFlow<List<ManualCashExpense>> = _manualCashExpenses.asStateFlow()
@@ -501,28 +489,35 @@ class RoomPassbookLocalMetadataStore(
         MutableStateFlow(PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY)
     override val financialMonthStartDay: StateFlow<Int> = _financialMonthStartDay.asStateFlow()
 
-    private val erasureListener: () -> Unit = {
-        clearAll()
-    }
+    private val coordinator =
+        PassbookRoomStoreCoordinator(
+            ioDispatcher = ioDispatcher,
+            onEraseLocked = {
+                clearAllLocked()
+            },
+        )
 
     init {
-        DatabaseDataErasureNotifier.registerListener(erasureListener)
-        val initialJob =
-            persistScope.launch {
+        val migrationJob =
+            coordinator.enqueueStartupTask {
                 runCatching {
-                    persistMutex.withLock {
-                        migrateAndHydrateLocked()
-                    }
+                    migrateAndHydrateLocked()
                 }
             }
-        synchronized(lock) {
-            lastPersistJob = initialJob
-        }
+        coordinator.observeStream(
+            flow = appMetadataDao.observeByKeys(OBSERVED_METADATA_KEYS),
+            fetchSnapshot = { appMetadataDao.getByKeys(OBSERVED_METADATA_KEYS) },
+            map = PassbookLocalMetadataCodec::decodeSnapshot,
+            applyLocked = { snapshot ->
+                publishSnapshotLocked(snapshot)
+                isHydrated = true
+            },
+            waitForJob = migrationJob,
+        )
     }
 
     internal suspend fun awaitPendingWrites() {
-        val job = synchronized(lock) { lastPersistJob }
-        job?.join()
+        coordinator.awaitPendingWrites()
     }
 
     /**
@@ -531,10 +526,8 @@ class RoomPassbookLocalMetadataStore(
      * Safe to invoke directly in tests.
      */
     suspend fun migrateLegacySharedPreferencesIfNeeded() {
-        withContext(ioDispatcher) {
-            persistMutex.withLock {
-                migrateAndHydrateLocked()
-            }
+        coordinator.withPersistLock {
+            migrateAndHydrateLocked()
         }
     }
 
@@ -648,28 +641,27 @@ class RoomPassbookLocalMetadataStore(
     }
 
     override fun clearAll() {
-        synchronized(lock) {
-            publishSnapshotLocked(PersistedPassbookLocalMetadata.EMPTY)
-            if (!isHydrated) {
-                pendingMutations.clear()
-                pendingMutations.addLast(MutationCommand.ClearAll)
-            } else {
-                val previousJob = lastPersistJob
-                lastPersistJob =
-                    persistScope.launch {
-                        previousJob?.join()
-                        persistMutex.withLock {
-                            runCatching {
-                                PassbookLocalMetadataCodec.deleteAllKeys(appMetadataDao)
-                            }
-                        }
-                    }
+        coordinator.withLock {
+            clearAllLocked()
+        }
+    }
+
+    private fun clearAllLocked() {
+        publishSnapshotLocked(PersistedPassbookLocalMetadata.EMPTY)
+        if (!isHydrated) {
+            pendingMutations.clear()
+            pendingMutations.addLast(MutationCommand.ClearAll)
+        } else {
+            coordinator.enqueuePersistLocked {
+                runCatching {
+                    PassbookLocalMetadataCodec.deleteAllKeys(appMetadataDao)
+                }
             }
         }
     }
 
     private fun dispatchMutation(command: MutationCommand) {
-        synchronized(lock) {
+        coordinator.withLock {
             val current = currentSnapshotLocked()
             val applied = applyMutation(current, command)
             if (applied.dirtyDomains.isNotEmpty()) {
@@ -701,13 +693,12 @@ class RoomPassbookLocalMetadataStore(
                 throw migrationResult.exceptionOrNull()!!
             }
         }
-        if (synchronized(lock) { isHydrated }) return
+        if (coordinator.withLock { isHydrated }) return
         val persisted = PassbookLocalMetadataCodec.readSnapshot(appMetadataDao)
         val replayResult =
-            synchronized(lock) {
-                if (isHydrated) return
-                replayPendingMutationsLocked(persisted)
-            }
+            coordinator.withLock {
+                if (isHydrated) null else replayPendingMutationsLocked(persisted)
+            } ?: return
         if (replayResult.shouldDeleteAll) {
             runCatching {
                 PassbookLocalMetadataCodec.deleteAllKeys(appMetadataDao)
@@ -753,19 +744,14 @@ class RoomPassbookLocalMetadataStore(
         snapshot: PersistedPassbookLocalMetadata,
         domains: Set<PassbookMetadataDomain>,
     ) {
-        val previousJob = lastPersistJob
-        lastPersistJob =
-            persistScope.launch {
-                previousJob?.join()
-                persistMutex.withLock {
-                    PassbookLocalMetadataCodec.writeDomains(
-                        appMetadataDao = appMetadataDao,
-                        snapshot = snapshot,
-                        domains = domains,
-                        nowMillis = clockMillis(),
-                    )
-                }
-            }
+        coordinator.enqueuePersistLocked {
+            PassbookLocalMetadataCodec.writeDomains(
+                appMetadataDao = appMetadataDao,
+                snapshot = snapshot,
+                domains = domains,
+                nowMillis = clockMillis(),
+            )
+        }
     }
 
     private fun currentSnapshotLocked(): PersistedPassbookLocalMetadata =
@@ -1150,6 +1136,16 @@ class RoomPassbookLocalMetadataStore(
         internal const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
         internal const val METADATA_KEY_FINANCIAL_MONTH_START_DAY: String =
             PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
+
+        internal val OBSERVED_METADATA_KEYS: List<String> =
+            listOf(
+                METADATA_KEY_MANUAL_EXPENSES,
+                METADATA_KEY_ANNOTATIONS,
+                METADATA_KEY_HIDDEN_ACCOUNTS,
+                METADATA_KEY_ACCOUNT_NICKNAMES,
+                METADATA_KEY_REFUND_LINKS,
+                METADATA_KEY_FINANCIAL_MONTH_START_DAY,
+            )
     }
 }
 
