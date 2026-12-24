@@ -597,7 +597,10 @@ class ConversationMoveRuleScreenTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Aarav Sharma").assertIsDisplayed()
-        composeRule.onNodeWithText("AS").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("conversation_top_bar_avatar")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
         composeRule.onNodeWithText("On my way!").assertIsDisplayed()
         composeRule.onNodeWithText("10:13 AM · SIM 1 · Sent").assertIsDisplayed()
         composeRule.onNodeWithText("Failed to send · SIM 1").assertIsDisplayed()
@@ -801,7 +804,11 @@ class ConversationMoveRuleScreenTest {
             .onNodeWithText("+91 98201 44510", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("AS").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("conversation_top_bar_avatar")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Ananya Sharma")))
     }
 
     private fun SemanticsNodeInteraction.assertMinTouchTarget48dp(label: String): SemanticsNodeInteraction {
