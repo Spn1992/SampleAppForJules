@@ -433,54 +433,6 @@ object PassbookActivityCalendarCalculator {
         )
     }
 
-    @Suppress("LongParameterList")
-    fun buildCalendarMonth(
-        settledTransactions: List<FinancialTransaction>,
-        openUpcomingMandates: List<FinancialTransaction>,
-        recurringBills: List<PassbookRecurringBillItem>,
-        cardBillDueByAccountId: Map<String, CardBillDueSummary>,
-        periodScope: PassbookPeriodScope,
-        selectedYearMonth: YearMonth?,
-        requestedDisplayedYearMonth: YearMonth? = null,
-        selectedDate: LocalDate? = null,
-        selectedAccount: FinancialAccountRef? = null,
-        selectedCurrencyCode: String? = null,
-        selectedTrendYearMonth: YearMonth? = null,
-        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
-        annotations: Map<String, TransactionAnnotation> = emptyMap(),
-        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
-        excludedIncomeSmsIds: Set<String> = emptySet(),
-        linkedRefundCreditIds: Set<String> = emptySet(),
-        referenceTimeMillis: Long = System.currentTimeMillis(),
-        zoneId: ZoneId = INDIA_ZONE,
-    ): PassbookActivityCalendarMonth {
-        val baseIndex =
-            buildCalendarBaseIndex(
-                settledTransactions = settledTransactions,
-                openUpcomingMandates = openUpcomingMandates,
-                recurringBills = recurringBills,
-                cardBillDueByAccountId = cardBillDueByAccountId,
-                selectedAccount = selectedAccount,
-                annotations = annotations,
-                refundTotalsByDebitId = refundTotalsByDebitId,
-                excludedIncomeSmsIds = excludedIncomeSmsIds,
-                linkedRefundCreditIds = linkedRefundCreditIds,
-                zoneId = zoneId,
-            )
-        return projectCalendarMonth(
-            baseIndex = baseIndex,
-            periodScope = periodScope,
-            selectedYearMonth = selectedYearMonth,
-            requestedDisplayedYearMonth = requestedDisplayedYearMonth,
-            selectedDate = selectedDate,
-            selectedCurrencyCode = selectedCurrencyCode,
-            selectedTrendYearMonth = selectedTrendYearMonth,
-            financialMonthStartDay = financialMonthStartDay,
-            referenceTimeMillis = referenceTimeMillis,
-            zoneId = zoneId,
-        )
-    }
-
     private fun resolveDisplayedYearMonth(
         requestedDisplayedYearMonth: YearMonth?,
         selectedDate: LocalDate?,

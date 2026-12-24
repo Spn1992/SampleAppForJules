@@ -93,7 +93,7 @@ class WaveN48MultiCurrencyPassbookTest {
 
         // INR net spend is strictly Rs 500.00 (50_000 paise)
         assertEquals(50_000L, state.activePeriodNetSpendPaise)
-        assertEquals(1, state.activePeriodSettledExpenseCount)
+        assertEquals(1, state.derivedCache.periodTotals(state).settledExpenseCount)
 
         // Foreign currencies are tracked per-currency in sorted order
         assertEquals(

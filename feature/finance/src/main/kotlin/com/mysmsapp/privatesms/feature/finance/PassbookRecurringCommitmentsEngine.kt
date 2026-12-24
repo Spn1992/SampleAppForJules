@@ -108,9 +108,6 @@ data class PassbookRecurringPriceChange(
 ) {
     val isIncrease: Boolean
         get() = deltaPaise > 0L
-
-    val isDecrease: Boolean
-        get() = deltaPaise < 0L
 }
 
 data class PassbookRecurringCommitmentOverride(
@@ -239,26 +236,11 @@ object PassbookRecurringCommitmentsEngine {
             }
     }
 
-    fun inferCadence(
-        debitEpochMillis: List<Long>,
+    internal fun inferCadenceFromSortedEpochs(
+        sortedEpochMillis: List<Long>,
         fallbackCadence: PassbookRecurringCadence = PassbookRecurringCadence.IRREGULAR,
     ): PassbookRecurringCadence {
-        if (debitEpochMillis.size < 2) return fallbackCadence
-        var isSorted = true
-        for (i in 1 until debitEpochMillis.size) {
-            if (debitEpochMillis[i] < debitEpochMillis[i - 1]) {
-                isSorted = false
-                break
-            }
-        }
-        val sortedEpochs = if (isSorted) debitEpochMillis else debitEpochMillis.sorted()
-        return inferCadenceFromSortedEpochs(sortedEpochs, fallbackCadence)
-    }
-
-    private fun inferCadenceFromSortedEpochs(
-        sortedEpochMillis: List<Long>,
-        fallbackCadence: PassbookRecurringCadence,
-    ): PassbookRecurringCadence {
+        if (sortedEpochMillis.size < 2) return fallbackCadence
         val intervals = ArrayList<Long>(sortedEpochMillis.size - 1)
         var prevEpochDay = Long.MIN_VALUE
         for (i in sortedEpochMillis.indices) {

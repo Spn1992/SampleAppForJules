@@ -428,24 +428,28 @@ class PassbookActivityCalendarCacheTest {
         val linkedRefundCredits = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
         val excludedSms = state.derivedCache.excludedIncomeSmsIds(state.messages)
         targetDates.forEach { date ->
-            val month =
-                PassbookActivityCalendarCalculator.buildCalendarMonth(
+            val baseIndex =
+                PassbookActivityCalendarCalculator.buildCalendarBaseIndex(
                     settledTransactions = state.calendarBaseSettledActivity,
                     openUpcomingMandates = state.summary.openUpcomingMandates,
                     recurringBills = recurringItems,
                     cardBillDueByAccountId = state.cardBillDueByAccountId,
-                    periodScope = state.periodScope,
-                    selectedYearMonth = state.selectedYearMonth,
-                    requestedDisplayedYearMonth = YearMonth.of(2026, 12),
-                    selectedDate = date,
                     selectedAccount = state.selectedAccount,
-                    selectedCurrencyCode = state.selectedCurrencyCode,
-                    selectedTrendYearMonth = state.selectedTrendYearMonth,
-                    financialMonthStartDay = state.financialMonthStartDay,
                     annotations = state.transactionAnnotations,
                     refundTotalsByDebitId = refundTotals,
                     excludedIncomeSmsIds = excludedSms,
                     linkedRefundCreditIds = linkedRefundCredits,
+                )
+            val month =
+                PassbookActivityCalendarCalculator.projectCalendarMonth(
+                    baseIndex = baseIndex,
+                    periodScope = state.periodScope,
+                    selectedYearMonth = state.selectedYearMonth,
+                    requestedDisplayedYearMonth = YearMonth.of(2026, 12),
+                    selectedDate = date,
+                    selectedCurrencyCode = state.selectedCurrencyCode,
+                    selectedTrendYearMonth = state.selectedTrendYearMonth,
+                    financialMonthStartDay = state.financialMonthStartDay,
                     referenceTimeMillis = state.referenceTimeMillis,
                 )
             val filtered =
