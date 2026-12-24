@@ -44,7 +44,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +60,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.text.ChoiceFormat
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 fun interface BackupScheduleApplier {
@@ -1722,6 +1725,7 @@ class BackupSettingsViewModel
 
         fun onRevokeBackupAuthState(preservePendingPlaintextExport: Boolean = false) {
             authGate.revokeAll(preservePlaintextExport = preservePendingPlaintextExport)
+            closeActiveArchiveViewerSession(preserveHandoff = false)
             var revokedConfirmation: PendingRestoreConfirmation? = null
             var revokedPreview: PendingRestorePreview? = null
             _uiState.update { state ->
@@ -2054,6 +2058,11 @@ class BackupSettingsViewModel
                 return
             }
 
+            if (pendingUnlock.openInViewerAfterUnlock) {
+                launchOpenArchiveViewer(pendingUnlock, credential)
+                return
+            }
+
             _uiState.update {
                 it.copy(
                     isRestoring = true,
@@ -2073,7 +2082,7 @@ class BackupSettingsViewModel
             credential: BackupUnlockCredential,
         ) {
             if (pendingUnlock.openInViewerAfterUnlock) {
-                executeOpenArchiveViewer(pendingUnlock, credential)
+                launchOpenArchiveViewer(pendingUnlock, credential)
                 return
             }
             runStreamingRestore(
@@ -2440,7 +2449,7 @@ class BackupSettingsViewModel
                 }
         }
 
-        private suspend fun executeOpenArchiveViewer(
+        private fun launchOpenArchiveViewer(
             pendingUnlock: PendingRestoreUnlock,
             credential: BackupUnlockCredential,
         ) {
@@ -2456,7 +2465,25 @@ class BackupSettingsViewModel
                 return
             }
             beginArchiveViewerIndexing(displayName = pendingUnlock.displayName, clearPendingPreview = false)
-            var keepCredential = false
+            val credentialClaimed = AtomicBoolean(false)
+            val job =
+                viewModelScope.launch {
+                    executeOpenArchiveViewer(environment, pendingUnlock, credential, credentialClaimed)
+                }
+            job.invokeOnCompletion {
+                if (!credentialClaimed.get()) {
+                    zeroizeBackupCredential(credential)
+                }
+            }
+            archiveViewerJob = job
+        }
+
+        private suspend fun executeOpenArchiveViewer(
+            environment: ArchiveViewerEnvironment,
+            pendingUnlock: PendingRestoreUnlock,
+            credential: BackupUnlockCredential,
+            credentialClaimed: AtomicBoolean,
+        ) {
             try {
                 val session =
                     indexArchiveForViewerFromUnlock(
@@ -2475,7 +2502,7 @@ class BackupSettingsViewModel
                         resources = resources,
                         includeProtectedVaultInPreview = canAccessRealVault(),
                     )
-                keepCredential = true
+                credentialClaimed.set(true)
                 activateArchiveViewerSession(session)
             } catch (e: CancellationException) {
                 throw e
@@ -2487,7 +2514,7 @@ class BackupSettingsViewModel
                     )
                 updateArchiveViewerUnlockError(pendingUnlock, sanitizeBackupErrorMessage(e.message, fallback))
             } finally {
-                if (!keepCredential) {
+                if (!credentialClaimed.get()) {
                     zeroizeBackupCredential(credential)
                 }
             }
@@ -2543,16 +2570,26 @@ class BackupSettingsViewModel
         }
 
         private suspend fun activateArchiveViewerSession(session: ActiveArchiveViewerSession) {
-            activeArchiveViewerSession = session
-            val overview =
-                withContext(effectiveIoDispatcher) {
-                    buildArchiveViewerOverviewState(
-                        session = session,
-                        isVaultUnlocked = archiveViewerVaultUnlocked,
-                        showVaultUnlockBanner = archiveViewerShowVaultUnlockBanner,
-                    )
+            var activated = false
+            try {
+                currentCoroutineContext().ensureActive()
+                val overview =
+                    withContext(effectiveIoDispatcher) {
+                        buildArchiveViewerOverviewState(
+                            session = session,
+                            isVaultUnlocked = archiveViewerVaultUnlocked,
+                            showVaultUnlockBanner = archiveViewerShowVaultUnlockBanner,
+                        )
+                    }
+                currentCoroutineContext().ensureActive()
+                activeArchiveViewerSession = session
+                activated = true
+                _uiState.update { it.copy(archiveViewer = overview) }
+            } finally {
+                if (!activated) {
+                    session.close(preserveHandoff = false)
                 }
-            _uiState.update { it.copy(archiveViewer = overview) }
+            }
         }
 
         fun onArchiveViewerSearchQueryChange(query: String) {
@@ -2814,8 +2851,9 @@ class BackupSettingsViewModel
                             )
                         }
                     if (threadPage.totalCount > 0) {
-                        _uiState.update {
-                            it.copy(
+                        _uiState.update { state ->
+                            if (activeArchiveViewerSession !== session || state.archiveViewer == null) return@update state
+                            state.copy(
                                 archiveViewer =
                                     overview.copy(
                                         selectedConversationKey = selectedKey,
@@ -2831,7 +2869,10 @@ class BackupSettingsViewModel
                         return@launch
                     }
                 }
-                _uiState.update { it.copy(archiveViewer = overview) }
+                _uiState.update { state ->
+                    if (activeArchiveViewerSession !== session || state.archiveViewer == null) return@update state
+                    state.copy(archiveViewer = overview)
+                }
             }
         }
 
@@ -3274,6 +3315,7 @@ private fun BackupSettingsUiState.clearSensitiveDialogs(preservePendingPlaintext
         showDeleteAllDriveDialog = false,
         pendingRestoreConfirmation = null,
         pendingRestorePreview = null,
+        archiveViewer = null,
     )
 
 private fun BackupSettingsUiState.applySavedDeviceKeyAuthError(message: String): BackupSettingsUiState =
