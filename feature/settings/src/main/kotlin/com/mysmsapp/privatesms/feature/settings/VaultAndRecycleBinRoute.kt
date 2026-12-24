@@ -157,7 +157,6 @@ fun VaultAndRecycleBinStatefulRoute(
 
     val observedData =
         rememberVaultObservedData(
-            dao = dao,
             stateMachine = stateMachine,
             authSessionManager = authSessionManager,
             destination = destination,
@@ -479,7 +478,6 @@ private fun VaultSessionLifecycleEffects(
 
 @Composable
 private fun rememberVaultObservedData(
-    dao: VaultTrashDao,
     stateMachine: VaultTrashStateMachine,
     authSessionManager: VaultAuthSessionManager,
     destination: VaultSettingsDestination,
@@ -487,16 +485,16 @@ private fun rememberVaultObservedData(
 ): VaultObservedData {
     val isVaultUnlocked = vaultSessionMode == VaultSessionMode.UNLOCKED_REAL
     val isDecoyUnlocked = vaultSessionMode == VaultSessionMode.UNLOCKED_DECOY
-    val metricsFlow = remember(dao) { dao.observeVaultTrashInventoryMetrics().asLoadStateFlow() }
+    val metricsFlow = remember(stateMachine) { stateMachine.observeVaultTrashInventoryMetrics().asLoadStateFlow() }
     val metricsLoadState by metricsFlow.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
     val metrics = (metricsLoadState as? VaultLoadState.Ready)?.data
 
     val hubLeadFlow =
-        remember(dao, destination, isVaultUnlocked) {
+        remember(stateMachine, destination, isVaultUnlocked) {
             when {
                 destination != VaultSettingsDestination.HUB -> flowOf(null)
-                isVaultUnlocked -> dao.observeLatestTrashLead()
-                else -> dao.observeLatestNonVaultTrashLead()
+                isVaultUnlocked -> stateMachine.observeLatestTrashLead()
+                else -> stateMachine.observeLatestNonVaultTrashLead()
             }
         }
     val hubLead by hubLeadFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -520,10 +518,10 @@ private fun rememberVaultObservedData(
     val offboardingLoadState by offboardingFlow.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
 
     val vaultEntitiesFlow =
-        remember(dao, destination, isVaultUnlocked, isDecoyUnlocked) {
+        remember(stateMachine, destination, isVaultUnlocked, isDecoyUnlocked) {
             when {
                 destination != VaultSettingsDestination.PRIVATE_VAULT -> flowOf(VaultLoadState.Loading)
-                isVaultUnlocked -> dao.observeMessagesByState(MessageStorageState.VAULT_OWNED).asLoadStateFlow()
+                isVaultUnlocked -> stateMachine.observeMessagesByState(MessageStorageState.VAULT_OWNED).asLoadStateFlow()
                 isDecoyUnlocked -> flowOf(VaultLoadState.Ready(emptyList()))
                 else -> flowOf(VaultLoadState.Loading)
             }
@@ -531,8 +529,8 @@ private fun rememberVaultObservedData(
     val vaultLoadState by vaultEntitiesFlow.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
 
     val trashEntitiesFlow =
-        remember(dao, destination, isVaultUnlocked) {
-            observeRecycleBinTrashFlow(dao, destination, isVaultUnlocked)
+        remember(stateMachine, destination, isVaultUnlocked) {
+            observeRecycleBinTrashFlow(stateMachine, destination, isVaultUnlocked)
         }
     val trashLoadState by trashEntitiesFlow.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
     val trashEntities = (trashLoadState as? VaultLoadState.Ready)?.data.orEmpty()
@@ -553,14 +551,14 @@ private fun rememberVaultObservedData(
 private fun <T> Flow<T>.asLoadStateFlow(): Flow<VaultLoadState<T>> = map { VaultLoadState.Ready(it) }
 
 private fun observeRecycleBinTrashFlow(
-    dao: VaultTrashDao,
+    stateMachine: VaultTrashStateMachine,
     destination: VaultSettingsDestination,
     isVaultUnlocked: Boolean,
 ): Flow<VaultLoadState<List<MessageMetaEntity>>> =
     when {
         destination != VaultSettingsDestination.RECYCLE_BIN -> flowOf(VaultLoadState.Loading)
-        isVaultUnlocked -> dao.observeMessagesByState(MessageStorageState.TRASH_OWNED).asLoadStateFlow()
-        else -> dao.observeNonVaultTrashedMessages().asLoadStateFlow()
+        isVaultUnlocked -> stateMachine.observeMessagesByState(MessageStorageState.TRASH_OWNED).asLoadStateFlow()
+        else -> stateMachine.observeNonVaultTrashedMessages().asLoadStateFlow()
     }
 
 @Suppress("LongParameterList")
