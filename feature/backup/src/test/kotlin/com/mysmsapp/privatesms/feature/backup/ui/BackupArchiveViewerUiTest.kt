@@ -6,13 +6,21 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
@@ -444,4 +452,176 @@ class BackupArchiveViewerUiTest {
         composeRule.waitForIdle()
         assertEquals(emptyList<Pair<Int, Int>>(), currentBodySpans())
     }
+
+    @Test
+    fun archiveViewerThreadReaderInBackupSettings_showsSingleTopBarChromeSubtitleAndInitialLoading() {
+        var backToConversationsClicks = 0
+        var viewerState by mutableStateOf(
+            sampleThreadReaderState(
+                threadMessages = emptyList(),
+                threadTotalMessageCount = 2,
+                isLoadingMoreMessages = true,
+                canRestoreConversation = false,
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState(archiveViewer = viewerState),
+                    onArchiveViewerBackToConversations = { backToConversationsClicks++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_TITLE).assertIsDisplayed()
+        composeRule.onAllNodes(isHeading() and hasText("Alice Smith")).assertCountEquals(1)
+        composeRule.onNodeWithText("2 messages").assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupArchiveViewerTestTags.THREAD_HEADER).assertDoesNotExist()
+        composeRule.onNodeWithTag(BackupArchiveViewerTestTags.RESTORE_CONVERSATION_BTN).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(BackupArchiveViewerTestTags.THREAD_LOADING)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule.onNodeWithText("No messages in this conversation.").assertDoesNotExist()
+
+        composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_BACK_BUTTON).assertIsDisplayed().performClick()
+        assertEquals(1, backToConversationsClicks)
+    }
+
+    @Test
+    fun archiveViewerStates_renderErrorActionsSearchStatesAndPaginationFooters() {
+        var retryClicks = 0
+        var closeClicks = 0
+        var clearedQuery: String? = null
+        var viewerState by mutableStateOf(
+            BackupArchiveViewerUiState(
+                archiveDisplayName = "backup-2026.psmsbak",
+                errorMessage = "Could not decrypt archive",
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                BackupArchiveViewerScreen(
+                    state = viewerState,
+                    onSearchQueryChange = { clearedQuery = it },
+                    onLoadMoreConversations = {},
+                    onLoadMoreSearchHits = {},
+                    onOpenConversation = { _, _ -> },
+                    onLoadMoreMessages = {},
+                    onRestoreConversation = {},
+                    onRequestUnlockVault = {},
+                    onRetry = { retryClicks++ },
+                    onCloseViewer = { closeClicks++ },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(BackupArchiveViewerTestTags.ERROR_BANNER)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        composeRule.onNodeWithTag(BackupArchiveViewerTestTags.ERROR_RETRY_BTN).assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithTag(BackupArchiveViewerTestTags.ERROR_BACK_BTN).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, retryClicks)
+        assertEquals(1, closeClicks)
+
+        composeRule.runOnIdle { viewerState = sampleSearchState(isSearching = true, hits = emptyList()) }
+        composeRule
+            .onNodeWithTag(BackupArchiveViewerTestTags.SEARCH_LOADING)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule.runOnIdle { viewerState = sampleSearchState(isSearching = false, hits = emptyList()) }
+        composeRule.onNodeWithTag(BackupArchiveViewerTestTags.SEARCH_EMPTY_STATE).assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupArchiveViewerTestTags.SEARCH_EMPTY_CLEAR_BTN).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals("", clearedQuery)
+
+        composeRule.runOnIdle { viewerState = sampleSearchState(isSearching = true, hits = listOf(sampleSearchHit())) }
+        composeRule.onNodeWithTag(BackupArchiveViewerTestTags.SEARCH_LOADING_FOOTER).assertIsDisplayed()
+
+        composeRule.runOnIdle { viewerState = sampleConversationPaginationState() }
+        composeRule.onNodeWithTag(BackupArchiveViewerTestTags.CONVERSATIONS_LOADING_FOOTER).assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            viewerState =
+                sampleThreadReaderState(
+                    threadMessages = listOf(sampleThreadMessage()),
+                    threadTotalMessageCount = 2,
+                    isLoadingMoreMessages = true,
+                    canRestoreConversation = false,
+                )
+        }
+        composeRule.onNodeWithTag(BackupArchiveViewerTestTags.THREAD_LOADING_FOOTER).assertIsDisplayed()
+    }
 }
+
+private fun sampleThreadReaderState(
+    threadMessages: List<ArchiveViewerMessage>,
+    threadTotalMessageCount: Int,
+    isLoadingMoreMessages: Boolean,
+    canRestoreConversation: Boolean,
+): BackupArchiveViewerUiState =
+    BackupArchiveViewerUiState(
+        archiveDisplayName = "backup-2026.psmsbak",
+        selectedConversationKey = "+15551234567",
+        selectedConversationLabel = "Alice Smith",
+        threadMessages = threadMessages,
+        threadTotalMessageCount = threadTotalMessageCount,
+        isLoadingMoreMessages = isLoadingMoreMessages,
+        canRestoreConversation = canRestoreConversation,
+    )
+
+private fun sampleSearchState(
+    isSearching: Boolean,
+    hits: List<ArchiveViewerSearchHit>,
+): BackupArchiveViewerUiState =
+    BackupArchiveViewerUiState(
+        archiveDisplayName = "backup-2026.psmsbak",
+        searchQuery = "invoice",
+        searchTotalCount = hits.size,
+        searchHits = hits,
+        isSearching = isSearching,
+    )
+
+private fun sampleSearchHit(): ArchiveViewerSearchHit =
+    ArchiveViewerSearchHit(
+        messageId = 10L,
+        conversationKey = "+15552223333",
+        senderLabel = "Acme Billing",
+        senderAddress = "+15552223333",
+        timestampEpochMs = 1_700_000_000_000L,
+        body = "Your invoice #9942 is ready",
+        bodyMatchRanges = listOf(5..11),
+    )
+
+private fun sampleConversationPaginationState(): BackupArchiveViewerUiState =
+    BackupArchiveViewerUiState(
+        archiveDisplayName = "backup-2026.psmsbak",
+        totalConversations = 2,
+        isLoadingMoreConversations = true,
+        conversations =
+            listOf(
+                ArchiveViewerConversation(
+                    conversationKey = "+15551234567",
+                    displayLabel = "Alice Smith",
+                    senderAddress = "+15551234567",
+                    messageCount = 2,
+                    latestTimestampEpochMs = 1_700_000_000_000L,
+                    latestSnippet = "See you tomorrow",
+                ),
+            ),
+    )
+
+private fun sampleThreadMessage(): ArchiveViewerMessage =
+    ArchiveViewerMessage(
+        id = 1L,
+        conversationKey = "+15551234567",
+        senderLabel = "Alice Smith",
+        senderAddress = "+15551234567",
+        timestampEpochMs = 1_700_000_000_000L,
+        isIncoming = true,
+        protocol = ArchiveMessageProtocol.SMS,
+        body = "Hello from archive",
+    )

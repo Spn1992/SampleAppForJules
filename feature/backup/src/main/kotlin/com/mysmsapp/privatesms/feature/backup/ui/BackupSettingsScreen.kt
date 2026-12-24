@@ -106,6 +106,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -1117,15 +1118,38 @@ fun BackupSettingsScreen(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 val viewer = state.archiveViewer
+                val isThreadReader = viewer != null && viewer.isInThreadReader
                 val topBarTitle =
                     when {
-                        viewer != null && viewer.isInThreadReader -> viewer.selectedConversationLabel
+                        isThreadReader ->
+                            viewer.selectedConversationLabel.ifBlank {
+                                viewer.selectedConversationKey.orEmpty()
+                            }
                         viewer != null -> BackupSubScreen.ARCHIVE_VIEWER.titleText()
                         else -> currentSubScreen.titleText()
                     }
+                val topBarSubtitle =
+                    if (isThreadReader) {
+                        pluralStringResource(
+                            R.plurals.backup_scope_conversation_message_count,
+                            viewer.threadTotalMessageCount,
+                            viewer.threadTotalMessageCount,
+                        )
+                    } else {
+                        null
+                    }
                 BackupTopBar(
                     title = topBarTitle,
+                    subtitle = topBarSubtitle,
                     showEncryptedSubtitle = currentSubScreen == BackupSubScreen.HUB && viewer == null,
+                    titleMaxLines = if (isThreadReader) 1 else Int.MAX_VALUE,
+                    titleOverflow = if (isThreadReader) TextOverflow.Ellipsis else TextOverflow.Clip,
+                    backContentDescription =
+                        if (isThreadReader) {
+                            stringResource(R.string.backup_viewer_back_to_conversations_cd)
+                        } else {
+                            stringResource(R.string.backup_top_bar_back_cd)
+                        },
                     onNavigateBack = handleSubScreenBack,
                 )
             },
@@ -1142,6 +1166,25 @@ fun BackupSettingsScreen(
                     onLoadMoreMessages = onArchiveViewerLoadMoreMessages,
                     onRestoreConversation = onArchiveViewerRestoreConversation,
                     onRequestUnlockVault = onArchiveViewerUnlockVault,
+                    onRetry = {
+                        val selectedKey = activeArchiveViewer.selectedConversationKey
+                        when {
+                            selectedKey != null ->
+                                onArchiveViewerOpenConversation(
+                                    selectedKey,
+                                    activeArchiveViewer.threadHighlightQuery.ifBlank { null },
+                                )
+                            activeArchiveViewer.searchQuery.isNotBlank() ->
+                                onArchiveViewerSearchQueryChange(activeArchiveViewer.searchQuery)
+                            state.pendingRestorePreview != null -> onViewPendingRestorePreview()
+                            onRetryFailedOperation != null -> onRetryFailedOperation()
+                            else -> onArchiveViewerLoadMoreConversations()
+                        }
+                    },
+                    onCloseViewer = {
+                        onCloseArchiveViewer()
+                        currentSubScreen = BackupSubScreen.HUB
+                    },
                     modifier =
                         Modifier
                             .fillMaxSize()
@@ -1986,6 +2029,10 @@ private fun BackupTopBar(
     title: String,
     showEncryptedSubtitle: Boolean,
     onNavigateBack: () -> Unit,
+    subtitle: String? = null,
+    titleMaxLines: Int = Int.MAX_VALUE,
+    titleOverflow: TextOverflow = TextOverflow.Clip,
+    backContentDescription: String = stringResource(R.string.backup_top_bar_back_cd),
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -1993,11 +2040,16 @@ private fun BackupTopBar(
     ) {
         ScreenTopBar(
             title = title,
+            subtitle = if (showEncryptedSubtitle) null else subtitle,
             titleStyle = MaterialTheme.typography.titleLarge,
             titleColor = MaterialTheme.colorScheme.onSurface,
+            titleMaxLines = titleMaxLines,
+            titleOverflow = titleOverflow,
             titleTestTag = BackupHubTestTags.TOP_BAR_TITLE,
+            subtitleMaxLines = 1,
+            subtitleOverflow = TextOverflow.Ellipsis,
             onNavigateBack = onNavigateBack,
-            backContentDescription = stringResource(R.string.backup_top_bar_back_cd),
+            backContentDescription = backContentDescription,
             backButtonTestTag = BackupHubTestTags.TOP_BAR_BACK_BUTTON,
             leadingSpacing = 4.dp,
             subtitleContent =

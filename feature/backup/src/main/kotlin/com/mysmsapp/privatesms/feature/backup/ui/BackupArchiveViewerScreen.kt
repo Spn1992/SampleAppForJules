@@ -18,15 +18,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,14 +49,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleSearchEmptyStateCard
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
@@ -69,33 +73,45 @@ object BackupArchiveViewerTestTags {
     const val SCREEN = "archive_viewer_screen"
     const val LOADING = "archive_viewer_loading"
     const val ERROR_BANNER = "archive_viewer_error_banner"
+    const val ERROR_RETRY_BTN = "archive_viewer_error_retry_btn"
+    const val ERROR_BACK_BTN = "archive_viewer_error_back_btn"
     const val READ_ONLY_BADGE = "archive_viewer_read_only_badge"
     const val SEARCH_INPUT = "archive_viewer_search_input"
     const val SEARCH_CLEAR_BTN = "archive_viewer_search_clear_btn"
+    const val SEARCH_LOADING = "archive_viewer_search_loading"
+    const val SEARCH_EMPTY_STATE = "archive_viewer_search_empty_state"
+    const val SEARCH_EMPTY_CLEAR_BTN = "archive_viewer_search_empty_clear_btn"
     const val SEARCH_RESULTS_LIST = "archive_viewer_search_results_list"
+    const val SEARCH_LOADING_FOOTER = "archive_viewer_search_loading_footer"
     const val CONVERSATION_LIST = "archive_viewer_conversation_list"
+    const val CONVERSATIONS_EMPTY_STATE = "archive_viewer_conversations_empty_state"
+    const val CONVERSATIONS_LOADING_FOOTER = "archive_viewer_conversations_loading_footer"
     const val VAULT_LOCKED_BANNER = "archive_viewer_vault_locked_banner"
     const val UNLOCK_VAULT_BTN = "archive_viewer_unlock_vault_btn"
     const val THREAD_HEADER = "archive_viewer_thread_header"
-    const val THREAD_BACK_BTN = "archive_viewer_thread_back_btn"
     const val RESTORE_CONVERSATION_BTN = "archive_viewer_restore_conversation_btn"
+    const val THREAD_LOADING = "archive_viewer_thread_loading"
+    const val THREAD_EMPTY_STATE = "archive_viewer_thread_empty_state"
+    const val THREAD_LOADING_FOOTER = "archive_viewer_thread_loading_footer"
     const val MESSAGE_LIST = "archive_viewer_message_list"
 }
 
 private const val PAGE_PREFETCH_THRESHOLD = 8
 
 @Composable
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "UnusedParameter")
 internal fun BackupArchiveViewerScreen(
     state: BackupArchiveViewerUiState,
     onSearchQueryChange: (String) -> Unit,
     onLoadMoreConversations: () -> Unit,
     onLoadMoreSearchHits: () -> Unit,
     onOpenConversation: (conversationKey: String, highlightQuery: String?) -> Unit,
-    onBackToConversations: () -> Unit,
+    onBackToConversations: () -> Unit = {},
     onLoadMoreMessages: () -> Unit,
     onRestoreConversation: (String) -> Unit,
     onRequestUnlockVault: () -> Unit,
+    onRetry: () -> Unit = {},
+    onCloseViewer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // Always enforce FLAG_SECURE on all archive viewer screens so archived messages and OTPs
@@ -110,11 +126,15 @@ internal fun BackupArchiveViewerScreen(
     ) {
         when {
             state.isIndexing -> ArchiveViewerIndexingState(archiveDisplayName = state.archiveDisplayName)
-            !state.errorMessage.isNullOrBlank() -> ArchiveViewerErrorState(errorMessage = state.errorMessage)
+            !state.errorMessage.isNullOrBlank() ->
+                ArchiveViewerErrorState(
+                    errorMessage = state.errorMessage,
+                    onRetry = onRetry,
+                    onCloseViewer = onCloseViewer,
+                )
             state.isInThreadReader ->
                 ArchiveViewerThreadReaderContent(
                     state = state,
-                    onBackToConversations = onBackToConversations,
                     onLoadMoreMessages = onLoadMoreMessages,
                     onRestoreConversation = onRestoreConversation,
                 )
@@ -165,19 +185,46 @@ private fun ArchiveViewerIndexingState(archiveDisplayName: String) {
 }
 
 @Composable
-private fun ArchiveViewerErrorState(errorMessage: String) {
-    Box(
+private fun ArchiveViewerErrorState(
+    errorMessage: String,
+    onRetry: () -> Unit,
+    onCloseViewer: () -> Unit,
+) {
+    AccessibleStatePlaceholder(
+        kind = AccessibleStatePlaceholderKind.Error,
+        icon = Icons.Outlined.ErrorOutline,
+        title = stringResource(R.string.backup_viewer_error_title),
+        message = errorMessage,
         modifier =
             Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-    ) {
-        AccessibleStatusBanner(
-            message = errorMessage,
-            severity = AccessibleStatusBannerSeverity.Error,
-            modifier = Modifier.testTag(BackupArchiveViewerTestTags.ERROR_BANNER),
-        )
-    }
+                .fillMaxSize()
+                .testTag(BackupArchiveViewerTestTags.ERROR_BANNER),
+        actionContent = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PrivateSmsPrimaryButton(
+                    onClick = onRetry,
+                    modifier = Modifier.testTag(BackupArchiveViewerTestTags.ERROR_RETRY_BTN),
+                ) {
+                    Text(
+                        text = stringResource(R.string.backup_viewer_error_retry_btn),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                PrivateSmsTonalButton(
+                    onClick = onCloseViewer,
+                    modifier = Modifier.testTag(BackupArchiveViewerTestTags.ERROR_BACK_BTN),
+                ) {
+                    Text(
+                        text = stringResource(R.string.backup_viewer_error_back_btn),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -281,6 +328,7 @@ private fun ArchiveViewerConversationListContent(
         ArchiveViewerSearchResultsList(
             state = state,
             locale = locale,
+            onClearSearch = { onSearchQueryChange("") },
             onLoadMoreSearchHits = onLoadMoreSearchHits,
             onOpenConversation = onOpenConversation,
         )
@@ -302,11 +350,14 @@ private fun ArchiveViewerPagedConversationList(
     onOpenConversation: (String) -> Unit,
 ) {
     if (state.conversations.isEmpty()) {
-        AccessibleStatePlaceholder(
-            kind = AccessibleStatePlaceholderKind.Empty,
+        AccessibleListEmptyState(
+            icon = Icons.Outlined.Forum,
+            title = stringResource(R.string.backup_viewer_empty_conversations_title),
             message = stringResource(R.string.backup_viewer_empty_conversations),
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .testTag(BackupArchiveViewerTestTags.CONVERSATIONS_EMPTY_STATE),
         )
         return
     }
@@ -336,6 +387,14 @@ private fun ArchiveViewerPagedConversationList(
                 locale = locale,
                 onClick = { onOpenConversation(conversation.conversationKey) },
             )
+        }
+        if (state.isLoadingMoreConversations) {
+            item(key = "conversations_loading_footer") {
+                ArchiveViewerPaginationFooter(
+                    contentDescription = stringResource(R.string.backup_viewer_loading_more_conversations_cd),
+                    testTag = BackupArchiveViewerTestTags.CONVERSATIONS_LOADING_FOOTER,
+                )
+            }
         }
     }
 }
@@ -439,6 +498,7 @@ private fun ArchiveViewerConversationRow(
 private fun ArchiveViewerSearchResultsList(
     state: BackupArchiveViewerUiState,
     locale: Locale,
+    onClearSearch: () -> Unit,
     onLoadMoreSearchHits: () -> Unit,
     onOpenConversation: (conversationKey: String, highlightQuery: String?) -> Unit,
 ) {
@@ -462,13 +522,41 @@ private fun ArchiveViewerSearchResultsList(
                         .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        if (state.searchHits.isEmpty() && !state.isSearching) {
+        if (state.isSearching && state.searchHits.isEmpty()) {
             AccessibleStatePlaceholder(
-                kind = AccessibleStatePlaceholderKind.Empty,
-                message = stringResource(R.string.backup_viewer_empty_search),
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
+                kind = AccessibleStatePlaceholderKind.Loading,
+                message = stringResource(R.string.backup_viewer_searching),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .testTag(BackupArchiveViewerTestTags.SEARCH_LOADING),
             )
+            return
+        }
+        if (state.searchHits.isEmpty() && !state.isSearching) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                AccessibleSearchEmptyStateCard(
+                    title = stringResource(R.string.backup_viewer_empty_search_title),
+                    message = stringResource(R.string.backup_viewer_empty_search),
+                    modifier = Modifier.testTag(BackupArchiveViewerTestTags.SEARCH_EMPTY_STATE),
+                ) {
+                    OutlinedButton(
+                        onClick = onClearSearch,
+                        shape = CircleShape,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(BackupArchiveViewerTestTags.SEARCH_EMPTY_CLEAR_BTN),
+                    ) {
+                        Text(text = stringResource(R.string.backup_viewer_search_clear_cd))
+                    }
+                }
+            }
             return
         }
         LazyColumn(
@@ -498,6 +586,14 @@ private fun ArchiveViewerSearchResultsList(
                     highlightTextColor = highlightTextColor,
                     onClick = { onOpenConversation(hit.conversationKey, state.searchQuery) },
                 )
+            }
+            if (state.isSearching) {
+                item(key = "search_loading_footer") {
+                    ArchiveViewerPaginationFooter(
+                        contentDescription = stringResource(R.string.backup_viewer_loading_more_search_cd),
+                        testTag = BackupArchiveViewerTestTags.SEARCH_LOADING_FOOTER,
+                    )
+                }
             }
         }
     }
@@ -586,7 +682,6 @@ private fun ArchiveViewerSearchHitCard(
 @Composable
 private fun ArchiveViewerThreadReaderContent(
     state: BackupArchiveViewerUiState,
-    onBackToConversations: () -> Unit,
     onLoadMoreMessages: () -> Unit,
     onRestoreConversation: (String) -> Unit,
 ) {
@@ -603,51 +698,14 @@ private fun ArchiveViewerThreadReaderContent(
         }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag(BackupArchiveViewerTestTags.THREAD_HEADER),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (state.canRestoreConversation) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag(BackupArchiveViewerTestTags.THREAD_HEADER),
             ) {
-                IconButton(
-                    onClick = onBackToConversations,
-                    modifier = Modifier.testTag(BackupArchiveViewerTestTags.THREAD_BACK_BTN),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.backup_viewer_back_to_conversations_cd),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.selectedConversationLabel.ifBlank { conversationKey },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text =
-                            pluralStringResource(
-                                R.plurals.backup_scope_conversation_message_count,
-                                state.threadTotalMessageCount,
-                                state.threadTotalMessageCount,
-                            ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (state.canRestoreConversation) {
                 Button(
                     onClick = { onRestoreConversation(conversationKey) },
                     shape = CircleShape,
@@ -674,45 +732,91 @@ private fun ArchiveViewerThreadReaderContent(
                     )
                 }
             }
+            HorizontalDivider(color = extendedColors.cardBorder)
         }
 
-        HorizontalDivider(color = extendedColors.cardBorder)
-
-        if (state.threadMessages.isEmpty()) {
-            AccessibleStatePlaceholder(
-                kind = AccessibleStatePlaceholderKind.Empty,
-                message = stringResource(R.string.backup_viewer_empty_thread),
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .testTag(BackupArchiveViewerTestTags.MESSAGE_LIST),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                itemsIndexed(
-                    items = state.threadMessages,
-                    key = { _, msg -> msg.id },
-                ) { index, message ->
-                    if (state.hasMoreThreadMessages &&
-                        !state.isLoadingMoreMessages &&
-                        index >= state.threadMessages.size - PAGE_PREFETCH_THRESHOLD
-                    ) {
-                        LaunchedEffect(state.threadMessages.size) {
-                            onLoadMoreMessages()
+        when {
+            state.threadMessages.isEmpty() && state.isLoadingMoreMessages -> {
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Loading,
+                    message = stringResource(R.string.backup_viewer_loading_thread),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag(BackupArchiveViewerTestTags.THREAD_LOADING),
+                )
+            }
+            state.threadMessages.isEmpty() -> {
+                AccessibleListEmptyState(
+                    icon = Icons.Outlined.ChatBubbleOutline,
+                    title = stringResource(R.string.backup_viewer_empty_thread_title),
+                    message = stringResource(R.string.backup_viewer_empty_thread),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag(BackupArchiveViewerTestTags.THREAD_EMPTY_STATE),
+                )
+            }
+            else -> {
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag(BackupArchiveViewerTestTags.MESSAGE_LIST),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    itemsIndexed(
+                        items = state.threadMessages,
+                        key = { _, msg -> msg.id },
+                    ) { index, message ->
+                        if (state.hasMoreThreadMessages &&
+                            !state.isLoadingMoreMessages &&
+                            index >= state.threadMessages.size - PAGE_PREFETCH_THRESHOLD
+                        ) {
+                            LaunchedEffect(state.threadMessages.size) {
+                                onLoadMoreMessages()
+                            }
+                        }
+                        ArchiveViewerMessageBubble(
+                            message = message,
+                            locale = locale,
+                            highlightTerms = highlightTerms,
+                        )
+                    }
+                    if (state.isLoadingMoreMessages) {
+                        item(key = "thread_loading_footer") {
+                            ArchiveViewerPaginationFooter(
+                                contentDescription = stringResource(R.string.backup_viewer_loading_more_messages_cd),
+                                testTag = BackupArchiveViewerTestTags.THREAD_LOADING_FOOTER,
+                            )
                         }
                     }
-                    ArchiveViewerMessageBubble(
-                        message = message,
-                        locale = locale,
-                        highlightTerms = highlightTerms,
-                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ArchiveViewerPaginationFooter(
+    contentDescription: String,
+    testTag: String,
+) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp)
+                .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        AccessibleProgressIndicator(
+            contentDescription = contentDescription,
+            variant = AccessibleProgressIndicatorVariant.Circular,
+            modifier = Modifier.size(28.dp),
+            strokeWidth = 3.dp,
+            color = LocalPrivateSmsExtendedColors.current.accentForeground,
+        )
     }
 }
