@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
@@ -18,10 +19,17 @@ import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.SmsEnvelope
+import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
@@ -34,13 +42,21 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -869,11 +885,475 @@ class IncrementalSyncAndReconciliationTest {
             }
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `single vault restore for SMS and MMS tracks restored provider IDs for external read updates and deletions`() =
+        runTest {
+            val harness = createRestoreSyncHarness(wireRestoreHook = true)
+            try {
+                val origSmsId = harness.provider.seedSms(address = "+919811110001", body = "Vault SMS", read = true)
+                val origMmsId = harness.seedMms(address = "+919811110002", subject = "Vault MMS", text = "MMS body", read = true)
+
+                assertEquals(2, harness.reconciler.reconcileWithProvider().importedProviderMessages)
+                val smsMetaId = harness.dao.findByProviderMessage(MessageProtocol.SMS, origSmsId)!!.messageMetaId
+                val mmsMetaId = harness.dao.findByProviderMessage(MessageProtocol.MMS, origMmsId)!!.messageMetaId
+
+                harness.stateMachine.lockToVault(listOf(smsMetaId, mmsMetaId))
+
+                // Single-message restores via rematerializeToProvider
+                val restoredSms = harness.stateMachine.unvaultToInbox(listOf(smsMetaId)).single()
+                val restoredMms = harness.stateMachine.unvaultToInbox(listOf(mmsMetaId)).single()
+                val newSmsId = restoredSms.providerMessageId!!
+                val newMmsId = restoredMms.providerMessageId!!
+                assertTrue(newSmsId != origSmsId)
+                assertTrue(newMmsId != origMmsId)
+
+                // External read-state update -> reflected within the same app session
+                harness.provider.setSmsRead(newSmsId, false)
+                harness.provider.setMmsRead(newMmsId, false)
+                harness.reconciler.reconcileWithProvider()
+                assertFalse(harness.dao.getMessageMetaById(smsMetaId)!!.isRead)
+                assertFalse(harness.dao.getMessageMetaById(mmsMetaId)!!.isRead)
+
+                harness.provider.setSmsRead(newSmsId, true)
+                harness.provider.setMmsRead(newMmsId, true)
+                harness.reconciler.reconcileWithProvider()
+                assertTrue(harness.dao.getMessageMetaById(smsMetaId)!!.isRead)
+                assertTrue(harness.dao.getMessageMetaById(mmsMetaId)!!.isRead)
+
+                // External deletion -> pruned via rotating slice verification (totalProviderRowCount = null)
+                assertTrue(harness.provider.deleteSms(newSmsId))
+                assertTrue(harness.provider.deleteMms(newMmsId))
+                harness.advanceClockMillis(120_000L)
+                val deleteReport = harness.reconciler.reconcileWithProvider()
+                assertEquals(2, deleteReport.prunedExternallyDeletedProviderMessages)
+                assertNull(harness.dao.getMessageMetaById(smsMetaId))
+                assertNull(harness.dao.getMessageMetaById(mmsMetaId))
+            } finally {
+                harness.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `batch trash restore for SMS and MMS tracks restored provider IDs for external read updates and deletions`() =
+        runTest {
+            val harness = createRestoreSyncHarness(wireRestoreHook = true)
+            try {
+                val origSmsId = harness.provider.seedSms(address = "+919822220001", body = "Trash SMS", read = true)
+                val origMmsId = harness.seedMms(address = "+919822220002", subject = "Trash MMS", text = "Trash body", read = true)
+
+                assertEquals(2, harness.reconciler.reconcileWithProvider().importedProviderMessages)
+                val smsMetaId = harness.dao.findByProviderMessage(MessageProtocol.SMS, origSmsId)!!.messageMetaId
+                val mmsMetaId = harness.dao.findByProviderMessage(MessageProtocol.MMS, origMmsId)!!.messageMetaId
+
+                harness.stateMachine.moveToTrash(listOf(smsMetaId, mmsMetaId))
+
+                // Batch restore via commitPreparedRematerializations
+                val restored = harness.stateMachine.restoreFromTrash(listOf(smsMetaId, mmsMetaId))
+                assertEquals(2, restored.size)
+                val newSmsId = restored.first { it.protocol == MessageProtocol.SMS }.providerMessageId!!
+                val newMmsId = restored.first { it.protocol == MessageProtocol.MMS }.providerMessageId!!
+
+                harness.provider.setSmsRead(newSmsId, false)
+                harness.provider.setMmsRead(newMmsId, false)
+                harness.reconciler.reconcileWithProvider()
+                assertFalse(harness.dao.getMessageMetaById(smsMetaId)!!.isRead)
+                assertFalse(harness.dao.getMessageMetaById(mmsMetaId)!!.isRead)
+
+                assertTrue(harness.provider.deleteSms(newSmsId))
+                assertTrue(harness.provider.deleteMms(newMmsId))
+                harness.advanceClockMillis(120_000L)
+                val deleteReport = harness.reconciler.reconcileWithProvider()
+                assertEquals(2, deleteReport.prunedExternallyDeletedProviderMessages)
+                assertNull(harness.dao.getMessageMetaById(smsMetaId))
+                assertNull(harness.dao.getMessageMetaById(mmsMetaId))
+            } finally {
+                harness.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `targeted single-row URI sync registers existing restored PROVIDER_BACKED SMS and MMS for future sync`() =
+        runTest {
+            // Do NOT wire ProviderRestoreSyncHook to isolate reconcileSingleSms / reconcileSingleMms registration
+            val harness = createRestoreSyncHarness(wireRestoreHook = false)
+            try {
+                val origSmsId = harness.provider.seedSms(address = "+919833330001", body = "URI sync SMS", read = true)
+                val origMmsId = harness.seedMms(address = "+919833330002", subject = "URI sync MMS", text = "URI body", read = true)
+
+                assertEquals(2, harness.reconciler.reconcileWithProvider().importedProviderMessages)
+                val smsMetaId = harness.dao.findByProviderMessage(MessageProtocol.SMS, origSmsId)!!.messageMetaId
+                val mmsMetaId = harness.dao.findByProviderMessage(MessageProtocol.MMS, origMmsId)!!.messageMetaId
+
+                harness.stateMachine.lockToVault(listOf(smsMetaId, mmsMetaId))
+                val restoredSmsId =
+                    harness.stateMachine
+                        .unvaultToInbox(listOf(smsMetaId))
+                        .single()
+                        .providerMessageId!!
+                val restoredMmsId =
+                    harness.stateMachine
+                        .unvaultToInbox(listOf(mmsMetaId))
+                        .single()
+                        .providerMessageId!!
+
+                // Targeted URI sync encounters existing PROVIDER_BACKED rows and registers them
+                val smsUriReport = harness.reconciler.reconcileWithProvider(triggeredUri = "content://sms/$restoredSmsId")
+                val mmsUriReport = harness.reconciler.reconcileWithProvider(triggeredUri = "content://mms/$restoredMmsId")
+                assertEquals(0, smsUriReport.importedProviderMessages)
+                assertEquals(0, mmsUriReport.importedProviderMessages)
+
+                // Subsequent external read-state updates and deletions are reconciled
+                harness.provider.setSmsRead(restoredSmsId, false)
+                harness.provider.setMmsRead(restoredMmsId, false)
+                harness.reconciler.reconcileWithProvider()
+                assertFalse(harness.dao.getMessageMetaById(smsMetaId)!!.isRead)
+                assertFalse(harness.dao.getMessageMetaById(mmsMetaId)!!.isRead)
+
+                assertTrue(harness.provider.deleteSms(restoredSmsId))
+                assertTrue(harness.provider.deleteMms(restoredMmsId))
+                harness.advanceClockMillis(120_000L)
+                val deleteReport = harness.reconciler.reconcileWithProvider()
+                assertEquals(2, deleteReport.prunedExternallyDeletedProviderMessages)
+                assertNull(harness.dao.getMessageMetaById(smsMetaId))
+                assertNull(harness.dao.getMessageMetaById(mmsMetaId))
+            } finally {
+                harness.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `collection sync registers existing restored PROVIDER_BACKED rows while ignoring hidden rows`() =
+        runTest {
+            // Do NOT wire ProviderRestoreSyncHook to isolate importSmsWriteChunk / importMmsWriteChunk registration
+            val harness = createRestoreSyncHarness(wireRestoreHook = false)
+            try {
+                val origSmsId = harness.provider.seedSms(address = "+919844440001", body = "Chunk SMS", read = true)
+                val origMmsId = harness.seedMms(address = "+919844440002", subject = "Chunk MMS", text = "Chunk body", read = true)
+                val stayVaultedSmsId = harness.provider.seedSms(address = "+919844440003", body = "Stay vaulted", read = true)
+
+                assertEquals(3, harness.reconciler.reconcileWithProvider().importedProviderMessages)
+                val smsMetaId = harness.dao.findByProviderMessage(MessageProtocol.SMS, origSmsId)!!.messageMetaId
+                val mmsMetaId = harness.dao.findByProviderMessage(MessageProtocol.MMS, origMmsId)!!.messageMetaId
+                val vaultedMetaId = harness.dao.findByProviderMessage(MessageProtocol.SMS, stayVaultedSmsId)!!.messageMetaId
+
+                harness.stateMachine.lockToVault(listOf(smsMetaId, mmsMetaId, vaultedMetaId))
+                val restored = harness.stateMachine.unvaultToInbox(listOf(smsMetaId, mmsMetaId))
+                val restoredSmsId = restored.first { it.protocol == MessageProtocol.SMS }.providerMessageId!!
+                val restoredMmsId = restored.first { it.protocol == MessageProtocol.MMS }.providerMessageId!!
+
+                // Collection sync sees new provider IDs above watermark, finds existing DB rows, registers them without duplicating
+                val syncReport = harness.reconciler.reconcileWithProvider()
+                assertEquals(0, syncReport.importedProviderMessages)
+                assertEquals(1, syncReport.preservedVaultMessages)
+
+                // Subsequent external read-state updates and deletions are reconciled
+                harness.provider.setSmsRead(restoredSmsId, false)
+                harness.provider.setMmsRead(restoredMmsId, false)
+                harness.reconciler.reconcileWithProvider()
+                assertFalse(harness.dao.getMessageMetaById(smsMetaId)!!.isRead)
+                assertFalse(harness.dao.getMessageMetaById(mmsMetaId)!!.isRead)
+
+                assertTrue(harness.provider.deleteSms(restoredSmsId))
+                assertTrue(harness.provider.deleteMms(restoredMmsId))
+                harness.advanceClockMillis(120_000L)
+                val deleteReport = harness.reconciler.reconcileWithProvider()
+                assertEquals(2, deleteReport.prunedExternallyDeletedProviderMessages)
+                assertNull(harness.dao.getMessageMetaById(smsMetaId))
+                assertNull(harness.dao.getMessageMetaById(mmsMetaId))
+                assertNotNull(harness.dao.getMessageMetaById(vaultedMetaId))
+                assertEquals(MessageStorageState.VAULT_OWNED, harness.dao.getMessageMetaById(vaultedMetaId)!!.storageState)
+            } finally {
+                harness.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `partial-batch restore commit recovery registers committed provider IDs for external sync`() =
+        runTest {
+            val failOnSecondSmsInsert = AtomicInteger(0)
+            val harness =
+                createRestoreSyncHarness(
+                    wireRestoreHook = true,
+                    failSmsInsertOnCallNumber = 2,
+                    smsInsertCounter = failOnSecondSmsInsert,
+                )
+            try {
+                val origSms1 = harness.provider.seedSms(address = "+919855550001", body = "Partial batch 1", read = true)
+                val origSms2 = harness.provider.seedSms(address = "+919855550002", body = "Partial batch 2", read = true)
+
+                assertEquals(2, harness.reconciler.reconcileWithProvider().importedProviderMessages)
+                val meta1Id = harness.dao.findByProviderMessage(MessageProtocol.SMS, origSms1)!!.messageMetaId
+                val meta2Id = harness.dao.findByProviderMessage(MessageProtocol.SMS, origSms2)!!.messageMetaId
+
+                harness.stateMachine.moveToTrash(listOf(meta1Id, meta2Id))
+                failOnSecondSmsInsert.set(0)
+
+                try {
+                    harness.stateMachine.restoreFromTrash(listOf(meta1Id, meta2Id))
+                    fail("Expected second SMS restore insert to fail")
+                } catch (_: VaultTrashTransitionException) {
+                    // Expected partial-batch failure
+                }
+
+                // First SMS was committed during partial-failure recovery; second remains TRASH_OWNED
+                val committedMeta1 = harness.dao.getMessageMetaById(meta1Id)!!
+                val remainingMeta2 = harness.dao.getMessageMetaById(meta2Id)!!
+                assertEquals(MessageStorageState.PROVIDER_BACKED, committedMeta1.storageState)
+                assertEquals(MessageStorageState.TRASH_OWNED, remainingMeta2.storageState)
+                val restoredSms1Id = committedMeta1.providerMessageId!!
+
+                // Committed row from partial recovery is already tracked for read-state updates & deletions
+                harness.provider.setSmsRead(restoredSms1Id, false)
+                harness.reconciler.reconcileWithProvider()
+                assertFalse(harness.dao.getMessageMetaById(meta1Id)!!.isRead)
+
+                assertTrue(harness.provider.deleteSms(restoredSms1Id))
+                harness.advanceClockMillis(120_000L)
+                val deleteReport = harness.reconciler.reconcileWithProvider()
+                assertEquals(1, deleteReport.prunedExternallyDeletedProviderMessages)
+                assertNull(harness.dao.getMessageMetaById(meta1Id))
+                assertNotNull(harness.dao.getMessageMetaById(meta2Id))
+                assertEquals(MessageStorageState.TRASH_OWNED, harness.dao.getMessageMetaById(meta2Id)!!.storageState)
+            } finally {
+                harness.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `registerRestoredProviderMessages before baseline hydration merges cleanly and ignores hidden or null-id records`() =
+        runTest {
+            val harness = createRestoreSyncHarness(wireRestoreHook = true)
+            try {
+                val restoredSmsId = harness.provider.seedSms(address = "+919866660001", body = "Pre-hydration restored", read = true)
+                val now = harness.clock.get()
+                val restoredMetaId =
+                    harness.dao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = 101L,
+                            address = "+919866660001",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = restoredSmsId,
+                            storageState = MessageStorageState.PROVIDER_BACKED,
+                            timestampMillis = now,
+                            isRead = true,
+                            displayTitle = "+919866660001",
+                            previewSummary = "Pre-hydration restored",
+                            attachmentCount = 0,
+                            mmsPhotoCount = 0,
+                            createdAtMillis = now,
+                            updatedAtMillis = now,
+                        ),
+                    )
+                val vaultedMetaId =
+                    harness.dao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = 102L,
+                            address = "+919866660002",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = 99_001L,
+                            storageState = MessageStorageState.VAULT_OWNED,
+                            timestampMillis = now,
+                            isRead = true,
+                            displayTitle = "+919866660002",
+                            previewSummary = "Vaulted",
+                            attachmentCount = 0,
+                            mmsPhotoCount = 0,
+                            createdAtMillis = now,
+                            updatedAtMillis = now,
+                        ),
+                    )
+                val trashMetaId =
+                    harness.dao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = 103L,
+                            address = "+919866660003",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = 99_002L,
+                            storageState = MessageStorageState.TRASH_OWNED,
+                            timestampMillis = now,
+                            isRead = true,
+                            displayTitle = "+919866660003",
+                            previewSummary = "Trashed",
+                            attachmentCount = 0,
+                            mmsPhotoCount = 0,
+                            createdAtMillis = now,
+                            updatedAtMillis = now,
+                        ),
+                    )
+
+                // Register before ensureBaselineHydrated() has ever run
+                harness.reconciler.registerRestoredProviderMessages(
+                    listOf(
+                        harness.dao.getMessageMetaById(restoredMetaId)!!.toDomainModel(),
+                        harness.dao.getMessageMetaById(vaultedMetaId)!!.toDomainModel(),
+                        harness.dao.getMessageMetaById(trashMetaId)!!.toDomainModel(),
+                        MessageMetaRecord(
+                            messageMetaId = 777_777L,
+                            threadId = 104L,
+                            address = "+919866660004",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = null,
+                            storageState = MessageStorageState.PROVIDER_BACKED,
+                            originBeforeTrash = null,
+                            timestampMillis = now,
+                            isRead = true,
+                            displayTitle = "+919866660004",
+                            previewSummary = "Null provider ID",
+                            attachmentCount = 0,
+                            mmsPhotoCount = 0,
+                            trashedAtMillis = null,
+                            purgeEligibleAtMillis = null,
+                        ),
+                    ),
+                )
+
+                // External read update & deletion after baseline hydration
+                harness.provider.setSmsRead(restoredSmsId, false)
+                harness.reconciler.reconcileWithProvider()
+                assertFalse(harness.dao.getMessageMetaById(restoredMetaId)!!.isRead)
+
+                assertTrue(harness.provider.deleteSms(restoredSmsId))
+                harness.advanceClockMillis(120_000L)
+                val deleteReport = harness.reconciler.reconcileWithProvider()
+                assertEquals(1, deleteReport.prunedExternallyDeletedProviderMessages)
+                assertNull(harness.dao.getMessageMetaById(restoredMetaId))
+                assertNotNull(harness.dao.getMessageMetaById(vaultedMetaId))
+                assertNotNull(harness.dao.getMessageMetaById(trashMetaId))
+            } finally {
+                harness.close()
+            }
+        }
+
+    private fun createRestoreSyncHarness(
+        wireRestoreHook: Boolean,
+        failSmsInsertOnCallNumber: Int? = null,
+        smsInsertCounter: AtomicInteger? = null,
+    ): RestoreSyncTestHarness {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val tempDir = Files.createTempDirectory("restore-sync-test-").toFile()
+        val provider = AospSimulatingTelephonyProvider(File(tempDir, "provider_mms"))
+        val gateway =
+            NullTotalCountTelephonyProviderGateway(
+                delegate = provider,
+                failSmsInsertOnCallNumber = failSmsInsertOnCallNumber,
+                smsInsertCounter = smsInsertCounter,
+            )
+        val crypto = TinkStreamingAttachmentCrypto(File(tempDir, "vault_files"), EphemeralAesGcmKeyWrapper())
+        val clock = AtomicLong(1_730_000_000_000L)
+        lateinit var reconciler: TelephonySyncReconciler
+        val stateMachine =
+            VaultTrashStateMachine(
+                dao = db.vaultTrashDao(),
+                providerGateway = gateway,
+                attachmentCrypto = crypto,
+                clockMillis = { clock.get() },
+                providerRestoreSyncHook =
+                    if (wireRestoreHook) {
+                        ProviderRestoreSyncHook { records ->
+                            reconciler.registerRestoredProviderMessages(records)
+                        }
+                    } else {
+                        ProviderRestoreSyncHook.NO_OP
+                    },
+            )
+        reconciler =
+            TelephonySyncReconciler(
+                dao = db.vaultTrashDao(),
+                providerGateway = gateway,
+                stateMachine = stateMachine,
+                clockMillis = { clock.get() },
+                collectionWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
+            )
+        return RestoreSyncTestHarness(
+            db = db,
+            tempDir = tempDir,
+            provider = provider,
+            stateMachine = stateMachine,
+            reconciler = reconciler,
+            clock = clock,
+        )
+    }
+
     private fun authorizedGuard(): TelephonyAccessGuard =
         TelephonyAccessGuard(
             onboardingStateStore = TestOnboardingStore(OnboardingCompletionState.Completed),
             smsRoleController = TestRoleController(held = true),
         )
+}
+
+private class RestoreSyncTestHarness(
+    private val db: PrivateSmsDatabase,
+    private val tempDir: File,
+    val provider: AospSimulatingTelephonyProvider,
+    val stateMachine: VaultTrashStateMachine,
+    val reconciler: TelephonySyncReconciler,
+    val clock: AtomicLong,
+) {
+    val dao = db.vaultTrashDao()
+
+    fun advanceClockMillis(deltaMillis: Long) {
+        clock.addAndGet(deltaMillis)
+    }
+
+    fun seedMms(
+        address: String,
+        subject: String,
+        text: String,
+        read: Boolean = true,
+    ): Long =
+        provider.seedGroupMms(
+            subject = subject,
+            addresses =
+                listOf(
+                    MmsAddressEntry(0, address, MmsAddressEntry.PDU_HEADER_FROM),
+                    MmsAddressEntry(1, "+919899990000", MmsAddressEntry.PDU_HEADER_TO),
+                ),
+            parts =
+                listOf(
+                    AospSimulatingTelephonyProvider.SeedPartSpec(
+                        seq = 0,
+                        contentType = "text/plain",
+                        textContent = text,
+                    ),
+                ),
+            read = read,
+        )
+
+    fun close() {
+        db.close()
+        tempDir.deleteRecursively()
+    }
+}
+
+private class NullTotalCountTelephonyProviderGateway(
+    private val delegate: AospSimulatingTelephonyProvider,
+    private val failSmsInsertOnCallNumber: Int? = null,
+    private val smsInsertCounter: AtomicInteger? = null,
+) : TelephonyProviderGateway by delegate {
+    override fun querySmsSyncDelta(
+        afterProviderId: Long,
+        limit: Int,
+    ): ProviderSyncDelta = delegate.querySmsSyncDelta(afterProviderId, limit).copy(totalProviderRowCount = null)
+
+    override fun queryMmsSyncDelta(
+        afterProviderId: Long,
+        limit: Int,
+    ): ProviderSyncDelta = delegate.queryMmsSyncDelta(afterProviderId, limit).copy(totalProviderRowCount = null)
+
+    override fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage {
+        val callNumber = smsInsertCounter?.incrementAndGet()
+        if (failSmsInsertOnCallNumber != null && callNumber == failSmsInsertOnCallNumber) {
+            throw IOException("Simulated provider SMS insert failure on call #$callNumber")
+        }
+        return delegate.insertSms(envelope)
+    }
 }
 
 private class TestOnboardingStore(

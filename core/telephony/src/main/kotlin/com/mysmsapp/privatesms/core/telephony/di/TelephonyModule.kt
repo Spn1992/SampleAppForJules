@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSystemCapabilitySnapshotCoo
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.MessageDeletionCleanupCoordinator
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.ProviderRestoreSyncHook
 import com.mysmsapp.privatesms.core.telephony.ScheduledMessageCleanupHook
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
@@ -224,6 +225,7 @@ abstract class TelephonyModule {
             deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
             radioDispatcher: Lazy<ScheduledSmsRadioDispatcher>,
             retentionPreferencesStore: RetentionPreferencesStore,
+            syncReconciler: Lazy<TelephonySyncReconciler>,
         ): VaultTrashStateMachine =
             VaultTrashStateMachine(
                 dao = dao,
@@ -241,6 +243,10 @@ abstract class TelephonyModule {
                 recycleBinRetentionMillisProvider = {
                     retentionPreferencesStore.getPreferences().recycleBin.retentionMillis
                 },
+                providerRestoreSyncHook =
+                    ProviderRestoreSyncHook { restoredRecords ->
+                        syncReconciler.get().registerRestoredProviderMessages(restoredRecords)
+                    },
             )
 
         @Provides
