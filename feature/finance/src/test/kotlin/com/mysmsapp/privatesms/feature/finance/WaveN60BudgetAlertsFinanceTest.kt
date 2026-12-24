@@ -213,6 +213,215 @@ class WaveN60BudgetAlertsFinanceTest {
         }
 
     @Test
+    @Suppress("LongMethod")
+    fun `PassbookBudgetAlertEvaluationSupport allocates split legs across built-in, custom, and deleted custom categories`() =
+        runBlocking {
+            val zone = ZoneId.of("Asia/Kolkata")
+            val ym = YearMonth.of(2026, 12)
+            val bounds = PassbookBudgetAlertEvaluationSupport.monthEpochBounds(ym, zone)
+            val nowMs = bounds.first + 3_600_000L
+
+            val customStore =
+                RoomPassbookCustomCategoryStore(
+                    appMetadataDao = database.appMetadataDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            val petCreated = customStore.addCustomCategory("Pet Care") as PassbookCustomCategoryCreateResult.Created
+            val petKey = petCreated.category.key
+            val deletedCustomKey = PassbookCategoryKey.custom("deleted_custom_cat")
+
+            val localMetaStore =
+                RoomPassbookLocalMetadataStore(
+                    context = app,
+                    appMetadataDao = database.appMetadataDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            localMetaStore.setAnnotation(
+                transactionId = "txn_swiggy_split",
+                note = "",
+                tags = emptyList(),
+                categorySplits =
+                    listOf(
+                        TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING), 100_000L),
+                        TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING), 300_000L),
+                        TransactionCategorySplit(petKey, 130_000L),
+                        TransactionCategorySplit(deletedCustomKey, 70_000L),
+                    ),
+            )
+            localMetaStore.setAnnotation(
+                transactionId = "txn_excluded_split",
+                note = "",
+                tags = emptyList(),
+                excludedFromSpend = true,
+                categorySplits =
+                    listOf(
+                        TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING), 500_000L),
+                    ),
+            )
+
+            upsertRecurringBudget(PassbookMonthlyBudgetEntity.SCOPE_OVERALL, 1_500_000L, nowMs)
+            upsertRecurringBudget(
+                PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.FOOD_AND_DINING.name),
+                500_000L,
+                nowMs,
+            )
+            upsertRecurringBudget(PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.SHOPPING.name), 300_000L, nowMs)
+            upsertRecurringBudget(PassbookMonthlyBudgetEntity.categoryScopeKey(petKey.rawKey), 150_000L, nowMs)
+            upsertRecurringBudget(PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.OTHER.name), 70_000L, nowMs)
+            upsertRecurringBudget(PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.TRAVEL.name), 200_000L, nowMs)
+
+            val txns =
+                listOf(
+                    sampleDebitTxn(id = "txn_swiggy_split", merchant = "Swiggy", amountPaise = 600_000L, occurredAtMs = nowMs),
+                    sampleDebitTxn(id = "txn_uber_unsplit", merchant = "Uber", amountPaise = 200_000L, occurredAtMs = nowMs + 1_000L),
+                    sampleDebitTxn(id = "txn_excluded_split", merchant = "Swiggy", amountPaise = 500_000L, occurredAtMs = nowMs + 2_000L),
+                )
+
+            val summary =
+                PassbookBudgetAlertEvaluationSupport.evaluateCurrentMonthSummary(
+                    yearMonth = ym,
+                    monthTransactions = txns,
+                    daos =
+                        PassbookBudgetEvaluationDaos(
+                            budgetDao = database.passbookMonthlyBudgetDao(),
+                            categoryOverrideDao = database.passbookCategoryOverrideDao(),
+                            appMetadataDao = database.appMetadataDao(),
+                        ),
+                    monthBounds = bounds,
+                )
+
+            assertEquals(800_000L, summary.overallProgress?.spentPaise)
+            assertEquals(BudgetAlertLevel.NORMAL, summary.overallProgress?.alertLevel)
+
+            val foodProgress = summary.categoryProgresses.first { it.category == PassbookExpenseCategory.FOOD_AND_DINING }
+            assertEquals(100_000L, foodProgress.spentPaise)
+            assertEquals(BudgetAlertLevel.NORMAL, foodProgress.alertLevel)
+            assertTrue(summary.activeAlerts.none { it.category == PassbookExpenseCategory.FOOD_AND_DINING })
+
+            val shoppingProgress = summary.categoryProgresses.first { it.category == PassbookExpenseCategory.SHOPPING }
+            assertEquals(300_000L, shoppingProgress.spentPaise)
+            assertEquals(BudgetAlertLevel.EXCEEDED_100, shoppingProgress.alertLevel)
+
+            val petProgress = summary.categoryProgresses.first { it.categoryKey == petKey }
+            assertEquals(130_000L, petProgress.spentPaise)
+            assertEquals(BudgetAlertLevel.WARNING_80, petProgress.alertLevel)
+
+            val otherProgress = summary.categoryProgresses.first { it.category == PassbookExpenseCategory.OTHER }
+            assertEquals(70_000L, otherProgress.spentPaise)
+            assertEquals(BudgetAlertLevel.EXCEEDED_100, otherProgress.alertLevel)
+
+            val travelProgress = summary.categoryProgresses.first { it.category == PassbookExpenseCategory.TRAVEL }
+            assertEquals(200_000L, travelProgress.spentPaise)
+            assertEquals(BudgetAlertLevel.EXCEEDED_100, travelProgress.alertLevel)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `PassbookBudgetAlertEvaluationSupport scales split legs proportionally for linked refunds and personal share`() =
+        runBlocking {
+            val zone = ZoneId.of("Asia/Kolkata")
+            val ym = YearMonth.of(2026, 12)
+            val bounds = PassbookBudgetAlertEvaluationSupport.monthEpochBounds(ym, zone)
+            val nowMs = bounds.first + 3_600_000L
+
+            val localMetaStore =
+                RoomPassbookLocalMetadataStore(
+                    context = app,
+                    appMetadataDao = database.appMetadataDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            localMetaStore.setAnnotation(
+                transactionId = "txn_split_refund",
+                note = "",
+                tags = emptyList(),
+                categorySplits =
+                    listOf(
+                        TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING), 70_000L),
+                        TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING), 30_000L),
+                    ),
+            )
+            localMetaStore.linkRefund(
+                refundTransactionId = "txn_refund_credit",
+                debitTransactionId = "txn_split_refund",
+                appliedAmountPaise = 40_000L,
+            )
+            localMetaStore.setAnnotation(
+                transactionId = "txn_split_personal",
+                note = "",
+                tags = emptyList(),
+                personalSharePaise = 50_000L,
+                categorySplits =
+                    listOf(
+                        TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING), 60_000L),
+                        TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL), 40_000L),
+                    ),
+            )
+
+            upsertRecurringBudget(PassbookMonthlyBudgetEntity.SCOPE_OVERALL, 120_000L, nowMs)
+            upsertRecurringBudget(PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.SHOPPING.name), 80_000L, nowMs)
+            upsertRecurringBudget(
+                PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.FOOD_AND_DINING.name),
+                20_000L,
+                nowMs,
+            )
+            upsertRecurringBudget(PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.TRAVEL.name), 20_000L, nowMs)
+
+            val txns =
+                listOf(
+                    sampleDebitTxn(id = "txn_split_refund", merchant = "Amazon", amountPaise = 100_000L, occurredAtMs = nowMs),
+                    sampleDebitTxn(id = "txn_split_personal", merchant = "Flipkart", amountPaise = 100_000L, occurredAtMs = nowMs + 1_000L),
+                )
+
+            val summary =
+                PassbookBudgetAlertEvaluationSupport.evaluateCurrentMonthSummary(
+                    yearMonth = ym,
+                    monthTransactions = txns,
+                    daos =
+                        PassbookBudgetEvaluationDaos(
+                            budgetDao = database.passbookMonthlyBudgetDao(),
+                            categoryOverrideDao = database.passbookCategoryOverrideDao(),
+                            appMetadataDao = database.appMetadataDao(),
+                        ),
+                    monthBounds = bounds,
+                )
+
+            // 60_000 (refunded) + 50_000 (personal share) = 110_000 / 120_000 -> WARNING_80
+            assertEquals(110_000L, summary.overallProgress?.spentPaise)
+            assertEquals(BudgetAlertLevel.WARNING_80, summary.overallProgress?.alertLevel)
+
+            // Shopping: 42_000 + 30_000 = 72_000 / 80_000 = 90% -> WARNING_80
+            val shoppingProgress = summary.categoryProgresses.first { it.category == PassbookExpenseCategory.SHOPPING }
+            assertEquals(72_000L, shoppingProgress.spentPaise)
+            assertEquals(BudgetAlertLevel.WARNING_80, shoppingProgress.alertLevel)
+
+            // Food: 18_000 / 20_000 = 90% -> WARNING_80
+            val foodProgress = summary.categoryProgresses.first { it.category == PassbookExpenseCategory.FOOD_AND_DINING }
+            assertEquals(18_000L, foodProgress.spentPaise)
+            assertEquals(BudgetAlertLevel.WARNING_80, foodProgress.alertLevel)
+
+            // Travel: 20_000 / 20_000 = 100% -> EXCEEDED_100
+            val travelProgress = summary.categoryProgresses.first { it.category == PassbookExpenseCategory.TRAVEL }
+            assertEquals(20_000L, travelProgress.spentPaise)
+            assertEquals(BudgetAlertLevel.EXCEEDED_100, travelProgress.alertLevel)
+        }
+
+    private suspend fun upsertRecurringBudget(
+        scopeKey: String,
+        limitPaise: Long,
+        updatedAtMs: Long,
+    ) {
+        database.passbookMonthlyBudgetDao().upsert(
+            PassbookMonthlyBudgetEntity(
+                scopeKey = scopeKey,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                limitPaise = limitPaise,
+                dismissedAlertLevel = null,
+                updatedAtEpochMillis = updatedAtMs,
+            ),
+        )
+    }
+
+    @Test
     fun `PassbookBudgetEditorDialog toggle has 48dp height, contentDescription, and toggles opt-out state without hiding inline banners`() {
         val toggledValues = mutableListOf<Boolean>()
         composeRule.setContent {
