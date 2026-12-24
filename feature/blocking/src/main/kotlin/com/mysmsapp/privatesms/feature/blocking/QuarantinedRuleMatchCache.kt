@@ -14,6 +14,7 @@ internal data class QuarantinedScanConfig(
     val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     val maxMessagesToScan: Int = QuarantinedRuleMatchCache.DEFAULT_MAX_MESSAGES_TO_SCAN,
     val maxQuarantinedResults: Int = QuarantinedRuleMatchCache.DEFAULT_MAX_QUARANTINED_RESULTS,
+    val onCandidatesEvaluated: () -> Unit = {},
 )
 
 /**

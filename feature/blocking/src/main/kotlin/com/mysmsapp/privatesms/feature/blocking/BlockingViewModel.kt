@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -247,6 +248,8 @@ class BlockingViewModel(
     private var quarantineFilterJob: Job? = null
     private var quarantineFilterGeneration: Long = 0L
     private var quarantineDatasetGeneration: Long = 0L
+    internal val currentQuarantineDatasetGeneration: Long
+        get() = quarantineDatasetGeneration
     private var activePreviewSnapshot: DraftRulePreviewSnapshot? = null
     private var previewSnapshotGeneration: Long = 0L
     private var allRules: List<BlockRuleItem> = emptyList()
@@ -723,8 +726,10 @@ class BlockingViewModel(
         quarantineFilterJob?.cancel()
         observeQuarantinedJob =
             viewModelScope.launch {
+                var hasLoadedInitial = false
                 repository
                     .observeQuarantinedMessages()
+                    .distinctUntilChanged()
                     .catch {
                         quarantineFilterJob?.cancel()
                         _uiState.update { current ->
@@ -738,6 +743,10 @@ class BlockingViewModel(
                             )
                         }
                     }.collect { messages ->
+                        if (hasLoadedInitial && messages == allQuarantinedMessages) {
+                            return@collect
+                        }
+                        hasLoadedInitial = true
                         allQuarantinedMessages = messages
                         quarantineDatasetGeneration++
                         val nextStats = computeSpamProtectionStats(allRules, messages)
