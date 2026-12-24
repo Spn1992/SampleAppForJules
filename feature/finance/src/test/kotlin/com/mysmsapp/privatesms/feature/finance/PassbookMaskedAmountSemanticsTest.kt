@@ -343,6 +343,52 @@ class PassbookMaskedAmountSemanticsTest {
         assertZeroSpokenBullets()
     }
 
+    @Test
+    fun monthlyBudgetSummaryCard_announcesSpokenHiddenLabelWithoutBullets() {
+        val overall =
+            PassbookBudgetProgress(
+                scopeKey = "OVERALL",
+                yearMonth = "2026-11",
+                isMonthOverride = true,
+                category = null,
+                limitPaise = 100_000L,
+                spentPaise = 120_000L,
+                remainingPaise = 0L,
+                overspentPaise = 20_000L,
+                utilizationRatio = 1.2f,
+                utilizationPercent = 120,
+                alertLevel = BudgetAlertLevel.EXCEEDED_100,
+                isAlertDismissed = false,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookMonthlyBudgetSummaryCard(
+                    isMonthlyBudgetScope = true,
+                    overallProgress = overall,
+                    hasAnyBudget = true,
+                    monthLabel = "Nov 2026",
+                    hideBalances = true,
+                    onOpenBudgetEditor = {},
+                    onSwitchToMonth = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val summaryCd =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertTrue("Monthly budget summary CD must include Amount hidden: $summaryCd", summaryCd.contains("Amount hidden"))
+        assertFalse("Monthly budget summary CD must not contain bullets: $summaryCd", summaryCd.contains('•'))
+        assertZeroSpokenBullets()
+    }
+
     @Suppress("LongMethod")
     @Test
     fun accountCards_bankCreditCardWithBillAndWallet_announceSpokenHiddenLabelWithoutBullets() {
