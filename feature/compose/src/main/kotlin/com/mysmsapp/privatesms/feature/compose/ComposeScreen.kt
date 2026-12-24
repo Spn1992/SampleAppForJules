@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -53,15 +52,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -106,7 +101,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalcu
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
-import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSettings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -4839,9 +4833,13 @@ private fun ContactSuggestionsCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    ContactSuggestionAvatar(
+                    ComposeContactAvatar(
                         initials = contact.avatarInitials,
                         photoUri = contact.photoThumbnailUri,
+                        baseSize = 40.dp,
+                        maxFontScale = 1.5f,
+                        maxDimensionPx = 128,
+                        initialsTextStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -4887,51 +4885,6 @@ private fun ContactSuggestionsCard(
                     modifier = Modifier.size(20.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ContactSuggestionAvatar(
-    initials: String,
-    photoUri: String?,
-) {
-    val colors = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photoUri) {
-        value =
-            if (photoUri.isNullOrBlank()) {
-                null
-            } else {
-                withContext(Dispatchers.IO) {
-                    decodeSampledLocalImage(context, photoUri, maxDimensionPx = 128)
-                }
-            }
-    }
-
-    val avatarSize = 40.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
-    Box(
-        modifier =
-            Modifier
-                .size(avatarSize)
-                .clip(CircleShape)
-                .background(colors.secondaryContainer),
-        contentAlignment = Alignment.Center,
-    ) {
-        val loaded = bitmap
-        if (loaded != null) {
-            Image(
-                bitmap = loaded,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Text(
-                text = initials,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.primary,
-            )
         }
     }
 }

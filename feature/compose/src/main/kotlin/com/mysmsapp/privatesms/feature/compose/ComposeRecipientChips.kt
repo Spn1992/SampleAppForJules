@@ -47,8 +47,10 @@ import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
@@ -361,9 +363,13 @@ private fun ComposeRecipientInputChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RecipientChipAvatar(
+            ComposeContactAvatar(
                 initials = chip.initials,
                 photoUri = chip.photoThumbnailUri,
+                baseSize = 24.dp,
+                maxFontScale = 2f,
+                maxDimensionPx = 96,
+                initialsTextStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             )
             Text(
                 text = chip.label,
@@ -391,24 +397,28 @@ private fun ComposeRecipientInputChip(
 }
 
 @Composable
-private fun RecipientChipAvatar(
+internal fun ComposeContactAvatar(
     initials: String,
     photoUri: String?,
+    baseSize: Dp,
+    maxFontScale: Float,
+    maxDimensionPx: Int,
+    initialsTextStyle: TextStyle,
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photoUri) {
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photoUri, key2 = maxDimensionPx) {
         value =
             if (photoUri.isNullOrBlank()) {
                 null
             } else {
                 withContext(Dispatchers.IO) {
-                    decodeSampledLocalImage(context, photoUri, maxDimensionPx = 96)
+                    decodeSampledLocalImage(context, photoUri, maxDimensionPx = maxDimensionPx)
                 }
             }
     }
 
-    val avatarSize = 24.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    val avatarSize = baseSize * LocalDensity.current.fontScale.coerceIn(1f, maxFontScale)
     Box(
         modifier =
             Modifier
@@ -429,7 +439,7 @@ private fun RecipientChipAvatar(
         } else {
             Text(
                 text = initials,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = initialsTextStyle,
                 color = colors.primary,
                 maxLines = 1,
             )
