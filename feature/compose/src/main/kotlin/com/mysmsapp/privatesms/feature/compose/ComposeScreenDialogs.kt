@@ -1,23 +1,15 @@
 package com.mysmsapp.privatesms.feature.compose
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.MultiNumberContactPickerDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 
@@ -65,57 +57,17 @@ internal fun ComposeScreenDialogs(
         )
     }
     if (uiState.multiNumberContactChoices.isNotEmpty()) {
-        val contactName = uiState.multiNumberContactChoices.first().displayName
-        val fallbackTitle = stringResource(R.string.compose_choose_phone_number_title)
-        PrivateSmsAlertDialog(
-            onDismissRequest = onDismissMultiNumberContactDialog,
-            modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
-            title = contactName.ifBlank { fallbackTitle },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    uiState.multiNumberContactChoices.forEachIndexed { index, choice ->
-                        PrivateSmsInteractiveRowSurface(
-                            onClick = { onSelectMultiNumberContact(choice) },
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .semantics { role = Role.Button }
-                                    .testTag("compose_multi_number_option_$index"),
-                            shape = MaterialTheme.shapes.small,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = choice.phoneNumber,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                choice.phoneTypeLabel?.takeIf { it.isNotBlank() }?.let { typeLabel ->
-                                    Text(
-                                        text = typeLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(
-                    onClick = onDismissMultiNumberContactDialog,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.compose_cancel_action))
-                }
-            },
+        MultiNumberContactPickerDialog(
+            items = uiState.multiNumberContactChoices,
+            contactDisplayName = uiState.multiNumberContactChoices.first().displayName,
+            fallbackTitle = stringResource(R.string.compose_choose_phone_number_title),
+            cancelLabel = stringResource(R.string.compose_cancel_action),
+            primaryText = { it.phoneNumber },
+            secondaryText = { it.phoneTypeLabel },
+            onSelect = onSelectMultiNumberContact,
+            onDismiss = onDismissMultiNumberContactDialog,
+            dialogTestTag = ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG,
+            optionTestTagPrefix = "compose_multi_number_option",
         )
     }
 }
