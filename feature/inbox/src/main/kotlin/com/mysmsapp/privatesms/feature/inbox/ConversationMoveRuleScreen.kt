@@ -135,6 +135,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -162,6 +163,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -5320,7 +5322,193 @@ private fun Modifier.messageSelectionSemantics(
         }
     }
 
-@Suppress("CyclomaticComplexMethod")
+private data class SmsBubbleVisualStyle(
+    val containerColor: Color,
+    val contentColor: Color,
+    val linkColor: Color,
+    val shape: Shape,
+    val border: BorderStroke?,
+    val maxWidth: Dp,
+    val innerColumnWidthModifier: Modifier,
+    val bubbleAlignment: Alignment,
+    val isOutbound: Boolean,
+    val testTag: String,
+)
+
+private fun MmsMessageMeta?.trimmedSubjectOrNull(): String? = this?.subject?.trim()?.takeIf { it.isNotEmpty() }
+
+@Composable
+private fun SmsBubbleContainer(
+    entry: ConversationMessageEntry,
+    mmsMeta: MmsMessageMeta?,
+    style: SmsBubbleVisualStyle,
+    searchQuery: String,
+    chatFontScale: Float,
+    isSelected: Boolean,
+    suppressEntityActionChips: Boolean,
+    swipeToReplyEnabled: Boolean,
+    callbacks: ConversationRowCallbacks,
+    header: (@Composable () -> Unit)? = null,
+    footer: @Composable () -> Unit,
+) {
+    val item = entry.item
+    val reactions = entry.reactions
+    val messageId = item.sms.messageId
+    val isOtpMessage = MessageLabel.OTP in item.decision.labels
+    val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
+    val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
+    val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
+    val onReplyAction = remember(messageId, callbacks) { { callbacks.onReplyMessage(messageId) } }
+    val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
+    val onPhoneClick = remember(isOtpMessage, callbacks) { { phone: String -> callbacks.onPhoneClick(phone, isOtpMessage) } }
+    val onEmailClick = remember(isOtpMessage, callbacks) { { email: String -> callbacks.onEmailClick(email, isOtpMessage) } }
+    val onReactionClick = remember(messageId, callbacks) { { callbacks.onReactionClick(messageId) } }
+    val colors = MaterialTheme.colorScheme
+    val selectActionLabel =
+        stringResource(if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message)
+    val replyActionLabel = stringResource(R.string.inbox_a11y_reply_message)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (style.isOutbound) Alignment.End else Alignment.Start,
+    ) {
+        header?.invoke()
+        SwipeToReplyBubbleContainer(
+            messageId = messageId,
+            isOutbound = style.isOutbound,
+            enabled = swipeToReplyEnabled,
+            onSwipeReply = onReplyAction,
+        ) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = style.bubbleAlignment) {
+                Surface(
+                    color = style.containerColor,
+                    shape = style.shape,
+                    border = style.border,
+                    modifier =
+                        Modifier
+                            .widthIn(max = style.maxWidth)
+                            .messageSelectionSemantics(
+                                isSelected = isSelected,
+                                selectActionLabel = selectActionLabel,
+                                onToggleSelectionAction = onToggleSelectionAction,
+                                replyActionLabel = replyActionLabel,
+                                onReplyAction = onReplyAction,
+                            ).combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
+                            .testTag(style.testTag),
+                ) {
+                    Column(
+                        modifier = style.innerColumnWidthModifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (mmsMeta != null && mmsMeta.parts.isNotEmpty()) {
+                            MmsPartsBlock(mmsMeta = mmsMeta, isOutbound = style.isOutbound, callbacks = callbacks)
+                        }
+
+                        val mmsSubject = mmsMeta.trimmedSubjectOrNull()
+                        val displayBody =
+                            remember(item.sms.body, mmsSubject) {
+                                stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject)
+                            }
+                        val parsedQuote = remember(displayBody) { SmsInlineQuoteSupport.parseInlineQuotedMessage(displayBody) }
+                        val bodyTextToRender = parsedQuote?.replyBody ?: displayBody
+                        if (parsedQuote != null) {
+                            val originalMessageId =
+                                remember(messageId, parsedQuote.quotedText, callbacks) {
+                                    callbacks.resolveQuotedOriginalMessageId(messageId, parsedQuote.quotedText)
+                                }
+                            QuotedMessageCard(
+                                messageId = messageId,
+                                quotedText = parsedQuote.quotedText,
+                                isOutbound = style.isOutbound,
+                                contentColor = style.contentColor,
+                                chatFontScale = chatFontScale,
+                                onJumpToOriginal = originalMessageId?.let { targetId -> { callbacks.onJumpToQuotedMessage(targetId) } },
+                            )
+                        }
+                        if (mmsSubject != null) {
+                            val baseSubjectStyle = MaterialTheme.typography.titleSmall
+                            Text(
+                                text = mmsSubject,
+                                style =
+                                    baseSubjectStyle.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = baseSubjectStyle.fontSize * chatFontScale,
+                                        lineHeight = 20.sp * chatFontScale,
+                                    ),
+                                color = style.contentColor,
+                                modifier = Modifier.testTag("mms_bubble_subject_$messageId"),
+                            )
+                        }
+
+                        if (bodyTextToRender.isNotBlank()) {
+                            val annotatedBody =
+                                remember(
+                                    bodyTextToRender,
+                                    searchQuery,
+                                    style.linkColor,
+                                    colors.tertiaryContainer,
+                                    colors.onTertiaryContainer,
+                                    onUrlClick,
+                                    callbacks,
+                                ) {
+                                    buildMessageBodyAnnotatedString(
+                                        body = bodyTextToRender,
+                                        searchQuery = searchQuery,
+                                        highlightColors =
+                                            MessageBodyHighlightColors(
+                                                linkColor = style.linkColor,
+                                                searchHighlightBackground = colors.tertiaryContainer,
+                                                searchHighlightContent = colors.onTertiaryContainer,
+                                            ),
+                                        callbacks = MessageLinkCallbacks(onUrlClick, onPhoneClick, onEmailClick),
+                                    )
+                                }
+                            val baseBodyStyle = MaterialTheme.typography.bodyLarge
+                            Text(
+                                text = annotatedBody,
+                                style =
+                                    baseBodyStyle.copy(
+                                        fontSize = baseBodyStyle.fontSize * chatFontScale,
+                                        lineHeight = 23.sp * chatFontScale,
+                                    ),
+                                color = style.contentColor,
+                            )
+                        }
+
+                        footer()
+
+                        val defaultCalendarEventTitle = stringResource(R.string.inbox_calendar_event_default_title)
+                        val entityActionChips =
+                            rememberEntityActionChipCandidates(
+                                body = displayBody,
+                                messageTimestampEpochMs = item.sms.timestampEpochMs,
+                                isOtpMessage = isOtpMessage,
+                                suppressEntityActionChips = suppressEntityActionChips,
+                                defaultEventTitle = defaultCalendarEventTitle,
+                            )
+                        if (!entityActionChips.isEmpty) {
+                            MessageEntityActionChipsRow(
+                                messageId = messageId,
+                                candidates = entityActionChips,
+                                isOutbound = style.isOutbound,
+                                onAddToCalendarClick = callbacks.onAddToCalendar,
+                                onOpenInMapsClick = callbacks.onOpenInMaps,
+                                onCopyReferenceCodeClick = callbacks.onCopyReferenceCode,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        BubbleReactionsSection(
+            messageId = messageId,
+            reactions = reactions,
+            alignEnd = style.isOutbound,
+            onReactionClick = onReactionClick,
+        )
+    }
+}
+
 @Composable
 private fun IncomingSmsBubble(
     entry: ConversationMessageEntry,
@@ -5339,251 +5527,81 @@ private fun IncomingSmsBubble(
     callbacks: ConversationRowCallbacks,
 ) {
     val item = entry.item
-    val isFirstInGroup = entry.isFirstInGroup
-    val reactions = entry.reactions
-    val messageId = item.sms.messageId
     val isOtpMessage = MessageLabel.OTP in item.decision.labels
-    val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
-    val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
-    val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
-    val onReplyAction = remember(messageId, callbacks) { { callbacks.onReplyMessage(messageId) } }
-    val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
-    val onPhoneClick = remember(isOtpMessage, callbacks) { { phone: String -> callbacks.onPhoneClick(phone, isOtpMessage) } }
-    val onEmailClick = remember(isOtpMessage, callbacks) { { email: String -> callbacks.onEmailClick(email, isOtpMessage) } }
-    val onReactionClick = remember(messageId, callbacks) { { callbacks.onReactionClick(messageId) } }
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
     val baseBubbleShape = MaterialTheme.shapes.large
     val shape =
-        if (isFirstInGroup) {
+        if (entry.isFirstInGroup) {
             baseBubbleShape.copy(topStart = MaterialTheme.shapes.extraSmall.topStart)
         } else {
             baseBubbleShape
         }
 
     if (mmsMeta != null && mmsMeta.isPendingOrFailedDownload()) {
-        val onRetryMmsDownload =
-            remember(mmsMeta.mmsId, callbacks) {
-                { callbacks.onRetryMmsDownload(mmsMeta.mmsId) }
-            }
+        val onRetryMmsDownload = remember(mmsMeta.mmsId, callbacks) { { callbacks.onRetryMmsDownload(mmsMeta.mmsId) } }
         Column(modifier = Modifier.fillMaxWidth()) {
-            IncomingSenderAttributionLabel(
-                label = senderAttributionLabel,
-                messageId = item.sms.messageId,
-            )
-            IncomingMmsDownloadStatusCard(
-                mmsMeta = mmsMeta,
-                shape = shape,
-                onRetryMmsDownload = onRetryMmsDownload,
-            )
+            IncomingSenderAttributionLabel(label = senderAttributionLabel, messageId = item.sms.messageId)
+            IncomingMmsDownloadStatusCard(mmsMeta = mmsMeta, shape = shape, onRetryMmsDownload = onRetryMmsDownload)
         }
         return
     }
 
     val bgColor =
-        if (isHighlighted) {
-            colors.secondaryContainer
-        } else {
-            chatBubblePalette?.incomingContainer ?: colors.surfaceContainerHigh
-        }
+        if (isHighlighted) colors.secondaryContainer else chatBubblePalette?.incomingContainer ?: colors.surfaceContainerHigh
     val textColor = if (isHighlighted) colors.onSecondaryContainer else colors.onSurface
     val metaColor = extended.subtleText
     val borderStroke =
-        if (isHighlighted) {
-            BorderStroke(2.dp, colors.primary)
-        } else {
-            BorderStroke(1.dp, extended.controlBorder)
-        }
+        if (isHighlighted) BorderStroke(2.dp, colors.primary) else BorderStroke(1.dp, extended.controlBorder)
+    val hasMmsParts = !mmsMeta?.parts.isNullOrEmpty()
+    val extractedOtpCode =
+        remember(item.sms.body, isOtpMessage) { if (isOtpMessage) extractOtpCodeForBubble(item.sms.body) else null }
+    var otpCopied by remember(item.sms.messageId, extractedOtpCode) { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.Start,
-    ) {
-        IncomingSenderAttributionLabel(
-            label = senderAttributionLabel,
-            messageId = item.sms.messageId,
-        )
-        val hasMmsParts = !mmsMeta?.parts.isNullOrEmpty()
-        val extractedOtpCode =
-            remember(item.sms.body, isOtpMessage) {
-                if (isOtpMessage) extractOtpCodeForBubble(item.sms.body) else null
-            }
-        var otpCopied by remember(item.sms.messageId, extractedOtpCode) { mutableStateOf(false) }
-        val selectActionLabel =
-            stringResource(
-                if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message,
-            )
-        val replyActionLabel = stringResource(R.string.inbox_a11y_reply_message)
-        SwipeToReplyBubbleContainer(
-            messageId = messageId,
-            isOutbound = false,
-            enabled = swipeToReplyEnabled,
-            onSwipeReply = onReplyAction,
-        ) {
-            Surface(
-                color = bgColor,
+    SmsBubbleContainer(
+        entry = entry,
+        mmsMeta = mmsMeta,
+        style =
+            SmsBubbleVisualStyle(
+                containerColor = bgColor,
+                contentColor = textColor,
+                linkColor = colors.primary,
                 shape = shape,
                 border = borderStroke,
-                modifier =
-                    Modifier
-                        .widthIn(max = 288.dp)
-                        .messageSelectionSemantics(
-                            isSelected = isSelected,
-                            selectActionLabel = selectActionLabel,
-                            onToggleSelectionAction = onToggleSelectionAction,
-                            replyActionLabel = replyActionLabel,
-                            onReplyAction = onReplyAction,
-                        ).combinedClickable(
-                            role = Role.Button,
-                            onClick = onClick,
-                            onLongClick = onLongClick,
-                        ).testTag("sms_bubble_${item.sms.messageId}"),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .then(if (hasMmsParts) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (hasMmsParts && mmsMeta != null) {
-                        MmsPartsBlock(
-                            mmsMeta = mmsMeta,
-                            isOutbound = false,
-                            callbacks = callbacks,
-                        )
-                    }
-
-                    val mmsSubject = mmsMeta?.subject?.trim()?.takeIf { it.isNotEmpty() }
-                    val displayBody =
-                        remember(item.sms.body, mmsSubject) {
-                            stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject)
-                        }
-                    val parsedQuote =
-                        remember(displayBody) {
-                            SmsInlineQuoteSupport.parseInlineQuotedMessage(displayBody)
-                        }
-                    val bodyTextToRender = parsedQuote?.replyBody ?: displayBody
-                    if (parsedQuote != null) {
-                        val originalMessageId =
-                            remember(messageId, parsedQuote.quotedText, callbacks) {
-                                callbacks.resolveQuotedOriginalMessageId(messageId, parsedQuote.quotedText)
-                            }
-                        QuotedMessageCard(
-                            messageId = messageId,
-                            quotedText = parsedQuote.quotedText,
-                            isOutbound = false,
-                            contentColor = textColor,
-                            chatFontScale = chatFontScale,
-                            onJumpToOriginal =
-                                originalMessageId?.let { targetId ->
-                                    { callbacks.onJumpToQuotedMessage(targetId) }
-                                },
-                        )
-                    }
-                    if (mmsSubject != null) {
-                        val baseSubjectStyle = MaterialTheme.typography.titleSmall
-                        Text(
-                            text = mmsSubject,
-                            style =
-                                baseSubjectStyle.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = baseSubjectStyle.fontSize * chatFontScale,
-                                    lineHeight = 20.sp * chatFontScale,
-                                ),
-                            color = textColor,
-                            modifier = Modifier.testTag("mms_bubble_subject_${item.sms.messageId}"),
-                        )
-                    }
-
-                    if (bodyTextToRender.isNotBlank()) {
-                        val annotatedBody =
-                            remember(
-                                bodyTextToRender,
-                                searchQuery,
-                                colors.primary,
-                                colors.tertiaryContainer,
-                                colors.onTertiaryContainer,
-                                onUrlClick,
-                                callbacks,
-                            ) {
-                                buildMessageBodyAnnotatedString(
-                                    body = bodyTextToRender,
-                                    searchQuery = searchQuery,
-                                    highlightColors =
-                                        MessageBodyHighlightColors(
-                                            linkColor = colors.primary,
-                                            searchHighlightBackground = colors.tertiaryContainer,
-                                            searchHighlightContent = colors.onTertiaryContainer,
-                                        ),
-                                    callbacks =
-                                        MessageLinkCallbacks(
-                                            onUrlClick = onUrlClick,
-                                            onPhoneClick = onPhoneClick,
-                                            onEmailClick = onEmailClick,
-                                        ),
-                                )
-                            }
-                        val baseBodyStyle = MaterialTheme.typography.bodyLarge
-                        Text(
-                            text = annotatedBody,
-                            style =
-                                baseBodyStyle.copy(
-                                    fontSize = baseBodyStyle.fontSize * chatFontScale,
-                                    lineHeight = 23.sp * chatFontScale,
-                                ),
-                            color = textColor,
-                        )
-                    }
-
-                    IncomingBubbleFooter(
-                        item = item,
-                        isHighlighted = isHighlighted,
-                        isStarred = isStarred,
-                        isOtpMessage = isOtpMessage,
-                        extractedOtpCode = extractedOtpCode,
-                        otpCopied = otpCopied,
-                        metaColor = metaColor,
-                        onCopyOtpClick = { code ->
-                            otpCopied = true
-                            callbacks.onCopyOtp(code)
-                        },
-                        simLabel = incomingSimLabel,
-                        bubbleContainerColor = bgColor,
-                        resolvedSimColors = resolvedSimColors,
-                    )
-                    val defaultCalendarEventTitle = stringResource(R.string.inbox_calendar_event_default_title)
-                    val entityActionChips =
-                        rememberEntityActionChipCandidates(
-                            body = displayBody,
-                            messageTimestampEpochMs = item.sms.timestampEpochMs,
-                            isOtpMessage = isOtpMessage,
-                            suppressEntityActionChips = suppressEntityActionChips,
-                            defaultEventTitle = defaultCalendarEventTitle,
-                        )
-                    if (!entityActionChips.isEmpty) {
-                        MessageEntityActionChipsRow(
-                            messageId = messageId,
-                            candidates = entityActionChips,
-                            isOutbound = false,
-                            onAddToCalendarClick = callbacks.onAddToCalendar,
-                            onOpenInMapsClick = callbacks.onOpenInMaps,
-                            onCopyReferenceCodeClick = callbacks.onCopyReferenceCode,
-                        )
-                    }
-                }
-            }
-        }
-        BubbleReactionsSection(
-            messageId = item.sms.messageId,
-            reactions = reactions,
-            alignEnd = false,
-            onReactionClick = onReactionClick,
-        )
-    }
+                maxWidth = 288.dp,
+                innerColumnWidthModifier = if (hasMmsParts) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max),
+                bubbleAlignment = Alignment.CenterStart,
+                isOutbound = false,
+                testTag = "sms_bubble_${item.sms.messageId}",
+            ),
+        searchQuery = searchQuery,
+        chatFontScale = chatFontScale,
+        isSelected = isSelected,
+        suppressEntityActionChips = suppressEntityActionChips,
+        swipeToReplyEnabled = swipeToReplyEnabled,
+        callbacks = callbacks,
+        header = { IncomingSenderAttributionLabel(label = senderAttributionLabel, messageId = item.sms.messageId) },
+        footer = {
+            IncomingBubbleFooter(
+                item = item,
+                isHighlighted = isHighlighted,
+                isStarred = isStarred,
+                isOtpMessage = isOtpMessage,
+                extractedOtpCode = extractedOtpCode,
+                otpCopied = otpCopied,
+                metaColor = metaColor,
+                onCopyOtpClick = { code ->
+                    otpCopied = true
+                    callbacks.onCopyOtp(code)
+                },
+                simLabel = incomingSimLabel,
+                bubbleContainerColor = bgColor,
+                resolvedSimColors = resolvedSimColors,
+            )
+        },
+    )
 }
 
-@Suppress("CyclomaticComplexMethod")
 @Composable
 private fun OutboundSmsBubble(
     entry: ConversationMessageEntry,
@@ -5602,25 +5620,13 @@ private fun OutboundSmsBubble(
     callbacks: ConversationRowCallbacks,
 ) {
     val item = entry.item
-    val isFirstInGroup = entry.isFirstInGroup
-    val reactions = entry.reactions
-    val messageId = item.sms.messageId
-    val isOtpMessage = MessageLabel.OTP in item.decision.labels
-    val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
-    val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
-    val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
-    val onReplyAction = remember(messageId, callbacks) { { callbacks.onReplyMessage(messageId) } }
     val onRetryClick = remember(meta.providerUri, callbacks) { { callbacks.onRetryFailedMessage(meta.providerUri) } }
-    val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
-    val onPhoneClick = remember(isOtpMessage, callbacks) { { phone: String -> callbacks.onPhoneClick(phone, isOtpMessage) } }
-    val onEmailClick = remember(isOtpMessage, callbacks) { { email: String -> callbacks.onEmailClick(email, isOtpMessage) } }
-    val onReactionClick = remember(messageId, callbacks) { { callbacks.onReactionClick(messageId) } }
     val colors = MaterialTheme.colorScheme
     val outboundColors = LocalPrivateSmsExtendedColors.current.prominentContainer
     val isFailed = meta.status == OutboundMessageStatus.FAILED
     val baseBubbleShape = MaterialTheme.shapes.large
     val shape =
-        if (isFirstInGroup) {
+        if (entry.isFirstInGroup) {
             baseBubbleShape.copy(topEnd = MaterialTheme.shapes.extraSmall.topEnd)
         } else {
             baseBubbleShape
@@ -5630,179 +5636,45 @@ private fun OutboundSmsBubble(
     val bgColor = if (isFailed) colors.errorContainer else resolvedOutboundContainer
     val bodyColor = if (isFailed) colors.onErrorContainer else resolvedOutboundContent
     val metaColor = resolvedOutboundContent.copy(alpha = 0.85f)
-    val borderStroke = outboundBubbleBorder(isHighlighted, isFailed, colors)
-    val columnWidthModifier = outboundBubbleWidthModifier(isFailed, hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty())
+    val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
 
-    val selectActionLabel =
-        stringResource(
-            if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message,
-        )
-    val replyActionLabel = stringResource(R.string.inbox_a11y_reply_message)
-    SwipeToReplyBubbleContainer(
-        messageId = messageId,
-        isOutbound = true,
-        enabled = swipeToReplyEnabled,
-        onSwipeReply = onReplyAction,
-    ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            Surface(
-                color = bgColor,
+    SmsBubbleContainer(
+        entry = entry,
+        mmsMeta = mmsMeta,
+        style =
+            SmsBubbleVisualStyle(
+                containerColor = bgColor,
+                contentColor = bodyColor,
+                linkColor = bodyColor,
                 shape = shape,
-                border = borderStroke,
-                modifier =
-                    Modifier
-                        .widthIn(max = if (isFailed) 296.dp else 288.dp)
-                        .messageSelectionSemantics(
-                            isSelected = isSelected,
-                            selectActionLabel = selectActionLabel,
-                            onToggleSelectionAction = onToggleSelectionAction,
-                            replyActionLabel = replyActionLabel,
-                            onReplyAction = onReplyAction,
-                        ).combinedClickable(
-                            role = Role.Button,
-                            onClick = onClick,
-                            onLongClick = onLongClick,
-                        ).testTag("outbound_sms_bubble_${item.sms.messageId}"),
-            ) {
-                val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
-                Column(
-                    modifier = columnWidthModifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (hasMmsParts) {
-                        MmsPartsBlock(
-                            mmsMeta = mmsMeta,
-                            isOutbound = true,
-                            callbacks = callbacks,
-                        )
-                    }
-
-                    val mmsSubject = mmsMeta?.subject?.trim()?.takeIf { it.isNotEmpty() }
-                    val displayBody =
-                        remember(item.sms.body, mmsSubject) {
-                            stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject)
-                        }
-                    val parsedQuote =
-                        remember(displayBody) {
-                            SmsInlineQuoteSupport.parseInlineQuotedMessage(displayBody)
-                        }
-                    val bodyTextToRender = parsedQuote?.replyBody ?: displayBody
-                    if (parsedQuote != null) {
-                        val originalMessageId =
-                            remember(messageId, parsedQuote.quotedText, callbacks) {
-                                callbacks.resolveQuotedOriginalMessageId(messageId, parsedQuote.quotedText)
-                            }
-                        QuotedMessageCard(
-                            messageId = messageId,
-                            quotedText = parsedQuote.quotedText,
-                            isOutbound = true,
-                            contentColor = bodyColor,
-                            chatFontScale = chatFontScale,
-                            onJumpToOriginal =
-                                originalMessageId?.let { targetId ->
-                                    { callbacks.onJumpToQuotedMessage(targetId) }
-                                },
-                        )
-                    }
-                    if (mmsSubject != null) {
-                        val baseSubjectStyle = MaterialTheme.typography.titleSmall
-                        Text(
-                            text = mmsSubject,
-                            style =
-                                baseSubjectStyle.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = baseSubjectStyle.fontSize * chatFontScale,
-                                    lineHeight = 20.sp * chatFontScale,
-                                ),
-                            color = bodyColor,
-                            modifier = Modifier.testTag("mms_bubble_subject_${item.sms.messageId}"),
-                        )
-                    }
-
-                    if (bodyTextToRender.isNotBlank()) {
-                        val annotatedBody =
-                            remember(
-                                bodyTextToRender,
-                                searchQuery,
-                                bodyColor,
-                                colors.tertiaryContainer,
-                                colors.onTertiaryContainer,
-                                onUrlClick,
-                                callbacks,
-                            ) {
-                                buildMessageBodyAnnotatedString(
-                                    body = bodyTextToRender,
-                                    searchQuery = searchQuery,
-                                    highlightColors =
-                                        MessageBodyHighlightColors(
-                                            linkColor = bodyColor,
-                                            searchHighlightBackground = colors.tertiaryContainer,
-                                            searchHighlightContent = colors.onTertiaryContainer,
-                                        ),
-                                    callbacks =
-                                        MessageLinkCallbacks(
-                                            onUrlClick = onUrlClick,
-                                            onPhoneClick = onPhoneClick,
-                                            onEmailClick = onEmailClick,
-                                        ),
-                                )
-                            }
-                        val baseBodyStyle = MaterialTheme.typography.bodyLarge
-                        Text(
-                            text = annotatedBody,
-                            style =
-                                baseBodyStyle.copy(
-                                    fontSize = baseBodyStyle.fontSize * chatFontScale,
-                                    lineHeight = 23.sp * chatFontScale,
-                                ),
-                            color = bodyColor,
-                        )
-                    }
-
-                    OutboundBubbleStatusFooter(
-                        isFailed = isFailed,
-                        item = item,
-                        meta = meta,
-                        mmsMeta = mmsMeta,
-                        isStarred = isStarred,
-                        metaColor = metaColor,
-                        bgColor = bgColor,
-                        resolvedSimColors = resolvedSimColors,
-                        availableSims = availableSims,
-                        callbacks = callbacks,
-                        onRetryClick = onRetryClick,
-                    )
-                    val defaultCalendarEventTitle = stringResource(R.string.inbox_calendar_event_default_title)
-                    val entityActionChips =
-                        rememberEntityActionChipCandidates(
-                            body = displayBody,
-                            messageTimestampEpochMs = item.sms.timestampEpochMs,
-                            isOtpMessage = isOtpMessage,
-                            suppressEntityActionChips = suppressEntityActionChips,
-                            defaultEventTitle = defaultCalendarEventTitle,
-                        )
-                    if (!entityActionChips.isEmpty) {
-                        MessageEntityActionChipsRow(
-                            messageId = messageId,
-                            candidates = entityActionChips,
-                            isOutbound = true,
-                            onAddToCalendarClick = callbacks.onAddToCalendar,
-                            onOpenInMapsClick = callbacks.onOpenInMaps,
-                            onCopyReferenceCodeClick = callbacks.onCopyReferenceCode,
-                        )
-                    }
-                }
-            }
-        }
-    }
-    BubbleReactionsSection(
-        messageId = item.sms.messageId,
-        reactions = reactions,
-        alignEnd = true,
-        onReactionClick = onReactionClick,
+                border = outboundBubbleBorder(isHighlighted, isFailed, colors),
+                maxWidth = if (isFailed) 296.dp else 288.dp,
+                innerColumnWidthModifier = outboundBubbleWidthModifier(isFailed, hasMmsParts = hasMmsParts),
+                bubbleAlignment = Alignment.CenterEnd,
+                isOutbound = true,
+                testTag = "outbound_sms_bubble_${item.sms.messageId}",
+            ),
+        searchQuery = searchQuery,
+        chatFontScale = chatFontScale,
+        isSelected = isSelected,
+        suppressEntityActionChips = suppressEntityActionChips,
+        swipeToReplyEnabled = swipeToReplyEnabled,
+        callbacks = callbacks,
+        footer = {
+            OutboundBubbleStatusFooter(
+                isFailed = isFailed,
+                item = item,
+                meta = meta,
+                mmsMeta = mmsMeta,
+                isStarred = isStarred,
+                metaColor = metaColor,
+                bgColor = bgColor,
+                resolvedSimColors = resolvedSimColors,
+                availableSims = availableSims,
+                callbacks = callbacks,
+                onRetryClick = onRetryClick,
+            )
+        },
     )
 }
 
