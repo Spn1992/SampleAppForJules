@@ -51,14 +51,18 @@
 
     <string name="recycle_bin_title">Recycle Bin</string>
     <plurals name="recycle_bin_counts_format">
-        <item quantity="one">%1$d message · Auto-purges in 30 days</item>
-        <item quantity="other">%1$d messages · Auto-purges in 30 days</item>
+        <item quantity="one">%1$d message · Auto-purges in %2$d days</item>
+        <item quantity="other">%1$d messages · Auto-purges in %2$d days</item>
     </plurals>
     <string name="recycle_bin_badge_encrypted">Encrypted locally</string>
     <string name="recycle_bin_loading_status">Loading Recycle Bin status</string>
     <string name="recycle_bin_lead_and_others_format">%1$s and %2$d others can be restored anytime</string>
     <string name="recycle_bin_single_item_format">%1$s can be restored anytime</string>
-    <string name="recycle_bin_empty_description">Deleted chats stay encrypted here for 30 days before permanent purge</string>
+    <string name="recycle_bin_empty_description">Deleted chats stay encrypted here for %1$d days before permanent purge</string>
+    <string name="recycle_bin_retention_label">Auto-purge after</string>
+    <string name="recycle_bin_retention_days_option">%1$d days</string>
+    <string name="recycle_bin_retention_updated_status_format">Recycle Bin retention set to %1$d days for newly deleted messages.</string>
+    <string name="recycle_bin_retention_save_error">Could not update Recycle Bin retention window.</string>
     <string name="recycle_bin_review_cta">Review</string>
     <string name="recycle_bin_empty_cta">Empty bin</string>
 
@@ -220,7 +224,7 @@
     <string name="settings_notifications_channel_row_cd">%1$s. Status: %2$s</string>
 
     <string name="settings_auto_delete_title">Auto-Delete &amp; Cleanup</string>
-    <string name="settings_auto_delete_subtitle">Automatically move older messages to the 30-day Recycle Bin. Unread (when enabled), Starred, and Private Vault messages are never auto-deleted.</string>
+    <string name="settings_auto_delete_subtitle">Automatically move older messages to the %1$d-day Recycle Bin. Unread (when enabled), Starred, and Private Vault messages are never auto-deleted.</string>
     <string name="settings_auto_delete_keep_unread_label">Keep unread messages</string>
     <string name="settings_auto_delete_keep_unread_subtitle">Skip unread messages during automatic cleanup so you don\'t miss anything important.</string>
     <string name="settings_auto_delete_otp_label">One-Time Passwords (OTP)</string>
@@ -254,7 +258,7 @@
     <string name="vault_detail_empty_title">No private messages in Vault</string>
     <string name="vault_detail_empty_body">Conversations you move to Private Vault are stored encrypted on this device and hidden from the main inbox.</string>
     <string name="bin_detail_empty_title">Recycle Bin is empty</string>
-    <string name="bin_detail_empty_body">Deleted messages stay in the Recycle Bin for 30 days so you can restore them before permanent removal.</string>
+    <string name="bin_detail_empty_body">Deleted messages stay in the Recycle Bin for %1$d days so you can restore them before permanent removal.</string>
 
     <string name="settings_screen_title">Settings &amp; Permissions</string>
     <string name="settings_lost_default_sms_title">%1$s is no longer your default SMS app</string>
@@ -278,7 +282,7 @@
     <string name="settings_app_lock_cta">Configure App Lock</string>
 
     <string name="settings_vault_bin_card_title">Private Vault &amp; 30-Day Recycle Bin</string>
-    <string name="settings_vault_bin_card_subtitle">Manage encrypted Private Conversations, review 30-day Recycle Bin items, or restore hidden messages before switching default SMS apps.</string>
+    <string name="settings_vault_bin_card_subtitle">Manage encrypted Private Conversations, review %1$d-day Recycle Bin items, or restore hidden messages before switching default SMS apps.</string>
     <string name="settings_vault_bin_card_cta">Open Vault &amp; Recycle Bin</string>
 
     <string name="settings_summary_title">Install &amp; Privacy Summary</string>
@@ -678,7 +682,7 @@
     <string name="settings_status_spam_auto_delete_set_format">Spam auto-delete set to %1$s.</string>
     <string name="settings_status_retention_keep_unread_enabled">Unread messages will be kept during auto-delete cleanup.</string>
     <string name="settings_status_retention_keep_unread_disabled">Unread messages can now be included in auto-delete cleanup.</string>
-    <string name="settings_status_retention_cleanup_scheduled">Cleanup scheduled. Expired messages will move to the 30-day Recycle Bin.</string>
+    <string name="settings_status_retention_cleanup_scheduled">Cleanup scheduled. Expired messages will move to the %1$d-day Recycle Bin.</string>
     <string name="settings_status_move_rule_deleted">Saved move rule deleted.</string>
     <string name="settings_status_move_rule_updated">Saved move rule updated.</string>
     <string name="settings_status_keyword_min_length">Keyword must be at least 2 characters.</string>

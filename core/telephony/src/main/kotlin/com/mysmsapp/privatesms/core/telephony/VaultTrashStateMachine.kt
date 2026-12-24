@@ -144,6 +144,9 @@ class VaultTrashStateMachine(
     private val offerCleanupHook: OfferCleanupHook = OfferCleanupHook.NO_OP,
     private val pinnedMessageCleanupHook: PinnedMessageCleanupHook = PinnedMessageCleanupHook.NO_OP,
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
+    private val recycleBinRetentionMillisProvider: suspend () -> Long = {
+        VaultTrashTransition.RECYCLE_BIN_RETENTION_MILLIS
+    },
 ) {
     private class RefCountedMutex {
         val mutex = Mutex()
@@ -210,6 +213,11 @@ class VaultTrashStateMachine(
                 }
             }
         }
+    }
+
+    private suspend fun resolveRecycleBinRetentionMillis(): Long {
+        val configured = recycleBinRetentionMillisProvider()
+        return if (configured > 0L) configured else VaultTrashTransition.RECYCLE_BIN_RETENTION_MILLIS
     }
 
     /**
@@ -884,6 +892,12 @@ class VaultTrashStateMachine(
                 )
         val now = clockMillis()
         val newlyEncryptedPaths = mutableListOf<String>()
+        val recycleBinRetentionMillis =
+            if (targetState == MessageStorageState.TRASH_OWNED) {
+                resolveRecycleBinRetentionMillis()
+            } else {
+                0L
+            }
 
         val updatedMeta =
             meta.copy(
@@ -898,7 +912,7 @@ class VaultTrashStateMachine(
                 trashedAtMillis = if (targetState == MessageStorageState.TRASH_OWNED) now else null,
                 purgeEligibleAtMillis =
                     if (targetState == MessageStorageState.TRASH_OWNED) {
-                        now + VaultTrashTransition.RECYCLE_BIN_RETENTION_MILLIS
+                        now + recycleBinRetentionMillis
                     } else {
                         null
                     },
@@ -1304,6 +1318,7 @@ class VaultTrashStateMachine(
         meta: MessageMetaEntity,
         targetState: MessageStorageState,
         now: Long,
+        recycleBinRetentionMillis: Long,
     ): MessageMetaEntity =
         when (targetState) {
             MessageStorageState.TRASH_OWNED ->
@@ -1311,7 +1326,7 @@ class VaultTrashStateMachine(
                     storageState = MessageStorageState.TRASH_OWNED,
                     originBeforeTrash = meta.storageState,
                     trashedAtMillis = now,
-                    purgeEligibleAtMillis = now + VaultTrashTransition.RECYCLE_BIN_RETENTION_MILLIS,
+                    purgeEligibleAtMillis = now + recycleBinRetentionMillis,
                     updatedAtMillis = now,
                 )
             MessageStorageState.VAULT_OWNED ->
@@ -1338,7 +1353,13 @@ class VaultTrashStateMachine(
         deferredVaultedAddresses: MutableSet<String>? = null,
     ): MessageMetaRecord {
         require(!transition.requiresProviderSnapshotAndDelete && !transition.requiresProviderRematerialization)
-        val updatedMeta = buildEncryptedTransitionMeta(meta, targetState, clockMillis())
+        val recycleBinRetentionMillis =
+            if (targetState == MessageStorageState.TRASH_OWNED) {
+                resolveRecycleBinRetentionMillis()
+            } else {
+                0L
+            }
+        val updatedMeta = buildEncryptedTransitionMeta(meta, targetState, clockMillis(), recycleBinRetentionMillis)
         databaseCommitInterceptor.beforeDatabaseCommit(transition, meta.messageMetaId)
         dao.transitionEncryptedOwnershipWithoutProviderIo(
             updatedMeta = updatedMeta,
@@ -1389,7 +1410,16 @@ class VaultTrashStateMachine(
         require(!transition.requiresProviderSnapshotAndDelete && !transition.requiresProviderRematerialization)
         if (metas.isEmpty()) return emptyList()
         val now = clockMillis()
-        val updatedMetas = metas.map { meta -> buildEncryptedTransitionMeta(meta, targetState, now) }
+        val recycleBinRetentionMillis =
+            if (targetState == MessageStorageState.TRASH_OWNED) {
+                resolveRecycleBinRetentionMillis()
+            } else {
+                0L
+            }
+        val updatedMetas =
+            metas.map { meta ->
+                buildEncryptedTransitionMeta(meta, targetState, now, recycleBinRetentionMillis)
+            }
         for (meta in metas) {
             databaseCommitInterceptor.beforeDatabaseCommit(transition, meta.messageMetaId)
         }

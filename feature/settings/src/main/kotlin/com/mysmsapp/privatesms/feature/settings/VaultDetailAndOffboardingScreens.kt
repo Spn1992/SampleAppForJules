@@ -66,6 +66,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
@@ -1009,6 +1010,7 @@ fun RecycleBinReviewScreen(
     onRestoreAllVisible: (List<Long>) -> Unit = { ids -> ids.forEach(onRestoreToInbox) },
     onDeleteMessagesForever: (List<Long>) -> Unit = {},
     onUserInteraction: () -> Unit = {},
+    recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
 ) {
     // Always enforce FLAG_SECURE on Recycle Bin so trashed metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
@@ -1309,7 +1311,11 @@ fun RecycleBinReviewScreen(
                                             modifier = Modifier.semantics { heading() },
                                         )
                                         Text(
-                                            text = stringResource(R.string.bin_detail_empty_body),
+                                            text =
+                                                stringResource(
+                                                    R.string.bin_detail_empty_body,
+                                                    recycleBinRetentionWindow.days,
+                                                ),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

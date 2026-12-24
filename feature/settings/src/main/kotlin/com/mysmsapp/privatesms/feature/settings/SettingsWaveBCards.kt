@@ -600,7 +600,7 @@ internal fun SettingsAutoDeleteCard(
                     )
                 }
                 Text(
-                    text = stringResource(R.string.settings_auto_delete_subtitle),
+                    text = stringResource(R.string.settings_auto_delete_subtitle, preferences.recycleBin.days),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

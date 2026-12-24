@@ -360,7 +360,11 @@ private fun LazyListScope.notificationsPrivacySecurityItems(
         item(key = SettingsItemKeys.NP_VAULT_BIN) {
             SettingsNavigationActionCard(
                 title = stringResource(R.string.settings_vault_bin_card_title),
-                subtitle = stringResource(R.string.settings_vault_bin_card_subtitle),
+                subtitle =
+                    stringResource(
+                        R.string.settings_vault_bin_card_subtitle,
+                        uiState.retentionPreferences.recycleBin.days,
+                    ),
                 ctaLabel = stringResource(R.string.settings_vault_bin_card_cta),
                 buttonTestTag = "settings_open_vault_recycle_bin_button",
                 onClick = onOpenVaultAndRecycleBinClick,
