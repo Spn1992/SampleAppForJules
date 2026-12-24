@@ -111,6 +111,9 @@
     <!-- PrivateSmsLabeledTextField -->
     <string name="labeled_text_field_invalid_fallback_error">Invalid input</string>
 
+    <!-- AccessibleStatePlaceholder -->
+    <string name="state_placeholder_loading_cd">Loading</string>
+
     <!-- PrivateSmsSearchField -->
     <string name="search_field_loading_cd">Searching</string>
     <string name="search_field_clear_cd">Clear search</string>

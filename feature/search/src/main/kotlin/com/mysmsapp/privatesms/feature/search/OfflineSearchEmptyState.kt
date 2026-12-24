@@ -34,7 +34,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -63,7 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 private data class QuickBrowseShortcutItem(
@@ -585,14 +584,13 @@ internal fun SaveSearchPresetDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                OutlinedTextField(
+                PrivateSmsLabeledTextField(
                     value = presetName,
                     onValueChange = { presetName = it.take(SearchPreferencesAndSavedSearchStore.MAX_PRESET_NAME_LENGTH) },
+                    label = stringResource(R.string.offline_search_save_dialog_name_label),
+                    placeholder = stringResource(R.string.offline_search_save_dialog_name_placeholder),
                     singleLine = true,
                     shape = MaterialTheme.shapes.large,
-                    colors = PrivateSmsTextFieldDefaults.outlinedColors(),
-                    label = { Text(stringResource(R.string.offline_search_save_dialog_name_label)) },
-                    placeholder = { Text(stringResource(R.string.offline_search_save_dialog_name_placeholder)) },
                     modifier =
                         Modifier
                             .fillMaxWidth()

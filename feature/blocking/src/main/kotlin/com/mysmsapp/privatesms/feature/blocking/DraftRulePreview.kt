@@ -13,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Preview
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -34,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -301,6 +302,7 @@ internal fun DraftRulePreviewSection(
                 }
 
                 DraftRulePreviewState.Loading -> {
+                    val loadingText = stringResource(R.string.blocking_preview_loading)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -310,7 +312,9 @@ internal fun DraftRulePreviewSection(
                                     liveRegion = LiveRegionMode.Polite
                                 }.testTag("add_block_rule_preview_loading"),
                     ) {
-                        CircularProgressIndicator(
+                        AccessibleProgressIndicator(
+                            contentDescription = loadingText,
+                            variant = AccessibleProgressIndicatorVariant.Circular,
                             modifier =
                                 Modifier
                                     .size(16.dp)
@@ -318,7 +322,7 @@ internal fun DraftRulePreviewSection(
                             strokeWidth = 2.dp,
                         )
                         Text(
-                            text = stringResource(R.string.blocking_preview_loading),
+                            text = loadingText,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )

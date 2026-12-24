@@ -17,7 +17,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
@@ -415,11 +415,11 @@ internal fun SettingsSmsSignatureCard(
             )
 
             if (isSignatureEnabled) {
-                OutlinedTextField(
+                PrivateSmsLabeledTextField(
                     value = globalDraft,
                     onValueChange = { globalDraft = it },
-                    label = { Text(stringResource(R.string.settings_sms_signature_global_label)) },
-                    placeholder = { Text(stringResource(R.string.settings_sms_signature_global_placeholder)) },
+                    label = stringResource(R.string.settings_sms_signature_global_label),
+                    placeholder = stringResource(R.string.settings_sms_signature_global_placeholder),
                     singleLine = true,
                     modifier =
                         Modifier
@@ -490,11 +490,11 @@ private fun PerSimSignatureEditorRow(
         onDispose { onDirtyChanged(false) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
+        PrivateSmsLabeledTextField(
             value = draft,
             onValueChange = { draft = it },
-            label = { Text(stringResource(R.string.settings_sms_signature_per_sim_label, sim.chipLabel)) },
-            placeholder = { Text(stringResource(R.string.settings_sms_signature_per_sim_placeholder, sim.chipLabel)) },
+            label = stringResource(R.string.settings_sms_signature_per_sim_label, sim.chipLabel),
+            placeholder = stringResource(R.string.settings_sms_signature_per_sim_placeholder, sim.chipLabel),
             singleLine = true,
             modifier =
                 Modifier

@@ -104,7 +104,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -7481,11 +7480,13 @@ private fun ConversationReplySubjectField(
 ) {
     val colors = MaterialTheme.colorScheme
     val clearCd = stringResource(R.string.inbox_reply_subject_clear_cd)
-    OutlinedTextField(
+    PrivateSmsLabeledTextField(
         value = subject,
         onValueChange = { next ->
             onSubjectChanged?.invoke(sanitizeMmsSubjectInput(next))
         },
+        label = stringResource(R.string.inbox_reply_subject_label),
+        placeholder = stringResource(R.string.inbox_reply_subject_placeholder),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -7493,26 +7494,14 @@ private fun ConversationReplySubjectField(
                 .testTag("conversation_subject_input"),
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyMedium,
-        label = { Text(stringResource(R.string.inbox_reply_subject_label)) },
-        placeholder = {
-            Text(
-                text = stringResource(R.string.inbox_reply_subject_placeholder),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        },
-        supportingText = {
-            Text(
-                text =
-                    stringResource(
-                        R.string.inbox_reply_subject_counter_format,
-                        subject.length,
-                        MMS_SUBJECT_MAX_LENGTH,
-                    ),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.testTag("conversation_subject_counter"),
-            )
-        },
+        supportingText =
+            stringResource(
+                R.string.inbox_reply_subject_counter_format,
+                subject.length,
+                MMS_SUBJECT_MAX_LENGTH,
+            ),
+        supportingTextModifier = Modifier.testTag("conversation_subject_counter"),
+        supportingTextStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant),
         trailingIcon =
             if (subject.isNotEmpty() && onSubjectChanged != null) {
                 {
@@ -7534,7 +7523,6 @@ private fun ConversationReplySubjectField(
                 null
             },
         shape = MaterialTheme.shapes.large,
-        colors = PrivateSmsTextFieldDefaults.outlinedColors(),
     )
 }
 
@@ -7785,25 +7773,20 @@ private fun ConversationReplyBar(
                         onAttachDocumentClick = onAttachDocumentClick,
                     )
 
-                    OutlinedTextField(
+                    PrivateSmsLabeledTextField(
                         value = draft,
                         onValueChange = { next ->
                             updateLocalDraft(next)
                             onDraftChanged(next)
                         },
+                        label = stringResource(R.string.inbox_reply_label),
+                        placeholder = stringResource(R.string.inbox_reply_placeholder),
                         modifier =
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("conversation_reply_input"),
                         textStyle = MaterialTheme.typography.bodyLarge,
-                        label = { Text(stringResource(R.string.inbox_reply_label)) },
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.inbox_reply_placeholder),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        },
                         maxLines = 4,
                         shape = MaterialTheme.shapes.extraLarge,
                         trailingIcon =

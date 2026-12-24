@@ -14,7 +14,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,11 +28,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.util.Locale
@@ -240,6 +242,14 @@ private fun ThreadSearchFullHistoryBanner(
 ) {
     val colors = MaterialTheme.colorScheme
     if (isSearchingFullHistory || isLoadingOlderMessages) {
+        val statusText =
+            stringResource(
+                if (isLoadingOlderMessages && !isSearchingFullHistory) {
+                    R.string.inbox_thread_search_jumping_to_match
+                } else {
+                    R.string.inbox_thread_search_scanning_history
+                },
+            )
         Row(
             modifier =
                 Modifier
@@ -251,20 +261,18 @@ private fun ThreadSearchFullHistoryBanner(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
+            AccessibleProgressIndicator(
+                contentDescription = statusText,
+                variant = AccessibleProgressIndicatorVariant.Circular,
+                modifier =
+                    Modifier
+                        .size(16.dp)
+                        .clearAndSetSemantics {},
                 strokeWidth = 2.dp,
                 color = colors.primary,
             )
             Text(
-                text =
-                    stringResource(
-                        if (isLoadingOlderMessages && !isSearchingFullHistory) {
-                            R.string.inbox_thread_search_jumping_to_match
-                        } else {
-                            R.string.inbox_thread_search_scanning_history
-                        },
-                    ),
+                text = statusText,
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
             )

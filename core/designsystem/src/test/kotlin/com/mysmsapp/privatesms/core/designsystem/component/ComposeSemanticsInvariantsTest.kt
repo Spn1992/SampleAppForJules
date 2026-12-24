@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -162,10 +161,10 @@ class ComposeSemanticsInvariantsTest {
                     ) {
                         Text("Open")
                     }
-                    OutlinedTextField(
+                    PrivateSmsLabeledTextField(
                         value = "",
                         onValueChange = {},
-                        label = { Text("Folder name") },
+                        label = "Folder name",
                         modifier = Modifier.testTag("editable_field"),
                     )
                 }

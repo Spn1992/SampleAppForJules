@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,7 +24,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 /**
@@ -110,9 +112,19 @@ fun AccessibleStatePlaceholder(
                 ) {
                     when (kind) {
                         AccessibleStatePlaceholderKind.Loading -> {
-                            CircularProgressIndicator(
+                            AccessibleProgressIndicator(
+                                contentDescription =
+                                    resolvePlaceholderLoadingDescription(
+                                        iconContentDescription = iconContentDescription,
+                                        message = message,
+                                        title = title,
+                                    ),
+                                variant = AccessibleProgressIndicatorVariant.Circular,
                                 color = iconTint,
-                                modifier = Modifier.size(36.dp),
+                                modifier =
+                                    Modifier
+                                        .size(36.dp)
+                                        .clearAndSetSemantics {},
                             )
                         }
 
@@ -331,3 +343,14 @@ fun AccessibleInlineStatusText(
             },
     )
 }
+
+@Composable
+private fun resolvePlaceholderLoadingDescription(
+    iconContentDescription: String?,
+    message: String,
+    title: String?,
+): String =
+    iconContentDescription?.takeIf { it.isNotBlank() }
+        ?: message.takeIf { it.isNotBlank() }
+        ?: title?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.state_placeholder_loading_cd)

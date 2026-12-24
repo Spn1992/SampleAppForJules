@@ -43,7 +43,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -93,6 +92,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
@@ -4370,33 +4370,29 @@ fun ComposeScreen(
                 }
 
                 if (uiState.shouldShowSubjectField) {
-                    OutlinedTextField(
+                    PrivateSmsLabeledTextField(
                         value = uiState.subject,
                         onValueChange = { raw ->
                             if (!uiState.isSendCountdownActive) {
                                 onSubjectChanged?.invoke(sanitizeMmsSubjectInput(raw))
                             }
                         },
+                        label = stringResource(R.string.compose_subject_label),
+                        placeholder = stringResource(R.string.compose_subject_placeholder),
                         readOnly = uiState.isSendCountdownActive,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .testTag(ComposeTestTags.SUBJECT_INPUT),
-                        label = { Text(stringResource(R.string.compose_subject_label)) },
-                        placeholder = { Text(stringResource(R.string.compose_subject_placeholder)) },
                         singleLine = true,
                         shape = MaterialTheme.shapes.medium,
-                        supportingText = {
-                            Text(
-                                text =
-                                    stringResource(
-                                        R.string.compose_subject_counter_format,
-                                        uiState.subject.length,
-                                        MMS_SUBJECT_MAX_LENGTH,
-                                    ),
-                                modifier = Modifier.testTag(ComposeTestTags.SUBJECT_COUNTER),
-                            )
-                        },
+                        supportingText =
+                            stringResource(
+                                R.string.compose_subject_counter_format,
+                                uiState.subject.length,
+                                MMS_SUBJECT_MAX_LENGTH,
+                            ),
+                        supportingTextModifier = Modifier.testTag(ComposeTestTags.SUBJECT_COUNTER),
                         trailingIcon =
                             if (uiState.subject.isNotEmpty() && onSubjectChanged != null && !uiState.isSendCountdownActive) {
                                 {
@@ -4419,21 +4415,21 @@ fun ComposeScreen(
                     )
                 }
 
-                OutlinedTextField(
+                PrivateSmsLabeledTextField(
                     value = uiState.body,
                     onValueChange = { next ->
                         if (!uiState.isSendCountdownActive) {
                             onBodyChanged(next)
                         }
                     },
+                    label = stringResource(R.string.compose_body_label),
+                    placeholder = stringResource(R.string.compose_body_placeholder),
                     readOnly = uiState.isSendCountdownActive,
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 96.dp)
                             .testTag(ComposeTestTags.BODY_INPUT),
-                    label = { Text(stringResource(R.string.compose_body_label)) },
-                    placeholder = { Text(stringResource(R.string.compose_body_placeholder)) },
                     shape = MaterialTheme.shapes.medium,
                     trailingIcon = {
                         IconButton(
