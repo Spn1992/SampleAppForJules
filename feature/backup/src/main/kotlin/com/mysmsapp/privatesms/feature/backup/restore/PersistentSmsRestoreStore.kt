@@ -891,34 +891,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
                     ) ?: continue
                 val timestampMs = record.updatedAtEpochMillis.takeIf { it > 0L } ?: nowMs
-                var wroteAny = false
-                val customName =
-                    record.customGroupName
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?.take(MAX_GROUP_NAME_LENGTH)
-                if (customName != null) {
-                    entities +=
-                        AppMetadataEntity(
-                            metadataKey = "${BackupSettingsAllowlist.GROUP_CUSTOM_NAME_KEY_PREFIX}$remappedThreadKey",
-                            metadataValue = customName,
-                            createdAtEpochMillis = timestampMs,
-                            updatedAtEpochMillis = timestampMs,
-                        )
-                    wroteAny = true
-                }
-                val themeColor = record.chatThemeColor?.trim()?.takeIf { it.isNotEmpty() }
-                if (themeColor != null) {
-                    entities +=
-                        AppMetadataEntity(
-                            metadataKey = "${BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX}$remappedThreadKey",
-                            metadataValue = themeColor,
-                            createdAtEpochMillis = timestampMs,
-                            updatedAtEpochMillis = timestampMs,
-                        )
-                    wroteAny = true
-                }
-                if (wroteAny) {
+                if (appendThreadCustomizationMetadataEntities(record, remappedThreadKey, timestampMs, entities)) {
                     restoredCount++
                 }
             }
@@ -929,6 +902,56 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             restoredCount
         }
+    }
+
+    private fun appendThreadCustomizationMetadataEntities(
+        record: ThreadCustomizationBackupRecord,
+        remappedThreadKey: String,
+        timestampMs: Long,
+        destination: MutableList<AppMetadataEntity>,
+    ): Boolean {
+        var wroteAny = false
+        val customName =
+            record.customGroupName
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.take(MAX_GROUP_NAME_LENGTH)
+        if (customName != null) {
+            destination +=
+                AppMetadataEntity(
+                    metadataKey = "${BackupSettingsAllowlist.GROUP_CUSTOM_NAME_KEY_PREFIX}$remappedThreadKey",
+                    metadataValue = customName,
+                    createdAtEpochMillis = timestampMs,
+                    updatedAtEpochMillis = timestampMs,
+                )
+            wroteAny = true
+        }
+        val themeColor = record.chatThemeColor?.trim()?.takeIf { it.isNotEmpty() }
+        if (themeColor != null) {
+            destination +=
+                AppMetadataEntity(
+                    metadataKey = "${BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX}$remappedThreadKey",
+                    metadataValue = themeColor,
+                    createdAtEpochMillis = timestampMs,
+                    updatedAtEpochMillis = timestampMs,
+                )
+            wroteAny = true
+        }
+        val repeatIntervalMinutes =
+            record.repeatUnreadIntervalMinutes?.takeIf {
+                it in BackupSettingsAllowlist.REPEAT_UNREAD_INTERVAL_MINUTES_RANGE
+            }
+        if (repeatIntervalMinutes != null) {
+            destination +=
+                AppMetadataEntity(
+                    metadataKey = "${BackupSettingsAllowlist.CHAT_REPEAT_INTERVAL_KEY_PREFIX}$remappedThreadKey",
+                    metadataValue = repeatIntervalMinutes.toString(),
+                    createdAtEpochMillis = timestampMs,
+                    updatedAtEpochMillis = timestampMs,
+                )
+            wroteAny = true
+        }
+        return wroteAny
     }
 
     override suspend fun restorePendingScheduledSmsBatch(

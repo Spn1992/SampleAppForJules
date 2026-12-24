@@ -505,6 +505,7 @@ internal class StreamingDeviceBackupDataSource(
                         chatThemeColor = entry.chatThemeColor,
                         updatedAtEpochMillis = entry.updatedAtEpochMillis,
                         normalizedAddressKey = normalizedAddressKey,
+                        repeatUnreadIntervalMinutes = entry.repeatUnreadIntervalMinutes,
                     ),
                 )
             }
@@ -1071,6 +1072,7 @@ private fun readValidMmsThreadRow(
 private data class MutableThreadCustomization(
     var customGroupName: String? = null,
     var chatThemeColor: String? = null,
+    var repeatUnreadIntervalMinutes: Int? = null,
     var updatedAtEpochMillis: Long = 0L,
 )
 
@@ -1082,6 +1084,7 @@ private suspend fun loadThreadCustomizationsByKey(dao: AppMetadataDao): Map<Stri
         byThreadKey = byThreadKey,
     ) { entry, value ->
         entry.customGroupName = value
+        true
     }
     collectPrefixedThreadCustomization(
         dao = dao,
@@ -1089,6 +1092,20 @@ private suspend fun loadThreadCustomizationsByKey(dao: AppMetadataDao): Map<Stri
         byThreadKey = byThreadKey,
     ) { entry, value ->
         entry.chatThemeColor = value
+        true
+    }
+    collectPrefixedThreadCustomization(
+        dao = dao,
+        prefix = BackupSettingsAllowlist.CHAT_REPEAT_INTERVAL_KEY_PREFIX,
+        byThreadKey = byThreadKey,
+    ) { entry, value ->
+        val intervalMinutes = value.toIntOrNull()
+        if (intervalMinutes != null && intervalMinutes in BackupSettingsAllowlist.REPEAT_UNREAD_INTERVAL_MINUTES_RANGE) {
+            entry.repeatUnreadIntervalMinutes = intervalMinutes
+            true
+        } else {
+            false
+        }
     }
     return byThreadKey
 }
@@ -1098,16 +1115,20 @@ private suspend fun collectPrefixedThreadCustomization(
     dao: AppMetadataDao,
     prefix: String,
     byThreadKey: MutableMap<String, MutableThreadCustomization>,
-    assign: (MutableThreadCustomization, String) -> Unit,
+    assign: (MutableThreadCustomization, String) -> Boolean,
 ) {
     try {
         for (entity in dao.getByKeyPrefix(prefix)) {
             val threadKey = entity.metadataKey.removePrefix(prefix).trim()
             val value = entity.metadataValue.trim()
             if (threadKey.isEmpty() || value.isEmpty()) continue
-            val entry = byThreadKey.getOrPut(threadKey) { MutableThreadCustomization() }
-            assign(entry, value)
-            entry.updatedAtEpochMillis = maxOf(entry.updatedAtEpochMillis, entity.updatedAtEpochMillis)
+            val existing = byThreadKey[threadKey]
+            val candidate = existing ?: MutableThreadCustomization()
+            if (!assign(candidate, value)) continue
+            if (existing == null) {
+                byThreadKey[threadKey] = candidate
+            }
+            candidate.updatedAtEpochMillis = maxOf(candidate.updatedAtEpochMillis, entity.updatedAtEpochMillis)
         }
     } catch (e: CancellationException) {
         throw e
