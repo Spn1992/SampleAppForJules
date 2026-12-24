@@ -168,55 +168,6 @@ object SmsInlineQuoteSupport {
         return resolvedByMessageId
     }
 
-    fun findQuotedOriginalMessageId(
-        quotedText: String,
-        currentMessageId: String,
-        messages: List<EvaluatedSmsMessage>,
-        mmsMetaByMessageId: Map<String, MmsMessageMeta>,
-        attachmentFallbackLabels: Set<String> = emptySet(),
-    ): String? {
-        val normalizedQuote = normalizeInlineWhitespace(quotedText)
-        if (normalizedQuote.isEmpty() || messages.isEmpty()) return null
-        val currentIndex = messages.indexOfLast { it.sms.messageId == currentMessageId }
-        val searchEndIndex = if (currentIndex > 0) currentIndex - 1 else messages.lastIndex
-        val isTruncated =
-            normalizedQuote.endsWith(TRUNCATION_ELLIPSIS) || normalizedQuote.endsWith(UNICODE_ELLIPSIS)
-        val truncatedPrefix =
-            when {
-                normalizedQuote.endsWith(TRUNCATION_ELLIPSIS) ->
-                    normalizedQuote.removeSuffix(TRUNCATION_ELLIPSIS).trimEnd()
-                normalizedQuote.endsWith(UNICODE_ELLIPSIS) ->
-                    normalizedQuote.removeSuffix(UNICODE_ELLIPSIS).trimEnd()
-                else -> normalizedQuote
-            }
-        val matchQuery =
-            QuoteMatchQuery(
-                normalizedQuote = normalizedQuote,
-                truncatedPrefix = truncatedPrefix,
-                isTruncated = isTruncated,
-                isAttachmentFallbackQuote =
-                    attachmentFallbackLabels.any { it.equals(normalizedQuote, ignoreCase = true) },
-            )
-
-        for (index in searchEndIndex downTo 0) {
-            val candidate = messages[index]
-            if (candidate.sms.messageId == currentMessageId) continue
-            val candidateBody = extractComparableCandidateBody(candidate.sms.body)
-            val hasAttachment = !mmsMetaByMessageId[candidate.sms.messageId]?.parts.isNullOrEmpty()
-            if (matchesQuotedCandidate(candidateBody, hasAttachment, matchQuery)) {
-                return candidate.sms.messageId
-            }
-        }
-        return null
-    }
-
-    private data class QuoteMatchQuery(
-        val normalizedQuote: String,
-        val truncatedPrefix: String,
-        val isTruncated: Boolean,
-        val isAttachmentFallbackQuote: Boolean,
-    )
-
     private data class IndexedQuoteCandidate(
         val index: Int,
         val normalizedLower: String,
@@ -266,28 +217,6 @@ object SmsInlineQuoteSupport {
                 ?.takeIf { it.isNotEmpty() }
                 ?: trimmed
         return normalizeInlineWhitespace(unwrapped)
-    }
-
-    private fun matchesQuotedCandidate(
-        candidateBody: String,
-        hasAttachment: Boolean,
-        query: QuoteMatchQuery,
-    ): Boolean {
-        if (candidateBody.isEmpty()) {
-            return query.isAttachmentFallbackQuote && hasAttachment
-        }
-        if (candidateBody.equals(query.normalizedQuote, ignoreCase = true)) {
-            return true
-        }
-        val transliteratedCandidate = SmsSimpleCharacterTransliterator.transliterate(candidateBody)
-        if (transliteratedCandidate.equals(query.normalizedQuote, ignoreCase = true)) {
-            return true
-        }
-        if (query.isTruncated && query.truncatedPrefix.isNotEmpty()) {
-            return candidateBody.startsWith(query.truncatedPrefix, ignoreCase = true) ||
-                transliteratedCandidate.startsWith(query.truncatedPrefix, ignoreCase = true)
-        }
-        return false
     }
 
     private fun normalizeInlineWhitespace(text: String): String = SmsInlineQuoteParser.normalizeInlineWhitespace(text)

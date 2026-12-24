@@ -169,49 +169,44 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
     }
 
     @Test
-    fun findQuotedOriginalMessageId_matchesExactTruncatedTransliteratedAndAttachmentMessages() {
+    fun resolveQuotedOriginalMessageIds_matchesExactTruncatedTransliteratedAndAttachmentMessages() {
         val header = TraiHeaderParser.parse("+919876543210")
         val longText = "Project kickoff agenda: " + "discuss milestones ".repeat(10)
-        val messages =
-            listOf(
-                sampleEvaluated("sms:1", "+919876543210", "Meet at \u201Cna\u00EFve\u201D \u2014 7?", header),
-                sampleEvaluated("sms:2", "+919876543210", longText, header),
-                sampleEvaluated("mms:3", "+919876543210", "", header),
-                sampleEvaluated("sms:4", "You", "> \"Meet at \"naive\" - 7?\"\nSee you!", header),
-            )
-        val mmsMeta = mapOf("mms:3" to createTestMmsMeta(mmsId = 3L, partId = 30L, filename = "photo.jpg"))
-
-        assertEquals(
-            "sms:1",
-            SmsInlineQuoteSupport.findQuotedOriginalMessageId(
-                quotedText = "Meet at \"naive\" - 7?",
-                currentMessageId = "sms:4",
-                messages = messages,
-                mmsMetaByMessageId = mmsMeta,
-            ),
-        )
-        val truncatedQuote =
+        val truncatedAscii =
             SmsInlineQuoteSupport
                 .parseInlineQuotedMessage(SmsInlineQuoteSupport.formatInlineQuotePrefix(longText))!!
                 .quotedText
-        assertEquals(
-            "sms:2",
-            SmsInlineQuoteSupport.findQuotedOriginalMessageId(
-                quotedText = truncatedQuote,
-                currentMessageId = "sms:4",
-                messages = messages,
-                mmsMetaByMessageId = mmsMeta,
-            ),
-        )
-        assertEquals(
-            "mms:3",
-            SmsInlineQuoteSupport.findQuotedOriginalMessageId(
-                quotedText = "Attachment",
-                currentMessageId = "sms:4",
+        val truncatedUnicode = truncatedAscii.removeSuffix("...") + "\u2026"
+        val messages =
+            listOf(
+                sampleEvaluated("sms:0", "+919876543210", "Exact original message", header),
+                sampleEvaluated("sms:1", "+919876543210", "Meet at \u201Cna\u00EFve\u201D \u2014 7?", header),
+                sampleEvaluated("sms:2", "+919876543210", longText, header),
+                sampleEvaluated("mms:3", "+919876543210", "", header),
+                sampleEvaluated("sms:4", "You", "> \"Exact original message\"\nConfirmed!", header),
+                sampleEvaluated("sms:5", "You", "> \"Meet at \"naive\" - 7?\"\nSee you!", header),
+                sampleEvaluated("sms:6", "You", "> \"$truncatedAscii\"\nGot it!", header),
+                sampleEvaluated("sms:7", "You", "> \"$truncatedUnicode\"\nNoted!", header),
+                sampleEvaluated("sms:8", "You", "> \"Attachment\"\nNice photo!", header),
+            )
+        val mmsMeta = mapOf("mms:3" to createTestMmsMeta(mmsId = 3L, partId = 30L, filename = "photo.jpg"))
+
+        val resolved =
+            SmsInlineQuoteSupport.resolveQuotedOriginalMessageIds(
                 messages = messages,
                 mmsMetaByMessageId = mmsMeta,
                 attachmentFallbackLabels = setOf("Attachment"),
+            )
+
+        assertEquals(
+            mapOf(
+                "sms:4" to "sms:0",
+                "sms:5" to "sms:1",
+                "sms:6" to "sms:2",
+                "sms:7" to "sms:2",
+                "sms:8" to "mms:3",
             ),
+            resolved,
         )
     }
 
@@ -600,7 +595,7 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
     }
 
     @Test
-    fun resolveQuotedOriginalMessageIds_matchesFindQuotedOriginalMessageIdParityAcrossEdgeCases() {
+    fun resolveQuotedOriginalMessageIds_resolvesEdgeCasesAcrossDuplicatesTruncationAndAttachments() {
         val header = TraiHeaderParser.parse("+919876543210")
         val longText = "Project kickoff agenda: " + "discuss milestones ".repeat(10)
         val truncatedAscii =
@@ -640,24 +635,13 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
                 "sms:14" to null,
             )
         expectedById.forEach { (messageId, expectedTarget) ->
-            val msg = messages.first { it.sms.messageId == messageId }
-            val parsed = SmsInlineQuoteSupport.parseInlineQuotedMessage(msg.sms.body)!!
-            val legacyTarget =
-                SmsInlineQuoteSupport.findQuotedOriginalMessageId(
-                    quotedText = parsed.quotedText,
-                    currentMessageId = messageId,
-                    messages = messages,
-                    mmsMetaByMessageId = mmsMeta,
-                    attachmentFallbackLabels = fallbacks,
-                )
-            assertEquals("Expected legacy parity for $messageId", expectedTarget, legacyTarget)
-            assertEquals("Expected batch parity for $messageId", legacyTarget, batchResolved[messageId])
+            assertEquals("Expected resolved target for $messageId", expectedTarget, batchResolved[messageId])
         }
         assertNull(batchResolved["sms:14"])
     }
 
     @Test
-    fun resolveQuotedOriginalMessageIds_benchmarkOutperformsLegacyScanOn500MessageNonAsciiThread() {
+    fun resolveQuotedOriginalMessageIds_resolvesAll40QuotedMessagesOn500MessageNonAsciiThread() {
         val header = TraiHeaderParser.parse("+919876543210")
         val messages =
             buildList(500) {
@@ -668,7 +652,7 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
                                 "> \"Deleted non-ASCII quote $index \u2014 \u0928\u092E\u0938\u094D\u0924\u0947\"\nReply $index"
                             index >= 460 -> {
                                 val targetIdx = index - 400
-                                "> \"Message $targetIdx: cafe naive - \u0928\u092E\u0938\u094D\u0924\u0947 \uD83D\uDE80\"\nReply $index"
+                                "> \"Message $targetIdx: caf\u00E9 naive - \u0928\u092E\u0938\u094D\u0924\u0947 \uD83D\uDE80\"\nReply $index"
                             }
                             else ->
                                 "Message $index: caf\u00E9 na\u00EFve \u2014 \u0928\u092E\u0938\u094D\u0924\u0947 \uD83D\uDE80"
@@ -676,39 +660,22 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
                     add(sampleEvaluated("sms:$index", "+919876543210", body, header))
                 }
             }
-        val quotedMessages =
-            messages.mapNotNull { msg ->
-                SmsInlineQuoteSupport.parseInlineQuotedMessage(msg.sms.body)?.let { msg.sms.messageId to it.quotedText }
-            }
-
-        // Warmup
-        SmsInlineQuoteSupport.resolveQuotedOriginalMessageIds(messages, emptyMap())
-
-        val legacyStartNs = System.nanoTime()
-        val legacyResolved =
+        val expectedResolved =
             buildMap {
-                quotedMessages.forEach { (id, quotedText) ->
-                    SmsInlineQuoteSupport
-                        .findQuotedOriginalMessageId(quotedText, id, messages, emptyMap())
-                        ?.let { put(id, it) }
+                for (index in 460 until 500) {
+                    if (index % 2 != 0) {
+                        put("sms:$index", "sms:${index - 400}")
+                    }
                 }
             }
-        val legacyElapsedNs = System.nanoTime() - legacyStartNs
 
-        val batchStartNs = System.nanoTime()
         val batchResolved = SmsInlineQuoteSupport.resolveQuotedOriginalMessageIds(messages, emptyMap())
-        val batchLookupResults =
-            buildMap {
-                quotedMessages.forEach { (id, _) -> batchResolved[id]?.let { put(id, it) } }
-            }
-        val batchElapsedNs = System.nanoTime() - batchStartNs
 
-        assertEquals(legacyResolved, batchLookupResults)
-        assertTrue(
-            "Expected batch resolver (${batchElapsedNs / 1_000_000.0}ms) to be faster than legacy scan " +
-                "(${legacyElapsedNs / 1_000_000.0}ms)",
-            batchElapsedNs < legacyElapsedNs,
-        )
+        assertEquals(expectedResolved, batchResolved)
+        for (index in 460 until 500) {
+            val expected = if (index % 2 != 0) "sms:${index - 400}" else null
+            assertEquals("Expected resolved target for sms:$index", expected, batchResolved["sms:$index"])
+        }
     }
 
     @Test
