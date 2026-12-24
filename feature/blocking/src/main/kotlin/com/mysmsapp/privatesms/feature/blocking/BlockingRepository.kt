@@ -33,6 +33,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -322,12 +324,13 @@ class BlockingRepository internal constructor(
                     combine(
                         messageDao
                             .observeRecentQuarantineCandidates(scanConfig.maxMessagesToScan)
-                            .conflate(),
-                        blockRuleDao.observeAllRules().conflate(),
+                            .conflate()
+                            .distinctUntilChanged(),
+                        blockRuleDao.observeAllRules().conflate().distinctUntilChanged(),
                         observeUnknownSenderContext(),
-                        observeTrustedSenders().conflate(),
+                        observeTrustedSenders().conflate().distinctUntilChanged(),
                         restoredOverrideVersion,
-                    ) { messages, rules, (quarantineMode, outboundParticipatedSenders), trustedSenders, _ ->
+                    ) { messages, rules, (quarantineMode, normalizedOutboundSenders), trustedSenders, _ ->
                         if (trustedSenders != cachedTrustedSendersSource) {
                             cachedTrustedSendersSource = trustedSenders.toList()
                             compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
@@ -341,7 +344,7 @@ class BlockingRepository internal constructor(
                             buildUnknownSenderPredicate(
                                 quarantineMode = quarantineMode,
                                 messages = messages,
-                                outboundParticipatedSenders = outboundParticipatedSenders,
+                                normalizedOutboundSenders = normalizedOutboundSenders,
                             )
                         val matched =
                             matchCache.evaluateCandidates(
@@ -350,13 +353,14 @@ class BlockingRepository internal constructor(
                                 matcher = blockRuleMatcher,
                                 isUnknownSenderMessage = isUnknownSenderMessage,
                             )
+                        scanConfig.onCandidatesEvaluated()
                         if (matched.isEmpty()) return@combine emptyList()
                         val restoredIds = loadRestoredOverrideMessageIds(matched.map { it.smsId })
                         matched.filterNot { item ->
                             item.smsId in restoredIds ||
                                 compiledTrustedSenders.isTrusted(item.senderAddress)
                         }
-                    },
+                    }.distinctUntilChanged(),
                 )
             } finally {
                 latestPreviewSnapshot = null
@@ -364,11 +368,25 @@ class BlockingRepository internal constructor(
         }.flowOn(scanConfig.computeDispatcher)
     }
 
-    private fun observeUnknownSenderContext(): Flow<Pair<UnknownSenderQuarantineMode, List<String>>> =
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeUnknownSenderContext(): Flow<Pair<UnknownSenderQuarantineMode, Set<String>>> =
         observeUnknownSenderQuarantineMode()
-            .conflate()
-            .combine(observeOutboundParticipatedSenders().conflate()) { mode, outboundSenders ->
-                mode to outboundSenders
+            .distinctUntilChanged()
+            .flatMapLatest { mode ->
+                if (!mode.isEnabled) {
+                    flowOf(mode to emptySet())
+                } else {
+                    observeOutboundParticipatedSenders()
+                        .conflate()
+                        .map { outboundSenders ->
+                            outboundSenders
+                                .asSequence()
+                                .map { SenderAddressNormalizer.DEFAULT.normalize(it) }
+                                .filter { it.isNotBlank() }
+                                .toSet()
+                        }.distinctUntilChanged()
+                        .map { normalizedSenders -> mode to normalizedSenders }
+                }
             }
 
     private fun observeOutboundParticipatedSenders(): Flow<List<String>> =
@@ -379,18 +397,12 @@ class BlockingRepository internal constructor(
     private fun buildUnknownSenderPredicate(
         quarantineMode: UnknownSenderQuarantineMode,
         messages: List<QuarantineCandidateMessageProjection>,
-        outboundParticipatedSenders: List<String> = emptyList(),
+        normalizedOutboundSenders: Set<String> = emptySet(),
     ): (String, String) -> Boolean {
         val hasContactsPermission = contactsResolver.hasReadContactsPermission()
         if (!quarantineMode.isEnabled || !hasContactsPermission) {
             return { _, _ -> false }
         }
-        val normalizedOutboundSenders =
-            outboundParticipatedSenders
-                .asSequence()
-                .map { SenderAddressNormalizer.DEFAULT.normalize(it) }
-                .filter { it.isNotBlank() }
-                .toSet()
         val phoneSenders =
             messages
                 .asSequence()
