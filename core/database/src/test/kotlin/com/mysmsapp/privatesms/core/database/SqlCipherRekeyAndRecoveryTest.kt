@@ -246,7 +246,7 @@ class SqlCipherRekeyAndRecoveryTest {
             )
         try {
             assertFalse("Encrypted builder must not be called when key unwrap fails", encryptedBuilderCalled)
-            assertTrue(recoveryController.isInRecoveryMode)
+            assertTrue(recoveryController.recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed)
             val state = recoveryController.recoveryState.value as DatabaseKeyRecoveryState.KeyUnwrapFailed
             assertEquals(DatabaseKeyFailureReason.AEAD_TAG_MISMATCH, state.reason)
             assertTrue(state.existingDatabasePreserved)
@@ -297,7 +297,7 @@ class SqlCipherRekeyAndRecoveryTest {
                 preservedDatabasePath = dbFile.absolutePath,
                 message = "Keystore alias missing",
             )
-            assertTrue(controller.isInRecoveryMode)
+            assertTrue(controller.recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed)
 
             val resetResult = controller.resetCorruptedAppDatabase()
             assertTrue(resetResult is DatabaseResetResult.Success)
@@ -311,7 +311,7 @@ class SqlCipherRekeyAndRecoveryTest {
             assertTrue(state is DatabaseKeyRecoveryState.ResetCompleted)
             state as DatabaseKeyRecoveryState.ResetCompleted
             assertEquals(1_750_000_000_000L, state.resetAtEpochMillis)
-            assertFalse(controller.isInRecoveryMode)
+            assertFalse(controller.recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed)
 
             // Subsequent key unwrap succeeds with fresh key
             assertTrue(keyProvider.tryGetOrCreateDatabaseKey() is DatabaseKeyResult.Success)
@@ -425,7 +425,7 @@ class SqlCipherRekeyAndRecoveryTest {
 
         try {
             assertFalse(encryptedBuilderCalled)
-            assertTrue(recoveryController.isInRecoveryMode)
+            assertTrue(recoveryController.recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed)
             assertTrue(dbFile.exists())
             assertArrayEquals(sentinelBytes, dbFile.readBytes())
         } finally {

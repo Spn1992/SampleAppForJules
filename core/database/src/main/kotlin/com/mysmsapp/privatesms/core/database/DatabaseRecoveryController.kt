@@ -68,9 +68,6 @@ interface DatabaseRecoveryController {
 
     val isResetInProgress: StateFlow<Boolean>
 
-    val isInRecoveryMode: Boolean
-        get() = recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed
-
     val requiresAppRestart: Boolean
         get() = (recoveryState.value as? DatabaseKeyRecoveryState.ResetCompleted)?.requiresAppRestart == true
 

@@ -17,7 +17,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -196,7 +195,7 @@ class WaveAg1DatabaseAndRecoveryTest {
         }
 
     @Test
-    fun `SqlCipherRekeyCoordinator exposes UI-ready key health, wrapping rotation, and maintenanceState`() =
+    fun `SqlCipherRekeyCoordinator exposes UI-ready key health, wrapping rotation, and rekey results`() =
         runBlocking {
             val dbFile = File(tempFolder.root, "privatesms_encrypted.db").apply { writeText("cipher") }
             val keyProvider = FakeMaintenanceKeyProvider()
@@ -214,42 +213,32 @@ class WaveAg1DatabaseAndRecoveryTest {
                     recoveryController = recoveryController,
                 )
 
-            assertEquals(DatabaseKeyMaintenanceState.Idle, coordinator.maintenanceState.value)
             val health = coordinator.inspectKeyHealth() as DatabaseKeyHealth.Healthy
             assertEquals(1, health.wrappingKeyVersion)
 
             val rotation = coordinator.rotateWrappingKey() as WrappingKeyRotationResult.Rotated
+            assertEquals(1, rotation.previousVersion)
             assertEquals(2, rotation.newVersion)
-            assertEquals(
-                DatabaseKeyMaintenanceState.WrappingKeyRotated(
-                    previousVersion = 1,
-                    newVersion = 2,
-                    newAlias = "privatesms_sqlcipher_wrapping_key_v2",
-                    previousAliasRetired = true,
-                ),
-                coordinator.maintenanceState.value,
-            )
+            assertEquals("privatesms_sqlcipher_wrapping_key_v2", rotation.newAlias)
+            assertTrue(rotation.previousAliasRetired)
 
             val rekey = coordinator.rekeyDatabase() as SqlCipherRekeyResult.Success
             assertEquals(2, rekey.wrappingKeyVersion)
-            assertEquals(
-                DatabaseKeyMaintenanceState.DatabaseRekeyed(
-                    wrappingKeyVersion = 2,
-                    wrappingKeyAlias = "privatesms_sqlcipher_wrapping_key_v2",
-                ),
-                coordinator.maintenanceState.value,
-            )
+            assertEquals("privatesms_sqlcipher_wrapping_key_v2", rekey.wrappingKeyAlias)
 
-            // Recovery mode blocks wrapping key rotation and sets Failed maintenanceState
+            // Recovery mode blocks wrapping key rotation and database rekeying
             recoveryController.recordKeyUnwrapFailure(
                 reason = DatabaseKeyFailureReason.AEAD_TAG_MISMATCH,
                 existingDatabasePreserved = true,
                 preservedDatabasePath = dbFile.absolutePath,
                 message = "Tag mismatch",
             )
+            assertTrue(recoveryController.recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed)
             val blockedRotation = coordinator.rotateWrappingKey() as WrappingKeyRotationResult.Failed
+            assertEquals(DatabaseKeyFailureReason.KEYSTORE_ERROR, blockedRotation.reason)
             assertTrue(blockedRotation.message.contains("recovery mode"))
-            assertTrue(coordinator.maintenanceState.value is DatabaseKeyMaintenanceState.Failed)
+            val blockedRekey = coordinator.rekeyDatabase() as SqlCipherRekeyResult.Failed
+            assertTrue(blockedRekey.message.contains("recovery mode"))
 
             // Reset sets requiresAppRestart and resets isResetInProgress to false on completion
             assertFalse(recoveryController.isResetInProgress.value)
@@ -258,7 +247,7 @@ class WaveAg1DatabaseAndRecoveryTest {
             assertFalse(recoveryController.isResetInProgress.value)
             val resetState = recoveryController.recoveryState.value as DatabaseKeyRecoveryState.ResetCompleted
             assertTrue(resetState.requiresAppRestart)
-            assertNull((coordinator.maintenanceState.value as? DatabaseKeyMaintenanceState.DatabaseRekeyed))
+            assertTrue(coordinator.rekeyDatabase() is SqlCipherRekeyResult.Failed)
         }
 
     @Suppress("LongParameterList")

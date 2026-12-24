@@ -92,7 +92,7 @@ class AppOnboardingQuickSetupPreferencesStoreTest {
             assertEquals(OtpRetentionWindow.DAYS_7, retentionStore.getPreferences().otp)
             assertTrue(settingsStore.observePreferences().first().hideNotificationPreviews)
             assertTrue(flagSecureStore.isWholeAppFlagSecureEnabled())
-            assertTrue(passbookPrivacyStore.getHideBalancesDefault())
+            assertTrue(passbookPrivacyStore.observeHideBalancesDefault().first())
 
             val passbookVm =
                 PassbookViewModel(
