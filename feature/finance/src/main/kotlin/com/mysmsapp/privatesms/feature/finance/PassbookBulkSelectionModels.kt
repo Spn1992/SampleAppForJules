@@ -59,6 +59,7 @@ sealed interface PassbookBulkUndoAction {
     data class CategoryOverrides(
         val priorCategoryKeyOverrides: Map<String, PassbookCategoryKey?>,
         val priorManualCashCategories: Map<String, PassbookExpenseCategory?> = emptyMap(),
+        val priorAnnotations: Map<String, TransactionAnnotation?> = emptyMap(),
     ) : PassbookBulkUndoAction
 
     data class Annotations(

@@ -576,27 +576,57 @@ class PassbookCategorySplitsTest {
         assertEquals(listOf(50_000L, 20_000L, 14_500L), savedSplits.map { it.amountPaise })
     }
 
-    private fun sampleDebitTransaction(
-        id: String,
-        merchant: String,
-        amountPaise: Long,
-    ): FinancialTransaction =
-        FinancialTransaction(
-            id = id,
-            sourceSmsId = "sms_$id",
-            accountId = "hdfc_4821",
-            institution = "HDFC Bank",
-            accountKind = AccountKind.BANK_ACCOUNT,
-            last4 = "4821",
-            state = FinancialTransactionState.POSTED_EXPENSE,
-            merchantRaw = merchant,
-            merchantNormalized = merchant.uppercase(),
-            merchantDisplayName = merchant,
-            amountPaise = amountPaise,
-            occurredAtEpochMillis = 1_794_652_800_000L,
-            paymentRail = PaymentRail.UPI,
-            direction = TransactionDirection.DEBIT,
+    @Test
+    fun bulkSetCategoryKeyOverride_clearsCategorySplitsAndUndoRestoresThem() {
+        val vm = createSeededViewModel()
+        val debitTxn =
+            vm.uiState.value.summary.settledActivity
+                .first { it.direction == TransactionDirection.DEBIT }
+        val splits =
+            listOf(
+                TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING), 50_000L, "Snacks"),
+                TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING), 34_500L, "Household"),
+            )
+        vm.setTransactionAnnotation(debitTxn.id, note = "Big run", tags = listOf("home"), categorySplits = splits)
+        assertEquals(
+            splits,
+            vm.uiState.value.transactionAnnotations[debitTxn.id]
+                ?.categorySplits,
         )
+
+        val travelKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+        vm.bulkSetCategoryKeyOverride(setOf(debitTxn.id), travelKey, "Travel")
+        val afterBulk = vm.uiState.value.transactionAnnotations[debitTxn.id]
+        assertTrue(afterBulk?.categorySplits.isNullOrEmpty())
+        assertEquals("Big run", afterBulk?.note)
+        assertEquals(listOf("home"), afterBulk?.tags)
+        assertEquals(travelKey, vm.uiState.value.categoryKeyOverrides[debitTxn.id])
+
+        val undoAction =
+            vm.uiState.value.pendingBulkActionFeedback!!
+                .undoAction
+        vm.undoBulkAction(undoAction)
+        assertEquals(
+            splits,
+            vm.uiState.value.transactionAnnotations[debitTxn.id]
+                ?.categorySplits,
+        )
+        assertEquals(null, vm.uiState.value.categoryKeyOverrides[debitTxn.id])
+
+        // Splits-only annotation is removed on bulk recategorization and restored on undo
+        vm.setTransactionAnnotation(debitTxn.id, note = "", tags = emptyList(), categorySplits = splits)
+        vm.bulkSetCategoryKeyOverride(setOf(debitTxn.id), travelKey, "Travel")
+        assertEquals(null, vm.uiState.value.transactionAnnotations[debitTxn.id])
+        vm.undoBulkAction(
+            vm.uiState.value.pendingBulkActionFeedback!!
+                .undoAction,
+        )
+        assertEquals(
+            splits,
+            vm.uiState.value.transactionAnnotations[debitTxn.id]
+                ?.categorySplits,
+        )
+    }
 
     private fun createSeededViewModel(): PassbookViewModel {
         val nov14 = 1_794_652_800_000L
@@ -641,3 +671,25 @@ class PassbookCategorySplitsTest {
         return vm
     }
 }
+
+private fun sampleDebitTransaction(
+    id: String,
+    merchant: String,
+    amountPaise: Long,
+): FinancialTransaction =
+    FinancialTransaction(
+        id = id,
+        sourceSmsId = "sms_$id",
+        accountId = "hdfc_4821",
+        institution = "HDFC Bank",
+        accountKind = AccountKind.BANK_ACCOUNT,
+        last4 = "4821",
+        state = FinancialTransactionState.POSTED_EXPENSE,
+        merchantRaw = merchant,
+        merchantNormalized = merchant.uppercase(),
+        merchantDisplayName = merchant,
+        amountPaise = amountPaise,
+        occurredAtEpochMillis = 1_794_652_800_000L,
+        paymentRail = PaymentRail.UPI,
+        direction = TransactionDirection.DEBIT,
+    )

@@ -128,6 +128,7 @@ object PassbookBudgetAlertEvaluationSupport {
                 .mapNotNull { exp -> exp.category?.let { exp.id to it } }
                 .toMap()
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(localMeta.refundLinks)
+        val customCategoriesById = customMeta.customCategories.associateBy { it.id }
 
         var netSpendPaise = 0L
         val categoryTotalsByKeyPaise = LinkedHashMap<PassbookCategoryKey, Long>()
@@ -135,14 +136,6 @@ object PassbookBudgetAlertEvaluationSupport {
             if (!txn.isInr || txn.occurredAtEpochMillis !in window || txn.accountId in localMeta.hiddenAccountIds) {
                 continue
             }
-            val spend =
-                effectiveSpendPaise(
-                    transaction = txn,
-                    annotation = localMeta.annotations[txn.id],
-                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
-                )
-            if (spend <= 0L) continue
-            netSpendPaise += spend
             val overrideKey = categoryKeyOverrides[txn.id] ?: manualCategories[txn.id]?.let(PassbookCategoryKey::of)
             val resolvedKey =
                 PassbookExpenseCategorizer.categorizeKey(
@@ -151,7 +144,20 @@ object PassbookBudgetAlertEvaluationSupport {
                     merchantRules = customMeta.merchantRules,
                     validCustomCategoryIds = validCustomIds,
                 )
-            categoryTotalsByKeyPaise[resolvedKey] = (categoryTotalsByKeyPaise[resolvedKey] ?: 0L) + spend
+            val fallbackCategory = resolvePassbookCategory(resolvedKey, customCategoriesById)
+            val allocations =
+                resolveCategoryAllocationsPaise(
+                    transaction = txn,
+                    annotation = localMeta.annotations[txn.id],
+                    fallbackCategory = fallbackCategory,
+                    customCategoriesById = customCategoriesById,
+                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
+                )
+            for (allocation in allocations) {
+                netSpendPaise += allocation.amountPaise
+                categoryTotalsByKeyPaise[allocation.categoryKey] =
+                    (categoryTotalsByKeyPaise[allocation.categoryKey] ?: 0L) + allocation.amountPaise
+            }
         }
         return netSpendPaise to categoryTotalsByKeyPaise
     }

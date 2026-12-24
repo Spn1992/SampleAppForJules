@@ -3245,6 +3245,7 @@ class PassbookViewModel(
         if (manualCashUpdates.isNotEmpty()) {
             localMetadataStore.upsertManualCashExpenses(manualCashUpdates)
         }
+        val priorAnnotations = clearCategorySplitsForBulkOverride(targetIds)
         categoryOverrideStore.applyCategoryKeyOverrides(storeUpdates)
         val feedback =
             PassbookBulkActionFeedback(
@@ -3258,19 +3259,40 @@ class PassbookViewModel(
                     PassbookBulkUndoAction.CategoryOverrides(
                         priorCategoryKeyOverrides = priorKeyOverrides,
                         priorManualCashCategories = priorManualCategories,
+                        priorAnnotations = priorAnnotations,
                     ),
             )
         val latestOverrides = categoryOverrideStore.overrides.value
         val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
+        val latestAnnotations = localMetadataStore.annotations.value
         _uiState.update { current ->
             current.copy(
                 categoryOverrides = latestOverrides,
                 categoryKeyOverrides = latestKeyOverrides,
+                transactionAnnotations = latestAnnotations,
                 selectedTransactionIds = emptySet(),
                 isActivitySelectionModeActive = false,
                 pendingBulkActionFeedback = feedback,
             )
         }
+    }
+
+    private fun clearCategorySplitsForBulkOverride(targetIds: Set<String>): Map<String, TransactionAnnotation?> {
+        val existingAnnotations = localMetadataStore.annotations.value
+        val priorAnnotations = LinkedHashMap<String, TransactionAnnotation?>()
+        val clearedAnnotations = LinkedHashMap<String, TransactionAnnotation?>()
+        targetIds.forEach { txnId ->
+            val existing = existingAnnotations[txnId]
+            if (existing != null && existing.categorySplits.isNotEmpty()) {
+                priorAnnotations[txnId] = existing
+                val withoutSplits = existing.copy(categorySplits = emptyList())
+                clearedAnnotations[txnId] = if (withoutSplits.isEmpty) null else withoutSplits
+            }
+        }
+        if (clearedAnnotations.isNotEmpty()) {
+            localMetadataStore.restoreAnnotations(clearedAnnotations)
+        }
+        return priorAnnotations
     }
 
     private fun resolveBulkCategoryStoreUpdate(
@@ -3373,12 +3395,17 @@ class PassbookViewModel(
             is PassbookBulkUndoAction.CategoryOverrides -> {
                 categoryOverrideStore.applyCategoryKeyOverrides(undoAction.priorCategoryKeyOverrides)
                 restoreManualCashCategoriesForUndo(undoAction.priorManualCashCategories)
+                if (undoAction.priorAnnotations.isNotEmpty()) {
+                    localMetadataStore.restoreAnnotations(undoAction.priorAnnotations)
+                }
                 val latestOverrides = categoryOverrideStore.overrides.value
                 val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
+                val latestAnnotations = localMetadataStore.annotations.value
                 _uiState.update { current ->
                     current.copy(
                         categoryOverrides = latestOverrides,
                         categoryKeyOverrides = latestKeyOverrides,
+                        transactionAnnotations = latestAnnotations,
                     )
                 }
             }
