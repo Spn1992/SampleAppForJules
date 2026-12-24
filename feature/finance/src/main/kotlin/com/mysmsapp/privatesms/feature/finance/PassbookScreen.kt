@@ -260,6 +260,10 @@ fun PassbookScreen(
     onUndoBulkAction: ((PassbookBulkUndoAction) -> Unit)? = null,
     onDismissBulkActionFeedback: ((Long) -> Unit)? = null,
     onApplyOverrideWithAmount: ((String, FinancialTransactionState, String?, Long?) -> Unit)? = null,
+    onSelectActivityViewMode: ((PassbookActivityViewMode) -> Unit)? = null,
+    onToggleCalendarDate: ((LocalDate) -> Unit)? = null,
+    onClearCalendarDate: (() -> Unit)? = null,
+    onNavigateCalendarMonth: ((Int) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -546,12 +550,45 @@ fun PassbookScreen(
     var showFinancialMonthStartDayDialog by remember { mutableStateOf(false) }
     var managingRecurringCommitment by remember { mutableStateOf<PassbookRecurringBillItem?>(null) }
     var localSelectedTab by rememberSaveable { mutableStateOf(state.selectedTab) }
+    var localActivityViewMode by rememberSaveable { mutableStateOf(state.activityViewMode) }
+    var localSelectedCalendarDate by remember { mutableStateOf<LocalDate?>(null) }
+    var localCalendarDisplayedYearMonth by remember { mutableStateOf<YearMonth?>(null) }
     val effectiveSelectedTab = selectedTab ?: localSelectedTab
+    val effectiveActivityViewMode =
+        if (onSelectActivityViewMode != null) state.activityViewMode else localActivityViewMode
+    val effectiveSelectedCalendarDate =
+        if (onToggleCalendarDate != null) state.selectedCalendarDate else localSelectedCalendarDate
+    val effectiveCalendarDisplayedYearMonth =
+        if (onNavigateCalendarMonth != null) state.calendarDisplayedYearMonth else localCalendarDisplayedYearMonth
     val effectiveOnSelectTab: (PassbookTab) -> Unit = { tab ->
         if (onSelectTab != null) {
             onSelectTab(tab)
         } else {
             localSelectedTab = tab
+        }
+    }
+    val effectiveOnSelectActivityViewMode: (PassbookActivityViewMode) -> Unit = { mode ->
+        if (onSelectActivityViewMode != null) {
+            onSelectActivityViewMode(mode)
+        } else {
+            localActivityViewMode = mode
+            if (mode == PassbookActivityViewMode.LIST) {
+                localSelectedCalendarDate = null
+            }
+        }
+    }
+    val effectiveOnToggleCalendarDate: (LocalDate) -> Unit = { date ->
+        if (onToggleCalendarDate != null) {
+            onToggleCalendarDate(date)
+        } else {
+            localSelectedCalendarDate = if (localSelectedCalendarDate == date) null else date
+        }
+    }
+    val effectiveOnClearCalendarDate: () -> Unit = {
+        if (onClearCalendarDate != null) {
+            onClearCalendarDate()
+        } else {
+            localSelectedCalendarDate = null
         }
     }
     val effectiveFinancialMonthStartDay =
@@ -572,13 +609,46 @@ fun PassbookScreen(
         }
     }
     val effectiveState =
-        remember(state, effectiveFinancialMonthStartDay) {
-            if (effectiveFinancialMonthStartDay == state.financialMonthStartDay) {
+        remember(
+            state,
+            effectiveFinancialMonthStartDay,
+            effectiveActivityViewMode,
+            effectiveSelectedCalendarDate,
+            effectiveCalendarDisplayedYearMonth,
+        ) {
+            val matchesBaseConfig =
+                effectiveFinancialMonthStartDay == state.financialMonthStartDay &&
+                    effectiveActivityViewMode == state.activityViewMode
+            val matchesCalendarSelection =
+                effectiveSelectedCalendarDate == state.selectedCalendarDate &&
+                    effectiveCalendarDisplayedYearMonth == state.calendarDisplayedYearMonth
+            if (matchesBaseConfig && matchesCalendarSelection) {
                 state
             } else {
-                state.copy(financialMonthStartDay = effectiveFinancialMonthStartDay)
+                state.copy(
+                    financialMonthStartDay = effectiveFinancialMonthStartDay,
+                    activityViewMode = effectiveActivityViewMode,
+                    selectedCalendarDate = effectiveSelectedCalendarDate,
+                    calendarDisplayedYearMonth = effectiveCalendarDisplayedYearMonth,
+                )
             }
         }
+    val effectiveOnNavigateCalendarMonth: (Int) -> Unit = { delta ->
+        if (onNavigateCalendarMonth != null) {
+            onNavigateCalendarMonth(delta)
+        } else {
+            val calendar = effectiveState.activityCalendarMonth
+            val months = calendar.navigableYearMonths
+            val currentIdx = months.indexOf(calendar.displayedYearMonth)
+            if (currentIdx >= 0) {
+                val targetMonth = months[(currentIdx + delta).coerceIn(0, months.lastIndex)]
+                localCalendarDisplayedYearMonth = targetMonth
+                if (localSelectedCalendarDate != null && YearMonth.from(localSelectedCalendarDate) != targetMonth) {
+                    localSelectedCalendarDate = null
+                }
+            }
+        }
+    }
     val effectiveOnSelectPeriodScope: (PassbookPeriodScope) -> Unit = { scope ->
         onSelectPeriodScope?.invoke(scope)
     }
@@ -972,7 +1042,7 @@ fun PassbookScreen(
                 if (effectiveState === state) effectiveState.precomputedAnalytics else null
             val combinedSettledActivity =
                 if (effectiveSelectedTab == PassbookTab.ACTIVITY) {
-                    val filteredSettledActivity = state.filteredSettledActivity
+                    val filteredSettledActivity = effectiveState.filteredSettledActivity
                     val filteredMandateCaps = effectiveState.filteredMandateCaps
                     remember(filteredSettledActivity, filteredMandateCaps) {
                         if (filteredMandateCaps.isEmpty()) {
@@ -983,6 +1053,14 @@ fun PassbookScreen(
                     }
                 } else {
                     emptyList()
+                }
+            val activeCalendarMonth =
+                if (effectiveSelectedTab == PassbookTab.ACTIVITY &&
+                    effectiveActivityViewMode == PassbookActivityViewMode.CALENDAR
+                ) {
+                    effectiveState.activityCalendarMonth
+                } else {
+                    null
                 }
             val selectedTransactionIdsState = rememberUpdatedState(effectiveSelectedTransactionIds)
             val onSettledActivityRowClick =
@@ -1417,7 +1495,10 @@ fun PassbookScreen(
                             onClearAccountFilter = {
                                 effectiveState.selectedAccountId?.let(onToggleAccountFilter)
                             },
-                            onClearAllFilters = onClearAllFilters,
+                            onClearAllFilters = {
+                                effectiveOnClearCalendarDate()
+                                onClearAllFilters()
+                            },
                             onAddManualCashClick = {
                                 editingManualCashExpense = null
                                 showManualCashEditor = true
@@ -1469,6 +1550,25 @@ fun PassbookScreen(
                                                 undoAction = PassbookBulkUndoAction.Annotations(prior),
                                             )
                                     }
+                                }
+                            },
+                            activityViewMode = effectiveActivityViewMode,
+                            calendarMonth = activeCalendarMonth,
+                            onSelectActivityViewMode = effectiveOnSelectActivityViewMode,
+                            onSelectCalendarDate = effectiveOnToggleCalendarDate,
+                            onClearCalendarDate = effectiveOnClearCalendarDate,
+                            onNavigateCalendarMonth = effectiveOnNavigateCalendarMonth,
+                            onReturnToMonthScope = {
+                                effectiveOnSelectPeriodScopeKind(PassbookPeriodScopeKind.MONTH)
+                            },
+                            onCalendarBillClick = { bill ->
+                                when (bill.source) {
+                                    PassbookCalendarBillSource.UPCOMING_MANDATE ->
+                                        bill.transactionId?.let(onSelectTransaction)
+                                    PassbookCalendarBillSource.RECURRING_COMMITMENT ->
+                                        bill.recurringItem?.let { managingRecurringCommitment = it }
+                                    PassbookCalendarBillSource.CARD_BILL_DUE ->
+                                        bill.reminderId?.let(onOpenBillReminder)
                                 }
                             },
                             onRowClick = onSettledActivityRowClick,

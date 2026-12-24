@@ -69,6 +69,7 @@ import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
+import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
 
@@ -138,6 +139,14 @@ internal fun LazyListScope.settledActivityItems(
     onBulkRecategorizeClick: (() -> Unit)? = null,
     onBulkAddTagClick: (() -> Unit)? = null,
     onBulkToggleExcludeSpendClick: (() -> Unit)? = null,
+    activityViewMode: PassbookActivityViewMode = PassbookActivityViewMode.LIST,
+    calendarMonth: PassbookActivityCalendarMonth? = null,
+    onSelectActivityViewMode: ((PassbookActivityViewMode) -> Unit)? = null,
+    onSelectCalendarDate: ((LocalDate) -> Unit)? = null,
+    onClearCalendarDate: (() -> Unit)? = null,
+    onNavigateCalendarMonth: ((Int) -> Unit)? = null,
+    onReturnToMonthScope: (() -> Unit)? = null,
+    onCalendarBillClick: ((PassbookCalendarBillItem) -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     val toggleCategoryKey: (PassbookCategoryKey) -> Unit = { key ->
@@ -153,6 +162,8 @@ internal fun LazyListScope.settledActivityItems(
             topPadding = topPadding,
             isSelectionMode = isSelectionMode,
             hasSelectableItems = combined.isNotEmpty(),
+            activityViewMode = activityViewMode,
+            onSelectActivityViewMode = onSelectActivityViewMode,
             onToggleSelectionMode = onToggleSelectionMode,
             onAddManualCashClick = onAddManualCashClick,
             onExportCsvClick = onExportCsvClick,
@@ -177,6 +188,7 @@ internal fun LazyListScope.settledActivityItems(
                 minAmountPaise = minAmountPaise,
                 maxAmountPaise = maxAmountPaise,
                 periodScope = periodScope,
+                selectedCalendarDate = calendarMonth?.selectedDate,
                 hideBalances = hideBalances,
                 onClearAccountFilter = onClearAccountFilter,
                 onClearCategoryFilter = { selectedCategoryKey?.let(toggleCategoryKey) },
@@ -189,6 +201,7 @@ internal fun LazyListScope.settledActivityItems(
                 onClearTagFilter = onClearTagFilter,
                 onClearAmountFilter = onClearAmountFilter,
                 onClearDateRangeFilter = onClearDateRangeFilter,
+                onClearCalendarDateFilter = { onClearCalendarDate?.invoke() },
                 onClearAllFilters = onClearAllFilters,
             )
         }
@@ -226,6 +239,38 @@ internal fun LazyListScope.settledActivityItems(
         onBulkAddTagClick = onBulkAddTagClick,
         onBulkToggleExcludeSpendClick = onBulkToggleExcludeSpendClick,
     )
+
+    if (activityViewMode == PassbookActivityViewMode.CALENDAR && calendarMonth != null) {
+        item(key = "settled_activity_calendar_grid") {
+            PassbookActivityCalendarCard(
+                calendarMonth = calendarMonth,
+                hideBalances = hideBalances,
+                onSelectDate = { date -> onSelectCalendarDate?.invoke(date) },
+                onNavigateMonth = { delta -> onNavigateCalendarMonth?.invoke(delta) },
+                onReturnToMonthScope = { onReturnToMonthScope?.invoke() },
+                modifier =
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 10.dp),
+            )
+        }
+        val selectedDate = calendarMonth.selectedDate
+        if (selectedDate != null) {
+            item(key = "settled_activity_calendar_selected_day_strip") {
+                PassbookCalendarSelectedDayBillsStrip(
+                    selectedDate = selectedDate,
+                    bills = calendarMonth.selectedDateBills,
+                    hideBalances = hideBalances,
+                    onClearDate = { onClearCalendarDate?.invoke() },
+                    onBillClick = { bill -> onCalendarBillClick?.invoke(bill) },
+                    modifier =
+                        Modifier
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 10.dp),
+                )
+            }
+        }
+    }
 
     if (combined.isEmpty()) {
         item(key = "settled_activity_empty") {
@@ -718,6 +763,8 @@ private fun SettledActivityHeaderRow(
     topPadding: Dp,
     isSelectionMode: Boolean = false,
     hasSelectableItems: Boolean = false,
+    activityViewMode: PassbookActivityViewMode = PassbookActivityViewMode.LIST,
+    onSelectActivityViewMode: ((PassbookActivityViewMode) -> Unit)? = null,
     onToggleSelectionMode: (() -> Unit)? = null,
     onAddManualCashClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
@@ -741,6 +788,12 @@ private fun SettledActivityHeaderRow(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
+            if (onSelectActivityViewMode != null) {
+                PassbookActivityViewModeToggle(
+                    selectedMode = activityViewMode,
+                    onSelectMode = onSelectActivityViewMode,
+                )
+            }
             if (onToggleSelectionMode != null && (hasSelectableItems || isSelectionMode)) {
                 val selectToggleCd =
                     if (isSelectionMode) {

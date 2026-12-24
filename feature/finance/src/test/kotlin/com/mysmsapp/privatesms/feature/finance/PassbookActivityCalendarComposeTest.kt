@@ -1,0 +1,348 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.app.Application
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
+class PassbookActivityCalendarComposeTest {
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val app = ApplicationProvider.getApplicationContext<Application>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                Shadows.shadowOf(app.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    private val indiaZone = ZoneId.of("Asia/Kolkata")
+
+    private fun istNoon(
+        year: Int,
+        month: Int,
+        day: Int,
+    ): Long =
+        LocalDate
+            .of(year, month, day)
+            .atTime(12, 0)
+            .atZone(indiaZone)
+            .toInstant()
+            .toEpochMilli()
+
+    private fun sampleHdfcAccount(): FinancialAccountRef =
+        FinancialAccountRef(
+            accountId = "acc_hdfc_4321",
+            institution = "HDFC Bank",
+            displayName = "HDFC Bank ••4321",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4321",
+            reportedBalancePaise = 5_000_000L,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = istNoon(2026, 3, 15),
+            lastSmsId = "sms_15",
+        )
+
+    private fun sampleSbiCard(): FinancialAccountRef =
+        FinancialAccountRef(
+            accountId = "acc_sbi_9876",
+            institution = "SBI Card",
+            displayName = "SBI Card ••9876",
+            accountKind = AccountKind.CREDIT_CARD,
+            last4 = "9876",
+            reportedBalancePaise = null,
+            availableCreditLimitPaise = 4_500_000L,
+            lastSmsTimestampMillis = istNoon(2026, 3, 14),
+            lastSmsId = "sms_card",
+        )
+
+    private fun sampleExpense(
+        id: String,
+        merchant: String,
+        amountPaise: Long,
+        day: Int,
+        accountId: String,
+    ): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = "sms_$day",
+            accountId = accountId,
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4321",
+            state = FinancialTransactionState.POSTED_EXPENSE,
+            merchantRaw = merchant.uppercase(),
+            merchantNormalized = merchant.lowercase(),
+            merchantDisplayName = merchant,
+            amountPaise = amountPaise,
+            occurredAtEpochMillis = istNoon(2026, 3, day),
+            paymentRail = PaymentRail.UPI,
+            direction = TransactionDirection.DEBIT,
+        )
+
+    private fun sampleMandate(accountId: String): FinancialTransaction =
+        FinancialTransaction(
+            id = "mandate_netflix_15",
+            sourceSmsId = "sms_m15",
+            accountId = accountId,
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4321",
+            state = FinancialTransactionState.UPCOMING_MANDATE,
+            mandateStatus = MandateLifecycleStatus.OPEN,
+            merchantRaw = "NETFLIX",
+            merchantNormalized = "netflix",
+            merchantDisplayName = "Netflix",
+            amountPaise = 64_900L,
+            scheduledDebitEpochMillis = istNoon(2026, 3, 15),
+            occurredAtEpochMillis = istNoon(2026, 3, 14),
+            paymentRail = PaymentRail.UPI_AUTOPAY,
+            direction = TransactionDirection.DEBIT,
+        )
+
+    private fun buildSampleState(
+        hideBalances: Boolean = false,
+        periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
+    ): PassbookUiState {
+        val hdfcAccount = sampleHdfcAccount()
+        val sbiCard = sampleSbiCard()
+        val txnDay10 = sampleExpense("txn_swiggy_10", "Swiggy", 125_000L, 10, hdfcAccount.accountId)
+        val txnDay15 = sampleExpense("txn_dmart_15", "DMart", 240_000L, 15, hdfcAccount.accountId)
+        val mandateDay15 = sampleMandate(hdfcAccount.accountId)
+        val cardBillDay15 =
+            CardBillDueSummary(
+                accountId = sbiCard.accountId,
+                reminderId = "rem_sbi_card_15",
+                totalDuePaise = 450_000L,
+                dueEpochMillis = istNoon(2026, 3, 15),
+                providerName = "SBI Card",
+                maskedLast4 = "9876",
+            )
+        val summary =
+            MonthlyPassbookSummary(
+                monthLabel = "Mar 2026",
+                netSpendPaise = 365_000L,
+                settledExpenseCount = 2,
+                excludedInternalTransferPaise = 0L,
+                excludedMandateCapPaise = 0L,
+                expiredOptOutMandatePaise = 0L,
+                supersededNoticeCount = 0,
+                expiredNoticeCount = 0,
+                accounts = listOf(hdfcAccount, sbiCard),
+                openUpcomingMandates = listOf(mandateDay15),
+                expiredMandates = emptyList(),
+                mandateRegistrations = emptyList(),
+                settledActivity = listOf(txnDay10, txnDay15),
+                allTransactions = listOf(txnDay10, txnDay15, mandateDay15),
+                syncedReminders = emptyList(),
+                spendChartBuckets = emptyList(),
+            )
+        return PassbookUiState(
+            messages = emptyList(),
+            summary = summary,
+            hideBalances = hideBalances,
+            selectedTab = PassbookTab.ACTIVITY,
+            periodScope = periodScope,
+            referenceTimeMillis = istNoon(2026, 3, 14),
+            cardBillDueByAccountId = mapOf(sbiCard.accountId to cardBillDay15),
+        )
+    }
+
+    private fun assertModeToggleDefaultState() {
+        composeRule
+            .onNodeWithTag(PassbookActivityCalendarTestTags.LIST_MODE_BUTTON)
+            .assertIsDisplayed()
+            .assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON)
+            .assertIsDisplayed()
+            .assertIsNotSelected()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun activityHeaderExposesModeToggleAndDaySelectionFiltersTransactionsAndShowsBills() {
+        assertEquals(3, PassbookTab.entries.size)
+        var openedReminderId: String? = null
+        var selectedTxnId: String? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = buildSampleState(),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = { selectedTxnId = it },
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onOpenBillReminder = { openedReminderId = it },
+                )
+            }
+        }
+
+        assertModeToggleDefaultState()
+
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_CARD).assertIsDisplayed()
+
+        val day15Tag = PassbookActivityCalendarTestTags.dayCellTag(LocalDate.of(2026, 3, 15))
+        composeRule
+            .onNodeWithTag(day15Tag)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.onNodeWithTag(day15Tag).assertIsSelected()
+
+        composeRule
+            .onNodeWithTag(
+                "passbook_lazy_list",
+            ).performScrollToNode(hasTestTag(PassbookActivityCalendarTestTags.CALENDAR_SELECTED_DAY_STRIP))
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_SELECTED_DAY_STRIP).assertIsDisplayed()
+        composeRule.onNodeWithText("Netflix").assertIsDisplayed()
+        composeRule.onNodeWithText("SBI Card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.billRowTag("card_bill:acc_sbi_9876:rem_sbi_card_15")).performClick()
+        assertEquals("rem_sbi_card_15", openedReminderId)
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.billRowTag("mandate:mandate_netflix_15")).performClick()
+        assertEquals("mandate_netflix_15", selectedTxnId)
+
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("txn_dmart_15")
+        composeRule.onNodeWithText("DMart").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Swiggy").fetchSemanticsNodes().isEmpty())
+
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag(day15Tag))
+        composeRule.onNodeWithTag(day15Tag).performClick()
+        composeRule.onNodeWithTag(day15Tag).assertIsNotSelected()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("txn_swiggy_10")
+        composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
+    }
+
+    @Test
+    fun hideBalancesMasksCalendarDailyTotalsAndBillAmountsForVisualAndTalkBack() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = buildSampleState(hideBalances = true),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON).performClick()
+        val day15Tag = PassbookActivityCalendarTestTags.dayCellTag(LocalDate.of(2026, 3, 15))
+        composeRule.onNodeWithTag(day15Tag).performClick()
+
+        val day15Node = composeRule.onNodeWithTag(day15Tag).fetchSemanticsNode()
+        val day15Cd = day15Node.config[SemanticsProperties.ContentDescription].joinToString(" ")
+        assertTrue(day15Cd.contains("Amount hidden"))
+        assertFalse(day15Cd.contains("2,400"))
+        assertFalse(day15Cd.contains("2.4k"))
+
+        // Bill strip also masks due amounts without leaking raw values.
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag(PassbookActivityCalendarTestTags.CALENDAR_SELECTED_DAY_STRIP))
+        assertTrue(composeRule.onAllNodesWithText("₹649", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("₹4,500", substring = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun multiMonthScopeSupportsMonthNavigationAndQuickReturnToMonthScope() {
+        composeRule.setContent {
+            var scope by remember { mutableStateOf<PassbookPeriodScope>(PassbookPeriodScope.Quarter(2026, 1)) }
+            MySmsTheme {
+                PassbookScreen(
+                    state = buildSampleState(periodScope = scope),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onSelectPeriodScope = { scope = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON).performClick()
+        composeRule
+            .onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_PREV_MONTH_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MONTH_LABEL)
+            .assertIsDisplayed()
+            .assertTextEquals("Feb 2026")
+
+        composeRule
+            .onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_RETURN_MONTH_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MONTH_LABEL)
+            .assertIsDisplayed()
+            .assertTextEquals("Mar 2026")
+    }
+}
