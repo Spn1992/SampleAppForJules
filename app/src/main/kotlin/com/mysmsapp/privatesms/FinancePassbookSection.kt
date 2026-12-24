@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
@@ -608,7 +609,7 @@ internal fun PassbookPinGateOverlay(
                         try {
                             val result =
                                 withContext(Dispatchers.Default) {
-                                    runCatching { financeAuthSessionManager.unlockWithPin(pin) }
+                                    runSuspendCatching { financeAuthSessionManager.unlockWithPin(pin) }
                                 }
                             when {
                                 result.isFailure -> onPinError(pinVerifyErrorMessage)
@@ -637,7 +638,7 @@ internal fun PassbookPinGateOverlay(
                         try {
                             val configured =
                                 withContext(Dispatchers.Default) {
-                                    runCatching { financeAuthSessionManager.configureFinancePin(pin) }
+                                    runSuspendCatching { financeAuthSessionManager.configureFinancePin(pin) }
                                 }
                             if (configured.isSuccess) {
                                 if (activeMode == PassbookAuthMode.ENABLE_LOCK) {

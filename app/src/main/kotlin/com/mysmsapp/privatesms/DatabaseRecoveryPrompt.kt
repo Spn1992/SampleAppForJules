@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseResetResult
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -348,13 +349,16 @@ fun DatabaseRecoveryOverlay(
                         resetErrorMessage = null
                         scope.launch {
                             val result =
-                                runCatching { onConfirmReset() }.getOrElse { error ->
-                                    DatabaseResetResult.Failed(
-                                        message = resetFailedFallback,
-                                        cause = error,
-                                    )
+                                try {
+                                    runSuspendCatching { onConfirmReset() }.getOrElse { error ->
+                                        DatabaseResetResult.Failed(
+                                            message = resetFailedFallback,
+                                            cause = error,
+                                        )
+                                    }
+                                } finally {
+                                    isResetting = false
                                 }
-                            isResetting = false
                             if (result is DatabaseResetResult.Failed) {
                                 resetErrorMessage =
                                     sanitizeDatabaseResetErrorMessage(

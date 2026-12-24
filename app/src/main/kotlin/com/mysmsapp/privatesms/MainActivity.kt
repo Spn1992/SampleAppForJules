@@ -150,6 +150,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.common.launchGuarded
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
@@ -272,7 +274,6 @@ import com.mysmsapp.privatesms.feature.settings.VaultPinSheet
 import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesStore
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -869,7 +870,7 @@ class MainActivity : FragmentActivity() {
                                         }
                                         roleRefreshGeneration += 1
                                         if (onboardingCompleted && currentlyHeld && !previouslyHeld) {
-                                            preLockScope.launch(Dispatchers.IO) {
+                                            preLockScope.launchGuarded(Dispatchers.IO) {
                                                 resumeSyncCoordinator.reconcileOnResumeIfNeeded(
                                                     roleRestored = true,
                                                     readFingerprint = {
@@ -1082,7 +1083,7 @@ class MainActivity : FragmentActivity() {
                                         onLocked = {},
                                     )
                             } else {
-                                preLockScope.launch(Dispatchers.IO) {
+                                preLockScope.launchGuarded(Dispatchers.IO) {
                                     vaultTrashCoordinator.transitionSenderInVaultTrash(
                                         senderAddress = handoff.senderAddress,
                                         threadId = handoff.threadId,
@@ -1111,9 +1112,9 @@ class MainActivity : FragmentActivity() {
                                 }
                                 InboxAvatarBitmapCache.clear()
                                 if (onboardingState == OnboardingCompletionState.Completed) {
-                                    preLockScope.launch(Dispatchers.IO) {
+                                    preLockScope.launchGuarded(Dispatchers.IO) {
                                         backgroundInboxSorter.refreshInboxIfAuthorized()
-                                        runCatching {
+                                        runSuspendCatching {
                                             telephonySyncReconciler
                                                 .get()
                                                 .refreshContactDisplayTitlesIfNeeded(force = permChanged)
@@ -1150,12 +1151,10 @@ class MainActivity : FragmentActivity() {
                             val shouldReconcileSchedule =
                                 previousMs == 0L || nowMs - previousMs >= RESUME_RECONCILE_MIN_INTERVAL_MS
                             if (shouldReconcileSchedule && lastScheduleReconcileEpochMs.compareAndSet(previousMs, nowMs)) {
-                                preLockScope.launch(Dispatchers.IO) {
-                                    runCatching {
-                                        directBootScheduleCoordinator.reconcileAll(
-                                            ReconcileReason.FOREGROUND_RESUME,
-                                        )
-                                    }
+                                preLockScope.launchGuarded(Dispatchers.IO) {
+                                    directBootScheduleCoordinator.reconcileAll(
+                                        ReconcileReason.FOREGROUND_RESUME,
+                                    )
                                 }
                             }
                             onPauseOrDispose { }
@@ -1178,7 +1177,7 @@ class MainActivity : FragmentActivity() {
                                             roleRestored = roleRestored,
                                         )
                                     ) {
-                                        preLockScope.launch(Dispatchers.IO) {
+                                        preLockScope.launchGuarded(Dispatchers.IO) {
                                             resumeSyncCoordinator.reconcileOnResumeIfNeeded(
                                                 roleRestored = roleRestored,
                                                 readFingerprint = {
@@ -1327,7 +1326,7 @@ class MainActivity : FragmentActivity() {
                                         retryingMmsThreadKeys = retryingMmsThreadKeys + thread.threadKey
                                         resumeScope.launch(Dispatchers.IO) {
                                             val pendingMeta =
-                                                runCatching {
+                                                runSuspendCatching {
                                                     telephonyThreadRepository
                                                         .get()
                                                         .findPendingMmsNotificationForThread(
@@ -1351,7 +1350,7 @@ class MainActivity : FragmentActivity() {
                                                 return@launch
                                             }
                                             val submissionResult =
-                                                runCatching {
+                                                runSuspendCatching {
                                                     mmsTransportCoordinator.get().retryDownloadNotification(
                                                         notificationMmsId = meta.mmsId,
                                                         contentLocation = meta.contentLocation,
@@ -1359,7 +1358,7 @@ class MainActivity : FragmentActivity() {
                                                         subscriptionId = meta.subscriptionId,
                                                     )
                                                 }
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            runSuspendCatching { backgroundInboxSorter.refreshInboxIfAuthorized() }
                                             withContext(Dispatchers.Main) {
                                                 handleMmsRetryOutcome(thread, submissionResult) {
                                                     triggerRetryMmsDownload(thread)
@@ -1604,7 +1603,7 @@ class MainActivity : FragmentActivity() {
                                                         synchronized(observerLock) {
                                                             pendingObserverJob?.cancel()
                                                             pendingObserverJob =
-                                                                resumeScope.launch(Dispatchers.IO) {
+                                                                resumeScope.launchGuarded(Dispatchers.IO) {
                                                                     delay(CONTENT_OBSERVER_DEBOUNCE_MS)
                                                                     val batch = uriBatcher.drain()
                                                                     backgroundInboxSorter.refreshInboxIfAuthorized()
@@ -1612,7 +1611,7 @@ class MainActivity : FragmentActivity() {
                                                                     when (batch) {
                                                                         ObserverReconcileBatch.Empty -> Unit
                                                                         ObserverReconcileBatch.FullCollection -> {
-                                                                            runCatching {
+                                                                            runSuspendCatching {
                                                                                 reconciler.reconcileWithProvider(triggeredUri = null)
                                                                             }
                                                                             resumeSyncCoordinator.recordExternalSync(
@@ -1625,7 +1624,7 @@ class MainActivity : FragmentActivity() {
                                                                         }
                                                                         is ObserverReconcileBatch.TargetedUris -> {
                                                                             for (targetUri in batch.uris) {
-                                                                                runCatching {
+                                                                                runSuspendCatching {
                                                                                     reconciler.reconcileWithProvider(
                                                                                         triggeredUri = targetUri,
                                                                                     )
@@ -2091,7 +2090,7 @@ class MainActivity : FragmentActivity() {
                                         onTogglePinThreads = { targetThreads, pinned ->
                                             resumeScope.launch(Dispatchers.IO) {
                                                 val result =
-                                                    runCatching {
+                                                    runSuspendCatching {
                                                         updateThreadTriageFlags(targetThreads) { existing, now ->
                                                             existing.copy(
                                                                 isPinned = pinned,
@@ -2122,8 +2121,8 @@ class MainActivity : FragmentActivity() {
                                                                     targetThreads.size,
                                                                 ),
                                                             undoAction = {
-                                                                resumeScope.launch(Dispatchers.IO) {
-                                                                    runCatching { restoreThreadTriageSnapshots(previous) }
+                                                                resumeScope.launchGuarded(Dispatchers.IO) {
+                                                                    restoreThreadTriageSnapshots(previous)
                                                                 }
                                                             },
                                                         )
@@ -2134,7 +2133,7 @@ class MainActivity : FragmentActivity() {
                                         onToggleStarThreads = { targetThreads, starred ->
                                             resumeScope.launch(Dispatchers.IO) {
                                                 val result =
-                                                    runCatching {
+                                                    runSuspendCatching {
                                                         updateThreadTriageFlags(targetThreads) { existing, now ->
                                                             existing.copy(
                                                                 isStarred = starred,
@@ -2164,8 +2163,8 @@ class MainActivity : FragmentActivity() {
                                                                     targetThreads.size,
                                                                 ),
                                                             undoAction = {
-                                                                resumeScope.launch(Dispatchers.IO) {
-                                                                    runCatching { restoreThreadTriageSnapshots(previous) }
+                                                                resumeScope.launchGuarded(Dispatchers.IO) {
+                                                                    restoreThreadTriageSnapshots(previous)
                                                                 }
                                                             },
                                                         )
@@ -2176,7 +2175,7 @@ class MainActivity : FragmentActivity() {
                                         onToggleArchiveThreads = { targetThreads, archived ->
                                             resumeScope.launch(Dispatchers.IO) {
                                                 val result =
-                                                    runCatching {
+                                                    runSuspendCatching {
                                                         val timestampByKey =
                                                             targetThreads.associate {
                                                                 it.threadKey to it.timestampEpochMs
@@ -2214,8 +2213,8 @@ class MainActivity : FragmentActivity() {
                                                                     targetThreads.size,
                                                                 ),
                                                             undoAction = {
-                                                                resumeScope.launch(Dispatchers.IO) {
-                                                                    runCatching { restoreThreadTriageSnapshots(previous) }
+                                                                resumeScope.launchGuarded(Dispatchers.IO) {
+                                                                    restoreThreadTriageSnapshots(previous)
                                                                 }
                                                             },
                                                         )
@@ -2226,7 +2225,7 @@ class MainActivity : FragmentActivity() {
                                         onToggleMuteThreads = { targetThreads, muted ->
                                             resumeScope.launch(Dispatchers.IO) {
                                                 val result =
-                                                    runCatching {
+                                                    runSuspendCatching {
                                                         updateThreadTriageFlags(targetThreads) { existing, now ->
                                                             existing.copy(
                                                                 isMuted = muted,
@@ -2256,8 +2255,8 @@ class MainActivity : FragmentActivity() {
                                                                     targetThreads.size,
                                                                 ),
                                                             undoAction = {
-                                                                resumeScope.launch(Dispatchers.IO) {
-                                                                    runCatching { restoreThreadTriageSnapshots(previous) }
+                                                                resumeScope.launchGuarded(Dispatchers.IO) {
+                                                                    restoreThreadTriageSnapshots(previous)
                                                                 }
                                                             },
                                                         )
@@ -2267,7 +2266,7 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onToggleReadThreads = { targetThreads, markRead ->
                                             resumeScope.launch(Dispatchers.IO) {
-                                                val result = runCatching { toggleThreadsReadState(targetThreads, markRead) }
+                                                val result = runSuspendCatching { toggleThreadsReadState(targetThreads, markRead) }
                                                 withContext(Dispatchers.Main) {
                                                     val updated = result.getOrNull()
                                                     when {
@@ -2293,10 +2292,8 @@ class MainActivity : FragmentActivity() {
                                                                         targetThreads.size,
                                                                     ),
                                                                 undoAction = {
-                                                                    resumeScope.launch(Dispatchers.IO) {
-                                                                        runCatching {
-                                                                            toggleThreadsReadState(targetThreads, !markRead)
-                                                                        }
+                                                                    resumeScope.launchGuarded(Dispatchers.IO) {
+                                                                        toggleThreadsReadState(targetThreads, !markRead)
                                                                     }
                                                                 },
                                                             )
@@ -2496,7 +2493,7 @@ class MainActivity : FragmentActivity() {
                                                 onClose = { navController.popBackStack() },
                                                 onRefreshInbox = backgroundInboxSorter::refreshInboxIfAuthorized,
                                                 onReconcilePassbook = { affectedSmsIds ->
-                                                    runCatching {
+                                                    runSuspendCatching {
                                                         smsBatchIngestor.get().reconcilePassbookForSmsIds(affectedSmsIds)
                                                     }
                                                 },
@@ -2830,8 +2827,8 @@ class MainActivity : FragmentActivity() {
                                         },
                                         selectedLauncherIconPreset = selectedLauncherIconPreset,
                                         onSelectLauncherIconPreset = { preset ->
-                                            preLockScope.launch(Dispatchers.IO) {
-                                                runCatching { aliasManager.selectPreset(preset) }
+                                            preLockScope.launchGuarded(Dispatchers.IO) {
+                                                aliasManager.selectPreset(preset)
                                             }
                                         },
                                     )
@@ -2974,7 +2971,7 @@ class MainActivity : FragmentActivity() {
                                                 try {
                                                     val hasExistingProtectedVaultItems =
                                                         withContext(Dispatchers.IO) {
-                                                            runCatching {
+                                                            runSuspendCatching {
                                                                 privateSmsDatabase
                                                                     .get()
                                                                     .vaultTrashDao()
@@ -2983,7 +2980,7 @@ class MainActivity : FragmentActivity() {
                                                         }
                                                     val configured =
                                                         withContext(Dispatchers.Default) {
-                                                            runCatching {
+                                                            runSuspendCatching {
                                                                 vaultAuthSessionManager.get().configureVaultPin(
                                                                     pin = pin,
                                                                     hasExistingProtectedVaultItems =
@@ -2996,28 +2993,47 @@ class MainActivity : FragmentActivity() {
                                                         preLockPinError = null
                                                         when (activePendingLock) {
                                                             is PendingVaultLockAction.Threads -> {
-                                                                val movedIds =
+                                                                val movedResult =
                                                                     withContext(Dispatchers.IO) {
-                                                                        vaultTrashCoordinator.transitionThreadsInVaultTrash(
-                                                                            threads = activePendingLock.threads,
-                                                                            moveToTrash = false,
+                                                                        runSuspendCatching {
+                                                                            vaultTrashCoordinator.transitionThreadsInVaultTrash(
+                                                                                threads = activePendingLock.threads,
+                                                                                moveToTrash = false,
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                movedResult
+                                                                    .onSuccess { movedIds ->
+                                                                        activePendingLock.onLocked(movedIds.size)
+                                                                    }.onFailure {
+                                                                        inboxSnackbarHostState.showSnackbar(
+                                                                            getString(R.string.inbox_feedback_lock_vault_failed),
                                                                         )
                                                                     }
-                                                                activePendingLock.onLocked(movedIds.size)
                                                             }
 
                                                             is PendingVaultLockAction.Conversation -> {
-                                                                withContext(Dispatchers.IO) {
-                                                                    vaultTrashCoordinator.transitionSenderInVaultTrash(
-                                                                        senderAddress = activePendingLock.senderAddress,
-                                                                        threadId = activePendingLock.threadId,
-                                                                        moveToTrash = false,
-                                                                    )
-                                                                }
-                                                                activePendingLock.onLocked()
+                                                                val lockResult =
+                                                                    withContext(Dispatchers.IO) {
+                                                                        runSuspendCatching {
+                                                                            vaultTrashCoordinator.transitionSenderInVaultTrash(
+                                                                                senderAddress = activePendingLock.senderAddress,
+                                                                                threadId = activePendingLock.threadId,
+                                                                                moveToTrash = false,
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                lockResult
+                                                                    .onSuccess {
+                                                                        activePendingLock.onLocked()
+                                                                    }.onFailure {
+                                                                        inboxSnackbarHostState.showSnackbar(
+                                                                            getString(R.string.inbox_feedback_lock_vault_failed),
+                                                                        )
+                                                                    }
                                                             }
                                                         }
-                                                        vaultAuthSessionManager.get().lockVaultSession()
+                                                        runSuspendCatching { vaultAuthSessionManager.get().lockVaultSession() }
                                                     } else {
                                                         preLockPinError = getString(R.string.vault_pin_existing_items_error)
                                                     }
@@ -3100,16 +3116,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private suspend fun loadFallbackReplyDraftsByKey(): Map<String, String> =
-        runCatching {
+        runSuspendCatching {
             val rows = privateSmsDatabase.get().appMetadataDao().getByKeyPrefix("reply_draft:")
             filterFallbackReplyDrafts(rows)
-        }.onFailure { throwable ->
-            if (throwable is CancellationException) throw throwable
         }.getOrDefault(emptyMap())
 
     private suspend fun autoUnarchiveThreadsWithNewActivity(archivedThreads: List<InboxThreadSummary>) {
         if (archivedThreads.isEmpty()) return
-        val dao = runCatching { privateSmsDatabase.get().threadTriageStateDao() }.getOrNull() ?: return
+        val dao = runSuspendCatching { privateSmsDatabase.get().threadTriageStateDao() }.getOrNull() ?: return
         if (autoUnarchiveThreadsWithNewActivityInDao(dao = dao, archivedThreads = archivedThreads)) {
             backgroundInboxSorter.refreshInboxIfAuthorized()
         }

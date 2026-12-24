@@ -78,6 +78,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
@@ -472,7 +473,7 @@ fun SettingsRoute(
                 coroutineScope.launch {
                     val ok =
                         withContext(Dispatchers.IO) {
-                            runCatching {
+                            runSuspendCatching {
                                 context.contentResolver.openOutputStream(uri)?.use { stream ->
                                     stream.write(payload.toByteArray(Charsets.UTF_8))
                                     stream.flush()

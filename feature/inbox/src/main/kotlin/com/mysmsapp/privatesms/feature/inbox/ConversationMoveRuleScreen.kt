@@ -171,6 +171,7 @@ import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
@@ -1507,7 +1508,7 @@ fun ConversationMoveRuleScreen(
             coroutineScope.launch {
                 val result =
                     try {
-                        runCatching {
+                        runSuspendCatching {
                             val exportMessages =
                                 if (useFullHistory && loadFullHistory != null) {
                                     loadFullHistory()
@@ -1576,7 +1577,7 @@ fun ConversationMoveRuleScreen(
                     var shareOutcomeFeedback: String? = null
                     try {
                         val exportMessages =
-                            runCatching {
+                            runSuspendCatching {
                                 if (useFullHistory && loadFullHistory != null) {
                                     loadFullHistory()
                                 } else {
@@ -2312,8 +2313,7 @@ fun ConversationMoveRuleScreen(
                 if (onLockConversationToVaultResult != null) {
                     coroutineScope.launch {
                         val result =
-                            runCatching { onLockConversationToVaultResult() }
-                                .onFailure { if (it is CancellationException) throw it }
+                            runSuspendCatching { onLockConversationToVaultResult() }
                                 .getOrElse { Result.failure(it) }
                         if (result.isFailure) {
                             reportActionFeedback(vaultLockErrorFallback)
