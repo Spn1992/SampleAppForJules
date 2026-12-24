@@ -178,18 +178,6 @@ data class ScheduledQueueItemUiModel(
     val isPaused: Boolean = false,
 )
 
-data class EditableScheduledMessageMeta(
-    val scheduleUuid: String,
-    val recipientTitle: String,
-    val bodyText: String,
-    val scheduledForEpochMillis: Long,
-    val subId: Int? = null,
-    val simLabel: String? = null,
-    val partCount: Int = 1,
-    val hasSentParts: Boolean = false,
-    val recurrenceRule: String? = null,
-)
-
 data class SchedulerUiState(
     val isLoading: Boolean = false,
     val canScheduleExactAlarms: Boolean = true,
@@ -198,7 +186,6 @@ data class SchedulerUiState(
     val needsAttentionItems: List<NeedsAttentionMessageCardUiModel> = emptyList(),
     val scheduledItems: List<ScheduledQueueItemUiModel> = emptyList(),
     val sentItems: List<ScheduledQueueItemUiModel> = emptyList(),
-    val editableMetaByUuid: Map<String, EditableScheduledMessageMeta> = emptyMap(),
     val editableDetailsByUuid: Map<String, ScheduledMessageActionSheetTarget> = emptyMap(),
     val availableSims: List<ActiveSimSlot> = emptyList(),
     val statusMessage: String? = null,
