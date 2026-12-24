@@ -809,6 +809,7 @@ fun BackupSettingsRoute(
                 launchBackupAuth(PendingBackupAuthAction.UNLOCK_VAULT_FOR_ARCHIVE_VIEWER)
             },
             onArchiveViewerRestoreConversation = viewModel::onArchiveViewerRestoreConversation,
+            onRetryArchiveViewer = viewModel::onRetryArchiveViewer,
             onCloseArchiveViewer = viewModel::onCloseArchiveViewer,
             onRetryFailedOperation = {
                 when (val op = state.failedOperation) {
@@ -1088,6 +1089,7 @@ fun BackupSettingsScreen(
     onArchiveViewerBackToConversations: () -> Unit = {},
     onArchiveViewerUnlockVault: () -> Unit = {},
     onArchiveViewerRestoreConversation: (String) -> Unit = {},
+    onRetryArchiveViewer: () -> Unit = {},
     onCloseArchiveViewer: () -> Unit = {},
 ) {
     var currentSubScreen by rememberSaveable { mutableStateOf(BackupSubScreen.HUB) }
@@ -1178,21 +1180,7 @@ fun BackupSettingsScreen(
                     onLoadMoreMessages = onArchiveViewerLoadMoreMessages,
                     onRestoreConversation = onArchiveViewerRestoreConversation,
                     onRequestUnlockVault = onArchiveViewerUnlockVault,
-                    onRetry = {
-                        val selectedKey = activeArchiveViewer.selectedConversationKey
-                        when {
-                            selectedKey != null ->
-                                onArchiveViewerOpenConversation(
-                                    selectedKey,
-                                    activeArchiveViewer.threadHighlightQuery.ifBlank { null },
-                                )
-                            activeArchiveViewer.searchQuery.isNotBlank() ->
-                                onArchiveViewerSearchQueryChange(activeArchiveViewer.searchQuery)
-                            state.pendingRestorePreview != null -> onViewPendingRestorePreview()
-                            onRetryFailedOperation != null -> onRetryFailedOperation()
-                            else -> onArchiveViewerLoadMoreConversations()
-                        }
-                    },
+                    onRetry = onRetryArchiveViewer,
                     onCloseViewer = {
                         onCloseArchiveViewer()
                         currentSubScreen = BackupSubScreen.HUB

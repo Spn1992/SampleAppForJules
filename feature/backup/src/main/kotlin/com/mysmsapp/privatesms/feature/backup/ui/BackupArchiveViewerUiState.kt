@@ -32,4 +32,14 @@ data class BackupArchiveViewerUiState(
 ) {
     val isInThreadReader: Boolean
         get() = selectedConversationKey != null
+
+    fun withQueryFailure(message: String): BackupArchiveViewerUiState =
+        copy(
+            errorMessage = message,
+            isSearching = false,
+            isLoadingMoreConversations = false,
+            isLoadingMoreMessages = false,
+        )
+
+    fun clearingError(): BackupArchiveViewerUiState = if (errorMessage == null) this else copy(errorMessage = null)
 }
