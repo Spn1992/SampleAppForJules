@@ -756,8 +756,9 @@ fun <T> PrivateSmsSingleSelectChipGroup(
 
 /**
  * Receiver scope for [PrivateSmsSingleSelectFlowGroup] providing [Modifier.selectableRadioOption]
- * so custom single-select cards or tiles inside a `Modifier.selectableGroup()` container
- * consistently expose [Role.RadioButton] and selection state (WCAG 2.2 SC 1.3.1 & SC 4.1.2).
+ * and [selectableRadioOptionBorder] so custom single-select cards or tiles inside a
+ * `Modifier.selectableGroup()` container consistently expose [Role.RadioButton], selection state
+ * (WCAG 2.2 SC 1.3.1 & SC 4.1.2), and >= 3.0:1 boundary contrast (WCAG 2.2 SC 1.4.11).
  */
 interface SingleSelectFlowGroupScope {
     fun Modifier.selectableRadioOption(
@@ -766,6 +767,18 @@ interface SingleSelectFlowGroupScope {
         enabled: Boolean = true,
         contentDescription: String? = null,
     ): Modifier
+
+    @Composable
+    fun selectableRadioOptionBorder(
+        selected: Boolean,
+        selectedWidth: Dp = 1.5.dp,
+        unselectedWidth: Dp = 1.dp,
+    ): BorderStroke =
+        if (selected) {
+            PrivateSmsInteractiveSurfaceDefaults.prominentBorder(width = selectedWidth)
+        } else {
+            PrivateSmsInteractiveSurfaceDefaults.border(width = unselectedWidth)
+        }
 }
 
 private object DefaultSingleSelectFlowGroupScope : SingleSelectFlowGroupScope {

@@ -1226,10 +1226,21 @@ class NonTextContrastGuardrailTest {
                 assertContrast("$name: PrivateSmsTonalButton border on $surfaceName", scheme.onSecondaryContainer, bg, 3.0)
             }
 
-            // BackupHubCategoryCard / PrivateSmsInteractiveSurfaceDefaults.border() (controlBorder)
+            // BackupHubCategoryCard / AppIconDisguiseSelectorSection / PrivateSmsInteractiveSurfaceDefaults.border() (controlBorder)
             val cardBorder = PrivateSmsInteractiveSurfaceDefaults.resolveBorderColor(extended)
             assertContrast("$name: BackupHubCategoryCard controlBorder on surface", cardBorder, scheme.surface, 3.0)
             assertContrast("$name: BackupHubCategoryCard controlBorder on surfaceContainerLow", cardBorder, scheme.surfaceContainerLow, 3.0)
+            assertContrast(
+                "$name: AppIconDisguiseSelectorSection controlBorder on extended.surfaceLowest",
+                cardBorder,
+                extended.surfaceLowest,
+                3.0,
+            )
+
+            // ConversationHeaderAutoDeleteBadge / PrivateSmsInteractiveSurfaceDefaults tonal tokens
+            assertEquals(1f, scheme.secondaryContainer.alpha, "$name secondaryContainer must be opaque")
+            assertEquals(1f, scheme.onSecondaryContainer.alpha, "$name onSecondaryContainer must be opaque")
+            assertContrast("$name: onSecondaryContainer on secondaryContainer", scheme.onSecondaryContainer, scheme.secondaryContainer, 4.5)
         }
     }
 
@@ -1319,6 +1330,15 @@ class NonTextContrastGuardrailTest {
             guidance =
                 "Borderless Button calls using primaryContainer or secondaryContainer outside :core:designsystem are forbidden; " +
                     "use PrivateSmsPrimaryButton or PrivateSmsTonalButton",
+        )
+        NonTextContrastDetectors.assertRatchetedCounts(
+            root = root,
+            files = mainUiKotlinFiles(root),
+            detector = NonTextContrastDetectors::findTranslucentPrimaryContainerWithOnPrimaryContainer,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_TRANSLUCENT_PRIMARY_CONTAINER_COUNTS,
+            guidance =
+                "Translucent primaryContainer.copy(alpha = ...) behind onPrimaryContainer text is forbidden; " +
+                    "use opaque PrivateSmsInteractiveSurfaceDefaults.tonalContainerColor() / tonalContentColor()",
         )
     }
 
@@ -1698,6 +1718,8 @@ class WaveN476SemanticContrastTokenTest {
             assertEquals(1f, extended.selectedSurface.container.alpha, "$name selectedSurface.container must be opaque")
             assertEquals(1f, extended.selectedSurface.content.alpha, "$name selectedSurface.content must be opaque")
             assertEquals(1f, extended.controlBorder.alpha, "$name controlBorder must be opaque")
+            assertEquals(1f, scheme.secondaryContainer.alpha, "$name secondaryContainer must be opaque")
+            assertEquals(1f, scheme.onSecondaryContainer.alpha, "$name onSecondaryContainer must be opaque")
 
             assertContrast("$name: onSolidBadge text", extended.onSolidBadge.content, extended.onSolidBadge.container, 4.5)
             assertContrast(
@@ -1707,7 +1729,10 @@ class WaveN476SemanticContrastTokenTest {
                 3.0,
             )
             assertContrast("$name: selectedSurface text", extended.selectedSurface.content, extended.selectedSurface.container, 4.5)
+            assertContrast("$name: onSecondaryContainer on secondaryContainer", scheme.onSecondaryContainer, scheme.secondaryContainer, 4.5)
             assertContrast("$name: controlBorder on secondaryContainer", extended.controlBorder, scheme.secondaryContainer, 3.0)
+            assertContrast("$name: controlBorder on extended.surfaceLowest", extended.controlBorder, extended.surfaceLowest, 3.0)
+            assertContrast("$name: controlBorder on surfaceContainerLow", extended.controlBorder, scheme.surfaceContainerLow, 3.0)
             assertContrast("$name: subtleText on surfaceContainerLow", extended.subtleText, scheme.surfaceContainerLow, 4.5)
             assertContrast(
                 "$name: outboundAttachmentBorder on primaryContainer",
@@ -1728,6 +1753,56 @@ class WaveN476SemanticContrastTokenTest {
         }
     }
 
+    @Test
+    fun `detectors catch selectableRadioOption cardBorder and translucent primaryContainer with onPrimaryContainer`() {
+        val selectableRadioCardBorder =
+            "Surface(shape = MaterialTheme.shapes.small, " +
+                "border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) primary else extended.cardBorder), " +
+                "modifier = Modifier.selectableRadioOption(selected = isSelected, onClick = {}))"
+        val selectableRadioSharedBorder =
+            "Surface(shape = MaterialTheme.shapes.small, " +
+                "border = selectableRadioOptionBorder(selected = isSelected), " +
+                "modifier = Modifier.selectableRadioOption(selected = isSelected, onClick = {}))"
+        assertTrue(
+            NonTextContrastDetectors.findInteractiveCardBorderSurfaces(selectableRadioCardBorder).isNotEmpty(),
+            "Expected detector to catch selectableRadioOption Surface with nested conditional extended.cardBorder",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findInteractiveCardBorderSurfaces(selectableRadioSharedBorder).isEmpty(),
+            "Expected detector to allow selectableRadioOption Surface with shared selectableRadioOptionBorder",
+        )
+
+        val translucentPrimaryBadge =
+            "Surface(color = colors.primaryContainer.copy(alpha = 0.65f), contentColor = colors.onPrimaryContainer) { " +
+                "Text(text = \"7d\", color = colors.onPrimaryContainer) }"
+        val translucentPrimaryBodyText =
+            "Surface(color = colors.primaryContainer.copy(alpha = 0.65f)) { " +
+                "Text(text = \"7d\", color = colors.onPrimaryContainer) }"
+        val opaqueTonalBadge =
+            "Surface(color = PrivateSmsInteractiveSurfaceDefaults.tonalContainerColor(), " +
+                "contentColor = PrivateSmsInteractiveSurfaceDefaults.tonalContentColor()) { Text(text = \"7d\") }"
+        val decorativeBorderAlpha =
+            "Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, " +
+                "border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f))) { " +
+                "Text(text = \"Verified\", color = MaterialTheme.colorScheme.primary) }"
+        assertTrue(
+            NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(translucentPrimaryBadge).isNotEmpty(),
+            "Expected detector to catch translucent primaryContainer.copy(alpha = ...) with onPrimaryContainer contentColor",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(translucentPrimaryBodyText).isNotEmpty(),
+            "Expected detector to catch translucent primaryContainer.copy(alpha = ...) behind onPrimaryContainer text",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(opaqueTonalBadge).isEmpty(),
+            "Expected detector to allow opaque tonal secondaryContainer badge",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findTranslucentPrimaryContainerWithOnPrimaryContainer(decorativeBorderAlpha).isEmpty(),
+            "Expected detector to allow decorative BorderStroke using primaryContainer.copy without onPrimaryContainer",
+        )
+    }
+
     private fun assertContrast(
         label: String,
         foreground: Color,
@@ -1744,11 +1819,16 @@ class WaveN476SemanticContrastTokenTest {
 
 private object NonTextContrastDetectors {
     private val interactiveSurfaceRegex =
-        Regex("""(\bonClick\s*=|\.clickable\s*\(|\.combinedClickable\s*\(|\.selectable\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""")
-    private val cardBorderRegex = Regex("""\bborder\s*=\s*BorderStroke\s*\([^)]*\bcardBorder\b""")
+        Regex(
+            """(\bonClick\s*=|\.clickable\s*\(|\.combinedClickable\s*\(|\.selectable\s*\(|\.selectableRadioOption\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""",
+        )
+    private val borderStrokeCallRegex = Regex("""\bBorderStroke\s*\(""")
+    private val cardBorderTokenRegex = Regex("""\bcardBorder\b""")
     private val borderParamRegex = Regex("""\bborder\s*=""")
     private val nullableBorderBranchRegex = Regex("""\bborder\s*=\s*if\s*\([^)]*\)\s*null\b""")
     private val primaryContainerRegex = Regex("""\bprimaryContainer\b""")
+    private val primaryContainerAlphaRegex = Regex("""\bprimaryContainer\.copy\s*\([^)]*(?:alpha\s*=|[0-9]+(?:\.[0-9]+)?f)""")
+    private val onPrimaryContainerRegex = Regex("""\bonPrimaryContainer\b""")
     private val prominentContainerRegex = Regex("""\bprominentContainer\b""")
     private val secondaryContainerRegex = Regex("""\bsecondaryContainer\b""")
     private val secondaryContainerAlphaRegex = Regex("""\bsecondaryContainer\.copy\s*\(""")
@@ -1762,6 +1842,8 @@ private object NonTextContrastDetectors {
 
     val LEGACY_BORDERLESS_CONTAINER_BUTTON_COUNTS: Map<String, Int> = emptyMap()
 
+    val LEGACY_TRANSLUCENT_PRIMARY_CONTAINER_COUNTS: Map<String, Int> = emptyMap()
+
     val LEGACY_RAW_FAB_COUNTS: Map<String, Int> = emptyMap()
 
     val LEGACY_BORDERLESS_LOW_CONTRAST_BUTTON_COUNTS: Map<String, Int> = emptyMap()
@@ -1772,8 +1854,21 @@ private object NonTextContrastDetectors {
 
     fun findInteractiveCardBorderSurfaces(source: String): List<String> =
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
-            .filter { args -> interactiveSurfaceRegex.containsMatchIn(args) && cardBorderRegex.containsMatchIn(args) }
-            .map { "Surface(..., border = BorderStroke(..., cardBorder))" }
+            .filter { args ->
+                interactiveSurfaceRegex.containsMatchIn(args) &&
+                    borderParamRegex.containsMatchIn(args) &&
+                    extractCallBlocks(args, borderStrokeCallRegex).any { borderArgs ->
+                        cardBorderTokenRegex.containsMatchIn(borderArgs)
+                    }
+            }.map { "Surface(..., border = BorderStroke(..., cardBorder))" }
+
+    fun findTranslucentPrimaryContainerWithOnPrimaryContainer(source: String): List<String> =
+        extractCallBlocksWithTrailingLambda(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
+            .filter { (args, body) ->
+                val argsWithoutBorders = stripCallBlocks(args, borderStrokeCallRegex)
+                primaryContainerAlphaRegex.containsMatchIn(argsWithoutBorders) &&
+                    (onPrimaryContainerRegex.containsMatchIn(args) || onPrimaryContainerRegex.containsMatchIn(body))
+            }.map { "Surface(..., color = primaryContainer.copy(alpha = ...)) with onPrimaryContainer content" }
 
     fun findRawFilledTonalButtons(source: String): List<String> =
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])FilledTonalButton\s*\("""))
@@ -1873,6 +1968,73 @@ private object NonTextContrastDetectors {
                 }
                 source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
             }.toList()
+
+    private fun extractCallBlocksWithTrailingLambda(
+        source: String,
+        callRegex: Regex,
+    ): List<Pair<String, String>> =
+        callRegex
+            .findAll(source)
+            .map { match ->
+                val openParenIndex = match.range.last
+                var depth = 1
+                var index = openParenIndex + 1
+                while (index < source.length && depth > 0) {
+                    when (source[index]) {
+                        '(' -> depth++
+                        ')' -> depth--
+                    }
+                    index++
+                }
+                val args = source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
+                var cursor = index
+                while (cursor < source.length && source[cursor].isWhitespace()) {
+                    cursor++
+                }
+                val body =
+                    if (cursor < source.length && source[cursor] == '{') {
+                        val openBraceIndex = cursor
+                        var braceDepth = 1
+                        cursor++
+                        while (cursor < source.length && braceDepth > 0) {
+                            when (source[cursor]) {
+                                '{' -> braceDepth++
+                                '}' -> braceDepth--
+                            }
+                            cursor++
+                        }
+                        source.substring(openBraceIndex + 1, (cursor - 1).coerceAtLeast(openBraceIndex + 1))
+                    } else {
+                        ""
+                    }
+                args to body
+            }.toList()
+
+    private fun stripCallBlocks(
+        source: String,
+        callRegex: Regex,
+    ): String {
+        val matches = callRegex.findAll(source).toList()
+        if (matches.isEmpty()) return source
+        val result = StringBuilder(source.length)
+        var lastIndex = 0
+        matches.forEach { match ->
+            if (match.range.first < lastIndex) return@forEach
+            result.append(source, lastIndex, match.range.first)
+            var depth = 1
+            var index = match.range.last + 1
+            while (index < source.length && depth > 0) {
+                when (source[index]) {
+                    '(' -> depth++
+                    ')' -> depth--
+                }
+                index++
+            }
+            lastIndex = index
+        }
+        result.append(source, lastIndex, source.length)
+        return result.toString()
+    }
 
     private fun luminance(color: Color): Double =
         0.2126 * linearize(color.red.toDouble()) +

@@ -1,14 +1,17 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -27,6 +30,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -201,5 +205,30 @@ class WaveN489SemanticPrimitivesTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("flow_radio_alpha").assertIsNotSelected()
         composeRule.onNodeWithTag("flow_radio_beta").assertIsSelected()
+    }
+
+    @Test
+    fun selectableRadioOptionBorder_defaultsToPrimaryWhenSelectedAndControlBorderWhenUnselected() {
+        var selectedBorder: BorderStroke? = null
+        var unselectedBorder: BorderStroke? = null
+        var expectedSelectedColor: androidx.compose.ui.graphics.Color? = null
+        var expectedUnselectedColor: androidx.compose.ui.graphics.Color? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                expectedSelectedColor = MaterialTheme.colorScheme.primary
+                expectedUnselectedColor = LocalPrivateSmsExtendedColors.current.controlBorder
+                PrivateSmsSingleSelectFlowGroup {
+                    selectedBorder = selectableRadioOptionBorder(selected = true)
+                    unselectedBorder = selectableRadioOptionBorder(selected = false)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1.5.dp, selectedBorder?.width)
+        assertEquals(SolidColor(requireNotNull(expectedSelectedColor)), selectedBorder?.brush)
+        assertEquals(1.dp, unselectedBorder?.width)
+        assertEquals(SolidColor(requireNotNull(expectedUnselectedColor)), unselectedBorder?.brush)
     }
 }
