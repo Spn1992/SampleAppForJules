@@ -97,6 +97,7 @@ class DeterministicSmartReplyEngine
             val isCommercialKind =
                 header.senderKind == SenderKind.DLT_HEADER ||
                     header.senderKind == SenderKind.PROMO_NUMERIC_140 ||
+                    header.senderKind == SenderKind.SERVICE_NUMERIC_160 ||
                     header.senderKind == SenderKind.SHORT_CODE
             return isCommercialSuffix || isCommercialKind
         }
