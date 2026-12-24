@@ -156,7 +156,6 @@ class RemindersScreenComposeAndScreenshotTest {
         composeRule.onNodeWithText("Netflix AutoPay").assertIsDisplayed()
         composeRule.onNodeWithText("Upcoming 24h Notice").assertIsDisplayed()
         composeRule.onNodeWithText("₹649").assertIsDisplayed()
-        composeRule.onNodeWithTag(RemindersTestTags.CAPABILITY_NOTICE).assertDoesNotExist()
         composeRule.onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW).assertIsDisplayed()
 
         composeRule.onNodeWithTag("autopay_notice_autopay_1").performClick()

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PinIntrusionAuditTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
@@ -84,14 +85,14 @@ class VaultIntrusionAuditUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER).assertDoesNotExist()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertDoesNotExist()
 
         loading = true
         locked = false
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER).assertDoesNotExist()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertDoesNotExist()
     }
 
     private fun formatSampleTimestamp(ts: Long): String =
@@ -132,12 +133,12 @@ class VaultIntrusionAuditUiTest {
         composeRule.waitForIdle()
 
         composeRule
-            .onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER)
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
 
         composeRule
-            .onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD)
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD)
             .performScrollTo()
             .assertIsDisplayed()
         composeRule
@@ -145,27 +146,27 @@ class VaultIntrusionAuditUiTest {
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 
         composeRule
-            .onNodeWithTag("${VaultIntrusionTestTags.HISTORY_ITEM_PREFIX}0")
+            .onNodeWithTag("${PinIntrusionAuditTestTags.DEFAULT_HISTORY_ITEM_PREFIX}0")
             .assertContentDescriptionContains("Finance Passbook", substring = true)
             .assertContentDescriptionContains("Nov 14, 2023 10:16 AM", substring = true)
         composeRule
-            .onNodeWithTag("${VaultIntrusionTestTags.HISTORY_ITEM_PREFIX}1")
+            .onNodeWithTag("${PinIntrusionAuditTestTags.DEFAULT_HISTORY_ITEM_PREFIX}1")
             .assertContentDescriptionContains("Protected Action", substring = true)
         composeRule
-            .onNodeWithTag("${VaultIntrusionTestTags.HISTORY_ITEM_PREFIX}2")
+            .onNodeWithTag("${PinIntrusionAuditTestTags.DEFAULT_HISTORY_ITEM_PREFIX}2")
             .assertContentDescriptionContains("App Lock", substring = true)
         composeRule
-            .onNodeWithTag("${VaultIntrusionTestTags.HISTORY_ITEM_PREFIX}3")
+            .onNodeWithTag("${PinIntrusionAuditTestTags.DEFAULT_HISTORY_ITEM_PREFIX}3")
             .assertContentDescriptionContains("Private Vault", substring = true)
 
         composeRule
-            .onNodeWithTag(VaultIntrusionTestTags.ALERT_DISMISS_BUTTON)
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_DISMISS_BUTTON)
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
         assertEquals(1, dismissClicks)
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER).assertDoesNotExist()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertIsDisplayed()
     }
 
     @Test
@@ -200,25 +201,25 @@ class VaultIntrusionAuditUiTest {
         composeRule.waitForIdle()
 
         composeRule
-            .onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_BUTTON)
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON)
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_DIALOG).assertIsDisplayed()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_CANCEL_BUTTON).performClick()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_CANCEL_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(0, clearClicks)
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertIsDisplayed()
 
         composeRule
-            .onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_BUTTON)
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON)
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_CONFIRM_BUTTON).performClick()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_CONFIRM_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(1, clearClicks)
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).assertDoesNotExist()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER).assertDoesNotExist()
     }
 }

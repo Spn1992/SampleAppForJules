@@ -144,7 +144,6 @@ object RemindersDestination {
 object RemindersTestTags {
     const val EMPTY_STATE = "reminders_empty_state"
     const val LOADING_STATE = "reminders_loading_state"
-    const val CAPABILITY_NOTICE = "reminders_capability_notice"
     const val FILTER_CHIPS_ROW = "reminders_filter_chips_row"
     const val SUGGESTED_SECTION_HEADER = "reminders_suggested_section_header"
     const val AUTOPAY_LOCKED_NOTICE = "reminders_autopay_locked_notice"

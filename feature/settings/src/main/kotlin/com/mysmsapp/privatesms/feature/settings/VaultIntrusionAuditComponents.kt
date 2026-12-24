@@ -13,17 +13,6 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
-internal object VaultIntrusionTestTags {
-    const val ALERT_BANNER = PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER
-    const val ALERT_DISMISS_BUTTON = PinIntrusionAuditTestTags.DEFAULT_ALERT_DISMISS_BUTTON
-    const val HISTORY_CARD = PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD
-    const val HISTORY_ITEM_PREFIX = PinIntrusionAuditTestTags.DEFAULT_HISTORY_ITEM_PREFIX
-    const val HISTORY_CLEAR_BUTTON = PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON
-    const val HISTORY_CLEAR_DIALOG = PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_DIALOG
-    const val HISTORY_CLEAR_CONFIRM_BUTTON = PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_CONFIRM_BUTTON
-    const val HISTORY_CLEAR_CANCEL_BUTTON = PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_CANCEL_BUTTON
-}
-
 private val vaultIntrusionTestTags = PinIntrusionAuditTestTags()
 
 @Composable
