@@ -1,6 +1,9 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
@@ -193,50 +196,8 @@ class BackupArchiveViewerViewModelTest {
 
             viewModel.onArchiveViewerRestoreConversation("+15551112222")
             advanceUntilIdle()
-            assertSingleConversationHandoffAndCleanup(viewModel, "+15551112222")
+            assertSingleConversationHandoffAndCleanup(viewModel, cacheRoot, "+15551112222")
         }
-
-    private fun buildTwoThreadArchiveBytes(passphrase: String): ByteArray =
-        buildLegacyPsmsbak1ArchiveBytes(
-            BackupPayload(
-                createdAtEpochMs = 1_700_000_000_000L,
-                messages =
-                    listOf(
-                        SmsMessageRecord(
-                            address = "+15551112222",
-                            body = "Invoice #7711 for Alice",
-                            timestampEpochMs = 1_000L,
-                            isIncoming = true,
-                        ),
-                        SmsMessageRecord(
-                            address = "+15553334444",
-                            body = "Unrelated message for Bob",
-                            timestampEpochMs = 2_000L,
-                            isIncoming = true,
-                        ),
-                    ),
-            ),
-            passphrase.toCharArray(),
-        )
-
-    private fun assertSingleConversationHandoffAndCleanup(
-        viewModel: BackupSettingsViewModel,
-        expectedConversationKey: String,
-    ) {
-        assertNull(viewModel.uiState.value.archiveViewer)
-        val handoff = viewModel.uiState.value.pendingRestorePreview
-        assertNotNull(handoff)
-        assertTrue(handoff!!.selection.includeSms)
-        assertFalse(handoff.selection.includeRules)
-        assertFalse(handoff.selection.includeFinance)
-        assertEquals(setOf(expectedConversationKey), handoff.selection.selectedConversationKeys)
-        val viewerDir = File(cacheRoot, "archive_viewer")
-        assertTrue(
-            "No ephemeral viewer DB files may remain after closing viewer",
-            !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty(),
-        )
-        viewModel.onCancelRestorePreview()
-    }
 
     @Test
     fun xmlRestorePreview_viewBackupOpensViewerAndClosesCleanlyOnExit() =
@@ -270,9 +231,10 @@ class BackupArchiveViewerViewModelTest {
 
             viewModel.onCloseArchiveViewer()
             assertNull(viewModel.uiState.value.archiveViewer)
+            advanceUntilIdle()
             val viewerDir = File(cacheRoot, "archive_viewer")
             assertTrue(
-                "Ephemeral viewer DB files must be deleted immediately on exit",
+                "Ephemeral viewer DB files must be deleted after async teardown",
                 !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty(),
             )
         }
@@ -313,12 +275,13 @@ class BackupArchiveViewerViewModelTest {
 
             assertNull(viewModel.uiState.value.archiveViewer)
             assertTrue(
+                "Held passphrase CharArray must be zeroized immediately on auth revocation",
+                passphraseChars.all { it == '\u0000' },
+            )
+            advanceUntilIdle()
+            assertTrue(
                 "Ephemeral viewer DB files must be deleted on auth revocation",
                 viewerDir.listFiles().orEmpty().isEmpty(),
-            )
-            assertTrue(
-                "Held passphrase CharArray must be zeroized on auth revocation",
-                passphraseChars.all { it == '\u0000' },
             )
 
             viewModel.onArchiveViewerRestoreConversation("+15551112222")
@@ -635,8 +598,8 @@ class BackupArchiveViewerViewModelTest {
             viewModel.onCloseArchiveViewer()
 
             assertNull(viewModel.uiState.value.archiveViewer)
-            assertNoViewerDbFilesRemain(cacheRoot)
             advanceUntilIdle()
+            assertNoViewerDbFilesRemain(cacheRoot)
             assertNull(viewModel.uiState.value.archiveViewer)
         }
 
@@ -676,13 +639,79 @@ class BackupArchiveViewerViewModelTest {
                 viewModel.onArchiveViewerRestoreConversation("+15551112222")
                 releaser.join(5_000L)
                 advanceUntilIdle()
+                assertTrue(awaitNoViewerDbFilesRemain(cacheRoot))
 
-                assertSingleConversationHandoffAndCleanup(viewModel, "+15551112222")
+                assertSingleConversationHandoffAndCleanup(viewModel, cacheRoot, "+15551112222")
             } finally {
                 allowReadFinish.countDown()
                 bgExecutor.close()
             }
         }
+
+    @Test
+    fun onCloseArchiveViewer_returnsImmediatelyDuringInFlightBackgroundReadAndDeletesDbAsync() =
+        runTest(testDispatcher) {
+            verifyNonBlockingTeardownDuringGatedRead(
+                passphrase = "vm-viewer-nonblocking-close",
+                displayName = "nonblocking-close.psmsbak",
+                triggerTeardown = { viewModel, _ ->
+                    viewModel.onCloseArchiveViewer()
+                    assertNull(viewModel.uiState.value.archiveViewer)
+                },
+            )
+        }
+
+    @Test
+    fun onCleared_returnsImmediatelyDuringInFlightReadAndCompletesAsyncTeardown() =
+        runTest(testDispatcher) {
+            verifyNonBlockingTeardownDuringGatedRead(
+                passphrase = "vm-viewer-oncleared-async",
+                displayName = "oncleared-async.psmsbak",
+                triggerTeardown = { _, viewModelStore -> viewModelStore.clear() },
+            )
+        }
+
+    private fun verifyNonBlockingTeardownDuringGatedRead(
+        passphrase: String,
+        displayName: String,
+        triggerTeardown: (BackupSettingsViewModel, ViewModelStore) -> Unit,
+    ) {
+        val archiveBytes = buildTwoThreadArchiveBytes(passphrase)
+        val gateArmed = AtomicBoolean(false)
+        val readEntered = CountDownLatch(1)
+        val allowReadFinish = CountDownLatch(1)
+        val bgExecutor = Executors.newFixedThreadPool(2).asCoroutineDispatcher()
+        val viewModelStore = ViewModelStore()
+        try {
+            val viewModel =
+                createViewModel(
+                    restoreStore = InMemorySmsRestoreStore(),
+                    archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                    ioDispatcher = bgExecutor,
+                    factoryProvider = createGatedVmFactoryProvider(gateArmed, readEntered, allowReadFinish),
+                )
+            registerViewModelInStore(viewModelStore, viewModel)
+            testDispatcher.scheduler.advanceUntilIdle()
+            val passphraseChars = passphrase.toCharArray()
+            openPassphraseArchiveInViewer(viewModel, archiveBytes, passphraseChars, displayName)
+            assertTrue(awaitViewerReady(viewModel) { testDispatcher.scheduler.advanceUntilIdle() })
+
+            gateArmed.set(true)
+            viewModel.onArchiveViewerOpenConversation("+15551112222")
+            assertTrue(awaitLatchWithIdle(readEntered) { testDispatcher.scheduler.advanceUntilIdle() })
+
+            triggerTeardown(viewModel, viewModelStore)
+
+            assertEquals("Teardown must not block on active background read", 1L, allowReadFinish.count)
+            assertTrue("Passphrase must be zeroized immediately", passphraseChars.all { it == '\u0000' })
+
+            allowReadFinish.countDown()
+            assertTrue("Background teardown must delete DB files after read finishes", awaitNoViewerDbFilesRemain(cacheRoot))
+        } finally {
+            allowReadFinish.countDown()
+            bgExecutor.close()
+        }
+    }
 }
 
 private fun createLockedVaultAuthManager(
@@ -917,12 +946,91 @@ private fun createGatedVmFactoryProvider(
         }
     }
 
+private fun buildTwoThreadArchiveBytes(passphrase: String): ByteArray =
+    buildLegacyPsmsbak1ArchiveBytes(
+        BackupPayload(
+            createdAtEpochMs = 1_700_000_000_000L,
+            messages =
+                listOf(
+                    SmsMessageRecord(
+                        address = "+15551112222",
+                        body = "Invoice #7711 for Alice",
+                        timestampEpochMs = 1_000L,
+                        isIncoming = true,
+                    ),
+                    SmsMessageRecord(
+                        address = "+15553334444",
+                        body = "Unrelated message for Bob",
+                        timestampEpochMs = 2_000L,
+                        isIncoming = true,
+                    ),
+                ),
+        ),
+        passphrase.toCharArray(),
+    )
+
+private fun assertSingleConversationHandoffAndCleanup(
+    viewModel: BackupSettingsViewModel,
+    cacheRoot: File,
+    expectedConversationKey: String,
+) {
+    assertNull(viewModel.uiState.value.archiveViewer)
+    val handoff = viewModel.uiState.value.pendingRestorePreview
+    assertNotNull(handoff)
+    assertTrue(handoff!!.selection.includeSms)
+    assertFalse(handoff.selection.includeRules)
+    assertFalse(handoff.selection.includeFinance)
+    assertEquals(setOf(expectedConversationKey), handoff.selection.selectedConversationKeys)
+    assertNoViewerDbFilesRemain(cacheRoot)
+    viewModel.onCancelRestorePreview()
+}
+
 private fun assertNoViewerDbFilesRemain(cacheRoot: File) {
     val viewerDir = File(cacheRoot, "archive_viewer")
     assertTrue(
         "No ephemeral viewer DB files may remain after closing viewer",
         !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty(),
     )
+}
+
+private fun awaitNoViewerDbFilesRemain(cacheRoot: File): Boolean {
+    val viewerDir = File(cacheRoot, "archive_viewer")
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L)
+    while (System.nanoTime() < deadline) {
+        if (!viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty()) return true
+        Thread.sleep(10L)
+    }
+    return !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty()
+}
+
+private fun openPassphraseArchiveInViewer(
+    viewModel: BackupSettingsViewModel,
+    archiveBytes: ByteArray,
+    passphraseChars: CharArray,
+    displayName: String,
+) {
+    viewModel.onViewSafArchive(
+        SafArchiveEntry(
+            uriString = "content://docs/$displayName",
+            name = displayName,
+            lastModifiedEpochMs = 1_700_000_000_000L,
+            sizeBytes = archiveBytes.size.toLong(),
+        ),
+    )
+    viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphraseChars))
+}
+
+private fun registerViewModelInStore(
+    store: ViewModelStore,
+    viewModel: BackupSettingsViewModel,
+) {
+    ViewModelProvider(
+        store,
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = viewModel as T
+        },
+    )[BackupSettingsViewModel::class.java]
 }
 
 private fun awaitViewerReady(

@@ -378,6 +378,52 @@ class EphemeralArchiveViewerStoreTest {
         assertFalse(store.dbFile.exists())
         assertTrue(store.isKeyZeroizedForTesting())
     }
+
+    @Test
+    fun markClosed_returnsImmediatelyDuringInFlightReadRejectsNewReadsAndAllowsDeferredClose() {
+        val cacheRoot = tempFolder.newFolder("viewer_mark_closed_cache")
+        val gateArmed = AtomicBoolean(false)
+        val readEntered = CountDownLatch(1)
+        val allowReadFinish = CountDownLatch(1)
+        val store =
+            EphemeralArchiveViewerStore.open(
+                context,
+                cacheRoot,
+                createGatedStoreFactoryProvider(gateArmed, readEntered, allowReadFinish),
+            )
+        store.insertMessageBatch(sampleConversationRows("Body for markClosed test"))
+        val walFile = File("${store.dbFile.path}-wal").apply { writeText("wal") }
+
+        val readResult = AtomicReference<ArchiveViewerPage<ArchiveViewerConversation>>()
+        val readError = AtomicReference<Throwable>()
+        gateArmed.set(true)
+        val readerThread =
+            thread(start = true) {
+                runCatching { store.getConversationsPage(includeProtected = false) }
+                    .onSuccess { readResult.set(it) }
+                    .onFailure { readError.set(it) }
+            }
+        assertTrue("Reader must enter locked read path", readEntered.await(5, TimeUnit.SECONDS))
+
+        store.markClosed()
+        assertTrue("markClosed() must set isClosed immediately", store.isClosed)
+        assertEquals("markClosed() must not wait for active reader", 1L, allowReadFinish.count)
+        assertTrue("DB file remains until deferred close() runs", store.dbFile.exists())
+        assertThrowsIllegalState { store.getStats(includeProtected = false) }
+        assertThrowsIllegalState { store.getMessagesPage("+15551234567", includeProtected = false) }
+        assertThrowsIllegalState { store.searchMessages("First", includeProtected = false) }
+
+        allowReadFinish.countDown()
+        readerThread.join(5_000L)
+        assertEquals(null, readError.get())
+        assertEquals(2, readResult.get()?.totalCount)
+
+        store.close()
+        store.close()
+        assertFalse("Main DB file must be deleted on deferred close", store.dbFile.exists())
+        assertFalse("WAL sidecar must be deleted on deferred close", walFile.exists())
+        assertTrue("In-memory key must be zeroized on deferred close", store.isKeyZeroizedForTesting())
+    }
 }
 
 private fun createGatedStoreFactoryProvider(
