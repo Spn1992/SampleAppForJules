@@ -257,6 +257,45 @@ object PassbookExpenseCategorizer {
             "self",
         )
 
+    private const val RANK_EMI_AND_LOANS = 0
+    private const val RANK_SIP_AND_INVESTMENTS = 1
+    private const val RANK_FOOD_AND_DINING = 2
+    private const val RANK_BILLS_AND_UTILITIES = 3
+    private const val RANK_SHOPPING = 4
+    private const val RANK_TRAVEL = 5
+    private const val RANK_SUBSCRIPTIONS = 6
+    private const val RANK_TRANSFERS = 7
+    private const val NO_MATCH_RANK = Int.MAX_VALUE
+    private const val ASCII_TABLE_SIZE = 128
+
+    private val RANK_CATEGORIES =
+        arrayOf(
+            PassbookExpenseCategory.EMI_AND_LOANS,
+            PassbookExpenseCategory.SIP_AND_INVESTMENTS,
+            PassbookExpenseCategory.FOOD_AND_DINING,
+            PassbookExpenseCategory.BILLS_AND_UTILITIES,
+            PassbookExpenseCategory.SHOPPING,
+            PassbookExpenseCategory.TRAVEL,
+            PassbookExpenseCategory.SUBSCRIPTIONS,
+            PassbookExpenseCategory.TRANSFERS,
+        )
+
+    private val keywordAutomaton: KeywordAutomaton =
+        KeywordAutomaton.compile(
+            buildList {
+                addTokenRules(EMI_PHRASE_TOKENS, RANK_EMI_AND_LOANS, requireWordBoundary = false)
+                addTokenRules(EMI_WORD_TOKENS, RANK_EMI_AND_LOANS, requireWordBoundary = true)
+                addTokenRules(SIP_PHRASE_TOKENS, RANK_SIP_AND_INVESTMENTS, requireWordBoundary = false)
+                addTokenRules(SIP_WORD_TOKENS, RANK_SIP_AND_INVESTMENTS, requireWordBoundary = true)
+                addTokenRules(FOOD_TOKENS, RANK_FOOD_AND_DINING, requireWordBoundary = false)
+                addTokenRules(BILLS_TOKENS, RANK_BILLS_AND_UTILITIES, requireWordBoundary = false)
+                addTokenRules(SHOPPING_TOKENS, RANK_SHOPPING, requireWordBoundary = false)
+                addTokenRules(TRAVEL_TOKENS, RANK_TRAVEL, requireWordBoundary = false)
+                addTokenRules(SUBSCRIPTION_TOKENS, RANK_SUBSCRIPTIONS, requireWordBoundary = false)
+                addTokenRules(TRANSFER_TOKENS, RANK_TRANSFERS, requireWordBoundary = false)
+            },
+        )
+
     fun categorize(
         txn: FinancialTransaction,
         categoryOverride: PassbookExpenseCategory? = null,
@@ -270,46 +309,227 @@ object PassbookExpenseCategorizer {
         val haystack =
             "${txn.merchantDisplayName} ${txn.merchantNormalized} ${txn.merchantRaw}"
                 .lowercase(Locale.ROOT)
-
-        return when {
-            isEmiOrLoan(haystack) -> PassbookExpenseCategory.EMI_AND_LOANS
-            isSipOrInvestment(haystack) -> PassbookExpenseCategory.SIP_AND_INVESTMENTS
-            FOOD_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.FOOD_AND_DINING
-            BILLS_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.BILLS_AND_UTILITIES
-            SHOPPING_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.SHOPPING
-            TRAVEL_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.TRAVEL
-            SUBSCRIPTION_TOKENS.any { haystack.contains(it) } ||
-                txn.isAutoPayMatched ||
-                txn.state == FinancialTransactionState.MANDATE_REGISTRATION ->
-                PassbookExpenseCategory.SUBSCRIPTIONS
-            TRANSFER_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.TRANSFERS
-            else -> PassbookExpenseCategory.OTHER
+        val initialBestRank =
+            if (txn.isAutoPayMatched || txn.state == FinancialTransactionState.MANDATE_REGISTRATION) {
+                RANK_SUBSCRIPTIONS
+            } else {
+                NO_MATCH_RANK
+            }
+        val matchedRank = keywordAutomaton.matchBestRank(haystack, initialBestRank)
+        return if (matchedRank == NO_MATCH_RANK) {
+            PassbookExpenseCategory.OTHER
+        } else {
+            RANK_CATEGORIES[matchedRank]
         }
     }
 
-    private fun isEmiOrLoan(haystack: String): Boolean =
-        EMI_PHRASE_TOKENS.any { haystack.contains(it) } ||
-            EMI_WORD_TOKENS.any { containsWordToken(haystack, it) }
-
-    private fun isSipOrInvestment(haystack: String): Boolean =
-        SIP_PHRASE_TOKENS.any { haystack.contains(it) } ||
-            SIP_WORD_TOKENS.any { containsWordToken(haystack, it) }
-
-    private fun containsWordToken(
-        haystack: String,
-        token: String,
-    ): Boolean {
-        var searchIndex = 0
-        while (searchIndex <= haystack.length - token.length) {
-            val matchIndex = haystack.indexOf(token, startIndex = searchIndex)
-            if (matchIndex < 0) return false
-            val beforeOk = matchIndex == 0 || !haystack[matchIndex - 1].isLetterOrDigit()
-            val afterIndex = matchIndex + token.length
-            val afterOk = afterIndex == haystack.length || !haystack[afterIndex].isLetterOrDigit()
-            if (beforeOk && afterOk) return true
-            searchIndex = matchIndex + 1
+    private fun MutableList<TokenRule>.addTokenRules(
+        tokens: List<String>,
+        rank: Int,
+        requireWordBoundary: Boolean,
+    ) {
+        for (token in tokens) {
+            add(TokenRule(token = token, rank = rank, requireWordBoundary = requireWordBoundary))
         }
-        return false
+    }
+
+    private class TokenRule(
+        val token: String,
+        val rank: Int,
+        val requireWordBoundary: Boolean,
+    )
+
+    private class MatchOutput(
+        val rank: Int,
+        val tokenLength: Int,
+        val requireWordBoundary: Boolean,
+    )
+
+    /**
+     * Immutable, thread-safe Aho-Corasick DFA compiled once at initialization for O(L) scanning.
+     */
+    private class KeywordAutomaton private constructor(
+        private val charToSymbol: IntArray,
+        private val alphabetSize: Int,
+        private val transitions: IntArray,
+        private val outputsByState: Array<Array<MatchOutput>?>,
+    ) {
+        fun matchBestRank(
+            haystack: String,
+            initialBestRank: Int,
+        ): Int {
+            var state = 0
+            var bestRank = initialBestRank
+            val charTable = charToSymbol
+            val transitionTable = transitions
+            val outputsTable = outputsByState
+            val width = alphabetSize
+            for (i in 0 until haystack.length) {
+                val code = haystack[i].code
+                val symbol = if (code < ASCII_TABLE_SIZE) charTable[code] else -1
+                state = if (symbol < 0) 0 else transitionTable[state * width + symbol]
+                val matches = outputsTable[state] ?: continue
+                bestRank = evaluateMatches(haystack, i, matches, bestRank)
+                if (bestRank == RANK_EMI_AND_LOANS) {
+                    return RANK_EMI_AND_LOANS
+                }
+            }
+            return bestRank
+        }
+
+        private fun evaluateMatches(
+            haystack: String,
+            endIndex: Int,
+            matches: Array<MatchOutput>,
+            currentBestRank: Int,
+        ): Int {
+            var bestRank = currentBestRank
+            for (match in matches) {
+                if (match.rank >= bestRank) {
+                    break
+                }
+                if (!match.requireWordBoundary || matchesWordBoundary(haystack, endIndex, match.tokenLength)) {
+                    bestRank = match.rank
+                    break
+                }
+            }
+            return bestRank
+        }
+
+        private fun matchesWordBoundary(
+            haystack: String,
+            endIndex: Int,
+            tokenLength: Int,
+        ): Boolean {
+            val startIndex = endIndex - tokenLength + 1
+            val beforeOk = startIndex == 0 || !haystack[startIndex - 1].isLetterOrDigit()
+            val afterIndex = endIndex + 1
+            val afterOk = afterIndex == haystack.length || !haystack[afterIndex].isLetterOrDigit()
+            return beforeOk && afterOk
+        }
+
+        private class TrieNode(
+            alphabetSize: Int,
+        ) {
+            val next = IntArray(alphabetSize) { -1 }
+            var fail = 0
+            val outputs = ArrayList<MatchOutput>()
+        }
+
+        companion object {
+            fun compile(rules: List<TokenRule>): KeywordAutomaton {
+                val (charToSymbol, alphabetSize) = buildAlphabet(rules)
+                val nodes = buildTrie(rules, charToSymbol, alphabetSize)
+                buildFailureLinksAndGotoTable(nodes, alphabetSize)
+                val flatTransitions = IntArray(nodes.size * alphabetSize)
+                val outputsByState = arrayOfNulls<Array<MatchOutput>>(nodes.size)
+                for (state in nodes.indices) {
+                    nodes[state].next.copyInto(flatTransitions, destinationOffset = state * alphabetSize)
+                    outputsByState[state] = pruneAndSortOutputs(nodes[state].outputs)
+                }
+                return KeywordAutomaton(
+                    charToSymbol = charToSymbol,
+                    alphabetSize = alphabetSize,
+                    transitions = flatTransitions,
+                    outputsByState = outputsByState,
+                )
+            }
+
+            private fun buildAlphabet(rules: List<TokenRule>): Pair<IntArray, Int> {
+                val charToSymbol = IntArray(ASCII_TABLE_SIZE) { -1 }
+                var nextSymbol = 0
+                for (rule in rules) {
+                    for (ch in rule.token) {
+                        val code = ch.code
+                        require(code < ASCII_TABLE_SIZE) { "Non-ASCII token character: $ch" }
+                        if (charToSymbol[code] < 0) {
+                            charToSymbol[code] = nextSymbol++
+                        }
+                    }
+                }
+                return charToSymbol to nextSymbol
+            }
+
+            private fun buildTrie(
+                rules: List<TokenRule>,
+                charToSymbol: IntArray,
+                alphabetSize: Int,
+            ): MutableList<TrieNode> {
+                val nodes = mutableListOf(TrieNode(alphabetSize))
+                for (rule in rules) {
+                    var state = 0
+                    for (ch in rule.token) {
+                        val symbol = charToSymbol[ch.code]
+                        var nextState = nodes[state].next[symbol]
+                        if (nextState < 0) {
+                            nextState = nodes.size
+                            nodes.add(TrieNode(alphabetSize))
+                            nodes[state].next[symbol] = nextState
+                        }
+                        state = nextState
+                    }
+                    nodes[state].outputs.add(
+                        MatchOutput(
+                            rank = rule.rank,
+                            tokenLength = rule.token.length,
+                            requireWordBoundary = rule.requireWordBoundary,
+                        ),
+                    )
+                }
+                return nodes
+            }
+
+            private fun buildFailureLinksAndGotoTable(
+                nodes: MutableList<TrieNode>,
+                alphabetSize: Int,
+            ) {
+                val queue = ArrayDeque<Int>()
+                val root = nodes[0]
+                for (symbol in 0 until alphabetSize) {
+                    val child = root.next[symbol]
+                    if (child >= 0) {
+                        nodes[child].fail = 0
+                        queue.addLast(child)
+                    } else {
+                        root.next[symbol] = 0
+                    }
+                }
+                while (queue.isNotEmpty()) {
+                    val current = queue.removeFirst()
+                    val currentNode = nodes[current]
+                    val failNode = nodes[currentNode.fail]
+                    for (symbol in 0 until alphabetSize) {
+                        val child = currentNode.next[symbol]
+                        if (child >= 0) {
+                            val childFail = failNode.next[symbol]
+                            nodes[child].fail = childFail
+                            nodes[child].outputs.addAll(nodes[childFail].outputs)
+                            queue.addLast(child)
+                        } else {
+                            currentNode.next[symbol] = failNode.next[symbol]
+                        }
+                    }
+                }
+            }
+
+            private fun pruneAndSortOutputs(rawOutputs: List<MatchOutput>): Array<MatchOutput>? {
+                if (rawOutputs.isEmpty()) {
+                    return null
+                }
+                val sorted =
+                    rawOutputs.sortedWith(
+                        compareBy<MatchOutput>({ it.rank }, { it.requireWordBoundary }),
+                    )
+                val pruned = ArrayList<MatchOutput>(sorted.size)
+                for (output in sorted) {
+                    pruned.add(output)
+                    if (!output.requireWordBoundary) {
+                        break
+                    }
+                }
+                return pruned.toTypedArray()
+            }
+        }
     }
 
     /**
