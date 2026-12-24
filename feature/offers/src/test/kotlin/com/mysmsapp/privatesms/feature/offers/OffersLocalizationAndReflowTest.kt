@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
+import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -145,11 +147,16 @@ class OffersLocalizationAndReflowTest {
             CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
                 MySmsTheme {
                     Box(modifier = Modifier.width(240.dp)) {
-                        OffersErrorBanner(
+                        RetryDismissErrorBanner(
                             message = "Unable to load saved offers right now.",
                             canRetry = true,
                             onRetry = {},
                             onDismiss = {},
+                            retryLabel = stringResource(R.string.offers_error_retry),
+                            dismissLabel = stringResource(R.string.offers_error_dismiss),
+                            bannerTestTag = OffersTestTags.ERROR_BANNER,
+                            retryButtonTestTag = OffersTestTags.ERROR_RETRY_BUTTON,
+                            dismissButtonTestTag = OffersTestTags.ERROR_DISMISS_BUTTON,
                         )
                     }
                 }
