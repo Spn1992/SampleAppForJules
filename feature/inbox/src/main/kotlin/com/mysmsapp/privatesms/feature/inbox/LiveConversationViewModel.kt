@@ -84,6 +84,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
 import com.mysmsapp.privatesms.core.telephony.ThreadMessageCursor
+import com.mysmsapp.privatesms.core.telephony.ThreadMessagePage
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
@@ -952,29 +953,19 @@ class LiveConversationViewModel(
         boundThreadId = resolvedThreadId
         _uiState.update { it.copy(threadId = resolvedThreadId) }
 
-        val loadedPersistedSubId = loadPersistedThreadSim(threadId = resolvedThreadId, address = normalized)
-        if (bindGeneration.get() != generation) return
-        persistedThreadSubscriptionId = loadedPersistedSubId
+        launchPostBindRestorers(resolvedThreadId, normalized, generation)
+        observePendingScheduledMessages(resolvedThreadId, normalized, generation)
 
         val preLoadSignature =
-            telephonyThreadRepository.readThreadSignature(
-                threadId = resolvedThreadId,
-                fallbackAddress = normalized,
+            loadAndApplyInitialThreadBindIo(
+                normalized = normalized,
+                resolvedThreadId = resolvedThreadId,
+                generation = generation,
             )
-        if (bindGeneration.get() != generation) return
-
-        refreshThreadFromTelephony(
-            senderAddress = normalized,
-            threadId = resolvedThreadId,
-            preserveOlderPages = false,
-            expectedGeneration = generation,
-        )
         if (bindGeneration.get() != generation) return
         lastThreadSignature = preLoadSignature
 
-        launchPostBindRestorers(resolvedThreadId, normalized, generation)
         observePinnedMessage(resolvedThreadId, generation)
-        observePendingScheduledMessages(resolvedThreadId, normalized, generation)
         initialBindCompleted = true
         val shouldMarkReadNow = allowMarkAsReadForBind
         if (shouldMarkReadNow) {
@@ -999,12 +990,67 @@ class LiveConversationViewModel(
         }
     }
 
+    private suspend fun loadAndApplyInitialThreadBindIo(
+        normalized: String,
+        resolvedThreadId: Long,
+        generation: Long,
+    ): ThreadChangeSignature? =
+        coroutineScope {
+            val persistedSimDeferred =
+                async {
+                    loadPersistedThreadSim(threadId = resolvedThreadId, address = normalized)
+                }
+            val signatureDeferred =
+                async {
+                    telephonyThreadRepository.readThreadSignature(
+                        threadId = resolvedThreadId,
+                        fallbackAddress = normalized,
+                    )
+                }
+            val initialPageDeferred =
+                async {
+                    telephonyThreadRepository.loadMessagesPageForThread(
+                        threadId = resolvedThreadId,
+                        fallbackAddress = normalized,
+                        beforeTimestampEpochMs = null,
+                        pageSize = initialPageSize,
+                    )
+                }
+
+            val loadedPersistedSubId = persistedSimDeferred.await()
+            if (bindGeneration.get() != generation) {
+                initialPageDeferred.cancel()
+                signatureDeferred.cancel()
+                return@coroutineScope null
+            }
+            persistedThreadSubscriptionId = loadedPersistedSubId
+
+            val initialPage = initialPageDeferred.await()
+            if (bindGeneration.get() != generation) {
+                signatureDeferred.cancel()
+                return@coroutineScope null
+            }
+            applyFetchedMessagesPage(
+                page = initialPage,
+                senderAddress = normalized,
+                threadId = resolvedThreadId,
+                preserveOlderPages = false,
+                expectedGeneration = generation,
+            )
+            if (bindGeneration.get() != generation) {
+                signatureDeferred.cancel()
+                return@coroutineScope null
+            }
+
+            signatureDeferred.await()
+        }
+
     private fun launchPostBindRestorers(
         resolvedThreadId: Long,
         normalized: String,
         generation: Long,
     ) {
-        viewModelScope.launch { restorePersistedDraft(resolvedThreadId, normalized) }
+        viewModelScope.launch { restorePersistedDraft(resolvedThreadId, normalized, generation) }
         viewModelScope.launch {
             restorePersistedChatNotificationAndSnoozeState(resolvedThreadId, normalized, generation)
         }
@@ -1257,9 +1303,11 @@ class LiveConversationViewModel(
     private suspend fun restorePersistedDraft(
         threadId: Long,
         address: String,
+        expectedGeneration: Long,
     ) {
         val (restoredDraft, restoredSubject) =
             loadPersistedDraftAndSubject(threadId = threadId, address = address)
+        if (bindGeneration.get() != expectedGeneration) return
         if (restoredDraft.isBlank() && restoredSubject.isBlank()) return
         applyRestoredDraftToState(restoredDraft, restoredSubject)
     }
@@ -1560,6 +1608,25 @@ class LiveConversationViewModel(
                 beforeTimestampEpochMs = null,
                 pageSize = initialPageSize,
             )
+        if (bindGeneration.get() != expectedGeneration) {
+            return false
+        }
+        return applyFetchedMessagesPage(
+            page = page,
+            senderAddress = senderAddress,
+            threadId = threadId,
+            preserveOlderPages = preserveOlderPages,
+            expectedGeneration = expectedGeneration,
+        )
+    }
+
+    private suspend fun applyFetchedMessagesPage(
+        page: ThreadMessagePage,
+        senderAddress: String,
+        threadId: Long,
+        preserveOlderPages: Boolean,
+        expectedGeneration: Long,
+    ): Boolean {
         if (bindGeneration.get() != expectedGeneration) {
             return false
         }
@@ -2118,6 +2185,7 @@ class LiveConversationViewModel(
                 }
             }
         if (unarchivedAny) {
+            cachedThreadArchived = false
             backgroundInboxSorter?.refreshInboxIfAuthorized()
         }
     }
