@@ -4,6 +4,8 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeContract
 import kotlinx.coroutines.flow.Flow
@@ -145,6 +147,7 @@ data class SettingsExperiencePreferences(
     val repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
     val perSimNotificationChannelsEnabled: Boolean = false,
     val askSimEveryTimeEnabled: Boolean = false,
+    val notificationActionSlots: NotificationActionSlotsConfig = NotificationActionSlotsConfig.DEFAULT,
 )
 
 /**
@@ -219,6 +222,13 @@ class SettingsExperiencePreferencesStore
                         ?.metadataValue
                         ?.trim()
                         ?.equals("true", ignoreCase = true) == true,
+                notificationActionSlots =
+                    NotificationActionSlotsConfig.fromRawSlots(
+                        slot1Raw = byKey[KEY_NOTIFICATION_ACTION_SLOT_1]?.metadataValue,
+                        slot2Raw = byKey[KEY_NOTIFICATION_ACTION_SLOT_2]?.metadataValue,
+                        slot3Raw = byKey[KEY_NOTIFICATION_ACTION_SLOT_3]?.metadataValue,
+                        muteDurationRaw = byKey[KEY_NOTIFICATION_SHADE_MUTE_DURATION]?.metadataValue,
+                    ),
             )
         }
 
@@ -302,6 +312,30 @@ class SettingsExperiencePreferencesStore
             upsert(KEY_ASK_SIM_EVERY_TIME, enabled.toString(), nowMillis)
         }
 
+        suspend fun setNotificationActionSlots(
+            config: NotificationActionSlotsConfig,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            val normalized = config.normalize()
+            upsert(KEY_NOTIFICATION_ACTION_SLOT_1, normalized.slot1.storageValue, nowMillis)
+            upsert(KEY_NOTIFICATION_ACTION_SLOT_2, normalized.slot2.storageValue, nowMillis)
+            upsert(KEY_NOTIFICATION_ACTION_SLOT_3, normalized.slot3.storageValue, nowMillis)
+        }
+
+        suspend fun setNotificationShadeMuteDuration(
+            duration: NotificationShadeMuteDuration,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            upsert(KEY_NOTIFICATION_SHADE_MUTE_DURATION, duration.storageValue, nowMillis)
+        }
+
+        suspend fun resetNotificationActionSlots() {
+            appMetadataDao.deleteByKey(KEY_NOTIFICATION_ACTION_SLOT_1)
+            appMetadataDao.deleteByKey(KEY_NOTIFICATION_ACTION_SLOT_2)
+            appMetadataDao.deleteByKey(KEY_NOTIFICATION_ACTION_SLOT_3)
+            appMetadataDao.deleteByKey(KEY_NOTIFICATION_SHADE_MUTE_DURATION)
+        }
+
         suspend fun setLeftSwipeOverride(
             option: SwipeActionUiOption?,
             nowMillis: Long = System.currentTimeMillis(),
@@ -356,6 +390,14 @@ class SettingsExperiencePreferencesStore
                 NotificationActionContract.METADATA_KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED
             const val KEY_ASK_SIM_EVERY_TIME =
                 DualSimSelectionState.METADATA_KEY_ASK_SIM_EVERY_TIME
+            const val KEY_NOTIFICATION_ACTION_SLOT_1 =
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1
+            const val KEY_NOTIFICATION_ACTION_SLOT_2 =
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_2
+            const val KEY_NOTIFICATION_ACTION_SLOT_3 =
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3
+            const val KEY_NOTIFICATION_SHADE_MUTE_DURATION =
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION
             private val ALL_KEYS: List<String> =
                 listOf(
                     KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
@@ -372,6 +414,10 @@ class SettingsExperiencePreferencesStore
                     KEY_REPEAT_UNREAD_MAX_COUNT,
                     KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED,
                     KEY_ASK_SIM_EVERY_TIME,
+                    KEY_NOTIFICATION_ACTION_SLOT_1,
+                    KEY_NOTIFICATION_ACTION_SLOT_2,
+                    KEY_NOTIFICATION_ACTION_SLOT_3,
+                    KEY_NOTIFICATION_SHADE_MUTE_DURATION,
                 )
             const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
             const val PRIVACY_MODE_HIDE_OTP_CODES = "HIDE_OTP_CODES"
