@@ -432,4 +432,228 @@ class StandardDrivePaginationAndCacheTest {
             val blobsMissing = client.listRemoteBlobs("test-missing-blobs", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
             assertEquals(emptySet<String>(), blobsMissing)
         }
+
+    @Test
+    fun uploadEncryptedBlobStream_createsVisibleRootWithoutParents_createsSubfolderWithParents_andCachesBoth() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+            val sha1 = "%064x".format(11)
+            val sha2 = "%064x".format(12)
+            val payload1 = "blob-payload-1".toByteArray()
+            val payload2 = "blob-payload-2".toByteArray()
+
+            // First upload: root missing -> create root -> blobs missing -> create blobs -> upload
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "created_root_1", "name": "PrivateSMS Backups"}"""))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "created_blobs_1", "name": "blobs"}"""))
+            server.enqueue(MockResponse().setResponseCode(200).addHeader("Location", server.url("/upload/session/create-1").toString()))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "blob_created_1", "name": "$sha1.psmsblob"}"""))
+            // Second upload: both root and subfolder are cached -> only resumable init + PUT
+            server.enqueue(MockResponse().setResponseCode(200).addHeader("Location", server.url("/upload/session/create-2").toString()))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "blob_created_2", "name": "$sha2.psmsblob"}"""))
+
+            val first =
+                client.uploadEncryptedBlobStream(
+                    "ya29.create-folders",
+                    DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    sha1,
+                    payload1.size.toLong(),
+                ) { ByteArrayInputStream(payload1) }
+            assertTrue(first is DriveUploadOutcome.Success)
+            assertEquals("created_blobs_1", (first as DriveUploadOutcome.Success).folderId)
+
+            val second =
+                client.uploadEncryptedBlobStream(
+                    "ya29.create-folders",
+                    DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    sha2,
+                    payload2.size.toLong(),
+                ) { ByteArrayInputStream(payload2) }
+            assertTrue(second is DriveUploadOutcome.Success)
+            assertEquals(8, server.requestCount)
+
+            val rootQueryReq = server.takeRequest()
+            assertEquals("drive", rootQueryReq.requestUrl?.queryParameter("spaces"))
+            assertTrue(
+                !rootQueryReq.requestUrl
+                    ?.queryParameter("q")
+                    .orEmpty()
+                    .contains("in parents"),
+            )
+
+            val rootCreateBody = server.takeRequest().body.readUtf8()
+            assertTrue("Visible root creation must omit parents key", !rootCreateBody.contains("\"parents\""))
+            assertTrue(rootCreateBody.contains("application/vnd.google-apps.folder"))
+
+            val subQueryReq = server.takeRequest()
+            assertEquals("drive", subQueryReq.requestUrl?.queryParameter("spaces"))
+            assertTrue(
+                subQueryReq.requestUrl
+                    ?.queryParameter("q")
+                    .orEmpty()
+                    .contains("'created_root_1' in parents"),
+            )
+
+            val subCreateBody = server.takeRequest().body.readUtf8()
+            assertTrue("Subfolder creation must include parent ID", subCreateBody.contains("\"parents\":[\"created_root_1\"]"))
+        }
+
+    @Test
+    fun uploadEncryptedBlobStream_preservesFolderAndSubfolderCreateDiagnosticCodes() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+            val sha = "%064x".format(21)
+            val payload = "blob-payload".toByteArray()
+
+            // Root creation failure -> folder_create_500
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+            server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error": {"message": "root create failed"}}"""))
+            val rootFail =
+                client.uploadEncryptedBlobStream(
+                    accessToken = "ya29.root-create-fail",
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    sha256Hex = sha,
+                    encryptedSizeBytes = payload.size.toLong(),
+                    openBlobStream = { ByteArrayInputStream(payload) },
+                )
+            assertTrue(rootFail is DriveUploadOutcome.Failure)
+            assertEquals("folder_create_500", (rootFail as DriveUploadOutcome.Failure).diagnosticCode)
+
+            // Subfolder creation failure -> subfolder_create_503
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_ok", "name": "PrivateSMS Backups"}]}"""))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+            server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error": {"message": "subfolder create failed"}}"""))
+            val subFail =
+                client.uploadEncryptedBlobStream(
+                    accessToken = "ya29.sub-create-fail",
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    sha256Hex = sha,
+                    encryptedSizeBytes = payload.size.toLong(),
+                    openBlobStream = { ByteArrayInputStream(payload) },
+                )
+            assertTrue(subFail is DriveUploadOutcome.Failure)
+            assertEquals("subfolder_create_503", (subFail as DriveUploadOutcome.Failure).diagnosticCode)
+        }
+
+    @Test
+    fun listRemoteArchives_evictsFolderCacheOn401And403_andIncludesOrderBy() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+
+            for (statusCode in listOf(401, 403)) {
+                val token = "ya29.archive-evict-$statusCode"
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"files": [{"id": "root_a_$statusCode", "name": "PrivateSMS Backups"}]}"""),
+                )
+                server.enqueue(MockResponse().setResponseCode(statusCode).setBody("""{"error": {"message": "auth error"}}"""))
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"files": [{"id": "root_a_retry_$statusCode", "name": "PrivateSMS Backups"}]}"""),
+                )
+                server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+
+                val failed = client.listRemoteArchives(token, DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                assertTrue(failed is DriveArchiveListOutcome.Failure)
+                assertEquals("archive_list_http_$statusCode", (failed as DriveArchiveListOutcome.Failure).diagnosticCode)
+
+                val retried = client.listRemoteArchives(token, DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                assertTrue(retried is DriveArchiveListOutcome.Success)
+
+                server.takeRequest()
+                val archiveListReq = server.takeRequest()
+                assertEquals("createdTime desc", archiveListReq.requestUrl?.queryParameter("orderBy"))
+                val retryRootReq = server.takeRequest()
+                assertTrue(
+                    "Expected root folder re-query after HTTP $statusCode eviction",
+                    retryRootReq.requestUrl
+                        ?.queryParameter("q")
+                        .orEmpty()
+                        .contains("application/vnd.google-apps.folder"),
+                )
+                server.takeRequest()
+            }
+        }
+
+    @Test
+    fun listRemoteBlobs_evictsFolderCacheOn401_403_404_andOmitsOrderBy() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+
+            for (statusCode in listOf(401, 403, 404)) {
+                val token = "ya29.blob-evict-$statusCode"
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"files": [{"id": "root_b_$statusCode", "name": "PrivateSMS Backups"}]}"""),
+                )
+                server.enqueue(
+                    MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blobs_b_$statusCode", "name": "blobs"}]}"""),
+                )
+                server.enqueue(MockResponse().setResponseCode(statusCode).setBody("""{"error": {"message": "blob list error"}}"""))
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"files": [{"id": "root_b_retry_$statusCode", "name": "PrivateSMS Backups"}]}"""),
+                )
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"files": [{"id": "blobs_b_retry_$statusCode", "name": "blobs"}]}"""),
+                )
+                server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+
+                try {
+                    client.listRemoteBlobs(token, DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                    fail("Expected IOException on HTTP $statusCode blob list error")
+                } catch (_: IOException) {
+                    // expected
+                }
+
+                assertEquals(emptySet<String>(), client.listRemoteBlobs(token, DriveSyncScopeMode.DRIVE_FILE_VISIBLE))
+
+                server.takeRequest()
+                server.takeRequest()
+                val blobListReq = server.takeRequest()
+                assertEquals(null, blobListReq.requestUrl?.queryParameter("orderBy"))
+                val retryRootReq = server.takeRequest()
+                assertTrue(
+                    retryRootReq.requestUrl
+                        ?.queryParameter("q")
+                        .orEmpty()
+                        .contains("application/vnd.google-apps.folder"),
+                )
+                val retrySubfolderReq = server.takeRequest()
+                assertTrue(
+                    retrySubfolderReq.requestUrl
+                        ?.queryParameter("q")
+                        .orEmpty()
+                        .contains("'root_b_retry_$statusCode' in parents"),
+                )
+                server.takeRequest()
+            }
+        }
 }
