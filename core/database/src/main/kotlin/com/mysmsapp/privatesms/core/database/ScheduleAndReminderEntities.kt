@@ -891,6 +891,44 @@ interface ReminderScheduleDao {
         return markCompletedRemindersDismissed(updatedAtEpochMillis)
     }
 
+    @Query(
+        """
+        DELETE FROM reminder_schedules
+        WHERE reminder_id IN (
+            SELECT reminder_id FROM reminders
+            WHERE reminder_id IN (:reminderIds) AND status = 'COMPLETED'
+        )
+        """,
+    )
+    suspend fun deleteSchedulesForReminders(reminderIds: List<String>)
+
+    @Query(
+        """
+        UPDATE reminders
+        SET status = 'DISMISSED',
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id IN (:reminderIds) AND status = 'COMPLETED'
+        """,
+    )
+    suspend fun markRemindersDismissedByIds(
+        reminderIds: List<String>,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    @Transaction
+    suspend fun dismissCompletedRemindersByIds(
+        reminderIds: List<String>,
+        updatedAtEpochMillis: Long,
+    ): Int {
+        if (reminderIds.isEmpty()) return 0
+        var dismissedCount = 0
+        for (chunk in reminderIds.distinct().chunked(SQLITE_BIND_CHUNK_SIZE)) {
+            deleteSchedulesForReminders(chunk)
+            dismissedCount += markRemindersDismissedByIds(chunk, updatedAtEpochMillis)
+        }
+        return dismissedCount
+    }
+
     companion object {
         private const val SQLITE_BIND_CHUNK_SIZE = 500
     }

@@ -48,9 +48,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Provider
+import kotlin.system.measureTimeMillis
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -197,6 +199,133 @@ class WaveN3RemindersClearCompletedViewModelTest {
             )
         }
 
+    @Test
+    fun clearCompletedReminders_duringActiveSearch_chunksOver500MatchesAndPreservesUnshown() =
+        runBlocking {
+            val reminderDao = database.reminderScheduleDao()
+            val matchingIds = (1..520).map { "comp-airtel-$it" }
+            seedCompletedRemindersBatch(reminderDao, matchingIds, titlePrefix = "Airtel Invoice", provider = "Airtel")
+            val unshownIds = (1..3).map { "comp-passport-$it" }
+            seedCompletedRemindersBatch(reminderDao, unshownIds, titlePrefix = "Renew Passport", provider = null)
+            seedActiveReminder(reminderDao, id = "active-keep", title = "BESCOM Bill")
+
+            val viewModel = buildViewModel(reminderDao = reminderDao)
+            withTimeout(10_000L) { viewModel.uiState.first { !it.isLoading && it.completedReminders.size == 523 } }
+            viewModel.onSearchQueryChange("airtel")
+            withTimeout(10_000L) { viewModel.uiState.first { it.completedReminders.size == 520 } }
+
+            viewModel.onClearCompletedReminders()
+
+            val event = withTimeout(10_000L) { viewModel.uiEvents.first() }
+            assertEquals(RemindersUiEvent.CompletedRemindersCleared(520), event)
+            withTimeout(10_000L) { viewModel.uiState.first { !it.isClearingCompleted && it.completedReminders.isEmpty() } }
+
+            assertEquals(emptyList<ReminderScheduleEntity>(), reminderDao.getSchedulesByReminderIds(matchingIds.take(10)))
+            assertEquals(emptyList<ReminderScheduleEntity>(), reminderDao.getSchedulesByReminderIds(matchingIds.takeLast(10)))
+            assertEquals(ReminderStatus.DISMISSED.name, reminderDao.getReminderWithSchedules(matchingIds.first())?.reminder?.status)
+            assertEquals(ReminderStatus.DISMISSED.name, reminderDao.getReminderWithSchedules(matchingIds.last())?.reminder?.status)
+            assertEquals(3, reminderDao.getSchedulesByReminderIds(unshownIds).size)
+            assertEquals(ReminderStatus.COMPLETED.name, reminderDao.getReminderWithSchedules(unshownIds.first())?.reminder?.status)
+            assertEquals(ReminderStatus.ACTIVE.name, reminderDao.getReminderWithSchedules("active-keep")?.reminder?.status)
+        }
+
+    @Test
+    fun clearCompletedReminders_duringActiveSearch_performsZeroWorkWhenNoRowsMatch() =
+        runBlocking {
+            val baseDao = database.reminderScheduleDao()
+            seedCompletedReminder(baseDao, id = "comp-passport", title = "Renew Passport", provider = null)
+            seedActiveReminder(baseDao, id = "active-keep", title = "BESCOM Bill")
+            val countingDao = CountingReminderScheduleDao(baseDao)
+            val reconcileChecks = AtomicInteger(0)
+
+            val viewModel = buildViewModel(reminderDao = countingDao, exactAlarmCheckCounter = reconcileChecks)
+            withTimeout(5_000L) { viewModel.uiState.first { !it.isLoading && it.completedReminders.size == 1 } }
+            viewModel.onSearchQueryChange("no-such-reminder")
+            withTimeout(5_000L) { viewModel.uiState.first { it.searchQuery == "no-such-reminder" } }
+            countingDao.reset()
+            reconcileChecks.set(0)
+
+            viewModel.onClearCompletedReminders()
+            withTimeout(5_000L) { viewModel.uiState.first { !it.isClearingCompleted } }
+
+            assertNull(withTimeoutOrNull(150L) { viewModel.uiEvents.first() })
+            assertEquals(0, countingDao.dismissByIdsCalls.get())
+            assertEquals(0, countingDao.updateStatusCalls.get())
+            assertEquals(0, countingDao.deleteSchedulesForReminderCalls.get())
+            assertEquals(0, countingDao.getPendingActiveSchedulesCalls.get())
+            assertEquals(0, reconcileChecks.get())
+            assertEquals(ReminderStatus.COMPLETED.name, baseDao.getReminderWithSchedules("comp-passport")?.reminder?.status)
+        }
+
+    @Test
+    fun clearCompletedReminders_duringActiveSearch_executesInConstantBatchAndScalesQuickly() =
+        runBlocking {
+            val baseDao = database.reminderScheduleDao()
+            val matchingIds = (1..120).map { "comp-batch-$it" }
+            seedCompletedRemindersBatch(baseDao, matchingIds, titlePrefix = "Airtel Batch", provider = "Airtel")
+            val unshownIds = (1..10).map { "comp-other-$it" }
+            seedCompletedRemindersBatch(baseDao, unshownIds, titlePrefix = "Passport", provider = null)
+            seedActiveReminder(baseDao, id = "active-keep", title = "BESCOM Bill")
+            val countingDao = CountingReminderScheduleDao(baseDao)
+            val reconcileChecks = AtomicInteger(0)
+
+            val viewModel = buildViewModel(reminderDao = countingDao, exactAlarmCheckCounter = reconcileChecks)
+            withTimeout(10_000L) { viewModel.uiState.first { !it.isLoading && it.completedReminders.size == 130 } }
+            viewModel.onSearchQueryChange("airtel")
+            withTimeout(10_000L) { viewModel.uiState.first { it.completedReminders.size == 120 } }
+            countingDao.reset()
+            reconcileChecks.set(0)
+
+            val elapsedMs =
+                measureTimeMillis {
+                    viewModel.onClearCompletedReminders()
+                    val event = withTimeout(10_000L) { viewModel.uiEvents.first() }
+                    assertEquals(RemindersUiEvent.CompletedRemindersCleared(120), event)
+                    withTimeout(10_000L) { viewModel.uiState.first { !it.isClearingCompleted && it.completedReminders.isEmpty() } }
+                }
+
+            assertEquals(1, countingDao.dismissByIdsCalls.get())
+            assertEquals(0, countingDao.updateStatusCalls.get())
+            assertEquals(0, countingDao.deleteSchedulesForReminderCalls.get())
+            assertEquals(0, countingDao.getReminderWithSchedulesCalls.get())
+            assertEquals(1, countingDao.getPendingActiveSchedulesCalls.get())
+            assertEquals(1, reconcileChecks.get())
+            assertTrue("Expected 120 filtered completed reminders to clear quickly, took ${elapsedMs}ms", elapsedMs < 10_000L)
+            assertEquals(10, baseDao.getCompletedRemindersWithSchedules().size)
+        }
+
+    @Test
+    fun clearCompletedReminders_duringActiveSearch_skipsConcurrentlyReactivatedReminder() =
+        runBlocking {
+            val baseDao = database.reminderScheduleDao()
+            seedCompletedReminder(baseDao, id = "comp-airtel-1", title = "Airtel Fiber", provider = "Airtel")
+            seedCompletedReminder(baseDao, id = "comp-airtel-2", title = "Airtel Mobile", provider = "Airtel")
+            val racingDao =
+                object : ReminderScheduleDao by baseDao {
+                    override suspend fun dismissCompletedRemindersByIds(
+                        reminderIds: List<String>,
+                        updatedAtEpochMillis: Long,
+                    ): Int {
+                        baseDao.updateReminderStatus("comp-airtel-2", ReminderStatus.ACTIVE.name, updatedAtEpochMillis)
+                        return baseDao.dismissCompletedRemindersByIds(reminderIds, updatedAtEpochMillis)
+                    }
+                }
+
+            val viewModel = buildViewModel(reminderDao = racingDao)
+            withTimeout(5_000L) { viewModel.uiState.first { !it.isLoading && it.completedReminders.size == 2 } }
+            viewModel.onSearchQueryChange("airtel")
+            withTimeout(5_000L) { viewModel.uiState.first { it.completedReminders.size == 2 } }
+
+            viewModel.onClearCompletedReminders()
+
+            val event = withTimeout(5_000L) { viewModel.uiEvents.first() }
+            assertEquals(RemindersUiEvent.CompletedRemindersCleared(1), event)
+            assertEquals(ReminderStatus.DISMISSED.name, baseDao.getReminderWithSchedules("comp-airtel-1")?.reminder?.status)
+            assertEquals(emptyList<ReminderScheduleEntity>(), baseDao.getSchedulesByReminderIds(listOf("comp-airtel-1")))
+            assertEquals(ReminderStatus.ACTIVE.name, baseDao.getReminderWithSchedules("comp-airtel-2")?.reminder?.status)
+            assertEquals(1, baseDao.getSchedulesByReminderIds(listOf("comp-airtel-2")).size)
+        }
+
     private suspend fun seedCompletedReminder(
         dao: ReminderScheduleDao,
         id: String,
@@ -247,12 +376,46 @@ class WaveN3RemindersClearCompletedViewModelTest {
         )
     }
 
+    private suspend fun seedCompletedRemindersBatch(
+        dao: ReminderScheduleDao,
+        ids: List<String>,
+        titlePrefix: String,
+        provider: String?,
+    ) {
+        val reminders =
+            ids.mapIndexed { idx, id ->
+                ReminderEntity(
+                    reminderId = id,
+                    reminderType = ReminderType.BILL.name,
+                    title = "$titlePrefix ${idx + 1}",
+                    providerName = provider,
+                    eventEpochMillis = nowMillis - 3_600_000L - idx,
+                    status = ReminderStatus.COMPLETED.name,
+                    createdAtEpochMillis = nowMillis - 7_200_000L,
+                    updatedAtEpochMillis = nowMillis - 3_600_000L,
+                )
+            }
+        val schedules =
+            ids.map { id ->
+                ReminderScheduleEntity(
+                    scheduleId = "sched-$id",
+                    reminderId = id,
+                    triggerEpochMillis = nowMillis - 3_600_000L,
+                    exactAlarmGranted = true,
+                    createdAtEpochMillis = nowMillis - 7_200_000L,
+                    updatedAtEpochMillis = nowMillis - 3_600_000L,
+                )
+            }
+        dao.upsertRemindersWithSchedulesBatch(reminders, schedules)
+    }
+
     private fun buildViewModel(
         reminderDao: ReminderScheduleDao,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+        exactAlarmCheckCounter: AtomicInteger? = null,
     ): RemindersViewModel {
         val context = ApplicationProvider.getApplicationContext<Application>()
-        val exactAlarmCapability = createExactAlarmCapability()
+        val exactAlarmCapability = createExactAlarmCapability(exactAlarmCheckCounter)
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val indexStore = DirectBootTriggerIndexStore(context, FixedWrappingKeyProvider(wrappingKey))
         lateinit var coordinator: DirectBootScheduleCoordinator
@@ -294,12 +457,65 @@ class WaveN3RemindersClearCompletedViewModelTest {
         )
     }
 
-    private fun createExactAlarmCapability(): ExactAlarmCapability =
+    private fun createExactAlarmCapability(checkCounter: AtomicInteger? = null): ExactAlarmCapability =
         object : ExactAlarmCapability {
-            override fun canScheduleExactAlarms(): Boolean = true
+            override fun canScheduleExactAlarms(): Boolean {
+                checkCounter?.incrementAndGet()
+                return true
+            }
 
             override fun createRequestExactAlarmIntent(): Intent = Intent()
         }
+
+    private class CountingReminderScheduleDao(
+        private val delegate: ReminderScheduleDao,
+    ) : ReminderScheduleDao by delegate {
+        val dismissByIdsCalls = AtomicInteger(0)
+        val updateStatusCalls = AtomicInteger(0)
+        val deleteSchedulesForReminderCalls = AtomicInteger(0)
+        val getReminderWithSchedulesCalls = AtomicInteger(0)
+        val getPendingActiveSchedulesCalls = AtomicInteger(0)
+
+        fun reset() {
+            dismissByIdsCalls.set(0)
+            updateStatusCalls.set(0)
+            deleteSchedulesForReminderCalls.set(0)
+            getReminderWithSchedulesCalls.set(0)
+            getPendingActiveSchedulesCalls.set(0)
+        }
+
+        override suspend fun dismissCompletedRemindersByIds(
+            reminderIds: List<String>,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            dismissByIdsCalls.incrementAndGet()
+            return delegate.dismissCompletedRemindersByIds(reminderIds, updatedAtEpochMillis)
+        }
+
+        override suspend fun updateReminderStatus(
+            reminderId: String,
+            status: String,
+            updatedAtEpochMillis: Long,
+        ) {
+            updateStatusCalls.incrementAndGet()
+            delegate.updateReminderStatus(reminderId, status, updatedAtEpochMillis)
+        }
+
+        override suspend fun deleteSchedulesForReminder(reminderId: String) {
+            deleteSchedulesForReminderCalls.incrementAndGet()
+            delegate.deleteSchedulesForReminder(reminderId)
+        }
+
+        override suspend fun getReminderWithSchedules(reminderId: String) =
+            delegate.getReminderWithSchedules(reminderId).also {
+                getReminderWithSchedulesCalls.incrementAndGet()
+            }
+
+        override suspend fun getPendingActiveSchedulesWithReminderType() =
+            delegate.getPendingActiveSchedulesWithReminderType().also {
+                getPendingActiveSchedulesCalls.incrementAndGet()
+            }
+    }
 
     private class TestDispatcherProvider(
         private val worker: CoroutineDispatcher,
