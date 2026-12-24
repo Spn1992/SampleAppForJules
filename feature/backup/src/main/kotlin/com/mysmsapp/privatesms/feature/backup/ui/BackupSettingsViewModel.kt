@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextMessageExporter
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.XmlImportOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.XmlPreviewOutcome
@@ -165,6 +166,7 @@ class BackupSettingsViewModel
         private var activeArchiveViewerSession: ActiveArchiveViewerSession? = null
         private var archiveViewerJob: Job? = null
         private var archiveViewerSearchJob: Job? = null
+        private var archiveViewerHandoffJob: Job? = null
         private var defaultSmsRoleResumeRefreshJob: Job? = null
         private var xmlImportRoleCheckJob: Job? = null
 
@@ -2879,11 +2881,85 @@ class BackupSettingsViewModel
         fun onArchiveViewerRestoreConversation(conversationKey: String) {
             val session = activeArchiveViewerSession ?: return
             val template = session.handoffPreviewTemplate ?: return
+            if (archiveViewerHandoffJob?.isActive == true) return
+            val includeProtectedVault = canAccessRealVault()
+            if (!needsUnlockedPreviewHydration(template.preview, conversationKey, includeProtectedVault)) {
+                completeArchiveViewerRestoreHandoff(
+                    template = template,
+                    conversationKey = conversationKey,
+                    includeProtectedVault = includeProtectedVault,
+                )
+                return
+            }
+            launchHydratedArchiveViewerHandoff(session, template, conversationKey)
+        }
+
+        private fun launchHydratedArchiveViewerHandoff(
+            session: ActiveArchiveViewerSession,
+            template: PendingRestorePreview,
+            conversationKey: String,
+        ) {
+            archiveViewerHandoffJob =
+                viewModelScope.launch {
+                    val currentJob = coroutineContext[Job]
+                    try {
+                        if (!isArchiveViewerSessionActive(session)) return@launch
+                        val hydratedPreview = hydrateUnlockedPreviewOrNull(session, template.preview)
+                        if (!isArchiveViewerSessionActive(session)) return@launch
+                        val canAccessVaultNow = canAccessRealVault()
+                        val effectiveTemplate =
+                            if (canAccessVaultNow && hydratedPreview != null) {
+                                template.copy(preview = hydratedPreview)
+                            } else {
+                                template
+                            }
+                        clearArchiveViewerHandoffJobIfCurrent(currentJob)
+                        completeArchiveViewerRestoreHandoff(
+                            template = effectiveTemplate,
+                            conversationKey = conversationKey,
+                            includeProtectedVault = canAccessVaultNow,
+                        )
+                    } finally {
+                        clearArchiveViewerHandoffJobIfCurrent(currentJob)
+                    }
+                }
+        }
+
+        private fun isArchiveViewerSessionActive(session: ActiveArchiveViewerSession): Boolean =
+            activeArchiveViewerSession === session && !session.indexed.store.isClosed
+
+        private fun clearArchiveViewerHandoffJobIfCurrent(job: Job?) {
+            if (archiveViewerHandoffJob === job) {
+                archiveViewerHandoffJob = null
+            }
+        }
+
+        private suspend fun hydrateUnlockedPreviewOrNull(
+            session: ActiveArchiveViewerSession,
+            basePreview: RestoreArchivePreview,
+        ): RestoreArchivePreview? =
+            withContext(effectiveIoDispatcher) {
+                if (session.indexed.store.isClosed) {
+                    null
+                } else {
+                    try {
+                        session.indexed.store.buildUnlockedRestorePreview(basePreview)
+                    } catch (_: IllegalStateException) {
+                        null
+                    }
+                }
+            }
+
+        private fun completeArchiveViewerRestoreHandoff(
+            template: PendingRestorePreview,
+            conversationKey: String,
+            includeProtectedVault: Boolean,
+        ) {
             val handoffPreview =
                 buildSingleConversationRestorePreview(
                     template = template,
                     conversationKey = conversationKey,
-                    includeProtectedVault = canAccessRealVault(),
+                    includeProtectedVault = includeProtectedVault,
                 )
             closeActiveArchiveViewerSession(preserveHandoff = true)
             _uiState.update {
@@ -2904,6 +2980,8 @@ class BackupSettingsViewModel
             archiveViewerJob = null
             archiveViewerSearchJob?.cancel()
             archiveViewerSearchJob = null
+            archiveViewerHandoffJob?.cancel()
+            archiveViewerHandoffJob = null
             activeArchiveViewerSession?.close(preserveHandoff = preserveHandoff)
             activeArchiveViewerSession = null
         }

@@ -7,8 +7,18 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
+import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
+import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
+import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.FakeBackupConfigRepository
+import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
+import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.buildLegacyPsmsbak1ArchiveBytes
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -40,8 +50,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -78,6 +92,7 @@ class BackupArchiveViewerViewModelTest {
         restoreStore: InMemorySmsRestoreStore,
         archiveStreamOpener: BackupArchiveStreamOpener =
             BackupArchiveStreamOpener { throw UnsupportedOperationException() },
+        vaultAuthSessionManager: VaultAuthSessionManager? = null,
     ): BackupSettingsViewModel {
         val configRepo = FakeBackupConfigRepository()
         val logger = PrivacySafeLogger()
@@ -103,6 +118,7 @@ class BackupArchiveViewerViewModelTest {
             archiveStreamOpener = archiveStreamOpener,
             dispatcherProvider = testDispatcherProvider,
             options = BackupSettingsViewModelOptions(ioDispatcher = testDispatcher),
+            vaultAuthSessionManager = vaultAuthSessionManager,
             archiveViewerEnvironment =
                 ArchiveViewerEnvironment(
                     context = context,
@@ -352,4 +368,405 @@ class BackupArchiveViewerViewModelTest {
             )
             assertTrue(restoreStore.currentMessages().isEmpty())
         }
+
+    @Test
+    fun vaultOnlyArchive_unlockedInsideViewer_hydratesRestoreHandoffAndConfirmsRestore() =
+        runTest(testDispatcher) {
+            val recoveryKey = RecoveryKey.generate()
+            val vaultKey = "+15559990001"
+            val archiveBytes = buildVaultOnlyArchiveBytes(recoveryKey, vaultKey, "VaultOnlyContact", "Vault-only secret message")
+            val vaultAuth = createLockedVaultAuthManager(realPin = "123456")
+            val restoreStore = InMemorySmsRestoreStore()
+            val viewModel =
+                createViewModel(
+                    restoreStore = restoreStore,
+                    archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                    vaultAuthSessionManager = vaultAuth,
+                )
+            advanceUntilIdle()
+
+            openArchiveInViewer(viewModel, archiveBytes, recoveryKey, "vault-only.psmsbak")
+            advanceUntilIdle()
+
+            val lockedViewer = viewModel.uiState.value.archiveViewer
+            assertNotNull(lockedViewer)
+            assertEquals(0, lockedViewer!!.totalConversations)
+            assertEquals(1, lockedViewer.hiddenProtectedMessageCount)
+
+            vaultAuth.unlockVaultWithPinForMode("123456".toCharArray())
+            viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+            advanceUntilIdle()
+            assertEquals(
+                1,
+                viewModel.uiState.value.archiveViewer
+                    ?.totalConversations,
+            )
+
+            viewModel.onArchiveViewerRestoreConversation(vaultKey)
+            advanceUntilIdle()
+
+            assertNull(viewModel.uiState.value.archiveViewer)
+            val handoff = viewModel.uiState.value.pendingRestorePreview
+            assertNotNull(handoff)
+            assertTrue(handoff!!.preview.includesProtectedVault)
+            assertEquals(1, handoff.preview.totalMessageCount)
+            assertEquals(1, handoff.preview.vaultAndTrashCount)
+            assertEquals(1, handoff.preview.protectedVaultCount)
+            assertTrue(handoff.selection.includeSms)
+            assertTrue(handoff.selection.hasAnySelection)
+            assertEquals(setOf(vaultKey), handoff.selection.selectedConversationKeys)
+            assertEquals(
+                1,
+                handoff.preview.estimatedSelectedMessageCount(handoff.selection, includeProtected = true),
+            )
+
+            viewModel.onConfirmRestorePreview()
+            advanceUntilIdle()
+            assertEquals(1, restoreStore.restoredVaultTrashSms().size)
+            assertEquals("Vault-only secret message", restoreStore.restoredVaultTrashSms().single().body)
+        }
+
+    @Test
+    fun mixedArchive_unlockedInsideViewer_hydratesVaultedThreadCountsAndSelection() =
+        runTest(testDispatcher) {
+            val recoveryKey = RecoveryKey.generate()
+            val vaultKey = "+15559990002"
+            val archiveBytes = buildMixedVaultArchiveBytes(recoveryKey, "+15551110001", vaultKey)
+            val vaultAuth = createLockedVaultAuthManager(realPin = "123456")
+            val viewModel =
+                createViewModel(
+                    restoreStore = InMemorySmsRestoreStore(),
+                    archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                    vaultAuthSessionManager = vaultAuth,
+                )
+            advanceUntilIdle()
+
+            openArchiveInViewer(viewModel, archiveBytes, recoveryKey, "mixed-vault.psmsbak")
+            advanceUntilIdle()
+            assertEquals(
+                1,
+                viewModel.uiState.value.archiveViewer
+                    ?.totalConversations,
+            )
+
+            vaultAuth.unlockVaultWithPinForMode("123456".toCharArray())
+            viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+            advanceUntilIdle()
+            assertEquals(
+                2,
+                viewModel.uiState.value.archiveViewer
+                    ?.totalConversations,
+            )
+
+            viewModel.onArchiveViewerRestoreConversation(vaultKey)
+            advanceUntilIdle()
+
+            val handoff = viewModel.uiState.value.pendingRestorePreview
+            assertNotNull(handoff)
+            assertTrue(handoff!!.preview.includesProtectedVault)
+            assertEquals(1, handoff.preview.smsCount)
+            assertEquals(2, handoff.preview.vaultAndTrashCount)
+            assertEquals(2, handoff.preview.protectedVaultCount)
+            assertEquals(3, handoff.preview.totalMessageCount)
+            assertEquals(2, handoff.preview.conversations.size)
+            assertEquals(setOf(vaultKey), handoff.selection.selectedConversationKeys)
+            assertEquals(
+                2,
+                handoff.preview.estimatedSelectedMessageCount(handoff.selection, includeProtected = true),
+            )
+            viewModel.onCancelRestorePreview()
+        }
+
+    @Test
+    fun vaultRelockedBeforeRestoreTap_fallsBackToLockedGatingWithoutExposingProtectedMetadata() =
+        runTest(testDispatcher) {
+            val recoveryKey = RecoveryKey.generate()
+            val vaultKey = "+15559990003"
+            val archiveBytes = buildSinglePublicAndVaultArchiveBytes(recoveryKey, "+15551110002", vaultKey, "RELOCKED_SECRET_BODY")
+            val vaultAuth = createLockedVaultAuthManager(realPin = "123456")
+            val viewModel =
+                createViewModel(
+                    restoreStore = InMemorySmsRestoreStore(),
+                    archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                    vaultAuthSessionManager = vaultAuth,
+                )
+            advanceUntilIdle()
+
+            openArchiveInViewer(viewModel, archiveBytes, recoveryKey, "relock-vault.psmsbak")
+            advanceUntilIdle()
+
+            vaultAuth.unlockVaultWithPinForMode("123456".toCharArray())
+            viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+            advanceUntilIdle()
+
+            vaultAuth.lockVaultSession()
+            viewModel.onArchiveViewerRestoreConversation(vaultKey)
+            advanceUntilIdle()
+
+            val handoff = viewModel.uiState.value.pendingRestorePreview
+            assertNotNull(handoff)
+            assertFalse(handoff!!.preview.includesProtectedVault)
+            assertEquals(1, handoff.preview.totalMessageCount)
+            assertFalse(handoff.preview.conversations.any { it.isProtected || it.conversationKey == vaultKey })
+            assertTrue(handoff.selection.selectedConversationKeys.isEmpty())
+            viewModel.onCancelRestorePreview()
+        }
+
+    @Test
+    fun decoySessionBeforeRestoreTap_doesNotExposeProtectedMetadata() =
+        runTest(testDispatcher) {
+            val recoveryKey = RecoveryKey.generate()
+            val vaultKey = "+15559990004"
+            val archiveBytes = buildSinglePublicAndVaultArchiveBytes(recoveryKey, "+15551110003", vaultKey, "DECOY_HIDDEN_SECRET")
+            val vaultAuth = createLockedVaultAuthManager(realPin = "123456", decoyPin = "654321")
+            val viewModel =
+                createViewModel(
+                    restoreStore = InMemorySmsRestoreStore(),
+                    archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                    vaultAuthSessionManager = vaultAuth,
+                )
+            advanceUntilIdle()
+
+            openArchiveInViewer(viewModel, archiveBytes, recoveryKey, "decoy-vault.psmsbak")
+            advanceUntilIdle()
+
+            vaultAuth.unlockVaultWithPinForMode("654321".toCharArray())
+            viewModel.onArchiveViewerRestoreConversation(vaultKey)
+            advanceUntilIdle()
+
+            val handoff = viewModel.uiState.value.pendingRestorePreview
+            assertNotNull(handoff)
+            assertFalse(handoff!!.preview.includesProtectedVault)
+            assertEquals(1, handoff.preview.totalMessageCount)
+            assertFalse(handoff.preview.conversations.any { it.isProtected || it.conversationKey == vaultKey })
+            assertTrue(handoff.selection.selectedConversationKeys.isEmpty())
+            viewModel.onCancelRestorePreview()
+        }
+
+    @Test
+    fun viewerClosedWhileHydrationPending_abortsHandoffSafelyWithoutLeakingPreview() =
+        runTest(testDispatcher) {
+            val recoveryKey = RecoveryKey.generate()
+            val vaultKey = "+15559990005"
+            val archiveBytes =
+                buildStreamingPsmsbk01Bytes(recoveryKey) { writeRecord ->
+                    writeRecord(
+                        NdjsonArchiveRecord.VaultTrashSms(
+                            viewerVaultSmsRecord(
+                                id = 501L,
+                                address = vaultKey,
+                                displayTitle = "StaleSessionContact",
+                                body = "Stale session secret",
+                                timestampMillis = 1_765_000_005_000L,
+                            ),
+                        ),
+                    )
+                }
+            val vaultAuth = createLockedVaultAuthManager(realPin = "123456")
+            val viewModel =
+                createViewModel(
+                    restoreStore = InMemorySmsRestoreStore(),
+                    archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                    vaultAuthSessionManager = vaultAuth,
+                )
+            advanceUntilIdle()
+
+            openArchiveInViewer(viewModel, archiveBytes, recoveryKey, "stale-session.psmsbak")
+            advanceUntilIdle()
+
+            vaultAuth.unlockVaultWithPinForMode("123456".toCharArray())
+            viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+            advanceUntilIdle()
+
+            // Start async hydration then immediately close the viewer before the coroutine runs.
+            viewModel.onArchiveViewerRestoreConversation(vaultKey)
+            viewModel.onCloseArchiveViewer()
+            advanceUntilIdle()
+
+            assertNull(viewModel.uiState.value.archiveViewer)
+            assertNull(viewModel.uiState.value.pendingRestorePreview)
+            val viewerDir = File(cacheRoot, "archive_viewer")
+            assertTrue(
+                "No ephemeral viewer DB files may remain after closing viewer",
+                !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty(),
+            )
+        }
 }
+
+private fun createLockedVaultAuthManager(
+    realPin: String,
+    decoyPin: String? = null,
+): VaultAuthSessionManager =
+    VaultAuthSessionManager(
+        pinStore = InMemoryVaultPinStore(),
+        pbkdf2Iterations = 1_000,
+    ).apply {
+        configureVaultPin(realPin.toCharArray(), hasExistingProtectedVaultItems = false)
+        if (decoyPin != null) {
+            configureDecoyVaultPin(decoyPin.toCharArray())
+        }
+        lockVaultSession()
+    }
+
+private fun openArchiveInViewer(
+    viewModel: BackupSettingsViewModel,
+    archiveBytes: ByteArray,
+    recoveryKey: RecoveryKey,
+    displayName: String,
+) {
+    viewModel.onViewSafArchive(
+        SafArchiveEntry(
+            uriString = "content://docs/$displayName",
+            name = displayName,
+            lastModifiedEpochMs = 1_765_000_000_000L,
+            sizeBytes = archiveBytes.size.toLong(),
+        ),
+    )
+    viewModel.onUnlockAndRestore(BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode))
+}
+
+private fun buildVaultOnlyArchiveBytes(
+    recoveryKey: RecoveryKey,
+    vaultKey: String,
+    displayTitle: String,
+    body: String,
+): ByteArray =
+    buildStreamingPsmsbk01Bytes(recoveryKey) { writeRecord ->
+        writeRecord(
+            NdjsonArchiveRecord.VaultTrashSms(
+                viewerVaultSmsRecord(101L, vaultKey, displayTitle, body, 1_765_000_010_000L),
+            ),
+        )
+    }
+
+private fun buildMixedVaultArchiveBytes(
+    recoveryKey: RecoveryKey,
+    publicKey: String,
+    vaultKey: String,
+): ByteArray =
+    buildStreamingPsmsbk01Bytes(recoveryKey) { writeRecord ->
+        writeRecord(
+            NdjsonArchiveRecord.Sms(
+                SmsMessageRecord(
+                    address = publicKey,
+                    body = "Public inbox message",
+                    timestampEpochMs = 1_765_000_001_000L,
+                    isIncoming = true,
+                ),
+            ),
+        )
+        writeRecord(
+            NdjsonArchiveRecord.VaultTrashSms(
+                viewerVaultSmsRecord(201L, vaultKey, "MixedVaultContact", "First vaulted message", 1_765_000_002_000L),
+            ),
+        )
+        writeRecord(
+            NdjsonArchiveRecord.VaultTrashSms(
+                viewerVaultSmsRecord(202L, vaultKey, "MixedVaultContact", "Second vaulted message", 1_765_000_003_000L),
+            ),
+        )
+    }
+
+private fun buildSinglePublicAndVaultArchiveBytes(
+    recoveryKey: RecoveryKey,
+    publicKey: String,
+    vaultKey: String,
+    vaultBody: String,
+): ByteArray =
+    buildStreamingPsmsbk01Bytes(recoveryKey) { writeRecord ->
+        writeRecord(
+            NdjsonArchiveRecord.Sms(
+                SmsMessageRecord(
+                    address = publicKey,
+                    body = "Public message",
+                    timestampEpochMs = 1_765_000_001_000L,
+                    isIncoming = true,
+                ),
+            ),
+        )
+        writeRecord(
+            NdjsonArchiveRecord.VaultTrashSms(
+                viewerVaultSmsRecord(301L, vaultKey, "HiddenVaultContact", vaultBody, 1_765_000_002_000L),
+            ),
+        )
+    }
+
+private fun buildStreamingPsmsbk01Bytes(
+    recoveryKey: RecoveryKey,
+    writeRecords: ((NdjsonArchiveRecord) -> Unit) -> Unit,
+): ByteArray {
+    val output = ByteArrayOutputStream()
+    var writtenBytes = ByteArray(0)
+    val backupId = UUID.randomUUID()
+    val store =
+        object : BackupArtifactStore {
+            override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+            override fun openOutputStream(): OutputStream =
+                object : OutputStream() {
+                    override fun write(b: Int) {
+                        output.write(b)
+                    }
+
+                    override fun write(
+                        b: ByteArray,
+                        off: Int,
+                        len: Int,
+                    ) {
+                        output.write(b, off, len)
+                    }
+
+                    override fun close() {
+                        writtenBytes = output.toByteArray()
+                    }
+                }
+
+            override fun openInputStream(): InputStream = ByteArrayInputStream(writtenBytes)
+        }
+    StreamingBackupEngine().createAndVerifyBackup(
+        destinationStore = store,
+        passphrase = "viewer-handoff-test-passphrase".toCharArray(),
+        recoveryKey = recoveryKey,
+        argon2Config =
+            Argon2idConfig(
+                memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                iterations = Argon2idConfig.MIN_ITERATIONS,
+                parallelism = 1,
+            ),
+        backupId = backupId,
+        createdAtEpochMillis = 1_765_000_000_000L,
+    ) { sink ->
+        val writer = BackupArchiveNdjsonCodec.openWriter(sink)
+        writer.writeRecord(
+            NdjsonArchiveRecord.Header(
+                schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+                createdAtEpochMs = 1_765_000_000_000L,
+                backupId = backupId.toString(),
+                appVersion = "1.0.0",
+            ),
+        )
+        writeRecords(writer::writeRecord)
+        writer.flush()
+    }
+    return writtenBytes
+}
+
+private fun viewerVaultSmsRecord(
+    id: Long,
+    address: String,
+    displayTitle: String,
+    body: String,
+    timestampMillis: Long,
+): VaultTrashSmsRecord =
+    VaultTrashSmsRecord(
+        originalMessageMetaId = id,
+        threadId = id,
+        address = address,
+        storageState = "VAULT_OWNED",
+        timestampMillis = timestampMillis,
+        displayTitle = displayTitle,
+        previewSummary = body,
+        createdAtMillis = timestampMillis,
+        updatedAtMillis = timestampMillis,
+        body = body,
+    )

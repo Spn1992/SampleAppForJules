@@ -4,9 +4,12 @@ import android.content.Context
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.ArchivedMmsPartRecord
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.ReminderRecord
+import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
@@ -272,6 +275,105 @@ class WaveN423RestorePreviewVaultGatingTest {
         assertTrue(lockedHandoff.selection.selectedConversationKeys.isEmpty())
     }
 
+    @Test
+    fun archiveViewerStore_buildUnlockedRestorePreview_rebuildsProtectedCountsAndPreservesMetadata() =
+        runBlocking {
+            val context: Context = ApplicationProvider.getApplicationContext()
+            val recoveryKey = RecoveryKey.generate()
+            val simRecord = SimSubscriptionBackupRecord(1, 0, "Work SIM", "Carrier")
+            val archiveFile = buildMixedVaultMetadataArchive(recoveryKey, simRecord)
+            val indexer = BackupArchiveViewerIndexer(factoryProvider = testFactoryProvider)
+            val lockedIndexed =
+                indexer.indexPsmsbakArchive(
+                    context = context,
+                    cacheRoot = tempFolder.newFolder("viewer_cache_rebuild_unlocked"),
+                    openArchiveStream = { FileInputStream(archiveFile) },
+                    credential = BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode),
+                    includeProtectedVaultInPreview = false,
+                )
+            lockedIndexed.use { result ->
+                assertFalse(result.preview.includesProtectedVault)
+                assertEquals(1, result.preview.totalMessageCount)
+                assertEquals(0, result.preview.attachmentCount)
+                assertEquals(2, result.preview.protectedVaultCount)
+
+                val rebuilt = result.store.buildUnlockedRestorePreview(result.preview)
+                assertEquals(1, rebuilt.smsCount)
+                assertEquals(0, rebuilt.mmsCount)
+                assertEquals(2, rebuilt.vaultAndTrashCount)
+                assertEquals(2, rebuilt.protectedVaultCount)
+                assertEquals(3, rebuilt.totalMessageCount)
+                assertEquals(1, rebuilt.attachmentCount)
+                assertTrue(rebuilt.includesProtectedVault)
+                assertEquals(1_765_000_040_000L, rebuilt.earliestTimestampEpochMs)
+                assertEquals(1_765_000_060_000L, rebuilt.latestTimestampEpochMs)
+                assertEquals(1, rebuilt.rulesCount)
+                assertEquals(1, rebuilt.remindersCount)
+                assertEquals(1, rebuilt.settingsCount)
+                assertEquals(listOf(simRecord), rebuilt.simSubscriptions)
+                assertEquals(3, rebuilt.conversations.size)
+                assertFalse(rebuilt.conversations.first { it.conversationKey == "+15550007777" }.isProtected)
+                assertTrue(rebuilt.conversations.first { it.conversationKey == "+15550008888" }.isProtected)
+                assertTrue(rebuilt.conversations.first { it.conversationKey == "+15550009999" }.isProtected)
+
+                val lockedHandoff =
+                    buildSingleConversationRestorePreview(
+                        template =
+                            PendingRestorePreview(
+                                archiveSource = RestoreArchiveSource.InMemoryBytes(ByteArray(0)),
+                                displayName = "archive.psmsbak",
+                                verifiedPayloadSha256 = result.verifiedPayloadSha256,
+                                preview = rebuilt,
+                            ),
+                        conversationKey = "+15550008888",
+                        includeProtectedVault = false,
+                    )
+                assertFalse(lockedHandoff.preview.includesProtectedVault)
+                assertEquals(1, lockedHandoff.preview.totalMessageCount)
+                assertFalse(lockedHandoff.preview.conversations.any { it.isProtected })
+                assertTrue(lockedHandoff.selection.selectedConversationKeys.isEmpty())
+            }
+        }
+
+    private fun buildMixedVaultMetadataArchive(
+        recoveryKey: RecoveryKey,
+        simRecord: SimSubscriptionBackupRecord,
+    ): File =
+        buildEncryptedPsmsbk01Archive(
+            recoveryKey = recoveryKey,
+            simSubscriptions = listOf(simRecord),
+            settings = mapOf("theme" to "dark"),
+        ) { writeRecord ->
+            writeRecord(NdjsonArchiveRecord.Sms(publicSms("+15550007777", "Public viewer message", 1_765_000_040_000L)))
+            writeRecord(
+                NdjsonArchiveRecord.VaultTrashSms(
+                    vaultSmsRecord(
+                        id = 41L,
+                        address = "+15550008888",
+                        displayTitle = "ViewerVaultContact",
+                        body = "VIEWER_VAULT_SECRET_SMS",
+                        storageState = "VAULT_OWNED",
+                        timestampMillis = 1_765_000_050_000L,
+                    ),
+                ),
+            )
+            writeRecord(NdjsonArchiveRecord.VaultTrashMms(vaultMmsWithAttachmentRecord()))
+            writeRecord(
+                NdjsonArchiveRecord.Rule(
+                    SenderRuleRecord(
+                        senderPattern = "BANK",
+                        targetCategory = "FINANCE",
+                        updatedAtEpochMs = 1_765_000_000_000L,
+                    ),
+                ),
+            )
+            writeRecord(
+                NdjsonArchiveRecord.Reminder(
+                    ReminderRecord(id = "rem-1", title = "Pay bill", dueEpochMs = 1_765_100_000_000L),
+                ),
+            )
+        }
+
     private suspend fun previewArchive(
         archiveFile: File,
         recoveryKey: RecoveryKey,
@@ -293,6 +395,8 @@ class WaveN423RestorePreviewVaultGatingTest {
 
     private fun buildEncryptedPsmsbk01Archive(
         recoveryKey: RecoveryKey,
+        simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList(),
+        settings: Map<String, String> = emptyMap(),
         writeRecords: ((NdjsonArchiveRecord) -> Unit) -> Unit,
     ): File {
         val archiveFile = tempFolder.newFile("vault_gate_${UUID.randomUUID()}.psmsbak")
@@ -320,6 +424,8 @@ class WaveN423RestorePreviewVaultGatingTest {
                     createdAtEpochMs = 1_765_000_000_000L,
                     backupId = backupId.toString(),
                     appVersion = "1.0.0",
+                    simSubscriptions = simSubscriptions,
+                    settings = settings,
                 ),
             )
             writeRecords(writer::writeRecord)
@@ -354,6 +460,30 @@ private fun trashedVaultMmsRecord(): VaultTrashMmsRecord =
         createdAtMillis = 1_765_000_005_000L,
         updatedAtMillis = 1_765_000_005_000L,
         pdu = ArchivedMmsPduRecord(msgBox = 1, dateSeconds = 1_765_000_005L),
+    )
+
+private fun vaultMmsWithAttachmentRecord(): VaultTrashMmsRecord =
+    VaultTrashMmsRecord(
+        originalMessageMetaId = 42L,
+        threadId = 42L,
+        address = "+15550009999",
+        storageState = "VAULT_OWNED",
+        timestampMillis = 1_765_000_060_000L,
+        displayTitle = "VaultMmsContact",
+        previewSummary = "VAULT_MMS_PHOTO",
+        createdAtMillis = 1_765_000_060_000L,
+        updatedAtMillis = 1_765_000_060_000L,
+        pdu = ArchivedMmsPduRecord(msgBox = 1, dateSeconds = 1_765_000_060L),
+        parts =
+            listOf(
+                ArchivedMmsPartRecord(
+                    seqOrder = 0,
+                    seq = 0,
+                    contentType = "image/jpeg",
+                    fileName = "secret.jpg",
+                    plaintextByteSize = 1024L,
+                ),
+            ),
     )
 
 @Suppress("LongParameterList")
