@@ -133,6 +133,8 @@ interface MmsProviderPersistenceAdapter {
         responseStatus: MmsResponseStatus? = null,
     ): Boolean
 
+    fun markInboundDownloading(mmsId: Long): Boolean = false
+
     fun markInboundDownloadFailed(
         mmsId: Long,
         retryable: Boolean = true,
@@ -291,6 +293,14 @@ class AndroidMmsProviderPersistenceAdapter
             return resolver.update(rowUri, updates, null, null) > 0
         }
 
+        override fun markInboundDownloading(mmsId: Long): Boolean {
+            requireInboundCustodyAuthorized()
+            if (mmsId <= 0L) return false
+            val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
+            val updates = contentValuesOf(Telephony.Mms.STATUS to TelephonyCustodyContract.MMS_STATUS_DOWNLOADING)
+            return resolver.update(rowUri, updates, null, null) > 0
+        }
+
         override fun markInboundDownloadFailed(
             mmsId: Long,
             retryable: Boolean,
@@ -343,6 +353,7 @@ class AndroidMmsProviderPersistenceAdapter
                 ContentValues().apply {
                     put(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
                     put(Telephony.Mms.MESSAGE_TYPE, MmsMessageType.NOTIFICATION_IND.wireOctet)
+                    put(Telephony.Mms.STATUS, TelephonyCustodyContract.MMS_STATUS_UNSTARTED)
                     put(Telephony.Mms.MMS_VERSION, pdu.mmsVersion.wireOctet)
                     put(Telephony.Mms.TRANSACTION_ID, pdu.transactionId)
                     put(Telephony.Mms.CONTENT_LOCATION, pdu.contentLocation)

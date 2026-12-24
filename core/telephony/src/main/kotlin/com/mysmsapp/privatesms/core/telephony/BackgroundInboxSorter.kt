@@ -2818,7 +2818,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun hydrateMmsHeadersBatch(headers: List<RawMmsHeader>): List<RawProviderMessage> {
         if (headers.isEmpty()) return emptyList()
 
-        val downloadStates = headers.map { resolveMmsDownloadState(it.mmsType, it.status) }
+        val downloadStates = headers.map { MmsDownloadStateResolver.resolve(it.mmsType, it.status) }
         val cacheKeys =
             headers.mapIndexed { idx, hdr ->
                 MessageCacheKey(
@@ -3435,20 +3435,6 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return MmsPartsPreview(mediaLabel = mediaLabel, captionText = captionText)
     }
 
-    private fun resolveMmsDownloadState(
-        messageType: Int,
-        status: Int,
-    ): MmsDownloadState =
-        when {
-            status == MMS_STATUS_TRANSIENT_FAILURE || status == MMS_STATUS_PERMANENT_FAILURE ->
-                MmsDownloadState.RETRYABLE_FAILURE
-            messageType == MMS_MESSAGE_TYPE_NOTIFICATION_IND && status == MMS_STATUS_DOWNLOADING ->
-                MmsDownloadState.DOWNLOADING
-            messageType == MMS_MESSAGE_TYPE_NOTIFICATION_IND ->
-                MmsDownloadState.DOWNLOADING
-            else -> MmsDownloadState.DOWNLOADED
-        }
-
     private fun buildMmsSnippet(
         subject: String,
         partPreview: MmsPartsPreview,
@@ -3543,10 +3529,6 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         private val AVATAR_WORD_SPLIT_REGEX = Regex("[\\s\\-_]+")
         private val TIME_ONLY_FORMATTERS_BY_LOCALE = ConcurrentHashMap<Locale, DateTimeFormatter>()
         private val DAY_MONTH_FORMATTERS_BY_LOCALE = ConcurrentHashMap<Locale, DateTimeFormatter>()
-        private const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
-        private const val MMS_STATUS_DOWNLOADING = 129 // 0x81
-        private const val MMS_STATUS_TRANSIENT_FAILURE = 130 // 0x82
-        private const val MMS_STATUS_PERMANENT_FAILURE = 135 // 0x87
 
         internal fun isOutboundSmsType(smsType: Int): Boolean =
             smsType == Telephony.Sms.MESSAGE_TYPE_SENT ||
