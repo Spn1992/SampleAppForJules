@@ -518,6 +518,49 @@ class AndroidSmsNotificationDispatcher private constructor(
         val silentOverride: Boolean,
     )
 
+    private data class IncomingNotificationDispatchRequest(
+        val isMms: Boolean,
+        val messageUri: Uri?,
+        val rawSender: String?,
+        val normalizedSender: String,
+        val bodyOrSubject: String?,
+        val subId: Int,
+        val threadId: Long?,
+        val senderDisplayName: String?,
+        val category: SmsCategory?,
+        val otpMetadata: OtpNotificationMetadata,
+        val isScamFlagged: Boolean,
+        val routingOptions: IncomingNotificationRoutingOptions,
+        val redactedText: String,
+        val fallbackDisplayTitle: String,
+        val previewText: String,
+        val otpExtractionInput: String?,
+        val smartRepliesEnabled: Boolean,
+    )
+
+    private data class ResolvedIncomingDispatchContext(
+        val stores: NotificationRoutingStores?,
+        val effectiveCategory: SmsCategory?,
+        val scamOrPhishing: Boolean,
+        val baseChannelId: String,
+        val channelId: String,
+        val silentOverride: Boolean,
+        val notificationId: Int,
+        val previewPrivacyMode: NotificationPreviewPrivacyMode,
+        val repeatEligible: Boolean,
+    )
+
+    private data class ResolvedIncomingDisplayPayload(
+        val cleanDisplayName: String?,
+        val displayTitle: String,
+        val displayText: String,
+        val otpCode: String?,
+        val isPersonalReplyEligible: Boolean,
+        val smartReplyChoices: List<String>,
+        val suppressReplyAction: Boolean,
+        val allowBubble: Boolean,
+    )
+
     private val threadStates = ConcurrentHashMap<Int, ThreadNotificationState>()
     private val redactedRepeatContexts = ConcurrentHashMap<Int, RedactedRepeatContext>()
     private val defaultRepeatAlertScheduler: RepeatingUnreadAlertScheduler by lazy {
@@ -774,7 +817,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
+    @Suppress("LongParameterList")
     override suspend fun notifyIncomingSmsSuspend(
         messageUri: Uri?,
         sender: String,
@@ -788,223 +831,27 @@ class AndroidSmsNotificationDispatcher private constructor(
         isScamFlagged: Boolean,
         routingOptions: IncomingNotificationRoutingOptions,
     ) {
-        if (routingOptions.isMutedSender) return
-        val stores = resolveRoutingStores()
-        if (reconcileChatSnoozeBeforeDispatchSuspend(stores = stores, threadId = threadId, sender = sender)) {
-            return
-        }
-        if (
-            !routingOptions.privacyFilterPreVerified &&
-            !isIncomingNotificationPermittedSuspend(threadId, sender, messageUri, body)
-        ) {
-            return
-        }
-        ensureChannelsRegistered()
-        if (!NotificationChannelSupport.canPostNotifications(context)) return
-
-        val routing =
-            NotificationSafetyAndRoutingResolver.resolveSuspend(
-                messageUri = messageUri,
-                sender = sender,
-                body = body,
-                category = category,
-                categoryOverride = routingOptions.categoryOverride,
-                isScamFlagged = isScamFlagged,
-                phishingBanner = routingOptions.phishingBanner,
-                stores = stores,
-            )
-        val effectiveCategory = routing.resolvedCategory
-        val scamOrPhishing = routing.isScamOrPhishing
-        val conversationPreference =
-            PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
-                preferenceDao = stores?.conversationNotificationPreferenceDaoOrNull(),
-                appMetadataDao = stores?.appMetadataDaoOrNull(),
-                threadId = threadId,
-                sender = sender,
-            )
-        val resolvedAlertLevel =
-            conversationPreference?.let { pref ->
-                PerThreadNotificationChannelManager.resolveEffectiveAlertLevel(pref, clockMillis())
-            } ?: ConversationAlertLevel.DEFAULT
-        if (resolvedAlertLevel == ConversationAlertLevel.MUTED) {
-            return
-        }
-        val baseChannelId =
-            NotificationChannelRouter.selectIncomingChannelId(
-                sender = sender,
-                body = body,
-                category = effectiveCategory,
-                categoryOverride = routingOptions.categoryOverride,
-                isMutedSender = routingOptions.isMutedSender,
-            )
-        val quietHoursDecision =
-            evaluateQuietHoursDecisionSuspend(
-                stores = stores,
-                baseChannelId = baseChannelId,
-                conversationPreference = conversationPreference,
-                resolvedAlertLevel = resolvedAlertLevel,
-            )
-        if (quietHoursDecision == QuietHoursDecision.SUPPRESS) {
-            return
-        }
-        val perSimChannelsEnabled = resolvePerSimChannelsEnabledSuspend(stores)
-        val channelId =
-            resolveTargetChannelId(
-                baseChannelId = baseChannelId,
-                conversationPreference = conversationPreference,
-                threadId = threadId,
-                sender = sender,
-                subId = subId,
-                perSimChannelsEnabled = perSimChannelsEnabled,
-            )
-        val silentOverride =
-            resolvedAlertLevel == ConversationAlertLevel.SILENT ||
-                quietHoursDecision == QuietHoursDecision.DELIVER_SILENTLY
-        val notificationId = threadNotificationId(threadId = threadId, sender = sender)
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
-        val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
-        val repeatEligible =
-            quietHoursDecision != QuietHoursDecision.DELIVER_SILENTLY &&
-                RepeatingUnreadAlertPreferencesResolver.isEligibleForRepeatingUnreadAlert(
-                    baseChannelId = baseChannelId,
-                    resolvedAlertLevel = resolvedAlertLevel,
-                    isMutedSender = routingOptions.isMutedSender,
-                    isScamOrPhishing = scamOrPhishing,
-                    effectiveCategory = effectiveCategory,
-                )
-        if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
-            threadStates.remove(notificationId)
-            val notification =
-                buildRedactedLockedNotification(
-                    notificationId = notificationId,
-                    channelId = channelId,
-                    redactedText = redactedNewMessage,
-                    silentOverride = silentOverride,
-                )
-            postGroupSummaryNotification(channelId = channelId)
-            postSafely(notificationId, notification)
-            if (repeatEligible) {
-                redactedRepeatContexts[notificationId] =
-                    RedactedRepeatContext(
-                        channelId = channelId,
-                        baseChannelId = baseChannelId,
-                        threadId = threadId,
-                        sender = sender,
-                        isMms = false,
-                        silentOverride = silentOverride,
-                    )
-            } else {
-                redactedRepeatContexts.remove(notificationId)
-            }
-            scheduleOrCancelRepeatingUnreadAlertSuspend(
-                notificationId = notificationId,
-                threadId = threadId,
-                sender = sender,
-                isEligible = repeatEligible,
-                stores = stores,
-            )
-            return
-        }
-        redactedRepeatContexts.remove(notificationId)
-        val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-        val displayTitle = cleanDisplayName ?: sender.ifBlank { redactedNewMessage }
-        val otpCode = NotificationChannelRouter.extractOtpCode(body)
-        val displayBody = maskTextIfNeeded(body, otpCode, previewPrivacyMode)
-        val configuredClipboardDelaySeconds =
-            if (otpCode != null && !otpMetadata.clipboardAutoClearExplicitlyConfigured) {
-                OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySecondsSuspend(
-                    context = context,
-                    stores = stores,
-                )
-            } else {
-                null
-            }
-        val nowEpochMs = clockMillis()
-        val smartReplyChoices =
-            resolveSmartReplyChoices(
-                channelId = baseChannelId,
-                sender = sender,
-                body = body,
-                category = effectiveCategory,
-                otpCode = otpCode,
-                smartRepliesEnabled = smartRepliesEnabled,
-                isScamFlagged = scamOrPhishing,
-            )
-
-        val entries =
-            recordThreadMessage(
-                notificationId = notificationId,
-                channelId = channelId,
-                baseChannelId = baseChannelId,
-                sender = sender,
-                senderDisplayName = cleanDisplayName,
-                threadId = threadId,
-                subId = subId,
-                entry =
-                    ThreadMessageEntry(
-                        text = displayBody,
-                        timestampMs = nowEpochMs,
-                        senderName = displayTitle,
-                    ),
-                isScamOrPhishing = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
-                isGroupThread = routingOptions.isGroupThread,
+        dispatchIncomingNotificationSuspend(
+            IncomingNotificationDispatchRequest(
                 isMms = false,
-                silentOverride = silentOverride,
-            )
-
-        val isPersonalReplyEligible =
-            smartRepliesEnabled &&
-                !routingOptions.isGroupThread &&
-                !scamOrPhishing &&
-                otpCode == null &&
-                baseChannelId == NotificationChannelRouter.CHANNEL_PERSONAL &&
-                (effectiveCategory == null || effectiveCategory == SmsCategory.PERSONAL)
-        val actionSlotsConfig =
-            if (otpCode == null) {
-                resolveNotificationActionSlotsConfigSuspend(stores)
-            } else {
-                NotificationActionSlotsConfig.DEFAULT
-            }
-        val notification =
-            buildIncomingMessagingNotification(
-                notificationId = notificationId,
-                channelId = channelId,
-                sender = sender,
-                displayTitle = displayTitle,
-                previewText = displayBody,
-                redactedText = redactedNewMessage,
-                threadId = threadId,
-                subId = subId,
-                entries = entries,
-                otpCode = otpCode,
                 messageUri = messageUri,
-                silentOverride = silentOverride,
+                rawSender = sender,
+                normalizedSender = sender.trim(),
+                bodyOrSubject = body,
+                subId = subId,
+                threadId = threadId,
+                senderDisplayName = senderDisplayName,
+                category = category,
                 otpMetadata = otpMetadata,
-                receivedAtEpochMs = nowEpochMs,
-                allowGeneratedReplies = isPersonalReplyEligible,
-                smartReplyChoices = if (routingOptions.isGroupThread) emptyList() else smartReplyChoices,
-                suppressReplyAction =
-                    routingOptions.isGroupThread || scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
-                allowSystemGeneratedContextualActions = isPersonalReplyEligible,
-                previewPrivacyMode = previewPrivacyMode,
-                preResolvedClipboardDelaySeconds = configuredClipboardDelaySeconds,
-                isGroupThread = routingOptions.isGroupThread,
-                allowBubble =
-                    otpCode == null &&
-                        !scamOrPhishing &&
-                        effectiveCategory != SmsCategory.SPAM &&
-                        (sender.isNotBlank() || (threadId != null && threadId > 0L)),
-                actionSlotsConfig = actionSlotsConfig,
-            )
-
-        postGroupSummaryNotification(channelId = channelId)
-        postSafely(notificationId, notification)
-        scheduleOrCancelRepeatingUnreadAlertSuspend(
-            notificationId = notificationId,
-            threadId = threadId,
-            sender = sender,
-            isEligible = repeatEligible,
-            stores = stores,
+                isScamFlagged = isScamFlagged,
+                routingOptions = routingOptions,
+                redactedText = redactedNewMessage,
+                fallbackDisplayTitle = redactedNewMessage,
+                previewText = body,
+                otpExtractionInput = body,
+                smartRepliesEnabled = smartRepliesEnabled,
+            ),
         )
     }
 
@@ -1110,7 +957,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
     }
 
-    @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
+    @Suppress("LongParameterList")
     override suspend fun notifyIncomingMmsSuspend(
         mmsUri: Uri?,
         sender: String?,
@@ -1124,55 +971,129 @@ class AndroidSmsNotificationDispatcher private constructor(
         isScamFlagged: Boolean,
         routingOptions: IncomingNotificationRoutingOptions,
     ) {
-        if (routingOptions.isMutedSender) return
-        val normalizedSender = sender.orEmpty().trim()
-        val stores = resolveRoutingStores()
-        if (reconcileChatSnoozeBeforeDispatchSuspend(stores = stores, threadId = threadId, sender = normalizedSender)) {
+        val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
+        val preview =
+            when {
+                retryableDownloadPending -> context.getString(R.string.notification_mms_download_pending)
+                !subject.isNullOrBlank() -> context.getString(R.string.notification_mms_subject_format, subject)
+                else -> redactedNewMms
+            }
+        dispatchIncomingNotificationSuspend(
+            IncomingNotificationDispatchRequest(
+                isMms = true,
+                messageUri = mmsUri,
+                rawSender = sender,
+                normalizedSender = sender.orEmpty().trim(),
+                bodyOrSubject = subject,
+                subId = subId,
+                threadId = threadId,
+                senderDisplayName = senderDisplayName,
+                category = category,
+                otpMetadata = otpMetadata,
+                isScamFlagged = isScamFlagged,
+                routingOptions = routingOptions,
+                redactedText = redactedNewMms,
+                fallbackDisplayTitle = context.getString(R.string.notification_default_mms_title),
+                previewText = preview,
+                otpExtractionInput = subject,
+                smartRepliesEnabled = false,
+            ),
+        )
+    }
+
+    private suspend fun dispatchIncomingNotificationSuspend(request: IncomingNotificationDispatchRequest) {
+        val dispatchContext = resolveIncomingDispatchContextSuspend(request) ?: return
+        if (dispatchContext.previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
+            dispatchRedactedIncomingNotificationSuspend(
+                request = request,
+                dispatchContext = dispatchContext,
+            )
             return
+        }
+        redactedRepeatContexts.remove(dispatchContext.notificationId)
+        dispatchStandardIncomingNotificationSuspend(
+            request = request,
+            dispatchContext = dispatchContext,
+        )
+    }
+
+    private suspend fun passesIncomingDispatchGatesSuspend(
+        request: IncomingNotificationDispatchRequest,
+        stores: NotificationRoutingStores?,
+    ): Boolean {
+        if (
+            reconcileChatSnoozeBeforeDispatchSuspend(
+                stores = stores,
+                threadId = request.threadId,
+                sender = request.normalizedSender,
+            )
+        ) {
+            return false
         }
         if (
-            !routingOptions.privacyFilterPreVerified &&
-            !isIncomingNotificationPermittedSuspend(threadId, sender, mmsUri, subject)
+            !request.routingOptions.privacyFilterPreVerified &&
+            !isIncomingNotificationPermittedSuspend(
+                threadId = request.threadId,
+                sender = request.rawSender,
+                messageUri = request.messageUri,
+                messageBody = request.bodyOrSubject,
+            )
         ) {
-            return
+            return false
         }
         ensureChannelsRegistered()
-        if (!NotificationChannelSupport.canPostNotifications(context)) return
+        return NotificationChannelSupport.canPostNotifications(context)
+    }
 
-        val routing =
-            NotificationSafetyAndRoutingResolver.resolveSuspend(
-                messageUri = mmsUri,
-                sender = normalizedSender,
-                body = subject.orEmpty(),
-                category = category,
-                categoryOverride = routingOptions.categoryOverride,
-                isScamFlagged = isScamFlagged,
-                phishingBanner = routingOptions.phishingBanner,
-                stores = stores,
-            )
-        val effectiveCategory = routing.resolvedCategory
-        val scamOrPhishing = routing.isScamOrPhishing
-        val conversationPreference =
+    private suspend fun resolveSafetyAndRoutingSuspend(
+        request: IncomingNotificationDispatchRequest,
+        stores: NotificationRoutingStores?,
+    ) = NotificationSafetyAndRoutingResolver.resolveSuspend(
+        messageUri = request.messageUri,
+        sender = request.normalizedSender,
+        body = request.bodyOrSubject.orEmpty(),
+        category = request.category,
+        categoryOverride = request.routingOptions.categoryOverride,
+        isScamFlagged = request.isScamFlagged,
+        phishingBanner = request.routingOptions.phishingBanner,
+        stores = stores,
+    )
+
+    private suspend fun resolveConversationPreferenceSuspend(
+        request: IncomingNotificationDispatchRequest,
+        stores: NotificationRoutingStores?,
+    ): Pair<ConversationNotificationPreferenceEntity?, ConversationAlertLevel> {
+        val preference =
             PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
                 preferenceDao = stores?.conversationNotificationPreferenceDaoOrNull(),
                 appMetadataDao = stores?.appMetadataDaoOrNull(),
-                threadId = threadId,
-                sender = normalizedSender,
+                threadId = request.threadId,
+                sender = request.normalizedSender,
             )
-        val resolvedAlertLevel =
-            conversationPreference?.let { pref ->
+        val alertLevel =
+            preference?.let { pref ->
                 PerThreadNotificationChannelManager.resolveEffectiveAlertLevel(pref, clockMillis())
             } ?: ConversationAlertLevel.DEFAULT
-        if (resolvedAlertLevel == ConversationAlertLevel.MUTED) {
-            return
-        }
+        return preference to alertLevel
+    }
+
+    private suspend fun resolveIncomingDispatchContextSuspend(
+        request: IncomingNotificationDispatchRequest,
+    ): ResolvedIncomingDispatchContext? {
+        if (request.routingOptions.isMutedSender) return null
+        val stores = resolveRoutingStores()
+        if (!passesIncomingDispatchGatesSuspend(request = request, stores = stores)) return null
+        val routing = resolveSafetyAndRoutingSuspend(request = request, stores = stores)
+        val (conversationPreference, resolvedAlertLevel) =
+            resolveConversationPreferenceSuspend(request = request, stores = stores)
+        if (resolvedAlertLevel == ConversationAlertLevel.MUTED) return null
         val baseChannelId =
             NotificationChannelRouter.selectIncomingChannelId(
-                sender = sender,
-                body = subject,
-                category = effectiveCategory,
-                categoryOverride = routingOptions.categoryOverride,
-                isMutedSender = routingOptions.isMutedSender,
+                sender = request.normalizedSender,
+                body = request.bodyOrSubject,
+                category = routing.resolvedCategory,
+                categoryOverride = request.routingOptions.categoryOverride,
+                isMutedSender = request.routingOptions.isMutedSender,
             )
         val quietHoursDecision =
             evaluateQuietHoursDecisionSuspend(
@@ -1181,158 +1102,212 @@ class AndroidSmsNotificationDispatcher private constructor(
                 conversationPreference = conversationPreference,
                 resolvedAlertLevel = resolvedAlertLevel,
             )
-        if (quietHoursDecision == QuietHoursDecision.SUPPRESS) {
-            return
-        }
-        val perSimChannelsEnabled = resolvePerSimChannelsEnabledSuspend(stores)
+        if (quietHoursDecision == QuietHoursDecision.SUPPRESS) return null
         val channelId =
             resolveTargetChannelId(
                 baseChannelId = baseChannelId,
                 conversationPreference = conversationPreference,
-                threadId = threadId,
-                sender = normalizedSender,
-                subId = subId,
-                perSimChannelsEnabled = perSimChannelsEnabled,
+                threadId = request.threadId,
+                sender = request.normalizedSender,
+                subId = request.subId,
+                perSimChannelsEnabled = resolvePerSimChannelsEnabledSuspend(stores),
             )
         val silentOverride =
             resolvedAlertLevel == ConversationAlertLevel.SILENT ||
                 quietHoursDecision == QuietHoursDecision.DELIVER_SILENTLY
-        val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
-        val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
-        val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
         val repeatEligible =
             quietHoursDecision != QuietHoursDecision.DELIVER_SILENTLY &&
                 RepeatingUnreadAlertPreferencesResolver.isEligibleForRepeatingUnreadAlert(
                     baseChannelId = baseChannelId,
                     resolvedAlertLevel = resolvedAlertLevel,
-                    isMutedSender = routingOptions.isMutedSender,
-                    isScamOrPhishing = scamOrPhishing,
-                    effectiveCategory = effectiveCategory,
+                    isMutedSender = request.routingOptions.isMutedSender,
+                    isScamOrPhishing = routing.isScamOrPhishing,
+                    effectiveCategory = routing.resolvedCategory,
                 )
-        if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
-            threadStates.remove(notificationId)
-            val notification =
-                buildRedactedLockedNotification(
-                    notificationId = notificationId,
-                    channelId = channelId,
-                    redactedText = redactedNewMms,
-                    silentOverride = silentOverride,
-                )
-            postGroupSummaryNotification(channelId = channelId)
-            postSafely(notificationId, notification)
-            if (repeatEligible) {
-                redactedRepeatContexts[notificationId] =
-                    RedactedRepeatContext(
-                        channelId = channelId,
-                        baseChannelId = baseChannelId,
-                        threadId = threadId,
-                        sender = normalizedSender,
-                        isMms = true,
-                        silentOverride = silentOverride,
-                    )
-            } else {
-                redactedRepeatContexts.remove(notificationId)
-            }
-            scheduleOrCancelRepeatingUnreadAlertSuspend(
+        return ResolvedIncomingDispatchContext(
+            stores = stores,
+            effectiveCategory = routing.resolvedCategory,
+            scamOrPhishing = routing.isScamOrPhishing,
+            baseChannelId = baseChannelId,
+            channelId = channelId,
+            silentOverride = silentOverride,
+            notificationId = threadNotificationId(threadId = request.threadId, sender = request.normalizedSender),
+            previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend(),
+            repeatEligible = repeatEligible,
+        )
+    }
+
+    private suspend fun dispatchRedactedIncomingNotificationSuspend(
+        request: IncomingNotificationDispatchRequest,
+        dispatchContext: ResolvedIncomingDispatchContext,
+    ) {
+        val notificationId = dispatchContext.notificationId
+        threadStates.remove(notificationId)
+        val notification =
+            buildRedactedLockedNotification(
                 notificationId = notificationId,
-                threadId = threadId,
-                sender = normalizedSender,
-                isEligible = repeatEligible,
-                stores = stores,
+                channelId = dispatchContext.channelId,
+                redactedText = request.redactedText,
+                silentOverride = dispatchContext.silentOverride,
             )
-            return
+        postGroupSummaryNotification(channelId = dispatchContext.channelId)
+        postSafely(notificationId, notification)
+        if (dispatchContext.repeatEligible) {
+            redactedRepeatContexts[notificationId] =
+                RedactedRepeatContext(
+                    channelId = dispatchContext.channelId,
+                    baseChannelId = dispatchContext.baseChannelId,
+                    threadId = request.threadId,
+                    sender = request.normalizedSender,
+                    isMms = request.isMms,
+                    silentOverride = dispatchContext.silentOverride,
+                )
+        } else {
+            redactedRepeatContexts.remove(notificationId)
         }
-        redactedRepeatContexts.remove(notificationId)
-        val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-        val displayTitle =
-            cleanDisplayName ?: normalizedSender.ifBlank {
-                context.getString(R.string.notification_default_mms_title)
+        scheduleOrCancelRepeatingUnreadAlertSuspend(
+            notificationId = notificationId,
+            threadId = request.threadId,
+            sender = request.normalizedSender,
+            isEligible = dispatchContext.repeatEligible,
+            stores = dispatchContext.stores,
+        )
+    }
+
+    private fun isPersonalReplyEligible(
+        request: IncomingNotificationDispatchRequest,
+        dispatchContext: ResolvedIncomingDispatchContext,
+        otpCode: String?,
+    ): Boolean {
+        val isPersonalCategory =
+            dispatchContext.effectiveCategory == null || dispatchContext.effectiveCategory == SmsCategory.PERSONAL
+        return request.smartRepliesEnabled &&
+            !request.routingOptions.isGroupThread &&
+            !dispatchContext.scamOrPhishing &&
+            otpCode == null &&
+            dispatchContext.baseChannelId == NotificationChannelRouter.CHANNEL_PERSONAL &&
+            isPersonalCategory
+    }
+
+    private fun resolveIncomingDisplayPayload(
+        request: IncomingNotificationDispatchRequest,
+        dispatchContext: ResolvedIncomingDispatchContext,
+    ): ResolvedIncomingDisplayPayload {
+        val cleanDisplayName = request.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        val displayTitle = cleanDisplayName ?: request.normalizedSender.ifBlank { request.fallbackDisplayTitle }
+        val otpCode = request.otpExtractionInput?.let(NotificationChannelRouter::extractOtpCode)
+        val displayText = maskTextIfNeeded(request.previewText, otpCode, dispatchContext.previewPrivacyMode)
+        val smartReplyChoices =
+            if (request.smartRepliesEnabled && !request.routingOptions.isGroupThread) {
+                resolveSmartReplyChoices(
+                    channelId = dispatchContext.baseChannelId,
+                    sender = request.normalizedSender,
+                    body = request.bodyOrSubject.orEmpty(),
+                    category = dispatchContext.effectiveCategory,
+                    otpCode = otpCode,
+                    smartRepliesEnabled = request.smartRepliesEnabled,
+                    isScamFlagged = dispatchContext.scamOrPhishing,
+                )
+            } else {
+                emptyList()
             }
-        val preview =
-            when {
-                retryableDownloadPending -> context.getString(R.string.notification_mms_download_pending)
-                !subject.isNullOrBlank() -> context.getString(R.string.notification_mms_subject_format, subject)
-                else -> redactedNewMms
-            }
-        val otpCode = subject?.let(NotificationChannelRouter::extractOtpCode)
-        val displayPreview = maskTextIfNeeded(preview, otpCode, previewPrivacyMode)
+        val personalReplyEligible = isPersonalReplyEligible(request, dispatchContext, otpCode)
+        val isSpamOrScam = dispatchContext.scamOrPhishing || dispatchContext.effectiveCategory == SmsCategory.SPAM
+        val hasBubbleTarget = request.normalizedSender.isNotBlank() || (request.threadId != null && request.threadId > 0L)
+        return ResolvedIncomingDisplayPayload(
+            cleanDisplayName = cleanDisplayName,
+            displayTitle = displayTitle,
+            displayText = displayText,
+            otpCode = otpCode,
+            isPersonalReplyEligible = personalReplyEligible,
+            smartReplyChoices = smartReplyChoices,
+            suppressReplyAction = request.routingOptions.isGroupThread || isSpamOrScam,
+            allowBubble = otpCode == null && !isSpamOrScam && hasBubbleTarget,
+        )
+    }
+
+    private fun recordIncomingThreadMessage(
+        request: IncomingNotificationDispatchRequest,
+        dispatchContext: ResolvedIncomingDispatchContext,
+        display: ResolvedIncomingDisplayPayload,
+        nowEpochMs: Long,
+    ): List<ThreadMessageEntry> =
+        recordThreadMessage(
+            notificationId = dispatchContext.notificationId,
+            channelId = dispatchContext.channelId,
+            baseChannelId = dispatchContext.baseChannelId,
+            sender = request.normalizedSender,
+            senderDisplayName = display.cleanDisplayName,
+            threadId = request.threadId,
+            subId = request.subId,
+            entry =
+                ThreadMessageEntry(
+                    text = display.displayText,
+                    timestampMs = nowEpochMs,
+                    senderName = display.displayTitle,
+                ),
+            isScamOrPhishing = dispatchContext.scamOrPhishing || dispatchContext.effectiveCategory == SmsCategory.SPAM,
+            isGroupThread = request.routingOptions.isGroupThread,
+            isMms = request.isMms,
+            silentOverride = dispatchContext.silentOverride,
+        )
+
+    private suspend fun dispatchStandardIncomingNotificationSuspend(
+        request: IncomingNotificationDispatchRequest,
+        dispatchContext: ResolvedIncomingDispatchContext,
+    ) {
+        val display = resolveIncomingDisplayPayload(request = request, dispatchContext = dispatchContext)
         val configuredClipboardDelaySeconds =
-            if (otpCode != null && !otpMetadata.clipboardAutoClearExplicitlyConfigured) {
+            if (display.otpCode != null && !request.otpMetadata.clipboardAutoClearExplicitlyConfigured) {
                 OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySecondsSuspend(
                     context = context,
-                    stores = stores,
+                    stores = dispatchContext.stores,
                 )
             } else {
                 null
             }
         val nowEpochMs = clockMillis()
-
-        val entries =
-            recordThreadMessage(
-                notificationId = notificationId,
-                channelId = channelId,
-                baseChannelId = baseChannelId,
-                sender = normalizedSender,
-                senderDisplayName = cleanDisplayName,
-                threadId = threadId,
-                subId = subId,
-                entry =
-                    ThreadMessageEntry(
-                        text = displayPreview,
-                        timestampMs = nowEpochMs,
-                        senderName = displayTitle,
-                    ),
-                isScamOrPhishing = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
-                isGroupThread = routingOptions.isGroupThread,
-                isMms = true,
-                silentOverride = silentOverride,
-            )
-
+        val entries = recordIncomingThreadMessage(request, dispatchContext, display, nowEpochMs)
         val actionSlotsConfig =
-            if (otpCode == null) {
-                resolveNotificationActionSlotsConfigSuspend(stores)
+            if (display.otpCode == null) {
+                resolveNotificationActionSlotsConfigSuspend(dispatchContext.stores)
             } else {
                 NotificationActionSlotsConfig.DEFAULT
             }
         val notification =
             buildIncomingMessagingNotification(
-                notificationId = notificationId,
-                channelId = channelId,
-                sender = normalizedSender,
-                displayTitle = displayTitle,
-                previewText = displayPreview,
-                redactedText = redactedNewMms,
-                threadId = threadId,
-                subId = subId,
+                notificationId = dispatchContext.notificationId,
+                channelId = dispatchContext.channelId,
+                sender = request.normalizedSender,
+                displayTitle = display.displayTitle,
+                previewText = display.displayText,
+                redactedText = request.redactedText,
+                threadId = request.threadId,
+                subId = request.subId,
                 entries = entries,
-                otpCode = otpCode,
-                messageUri = mmsUri,
-                silentOverride = silentOverride,
-                otpMetadata = otpMetadata,
+                otpCode = display.otpCode,
+                messageUri = request.messageUri,
+                silentOverride = dispatchContext.silentOverride,
+                otpMetadata = request.otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
-                allowGeneratedReplies = false,
-                suppressReplyAction =
-                    routingOptions.isGroupThread || scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
-                allowSystemGeneratedContextualActions = false,
-                previewPrivacyMode = previewPrivacyMode,
+                allowGeneratedReplies = display.isPersonalReplyEligible,
+                smartReplyChoices = display.smartReplyChoices,
+                suppressReplyAction = display.suppressReplyAction,
+                allowSystemGeneratedContextualActions = display.isPersonalReplyEligible,
+                previewPrivacyMode = dispatchContext.previewPrivacyMode,
                 preResolvedClipboardDelaySeconds = configuredClipboardDelaySeconds,
-                isGroupThread = routingOptions.isGroupThread,
-                allowBubble =
-                    otpCode == null &&
-                        !scamOrPhishing &&
-                        effectiveCategory != SmsCategory.SPAM &&
-                        (normalizedSender.isNotBlank() || (threadId != null && threadId > 0L)),
+                isGroupThread = request.routingOptions.isGroupThread,
+                allowBubble = display.allowBubble,
                 actionSlotsConfig = actionSlotsConfig,
             )
-
-        postGroupSummaryNotification(channelId = channelId)
-        postSafely(notificationId, notification)
+        postGroupSummaryNotification(channelId = dispatchContext.channelId)
+        postSafely(dispatchContext.notificationId, notification)
         scheduleOrCancelRepeatingUnreadAlertSuspend(
-            notificationId = notificationId,
-            threadId = threadId,
-            sender = normalizedSender,
-            isEligible = repeatEligible,
-            stores = stores,
+            notificationId = dispatchContext.notificationId,
+            threadId = request.threadId,
+            sender = request.normalizedSender,
+            isEligible = dispatchContext.repeatEligible,
+            stores = dispatchContext.stores,
         )
     }
 
