@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.blocking
 
 import android.net.Uri
@@ -54,9 +56,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +100,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
+import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
+import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 
@@ -490,11 +497,12 @@ fun BlockingScreen(
 
                 when (state.selectedTab) {
                     BlockingTab.QUARANTINED -> {
+                        val selectedQuarantinedIdsState = rememberUpdatedState(state.selectedQuarantinedIds)
                         QuarantinedMessagesTabContent(
                             quarantinedState = state.quarantinedState,
                             searchQuery = state.quarantineSearchQuery,
                             selectedReasonFilter = state.selectedQuarantineReasonFilter,
-                            selectedQuarantinedIds = state.selectedQuarantinedIds,
+                            selectedQuarantinedIdsState = selectedQuarantinedIdsState,
                             isQuarantineSelectionMode = state.isQuarantineSelectionMode,
                             hasActiveFilters = state.hasActiveQuarantineFilters,
                             onSearchQueryChange = onQuarantineSearchQueryChange,
@@ -707,7 +715,7 @@ private fun QuarantinedMessagesTabContent(
     quarantinedState: QuarantinedContentState,
     searchQuery: String,
     selectedReasonFilter: QuarantineReasonFilter,
-    selectedQuarantinedIds: Set<String>,
+    selectedQuarantinedIdsState: State<Set<String>>,
     isQuarantineSelectionMode: Boolean,
     hasActiveFilters: Boolean,
     onSearchQueryChange: (String) -> Unit,
@@ -725,7 +733,11 @@ private fun QuarantinedMessagesTabContent(
     onDeleteMessage: (QuarantinedMessageItem) -> Unit,
     onRetryLoad: () -> Unit,
 ) {
-    val isSelectionMode = isQuarantineSelectionMode || selectedQuarantinedIds.isNotEmpty()
+    val selectionState = rememberSelectionStateHolder(selectedQuarantinedIdsState)
+    val isSelectionMode by
+        remember(isQuarantineSelectionMode, selectedQuarantinedIdsState) {
+            derivedStateOf { isQuarantineSelectionMode || selectedQuarantinedIdsState.value.isNotEmpty() }
+        }
     SearchFilterBackHandler(
         hasActiveQuery = searchQuery.isNotBlank(),
         hasActiveFilters = selectedReasonFilter != QuarantineReasonFilter.ALL,
@@ -816,8 +828,8 @@ private fun QuarantinedMessagesTabContent(
                     },
                 )
                 if (isSelectionMode) {
-                    QuarantineSelectionBar(
-                        selectedCount = selectedQuarantinedIds.size,
+                    QuarantineSelectionBarSlot(
+                        selectedQuarantinedIdsState = selectedQuarantinedIdsState,
                         onSelectAllVisible = onSelectAllVisible,
                         onClearSelection = onClearSelection,
                         onRestoreSelected = onRestoreSelected,
@@ -840,20 +852,66 @@ private fun QuarantinedMessagesTabContent(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(quarantinedState.messages, key = { it.smsId }) { item ->
-                        QuarantinedMessageCard(
+                        QuarantinedMessageCardSelectionSlot(
                             item = item,
-                            isSelected = item.smsId in selectedQuarantinedIds,
                             isSelectionMode = isSelectionMode,
-                            onToggleSelect = { onToggleSelection(item.smsId) },
-                            onReviewClick = { onReviewMessage(item) },
-                            onRestoreClick = { onRestoreMessage(item) },
-                            onDeleteClick = { onDeleteMessage(item) },
+                            selectionState = selectionState,
+                            onToggleSelection = onToggleSelection,
+                            onReviewMessage = onReviewMessage,
+                            onRestoreMessage = onRestoreMessage,
+                            onDeleteMessage = onDeleteMessage,
                         )
                     }
                 }
             }
         }
     }
+}
+
+internal var onQuarantinedMessageCardComposedForTest: ((String) -> Unit)? = null
+
+@Composable
+private fun QuarantineSelectionBarSlot(
+    selectedQuarantinedIdsState: State<Set<String>>,
+    onSelectAllVisible: () -> Unit,
+    onClearSelection: () -> Unit,
+    onRestoreSelected: () -> Unit,
+    onDeleteSelected: () -> Unit,
+) {
+    QuarantineSelectionBar(
+        selectedCount = selectedQuarantinedIdsState.value.size,
+        onSelectAllVisible = onSelectAllVisible,
+        onClearSelection = onClearSelection,
+        onRestoreSelected = onRestoreSelected,
+        onDeleteSelected = onDeleteSelected,
+    )
+}
+
+@Composable
+private fun QuarantinedMessageCardSelectionSlot(
+    item: QuarantinedMessageItem,
+    isSelectionMode: Boolean,
+    selectionState: SelectionStateHolder<String>,
+    onToggleSelection: (String) -> Unit,
+    onReviewMessage: (QuarantinedMessageItem) -> Unit,
+    onRestoreMessage: (QuarantinedMessageItem) -> Unit,
+    onDeleteMessage: (QuarantinedMessageItem) -> Unit,
+) {
+    val isSelected = selectionState.isSelected(item.smsId)
+    val onToggleSelect = remember(item.smsId, onToggleSelection) { { onToggleSelection(item.smsId) } }
+    val onReviewClick = remember(item, onReviewMessage) { { onReviewMessage(item) } }
+    val onRestoreClick = remember(item, onRestoreMessage) { { onRestoreMessage(item) } }
+    val onDeleteClick = remember(item, onDeleteMessage) { { onDeleteMessage(item) } }
+    onQuarantinedMessageCardComposedForTest?.invoke(item.smsId)
+    QuarantinedMessageCard(
+        item = item,
+        isSelected = isSelected,
+        isSelectionMode = isSelectionMode,
+        onToggleSelect = onToggleSelect,
+        onReviewClick = onReviewClick,
+        onRestoreClick = onRestoreClick,
+        onDeleteClick = onDeleteClick,
+    )
 }
 
 @Composable
