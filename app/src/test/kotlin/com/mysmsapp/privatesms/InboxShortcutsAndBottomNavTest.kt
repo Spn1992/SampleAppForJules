@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -33,6 +34,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerScreen
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerUiState
 import org.junit.Assert.assertEquals
@@ -297,28 +299,28 @@ class InboxShortcutsAndBottomNavTest {
             navController = rememberNavController()
             NavHost(
                 navController = navController,
-                startDestination = AppRoutes.INBOX,
+                startDestination = AppRoutes.Inbox,
             ) {
-                composable(AppRoutes.INBOX) {}
-                composable(AppRoutes.SCHEDULER) {}
+                composable<AppRoutes.Inbox> {}
+                composable<SchedulerDestination> {}
             }
         }
         composeRule.waitForIdle()
 
         composeRule.runOnIdle {
-            navController.navigate(AppRoutes.SCHEDULER)
+            navController.navigate(SchedulerDestination())
             navController.navigateToInboxHub()
-            navController.navigate(AppRoutes.SCHEDULER)
+            navController.navigate(SchedulerDestination())
             navController.navigateToInboxHub()
         }
         composeRule.waitForIdle()
 
         val inboxEntries =
             navController.currentBackStack.value.count { entry ->
-                entry.destination.route == AppRoutes.INBOX
+                entry.destination.hasRoute<AppRoutes.Inbox>()
             }
         assertEquals(1, inboxEntries)
-        assertEquals(AppRoutes.INBOX, navController.currentDestination?.route)
+        assertTrue(navController.currentDestination?.hasRoute<AppRoutes.Inbox>() == true)
     }
 
     @Test

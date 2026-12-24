@@ -3,7 +3,6 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>ComplexCondition:ArchitectureBootstrapVerificationTest.kt$ArchitectureBootstrapVerificationTest$!isTest &amp;&amp; (file.extension == "kt" || file.extension == "java") &amp;&amp; !isBackupStandard</ID>
-    <ID>ComplexCondition:ComposeDestination.kt$ComposeDestination$recipients.isEmpty() &amp;&amp; body.isEmpty() &amp;&amp; scheduleUuid.isEmpty() &amp;&amp; !openSchedule</ID>
     <ID>ComplexCondition:TelephonyThreadRepositoryEdgeCasesTest.kt$ThreadEdgeCaseFakeMmsProvider$selection != null &amp;&amp; selectionArgs != null &amp;&amp; selectionArgs.isNotEmpty() &amp;&amp; selection.contains(Telephony.Mms.THREAD_ID) &amp;&amp; mms.threadId.toString() != selectionArgs[0]</ID>
     <ID>ComplexCondition:VaultTrashEntities.kt$ArchivedMmsPartEntity$encryptedFileRelativePath != null &amp;&amp; plaintextSha256 != null &amp;&amp; ciphertextSha256 != null &amp;&amp; plaintextByteSize != null &amp;&amp; associatedData != null</ID>
     <ID>ComplexCondition:VerifyBytecodeNetworkIsolationTask.kt$BannedBytecodeApis$!literal.isNullOrEmpty() &amp;&amp; ('.' in literal || '/' in literal) &amp;&amp; ' ' !in literal</ID>

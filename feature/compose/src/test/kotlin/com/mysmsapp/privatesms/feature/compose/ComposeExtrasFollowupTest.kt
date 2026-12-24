@@ -111,7 +111,7 @@ class ComposeExtrasFollowupTest {
             val sentBodies = mutableListOf<String>()
             val viewModel =
                 buildComposeViewModel(
-                    savedStateHandle = SavedStateHandle(mapOf(ComposeDestination.ARG_SCHEDULE_UUID to scheduledUuid)),
+                    savedStateHandle = SavedStateHandle(mapOf(ComposeDestination::scheduleUuid.name to scheduledUuid)),
                     simProvider = mutableSimProvider(initialSims = listOf(simSlot(1, "Personal", true))),
                     onSendSms = { _, _, body -> sentBodies += body },
                 )

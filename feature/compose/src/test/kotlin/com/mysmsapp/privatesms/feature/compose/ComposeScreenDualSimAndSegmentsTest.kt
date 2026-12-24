@@ -181,8 +181,8 @@ class ComposeScreenDualSimAndSegmentsTest {
                 savedStateHandle =
                     SavedStateHandle(
                         mapOf(
-                            ComposeDestination.ARG_RECIPIENTS to "+919820144120",
-                            ComposeDestination.ARG_BODY to hindi75,
+                            ComposeDestination::recipients.name to "+919820144120",
+                            ComposeDestination::body.name to hindi75,
                         ),
                     ),
                 smsRoleController = roleController,
@@ -341,8 +341,8 @@ class ComposeScreenDualSimAndSegmentsTest {
                 savedStateHandle =
                     SavedStateHandle(
                         mapOf(
-                            ComposeDestination.ARG_RECIPIENTS to "+91 98201 44120",
-                            ComposeDestination.ARG_BODY to "Happy Diwali! Wishing you and your family health and prosperity.",
+                            ComposeDestination::recipients.name to "+91 98201 44120",
+                            ComposeDestination::body.name to "Happy Diwali! Wishing you and your family health and prosperity.",
                         ),
                     ),
                 smsRoleController = roleController,

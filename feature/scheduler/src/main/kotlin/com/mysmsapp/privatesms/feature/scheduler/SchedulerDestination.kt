@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.scheduler
 
 import android.content.Context
-import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -91,22 +90,15 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
 
 /**
  * Typed navigation destination descriptor and Stitch-verified screen entrypoint for `:feature:scheduler`.
  */
-object SchedulerDestination {
-    const val ROUTE = "messages/scheduler"
-    const val ARG_SCHEDULE_UUID = "scheduleUuid"
-    const val ROUTE_PATTERN = "$ROUTE?$ARG_SCHEDULE_UUID={$ARG_SCHEDULE_UUID}"
-
-    fun createRoute(selectedScheduleUuid: String? = null): String =
-        if (selectedScheduleUuid.isNullOrBlank()) {
-            ROUTE
-        } else {
-            "$ROUTE?$ARG_SCHEDULE_UUID=${Uri.encode(selectedScheduleUuid)}"
-        }
-}
+@Serializable
+data class SchedulerDestination(
+    val scheduleUuid: String? = null,
+)
 
 sealed interface ScheduledTimingDisplay {
     data class Sending(

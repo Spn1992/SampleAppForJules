@@ -20,12 +20,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
+import androidx.navigation.toRoute
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.feature.applock.ApplockDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
@@ -601,16 +602,16 @@ class AppMainActivityWiringFixesTest {
         val calls = extractNavControllerNavigateCalls(mainActivityFile!!.readText())
         assertTrue("Expected at least 38 navController.navigate calls, found ${calls.size}", calls.size >= 38)
 
-        val onboardingPopCalls = calls.filter { it.trailingBlock.contains("popUpTo(AppRoutes.ONBOARDING)") }
+        val onboardingPopCalls = calls.filter { it.trailingBlock.contains("popUpTo<AppRoutes.Onboarding>") }
         assertEquals(
-            "Onboarding exit calls using popUpTo(AppRoutes.ONBOARDING) must remain intact",
+            "Onboarding exit calls using popUpTo<AppRoutes.Onboarding> must remain intact",
             6,
             onboardingPopCalls.size,
         )
 
         val unprotectedCalls =
             calls.filterNot { call ->
-                call.trailingBlock.contains("popUpTo(AppRoutes.ONBOARDING)") ||
+                call.trailingBlock.contains("popUpTo<AppRoutes.Onboarding>") ||
                     call.trailingBlock.contains("launchSingleTop = true")
             }
         assertTrue(
@@ -631,26 +632,36 @@ class AppMainActivityWiringFixesTest {
         composeRule.waitForIdle()
         val navController = requireNotNull(navControllerRef)
 
-        assertDoubleTapKeepsSingleEntry(composeRule, navController, AppRoutes.VAULT_AND_RECYCLE_BIN, AppRoutes.VAULT_AND_RECYCLE_BIN)
-        assertDoubleTapKeepsSingleEntry(composeRule, navController, AppRoutes.BACKUP, AppRoutes.BACKUP)
-        assertDoubleTapKeepsSingleEntry(composeRule, navController, AppRoutes.APP_LOCK, AppRoutes.APP_LOCK)
-        assertDoubleTapKeepsSingleEntry(
+        assertDoubleTapKeepsSingleEntry<AppRoutes.VaultAndRecycleBin>(
             composeRule = composeRule,
             navController = navController,
-            route = ComposeDestination.createRoute(openSchedule = true),
-            expectedPattern = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
-        ) { entry ->
-            assertEquals(true, entry.arguments?.getBoolean(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET))
-        }
-        assertDoubleTapKeepsSingleEntry(
+            route = AppRoutes.VaultAndRecycleBin,
+        )
+        assertDoubleTapKeepsSingleEntry<AppRoutes.Backup>(
             composeRule = composeRule,
             navController = navController,
-            route = ComposeDestination.createRoute(scheduleUuid = "sched-42"),
-            expectedPattern = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
+            route = AppRoutes.Backup,
+        )
+        assertDoubleTapKeepsSingleEntry<ApplockDestination>(
+            composeRule = composeRule,
+            navController = navController,
+            route = ApplockDestination,
+        )
+        assertDoubleTapKeepsSingleEntry<ComposeDestination>(
+            composeRule = composeRule,
+            navController = navController,
+            route = ComposeDestination(openSchedule = true),
         ) { entry ->
-            assertEquals("sched-42", entry.arguments?.getString(ComposeDestination.ARG_SCHEDULE_UUID))
+            assertEquals(true, entry.toRoute<ComposeDestination>().openSchedule)
         }
-        assertDoubleTapKeepsSingleEntry(
+        assertDoubleTapKeepsSingleEntry<ComposeDestination>(
+            composeRule = composeRule,
+            navController = navController,
+            route = ComposeDestination(scheduleUuid = "sched-42"),
+        ) { entry ->
+            assertEquals("sched-42", entry.toRoute<ComposeDestination>().scheduleUuid)
+        }
+        assertDoubleTapKeepsSingleEntry<ComposeDestination>(
             composeRule = composeRule,
             navController = navController,
             route =
@@ -658,14 +669,12 @@ class AppMainActivityWiringFixesTest {
                     body = "Forwarded with media",
                     attachmentUris = listOf("content://media/1"),
                 ),
-            expectedPattern = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
         ) { entry ->
-            assertEquals("Forwarded with media", entry.arguments?.getString(ComposeDestination.ARG_BODY))
+            val decoded = entry.toRoute<ComposeDestination>()
+            assertEquals("Forwarded with media", decoded.body)
             assertEquals(
                 listOf("content://media/1"),
-                ComposeDestination.decodeAttachmentUris(
-                    entry.arguments?.getString(ComposeDestination.ARG_ATTACHMENT_URIS),
-                ),
+                ComposeDestination.decodeAttachmentUris(decoded.attachmentUris),
             )
         }
     }
@@ -693,47 +702,21 @@ class AppMainActivityWiringFixesTest {
 private fun LaunchSingleTopTestNavHost(navController: NavHostController) {
     NavHost(
         navController = navController,
-        startDestination = AppRoutes.SETTINGS,
+        startDestination = AppRoutes.Settings,
     ) {
-        composable(AppRoutes.SETTINGS) { Text("Settings") }
-        composable(AppRoutes.VAULT_AND_RECYCLE_BIN) { Text("Vault") }
-        composable(AppRoutes.BACKUP) { Text("Backup") }
-        composable(AppRoutes.APP_LOCK) { Text("App Lock") }
-        composable(
-            route = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
-            arguments =
-                listOf(
-                    navArgument(ComposeDestination.ARG_RECIPIENTS) {
-                        type = NavType.StringType
-                        defaultValue = ""
-                    },
-                    navArgument(ComposeDestination.ARG_BODY) {
-                        type = NavType.StringType
-                        defaultValue = ""
-                    },
-                    navArgument(ComposeDestination.ARG_SCHEDULE_UUID) {
-                        type = NavType.StringType
-                        defaultValue = ""
-                    },
-                    navArgument(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET) {
-                        type = NavType.BoolType
-                        defaultValue = false
-                    },
-                    navArgument(ComposeDestination.ARG_ATTACHMENT_URIS) {
-                        type = NavType.StringType
-                        defaultValue = ""
-                    },
-                ),
-        ) { Text("Compose") }
+        composable<AppRoutes.Settings> { Text("Settings") }
+        composable<AppRoutes.VaultAndRecycleBin> { Text("Vault") }
+        composable<AppRoutes.Backup> { Text("Backup") }
+        composable<ApplockDestination> { Text("App Lock") }
+        composable<ComposeDestination> { Text("Compose") }
     }
 }
 
-private fun assertDoubleTapKeepsSingleEntry(
+private inline fun <reified T : Any> assertDoubleTapKeepsSingleEntry(
     composeRule: ComposeContentTestRule,
     navController: NavHostController,
-    route: String,
-    expectedPattern: String,
-    verifyArgs: (NavBackStackEntry) -> Unit = {},
+    route: T,
+    crossinline verifyArgs: (NavBackStackEntry) -> Unit = {},
 ) {
     composeRule.runOnIdle {
         navController.navigate(route) { launchSingleTop = true }
@@ -742,9 +725,9 @@ private fun assertDoubleTapKeepsSingleEntry(
     composeRule.waitForIdle()
 
     val matchingEntries =
-        navController.currentBackStack.value.filter { it.destination.route == expectedPattern }
+        navController.currentBackStack.value.filter { it.destination.hasRoute<T>() }
     assertEquals(
-        "Double-tap on $route must keep a single entry for $expectedPattern",
+        "Double-tap on $route must keep a single entry for ${T::class.simpleName}",
         1,
         matchingEntries.size,
     )
@@ -754,7 +737,7 @@ private fun assertDoubleTapKeepsSingleEntry(
         assertTrue("Single popBackStack should return to origin", navController.popBackStack())
     }
     composeRule.waitForIdle()
-    assertEquals(AppRoutes.SETTINGS, navController.currentDestination?.route)
+    assertTrue(navController.currentDestination?.hasRoute<AppRoutes.Settings>() == true)
 }
 
 private data class NavigateCallSite(

@@ -145,11 +145,11 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
-import androidx.navigation.NavType
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
+import androidx.navigation.toRoute
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.launchGuarded
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
@@ -288,61 +288,77 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import com.mysmsapp.privatesms.feature.search.OfflineSearchTab as FeatureOfflineSearchTab
 
 object AppRoutes {
-    const val ONBOARDING = "onboarding"
-    const val INBOX = "inbox"
-    const val CONVERSATION = "conversation"
-    const val CONVERSATION_ARG_SENDER = "senderAddress"
-    const val CONVERSATION_ARG_THREAD_ID = "threadId"
-    const val CONVERSATION_ARG_HIGHLIGHT_SMS_ID = "highlightSmsId"
-    const val CONVERSATION_PATTERN =
-        "$CONVERSATION?$CONVERSATION_ARG_SENDER={$CONVERSATION_ARG_SENDER}" +
-            "&$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}" +
-            "&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID={$CONVERSATION_ARG_HIGHLIGHT_SMS_ID}"
-    const val COMPOSE_PATTERN_WITH_ATTACHMENTS =
-        "${ComposeDestination.ROUTE_PATTERN}&${ComposeDestination.ARG_ATTACHMENT_URIS}={${ComposeDestination.ARG_ATTACHMENT_URIS}}"
-    const val BLOCKING = BlockingDestination.ROUTE
-    const val REMINDERS = RemindersDestination.ROUTE
-    const val OFFERS = OffersDestination.ROUTE
-    const val SCHEDULER = SchedulerDestination.ROUTE
-    const val SCHEDULER_PATTERN = SchedulerDestination.ROUTE_PATTERN
-    const val SETTINGS = "settings"
-    const val APP_LOCK = ApplockDestination.ROUTE
-    const val APP_ICON_DISGUISE = "app_icon_disguise"
-    const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
-    const val BACKUP = "backup"
+    @Serializable
+    data object Onboarding
+
+    @Serializable
+    data object Inbox
+
+    @Serializable
+    data class Conversation(
+        val senderAddress: String = "",
+        val threadId: Long = -1L,
+        val highlightSmsId: String? = null,
+    )
+
+    @Serializable
+    data object Settings
+
+    @Serializable
+    data object AppIconDisguise
+
+    @Serializable
+    data object VaultAndRecycleBin
+
+    @Serializable
+    data object Backup
+
+    val Reminders: RemindersDestination = RemindersDestination
+    val Offers: OffersDestination = OffersDestination
+    val AppLock: ApplockDestination = ApplockDestination
 
     fun conversationRoute(
         senderAddress: String,
         threadId: Long = -1L,
         highlightSmsId: String? = null,
-    ): String =
-        "$CONVERSATION?$CONVERSATION_ARG_SENDER=${Uri.encode(senderAddress)}" +
-            "&$CONVERSATION_ARG_THREAD_ID=$threadId" +
-            "&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID=${Uri.encode(highlightSmsId.orEmpty())}"
+    ): Conversation =
+        Conversation(
+            senderAddress = senderAddress,
+            threadId = threadId,
+            highlightSmsId = highlightSmsId?.takeIf { it.isNotBlank() },
+        )
 
-    fun schedulerRoute(scheduleUuid: String? = null): String = SchedulerDestination.createRoute(scheduleUuid)
+    fun schedulerRoute(scheduleUuid: String? = null): SchedulerDestination =
+        SchedulerDestination(scheduleUuid = scheduleUuid?.takeIf { it.isNotBlank() })
+
+    fun blockingRoute(
+        sender: String? = null,
+        reportBody: String? = null,
+        openReport: Boolean = false,
+    ): BlockingDestination =
+        BlockingDestination(
+            sender = sender.orEmpty(),
+            reportBody = reportBody.orEmpty(),
+            openReport = openReport,
+        )
 
     fun composeRouteWithAttachments(
         recipients: String = "",
         body: String = "",
         attachmentUris: List<String> = emptyList(),
-    ): String {
-        val baseRoute =
-            ComposeDestination.createRoute(
-                recipients = recipients,
-                body = body,
-            )
-        val encodedAttachments = ComposeDestination.encodeAttachmentUris(attachmentUris)
-        if (encodedAttachments.isEmpty()) return baseRoute
-        val separator = if ('?' in baseRoute) '&' else '?'
-        return "$baseRoute$separator${ComposeDestination.ARG_ATTACHMENT_URIS}=${Uri.encode(encodedAttachments)}"
-    }
+    ): ComposeDestination =
+        ComposeDestination.withAttachments(
+            recipients = recipients,
+            body = body,
+            attachmentUris = attachmentUris,
+        )
 }
 
 internal suspend fun switchLauncherIconPreset(
@@ -886,7 +902,7 @@ class MainActivity : FragmentActivity() {
                                     defaultSmsRoleController.get().createSwitchDefaultSmsAppSettingsIntent()
                                 },
                                 onFallbackOpenSettings = {
-                                    navController.navigate(AppRoutes.SETTINGS) {
+                                    navController.navigate(AppRoutes.Settings) {
                                         launchSingleTop = true
                                     }
                                 },
@@ -948,12 +964,12 @@ class MainActivity : FragmentActivity() {
                         fun showTrashUndoSnackbar(movedIds: List<Long>) {
                             trashUndoCoordinator.showTrashUndoSnackbar(movedIds = movedIds)
                         }
-                        val startDestination =
+                        val startDestination: Any =
                             remember {
                                 if (onboardingState == OnboardingCompletionState.Completed) {
-                                    AppRoutes.INBOX
+                                    AppRoutes.Inbox
                                 } else {
-                                    AppRoutes.ONBOARDING
+                                    AppRoutes.Onboarding
                                 }
                             }
 
@@ -964,9 +980,9 @@ class MainActivity : FragmentActivity() {
                             val draft = composeDraft ?: return@LaunchedEffect
                             pendingComposeDraft.value = null
                             clearComposeExtras(intent)
-                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                navController.navigate(AppRoutes.INBOX) {
-                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                            if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
+                                navController.navigate(AppRoutes.Inbox) {
+                                    popUpTo<AppRoutes.Onboarding> { inclusive = true }
                                 }
                             }
                             navController.navigate(
@@ -987,9 +1003,9 @@ class MainActivity : FragmentActivity() {
                             val target = conversationDeepLink ?: return@LaunchedEffect
                             pendingConversationDeepLink.value = null
                             clearConversationDeepLinkExtras(intent)
-                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                navController.navigate(AppRoutes.INBOX) {
-                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                            if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
+                                navController.navigate(AppRoutes.Inbox) {
+                                    popUpTo<AppRoutes.Onboarding> { inclusive = true }
                                 }
                             }
                             navController.navigate(
@@ -1009,9 +1025,9 @@ class MainActivity : FragmentActivity() {
                             val destination = notificationDestination ?: return@LaunchedEffect
                             pendingNotificationDestination.value = null
                             clearNotificationDestinationExtras(intent)
-                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                navController.navigate(AppRoutes.INBOX) {
-                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                            if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
+                                navController.navigate(AppRoutes.Inbox) {
+                                    popUpTo<AppRoutes.Onboarding> { inclusive = true }
                                 }
                             }
                             when (destination) {
@@ -1019,7 +1035,7 @@ class MainActivity : FragmentActivity() {
                                     navigateToHub(PrimarySectionTab.REMINDERS)
                                 }
                                 NotificationActionContract.DESTINATION_SCHEDULER -> {
-                                    navController.navigate(AppRoutes.SCHEDULER) {
+                                    navController.navigate(SchedulerDestination()) {
                                         launchSingleTop = true
                                     }
                                 }
@@ -1036,13 +1052,13 @@ class MainActivity : FragmentActivity() {
                             val handoff = blockingHandoff ?: return@LaunchedEffect
                             pendingBlockingHandoff.value = null
                             BubbleMainActivityHandoff.clearBlockingHandoffExtras(intent)
-                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                navController.navigate(AppRoutes.INBOX) {
-                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                            if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
+                                navController.navigate(AppRoutes.Inbox) {
+                                    popUpTo<AppRoutes.Onboarding> { inclusive = true }
                                 }
                             }
                             navController.navigate(
-                                BlockingDestination.createRoute(
+                                AppRoutes.blockingRoute(
                                     sender = handoff.sender,
                                     reportBody = handoff.reportBody,
                                     openReport = handoff.openReport,
@@ -1059,9 +1075,9 @@ class MainActivity : FragmentActivity() {
                             val handoff = vaultLockPinSetupHandoff ?: return@LaunchedEffect
                             pendingVaultLockPinSetupHandoff.value = null
                             BubbleMainActivityHandoff.clearVaultLockPinSetupHandoffExtras(intent)
-                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                navController.navigate(AppRoutes.INBOX) {
-                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                            if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
+                                navController.navigate(AppRoutes.Inbox) {
+                                    popUpTo<AppRoutes.Onboarding> { inclusive = true }
                                 }
                             }
                             if (!vaultAuthSessionManager.get().isPinConfigured.value) {
@@ -1188,7 +1204,7 @@ class MainActivity : FragmentActivity() {
                                 navController = navController,
                                 startDestination = startDestination,
                             ) {
-                                composable(AppRoutes.ONBOARDING) {
+                                composable<AppRoutes.Onboarding> {
                                     val vm: OnboardingViewModel = hiltViewModel()
                                     LaunchedEffect(completedBackupRestoreDuringOnboarding) {
                                         if (completedBackupRestoreDuringOnboarding) {
@@ -1202,17 +1218,17 @@ class MainActivity : FragmentActivity() {
                                         onOnboardingCompleted = {
                                             launchedBackupFromOnboarding = false
                                             completedBackupRestoreDuringOnboarding = false
-                                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                                navController.navigate(AppRoutes.INBOX) {
-                                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                            if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
+                                                navController.navigate(AppRoutes.Inbox) {
+                                                    popUpTo<AppRoutes.Onboarding> { inclusive = true }
                                                 }
                                             }
                                         },
                                         onOpenBackupRestore = {
-                                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                            if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
                                                 launchedBackupFromOnboarding = true
                                                 completedBackupRestoreDuringOnboarding = false
-                                                navController.navigate(AppRoutes.BACKUP) {
+                                                navController.navigate(AppRoutes.Backup) {
                                                     launchSingleTop = true
                                                 }
                                             }
@@ -1221,7 +1237,7 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(AppRoutes.INBOX) { inboxBackStackEntry ->
+                                composable<AppRoutes.Inbox> { inboxBackStackEntry ->
                                     val context = LocalContext.current
                                     val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                                     val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
@@ -1761,7 +1777,7 @@ class MainActivity : FragmentActivity() {
                                                     activeSection = PrimarySectionTab.MESSAGES
                                                 },
                                                 onOpenOffersClick = {
-                                                    navController.navigate(AppRoutes.OFFERS) {
+                                                    navController.navigate(OffersDestination) {
                                                         launchSingleTop = true
                                                     }
                                                 },
@@ -1814,19 +1830,19 @@ class MainActivity : FragmentActivity() {
                                             )
                                         },
                                         onOpenSettingsClick = {
-                                            navController.navigate(AppRoutes.SETTINGS) {
+                                            navController.navigate(AppRoutes.Settings) {
                                                 launchSingleTop = true
                                             }
                                         },
                                         onRequestDefaultSmsRole = ::requestDefaultSmsRoleInline,
                                         onOpenVaultAndRecycleBinClick = {
-                                            navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                            navController.navigate(AppRoutes.VaultAndRecycleBin) {
                                                 launchSingleTop = true
                                             }
                                         },
                                         hideVaultEntryPoints = hideVaultEntryPoints,
                                         onOpenComposeClick = {
-                                            navController.navigate(ComposeDestination.ROUTE) {
+                                            navController.navigate(ComposeDestination()) {
                                                 launchSingleTop = true
                                             }
                                         },
@@ -1936,17 +1952,17 @@ class MainActivity : FragmentActivity() {
                                             otpExpiryStore.setExpiryMinutes(minutes)
                                         },
                                         onOpenOffersClick = {
-                                            navController.navigate(AppRoutes.OFFERS) {
+                                            navController.navigate(OffersDestination) {
                                                 launchSingleTop = true
                                             }
                                         },
                                         onOpenSchedulerClick = {
-                                            navController.navigate(AppRoutes.SCHEDULER) {
+                                            navController.navigate(SchedulerDestination()) {
                                                 launchSingleTop = true
                                             }
                                         },
                                         onOpenBlockingClick = {
-                                            navController.navigate(BlockingDestination.createRoute()) {
+                                            navController.navigate(BlockingDestination()) {
                                                 launchSingleTop = true
                                             }
                                         },
@@ -2306,45 +2322,13 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(
-                                    route = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
-                                    arguments =
-                                        listOf(
-                                            navArgument(ComposeDestination.ARG_RECIPIENTS) {
-                                                type = NavType.StringType
-                                                defaultValue = ""
-                                            },
-                                            navArgument(ComposeDestination.ARG_BODY) {
-                                                type = NavType.StringType
-                                                defaultValue = ""
-                                            },
-                                            navArgument(ComposeDestination.ARG_SCHEDULE_UUID) {
-                                                type = NavType.StringType
-                                                defaultValue = ""
-                                            },
-                                            navArgument(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET) {
-                                                type = NavType.BoolType
-                                                defaultValue = false
-                                            },
-                                            navArgument(ComposeDestination.ARG_ATTACHMENT_URIS) {
-                                                type = NavType.StringType
-                                                defaultValue = ""
-                                            },
-                                        ),
-                                ) { backStackEntry ->
+                                composable<ComposeDestination> { backStackEntry ->
                                     val vm: ComposeViewModel = hiltViewModel()
-                                    val recipientsArg =
-                                        backStackEntry.arguments
-                                            ?.getString(ComposeDestination.ARG_RECIPIENTS)
-                                            .orEmpty()
-                                    val bodyArg =
-                                        backStackEntry.arguments
-                                            ?.getString(ComposeDestination.ARG_BODY)
-                                            .orEmpty()
+                                    val route = backStackEntry.toRoute<ComposeDestination>()
+                                    val recipientsArg = route.recipients
+                                    val bodyArg = route.body
                                     val attachmentUrisArg =
-                                        ComposeDestination.decodeAttachmentUris(
-                                            backStackEntry.arguments?.getString(ComposeDestination.ARG_ATTACHMENT_URIS),
-                                        )
+                                        ComposeDestination.decodeAttachmentUris(route.attachmentUris)
                                     val exitComposeWithConfirmation: (String) -> Unit = { confirmation ->
                                         deliverComposeExitConfirmation(
                                             navController = navController,
@@ -2364,37 +2348,12 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(
-                                    route = AppRoutes.CONVERSATION_PATTERN,
-                                    arguments =
-                                        listOf(
-                                            navArgument(AppRoutes.CONVERSATION_ARG_SENDER) {
-                                                type = NavType.StringType
-                                                defaultValue = ""
-                                            },
-                                            navArgument(AppRoutes.CONVERSATION_ARG_THREAD_ID) {
-                                                type = NavType.LongType
-                                                defaultValue = -1L
-                                            },
-                                            navArgument(AppRoutes.CONVERSATION_ARG_HIGHLIGHT_SMS_ID) {
-                                                type = NavType.StringType
-                                                defaultValue = ""
-                                            },
-                                        ),
-                                ) { backStackEntry ->
-                                    // Navigation Compose decodes query parameter arguments once automatically.
-                                    val senderAddress =
-                                        backStackEntry.arguments
-                                            ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
-                                            .orEmpty()
-                                    val threadId =
-                                        backStackEntry.arguments
-                                            ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
-                                            ?: -1L
+                                composable<AppRoutes.Conversation> { backStackEntry ->
+                                    val route = backStackEntry.toRoute<AppRoutes.Conversation>()
+                                    val senderAddress = route.senderAddress
+                                    val threadId = route.threadId
                                     val highlightSmsId =
-                                        backStackEntry.arguments
-                                            ?.getString(AppRoutes.CONVERSATION_ARG_HIGHLIGHT_SMS_ID)
-                                            ?.takeIf { it.isNotBlank() }
+                                        route.highlightSmsId?.takeIf { it.isNotBlank() }
                                     val conversationViewModel: LiveConversationViewModel = hiltViewModel()
                                     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
                                     val effectiveChatFontScaleState =
@@ -2460,21 +2419,17 @@ class MainActivity : FragmentActivity() {
                                                 },
                                                 onForwardMessage = { body, attachmentUris ->
                                                     val route =
-                                                        if (attachmentUris.isEmpty()) {
-                                                            ComposeDestination.createRoute(body = body)
-                                                        } else {
-                                                            AppRoutes.composeRouteWithAttachments(
-                                                                body = body,
-                                                                attachmentUris = attachmentUris,
-                                                            )
-                                                        }
+                                                        AppRoutes.composeRouteWithAttachments(
+                                                            body = body,
+                                                            attachmentUris = attachmentUris,
+                                                        )
                                                     navController.navigate(route) {
                                                         launchSingleTop = true
                                                     }
                                                 },
                                                 onOpenBlocking = { targetSender, reportBody, openReport ->
                                                     navController.navigate(
-                                                        BlockingDestination.createRoute(
+                                                        AppRoutes.blockingRoute(
                                                             sender = targetSender,
                                                             reportBody = reportBody,
                                                             openReport = openReport,
@@ -2484,7 +2439,7 @@ class MainActivity : FragmentActivity() {
                                                     }
                                                 },
                                                 onOpenScheduler = {
-                                                    navController.navigate(AppRoutes.SCHEDULER) {
+                                                    navController.navigate(SchedulerDestination()) {
                                                         launchSingleTop = true
                                                     }
                                                 },
@@ -2510,7 +2465,7 @@ class MainActivity : FragmentActivity() {
                                                         }
                                                     } else {
                                                         navController.navigate(
-                                                            ComposeDestination.createRoute(recipients = targetAddress),
+                                                            ComposeDestination(recipients = targetAddress),
                                                         ) {
                                                             launchSingleTop = true
                                                         }
@@ -2546,36 +2501,11 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(
-                                    route = BlockingDestination.ROUTE_PATTERN,
-                                    arguments =
-                                        listOf(
-                                            navArgument(BlockingDestination.ARG_SENDER) {
-                                                type = NavType.StringType
-                                                defaultValue = ""
-                                            },
-                                            navArgument(BlockingDestination.ARG_REPORT_BODY) {
-                                                type = NavType.StringType
-                                                defaultValue = ""
-                                            },
-                                            navArgument(BlockingDestination.ARG_OPEN_REPORT) {
-                                                type = NavType.BoolType
-                                                defaultValue = false
-                                            },
-                                        ),
-                                ) { backStackEntry ->
-                                    val initialSender =
-                                        backStackEntry.arguments
-                                            ?.getString(BlockingDestination.ARG_SENDER)
-                                            ?.takeIf { it.isNotBlank() }
-                                    val initialReportBody =
-                                        backStackEntry.arguments
-                                            ?.getString(BlockingDestination.ARG_REPORT_BODY)
-                                            ?.takeIf { it.isNotBlank() }
-                                    val openReport =
-                                        backStackEntry.arguments
-                                            ?.getBoolean(BlockingDestination.ARG_OPEN_REPORT)
-                                            ?: false
+                                composable<BlockingDestination> { backStackEntry ->
+                                    val route = backStackEntry.toRoute<BlockingDestination>()
+                                    val initialSender = route.sender.takeIf { it.isNotBlank() }
+                                    val initialReportBody = route.reportBody.takeIf { it.isNotBlank() }
+                                    val openReport = route.openReport
                                     BlockingRoute(
                                         initialSender = initialSender,
                                         initialReportBody = initialReportBody,
@@ -2584,7 +2514,7 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(AppRoutes.SETTINGS) {
+                                composable<AppRoutes.Settings> {
                                     val vm: SettingsViewModel = hiltViewModel()
                                     SettingsRoute(
                                         viewModel = vm,
@@ -2594,28 +2524,28 @@ class MainActivity : FragmentActivity() {
                                                 null
                                             } else {
                                                 {
-                                                    navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                                    navController.navigate(AppRoutes.VaultAndRecycleBin) {
                                                         launchSingleTop = true
                                                     }
                                                 }
                                             },
                                         onOpenBackupClick = {
-                                            navController.navigate(AppRoutes.BACKUP) {
+                                            navController.navigate(AppRoutes.Backup) {
                                                 launchSingleTop = true
                                             }
                                         },
                                         onOpenAppLockClick = {
-                                            navController.navigate(AppRoutes.APP_LOCK) {
+                                            navController.navigate(ApplockDestination) {
                                                 launchSingleTop = true
                                             }
                                         },
                                         onOpenAppIconDisguiseClick = {
-                                            navController.navigate(AppRoutes.APP_ICON_DISGUISE) {
+                                            navController.navigate(AppRoutes.AppIconDisguise) {
                                                 launchSingleTop = true
                                             }
                                         },
                                         onOpenSpamAndBlockedClick = {
-                                            navController.navigate(BlockingDestination.createRoute()) {
+                                            navController.navigate(BlockingDestination()) {
                                                 launchSingleTop = true
                                             }
                                         },
@@ -2633,7 +2563,7 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(AppRoutes.APP_LOCK) {
+                                composable<ApplockDestination> {
                                     val hasExistingProtectedVaultItems =
                                         rememberHasExistingProtectedVaultItems(privateSmsDatabase)
                                     val aliasManager = remember { launcherAliasManager.get() }
@@ -2646,14 +2576,14 @@ class MainActivity : FragmentActivity() {
                                         onBackClick = { navController.popBackStack() },
                                         selectedLauncherIconPreset = selectedLauncherIconPreset,
                                         onOpenAppIconDisguiseClick = {
-                                            navController.navigate(AppRoutes.APP_ICON_DISGUISE) {
+                                            navController.navigate(AppRoutes.AppIconDisguise) {
                                                 launchSingleTop = true
                                             }
                                         },
                                     )
                                 }
 
-                                composable(AppRoutes.APP_ICON_DISGUISE) {
+                                composable<AppRoutes.AppIconDisguise> {
                                     FlagSecureScreenEffect(enabled = true)
                                     val aliasManager = remember { launcherAliasManager.get() }
                                     val selectedLauncherIconPreset by
@@ -2670,24 +2600,13 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(
-                                    route = AppRoutes.SCHEDULER_PATTERN,
-                                    arguments =
-                                        listOf(
-                                            navArgument(SchedulerDestination.ARG_SCHEDULE_UUID) {
-                                                type = NavType.StringType
-                                                defaultValue = ""
-                                                nullable = true
-                                            },
-                                        ),
-                                ) { backStackEntry ->
+                                composable<SchedulerDestination> { backStackEntry ->
                                     val vm: SchedulerViewModel = hiltViewModel()
                                     val schedulerSnackbarHostState = remember { SnackbarHostState() }
                                     val schedulerScope = rememberCoroutineScope()
+                                    val route = backStackEntry.toRoute<SchedulerDestination>()
                                     val selectedScheduleUuid =
-                                        backStackEntry.arguments
-                                            ?.getString(SchedulerDestination.ARG_SCHEDULE_UUID)
-                                            ?.takeIf { it.isNotBlank() }
+                                        route.scheduleUuid?.takeIf { it.isNotBlank() }
                                     ConsumeComposeExitConfirmationEffect(
                                         backStackEntry = backStackEntry,
                                         onConfirmation = { confirmation ->
@@ -2706,14 +2625,14 @@ class MainActivity : FragmentActivity() {
                                             onBackClick = { navController.popBackStack() },
                                             onScheduleSmsClick = {
                                                 navController.navigate(
-                                                    ComposeDestination.createRoute(openSchedule = true),
+                                                    ComposeDestination(openSchedule = true),
                                                 ) {
                                                     launchSingleTop = true
                                                 }
                                             },
                                             onEditScheduledSmsClick = { scheduleUuid ->
                                                 navController.navigate(
-                                                    ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
+                                                    ComposeDestination(scheduleUuid = scheduleUuid),
                                                 ) {
                                                     launchSingleTop = true
                                                 }
@@ -2731,7 +2650,7 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
 
-                                composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                composable<AppRoutes.VaultAndRecycleBin> {
                                     FlagSecureScreenEffect(enabled = true)
                                     val authSessionManager = remember { vaultAuthSessionManager.get() }
                                     DisposableEffect(authSessionManager) {
@@ -2770,7 +2689,7 @@ class MainActivity : FragmentActivity() {
                                             }.isSuccess
                                         },
                                         onRequestEncryptedSafBackup = {
-                                            navController.navigate(AppRoutes.BACKUP) {
+                                            navController.navigate(AppRoutes.Backup) {
                                                 launchSingleTop = true
                                             }
                                         },
@@ -2784,7 +2703,7 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(AppRoutes.BACKUP) {
+                                composable<AppRoutes.Backup> {
                                     val vm: BackupSettingsViewModel = hiltViewModel()
                                     val backupState by vm.uiState.collectAsStateWithLifecycle()
                                     val hasExistingProtectedVaultItems =
@@ -2826,7 +2745,7 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(AppRoutes.OFFERS) {
+                                composable<OffersDestination> {
                                     OffersRoute(
                                         onBackClick = { navController.popBackStack() },
                                         onOpenSourceSms = { smsId, senderAddress ->
@@ -6293,8 +6212,8 @@ private fun isStealthVaultTriggerKey(keyEvent: KeyEvent): Boolean =
         )
 
 internal fun NavController.navigateToInboxHub() {
-    navigate(AppRoutes.INBOX) {
-        popUpTo(AppRoutes.INBOX) { inclusive = false }
+    navigate(AppRoutes.Inbox) {
+        popUpTo<AppRoutes.Inbox> { inclusive = false }
         launchSingleTop = true
     }
 }

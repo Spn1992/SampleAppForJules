@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -272,8 +273,8 @@ class WaveAm1AppTest {
         composeRule.setContent {
             navController = rememberNavController()
             MySmsTheme {
-                NavHost(navController = navController, startDestination = AppRoutes.ONBOARDING) {
-                    composable(AppRoutes.ONBOARDING) {
+                NavHost(navController = navController, startDestination = AppRoutes.Onboarding) {
+                    composable<AppRoutes.Onboarding> {
                         OnboardingScreen(
                             uiState = uiState,
                             onRequestInitialSmsRoleClick = {},
@@ -285,33 +286,33 @@ class WaveAm1AppTest {
                             onPrimaryNotificationsClick = {},
                             onSkipNotificationsClick = {},
                             onPrimaryBackupRestoreClick = {
-                                if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                    navController.navigate(AppRoutes.INBOX) { popUpTo(AppRoutes.ONBOARDING) { inclusive = true } }
-                                    navController.navigate(AppRoutes.BACKUP) { launchSingleTop = true }
+                                if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
+                                    navController.navigate(AppRoutes.Inbox) { popUpTo<AppRoutes.Onboarding> { inclusive = true } }
+                                    navController.navigate(AppRoutes.Backup) { launchSingleTop = true }
                                 }
                             },
                             onSkipBackupRestoreClick = {
-                                if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                    navController.navigate(AppRoutes.INBOX) { popUpTo(AppRoutes.ONBOARDING) { inclusive = true } }
+                                if (navController.currentDestination?.hasRoute<AppRoutes.Onboarding>() == true) {
+                                    navController.navigate(AppRoutes.Inbox) { popUpTo<AppRoutes.Onboarding> { inclusive = true } }
                                 }
                             },
                             cloudBackupEnabled = cloudBackupEnabled,
                         )
                     }
-                    composable(AppRoutes.INBOX) { Text("Inbox") }
-                    composable(AppRoutes.BACKUP) { Text("Backup") }
+                    composable<AppRoutes.Inbox> { Text("Inbox") }
+                    composable<AppRoutes.Backup> { Text("Backup") }
                 }
             }
         }
 
         composeRule.onNodeWithTag(OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON).performClick()
         composeRule.waitForIdle()
-        assertEquals(AppRoutes.BACKUP, navController.currentDestination?.route)
+        assertTrue(navController.currentDestination?.hasRoute<AppRoutes.Backup>() == true)
         composeRule.onNodeWithText("Backup").assertIsDisplayed()
 
         composeRule.runOnIdle { navController.popBackStack() }
         composeRule.waitForIdle()
-        assertEquals(AppRoutes.INBOX, navController.currentDestination?.route)
+        assertTrue(navController.currentDestination?.hasRoute<AppRoutes.Inbox>() == true)
         assertFalse(composeRule.runOnIdle { navController.popBackStack() })
     }
 
