@@ -489,58 +489,16 @@ private fun PassbookActivityFiltersBar(
             }
             if (onOpenAmountFilterClick != null) {
                 val hasAmountFilter = minAmountPaise != null || maxAmountPaise != null
-                val minDisplay = minAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
-                val maxDisplay = maxAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
-                val defaultChipLabel = stringResource(R.string.passbook_amount_filter_chip)
-                val amountChipLabel =
-                    when {
-                        minDisplay != null && maxDisplay != null ->
-                            stringResource(
-                                R.string.passbook_amount_filter_chip_range,
-                                minDisplay.visualText,
-                                maxDisplay.visualText,
-                            )
-                        minDisplay != null ->
-                            stringResource(
-                                R.string.passbook_amount_filter_chip_min,
-                                minDisplay.visualText,
-                            )
-                        maxDisplay != null ->
-                            stringResource(
-                                R.string.passbook_amount_filter_chip_max,
-                                maxDisplay.visualText,
-                            )
-                        else -> defaultChipLabel
-                    }
-                val spokenAmountChipLabel =
-                    when {
-                        minDisplay != null && maxDisplay != null ->
-                            stringResource(
-                                R.string.passbook_amount_filter_chip_range,
-                                minDisplay.spokenText,
-                                maxDisplay.spokenText,
-                            )
-                        minDisplay != null ->
-                            stringResource(
-                                R.string.passbook_amount_filter_chip_min,
-                                minDisplay.spokenText,
-                            )
-                        maxDisplay != null ->
-                            stringResource(
-                                R.string.passbook_amount_filter_chip_max,
-                                maxDisplay.spokenText,
-                            )
-                        else -> defaultChipLabel
-                    }
+                val labels = passbookAmountFilterChipLabels(minAmountPaise, maxAmountPaise, hideBalances)
                 val amountChipCd = stringResource(R.string.passbook_amount_filter_chip_cd)
                 PrivateSmsFilterChip(
                     selected = hasAmountFilter,
                     onClick = onOpenAmountFilterClick,
-                    label = { Text(amountChipLabel) },
+                    label = { Text(labels.visualLabel) },
                     modifier =
                         Modifier
                             .semantics {
-                                contentDescription = "$amountChipCd: $spokenAmountChipLabel"
+                                contentDescription = "$amountChipCd: ${labels.spokenLabel}"
                             }.testTag("passbook_amount_filter_chip"),
                 )
             }
