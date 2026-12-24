@@ -47,16 +47,24 @@ internal object IncomingComposeUriValidator {
         context: Context,
         sourceIntent: Intent?,
         rawUris: List<String>,
+        verifyProviderOwnership: Boolean = true,
     ): List<String> {
         if (sourceIntent == null || rawUris.isEmpty()) return emptyList()
         if ((sourceIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) return emptyList()
         val ownPackage = context.packageName
-        val pm = runCatching { context.packageManager }.getOrNull()
+        val pm = if (verifyProviderOwnership) runCatching { context.packageManager }.getOrNull() else null
+        val providerOwnershipCache = if (pm != null) mutableMapOf<String, Boolean>() else null
         return rawUris
             .asSequence()
             .map { it.trim() }
-            .filter { isValidContentAttachmentUri(it, ownPackageName = ownPackage, packageManager = pm) }
-            .distinct()
+            .filter {
+                isValidContentAttachmentUri(
+                    rawUri = it,
+                    ownPackageName = ownPackage,
+                    packageManager = pm,
+                    providerOwnershipCache = providerOwnershipCache,
+                )
+            }.distinct()
             .toList()
     }
 
@@ -64,6 +72,7 @@ internal object IncomingComposeUriValidator {
         rawUri: String,
         ownPackageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
         packageManager: PackageManager? = null,
+        providerOwnershipCache: MutableMap<String, Boolean>? = null,
     ): Boolean {
         val trimmed = rawUri.trim()
         if (trimmed.isEmpty() || containsControlOrWhitespace(trimmed)) return false
@@ -71,7 +80,7 @@ internal object IncomingComposeUriValidator {
         if (!parsed.scheme.equals(CONTENT_SCHEME, ignoreCase = true)) return false
         if (!parsed.userInfo.isNullOrEmpty()) return false
         val authority = parsed.authority?.trim().orEmpty()
-        if (!isSafeAuthority(authority, ownPackageName, packageManager)) return false
+        if (!isSafeAuthority(authority, ownPackageName, packageManager, providerOwnershipCache)) return false
         return isSafePath(parsed)
     }
 
@@ -79,6 +88,7 @@ internal object IncomingComposeUriValidator {
         authority: String,
         ownPackageName: String,
         packageManager: PackageManager?,
+        providerOwnershipCache: MutableMap<String, Boolean>?,
     ): Boolean {
         if (authority.isEmpty()) return false
         if (authority.contains('/') || authority.contains('\\') || authority.contains("..")) return false
@@ -88,8 +98,14 @@ internal object IncomingComposeUriValidator {
             return false
         }
         if (normalizedAuthority in BLOCKED_SYSTEM_AUTHORITIES) return false
-        if (packageManager != null && isProviderOwnedBySelf(packageManager, authority, normalizedPackage)) {
-            return false
+        if (packageManager != null) {
+            val isOwnedBySelf =
+                providerOwnershipCache?.getOrPut(normalizedAuthority) {
+                    isProviderOwnedBySelf(packageManager, authority, normalizedPackage)
+                } ?: isProviderOwnedBySelf(packageManager, authority, normalizedPackage)
+            if (isOwnedBySelf) {
+                return false
+            }
         }
         return true
     }

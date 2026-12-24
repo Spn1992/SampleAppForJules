@@ -3464,6 +3464,7 @@ internal fun validateComposeIntentSnapshot(
     ownPackageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
     packageManager: PackageManager? = null,
 ): MainActivity.PendingComposeLaunchDraft {
+    val providerOwnershipCache = if (packageManager != null) mutableMapOf<String, Boolean>() else null
     val attachmentUris =
         snapshot.rawAttachmentUris
             .filter {
@@ -3471,6 +3472,7 @@ internal fun validateComposeIntentSnapshot(
                     rawUri = it,
                     ownPackageName = ownPackageName,
                     packageManager = packageManager,
+                    providerOwnershipCache = providerOwnershipCache,
                 )
             }.distinct()
     return MainActivity.PendingComposeLaunchDraft(
