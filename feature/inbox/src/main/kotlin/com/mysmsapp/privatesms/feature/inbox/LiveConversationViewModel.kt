@@ -41,6 +41,8 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
+import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteDao
+import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
@@ -61,6 +63,7 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
 import com.mysmsapp.privatesms.core.notifications.ChatSnoozeStatus
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -228,6 +231,7 @@ class LiveConversationViewModel(
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
     private val pinnedMessageDao: PinnedMessageDao? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
+    private val threadAutoDeleteDao: ThreadAutoDeleteDao? = null,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
 ) : ViewModel() {
     @Inject
@@ -263,6 +267,7 @@ class LiveConversationViewModel(
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
         pinnedMessageDao: PinnedMessageDao,
         vaultTrashDao: VaultTrashDao,
+        threadAutoDeleteDao: ThreadAutoDeleteDao,
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
@@ -297,6 +302,7 @@ class LiveConversationViewModel(
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
         pinnedMessageDao = pinnedMessageDao,
         vaultTrashDao = vaultTrashDao,
+        threadAutoDeleteDao = threadAutoDeleteDao,
         systemCapabilityCoordinator = systemCapabilityCoordinator,
     )
 
@@ -418,6 +424,7 @@ class LiveConversationViewModel(
             onSendScheduledMessageNow = { uuid -> onSendScheduledMessageNow(uuid) },
             onCancelScheduledMessage = { uuid -> onCancelScheduledMessage(uuid) },
             onSelectChatThemeColor = { color -> setChatThemeColor(color) },
+            onSelectThreadAutoDeleteWindow = { window -> setThreadAutoDeleteWindow(window) },
             onSendQuickReaction = { targetMessage, emoji -> sendQuickReaction(targetMessage, emoji) },
             onDismissUnansweredNudge = { dismissUnansweredNudge() },
             onSnoozeUnansweredNudge = { snoozeUnansweredNudge() },
@@ -6643,6 +6650,55 @@ class LiveConversationViewModel(
         }
     }
 
+    fun setThreadAutoDeleteWindow(
+        window: ThreadAutoDeleteWindow,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        if (_uiState.value.isVaultOwnedThread) return
+        val feedback = formatThreadAutoDeleteFeedback(window)
+        _uiState.update { current ->
+            current.copy(threadAutoDeleteWindow = window, actionFeedbackMessage = feedback)
+        }
+        val threadIdOpt = boundThreadId.takeIf { it > 0L }
+        val sender = boundSenderAddress.orEmpty()
+        val canonicalKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
+                ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        val candidateKeys =
+            (resolveCandidateThreadKeys(threadId = boundThreadId, address = sender) + canonicalKey).distinct()
+        viewModelScope.launch(ioDispatcher) {
+            val dao = threadAutoDeleteDao ?: return@launch
+            val days = window.days
+            if (days == null) {
+                dao.deleteByThreadKeys(candidateKeys)
+            } else {
+                val staleKeys = candidateKeys.filter { it != canonicalKey }
+                if (staleKeys.isNotEmpty()) dao.deleteByThreadKeys(staleKeys)
+                dao.upsert(
+                    ThreadAutoDeleteEntity(
+                        threadKey = canonicalKey,
+                        retentionDays = days,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun formatThreadAutoDeleteFeedback(window: ThreadAutoDeleteWindow): String {
+        val label =
+            when (window) {
+                ThreadAutoDeleteWindow.OFF ->
+                    return resolveText(R.string.inbox_feedback_auto_delete_off, "Auto-delete timer turned off")
+                ThreadAutoDeleteWindow.DAYS_1 -> resolveText(R.string.inbox_auto_delete_option_1_day, "1 day")
+                ThreadAutoDeleteWindow.DAYS_7 -> resolveText(R.string.inbox_auto_delete_option_7_days, "7 days")
+                ThreadAutoDeleteWindow.DAYS_30 -> resolveText(R.string.inbox_auto_delete_option_30_days, "30 days")
+                ThreadAutoDeleteWindow.DAYS_90 -> resolveText(R.string.inbox_auto_delete_option_90_days, "90 days")
+            }
+        return appContext?.getString(R.string.inbox_feedback_auto_delete_set_format, label)
+            ?: "Auto-delete timer set to $label"
+    }
+
     fun setChatMuted(
         muted: Boolean,
         nowMillis: Long = System.currentTimeMillis(),
@@ -7196,6 +7252,7 @@ class LiveConversationViewModel(
                 isChatMuted = restored.isMuted,
                 chatNotificationMode = restored.notificationMode,
                 chatThemeColor = restored.themeColor,
+                threadAutoDeleteWindow = restored.autoDeleteWindow,
                 showIphoneReactionsAsEmoji = restored.showIphoneReactionsAsEmoji,
                 activeUnansweredNudge = evaluatedNudge,
                 customGroupName = restored.customGroupName,
@@ -7292,10 +7349,12 @@ class LiveConversationViewModel(
                     )
                 }
             val triageFlagsDeferred = async { loadTriageFlags(threadId = threadId, address = address) }
+            val autoDeleteWindowDeferred = async { loadThreadAutoDeleteWindow(threadId = threadId, address = address) }
             val metadataByKeyDeferred = async { loadMetadataValuesConcurrently(metadataKeys) }
 
             val effectivePref = effectivePrefDeferred.await()
             val (triageMuted, triageArchived) = triageFlagsDeferred.await()
+            val autoDeleteWindow = autoDeleteWindowDeferred.await()
             val metadataByKey = metadataByKeyDeferred.await()
             val prefActiveMutedUntil = effectivePref?.mutedUntilEpochMillis?.takeIf { it > nowMillis }
             val activeSnoozeUntil =
@@ -7316,6 +7375,7 @@ class LiveConversationViewModel(
                 triageArchived = triageArchived,
                 mode = mode,
                 themeColor = themeColor,
+                autoDeleteWindow = autoDeleteWindow,
                 metadataByKey = metadataByKey,
                 nowMillis = nowMillis,
             )
@@ -7364,6 +7424,27 @@ class LiveConversationViewModel(
         return triageStates.any { it.isMuted } to triageStates.any { it.isArchived }
     }
 
+    private suspend fun loadThreadAutoDeleteWindow(
+        threadId: Long,
+        address: String,
+    ): ThreadAutoDeleteWindow {
+        val dao = threadAutoDeleteDao ?: return ThreadAutoDeleteWindow.OFF
+        val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
+        if (candidateKeys.isEmpty()) return ThreadAutoDeleteWindow.OFF
+        val timersByKey =
+            runCatching { dao.getByThreadKeys(candidateKeys) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
+                .associateBy { it.threadKey }
+        for (key in candidateKeys) {
+            val window = timersByKey[key]?.toWindow()
+            if (window != null && window.isEnabled) {
+                return window
+            }
+        }
+        return ThreadAutoDeleteWindow.OFF
+    }
+
     @Suppress("LongParameterList")
     private fun buildRestoredChatSettings(
         nudgeThreadKey: String,
@@ -7374,6 +7455,7 @@ class LiveConversationViewModel(
         triageArchived: Boolean,
         mode: ChatNotificationMode,
         themeColor: ChatThemeColor,
+        autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
         metadataByKey: Map<String, String?>,
         nowMillis: Long = System.currentTimeMillis(),
     ): RestoredChatSettings {
@@ -7394,6 +7476,7 @@ class LiveConversationViewModel(
             isMuted = activeSnoozeUntil != null || (effectivePref?.isEffectivelyMutedAt(nowMillis) == true) || triageMuted,
             notificationMode = mode,
             themeColor = themeColor,
+            autoDeleteWindow = autoDeleteWindow,
             showIphoneReactionsAsEmoji = parseShowIphoneReactionsPreference(metadataByKey[PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI]),
             unansweredNudgesEnabled = parseUnansweredNudgesPreference(metadataByKey[PREF_UNANSWERED_NUDGES_ENABLED]),
             unansweredNudgeSuppression = primarySuppression ?: fallbackSuppression,
@@ -7422,6 +7505,7 @@ class LiveConversationViewModel(
         val isMuted: Boolean,
         val notificationMode: ChatNotificationMode,
         val themeColor: ChatThemeColor,
+        val autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
         val showIphoneReactionsAsEmoji: Boolean = true,
         val unansweredNudgesEnabled: Boolean = true,
         val unansweredNudgeSuppression: UnansweredNudgeSuppression? = null,

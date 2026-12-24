@@ -237,6 +237,8 @@ internal fun LazyListScope.settledActivityItems(
         }
     } else {
         val totalCount = combined.size
+        val customCategoriesById =
+            if (customCategories.isEmpty()) emptyMap() else customCategories.associateBy { it.id }
         itemsIndexed(
             items = combined,
             key = { _, txn -> txn.id },
@@ -247,11 +249,13 @@ internal fun LazyListScope.settledActivityItems(
                 totalCount = totalCount,
                 hideBalances = hideBalances,
                 customCategories = customCategories,
+                customCategoriesById = customCategoriesById,
                 categoryOverrides = categoryOverrides,
                 categoryKeyOverrides = categoryKeyOverrides,
                 merchantCategoryRules = merchantCategoryRules,
                 annotation = transactionAnnotations[txn.id],
                 refundDisplayInfo = refundDisplayInfoByTxnId[txn.id],
+                selectedCategoryKey = selectedCategoryKey,
                 isSelectionMode = isSelectionMode,
                 selectedTransactionIdsState = selectedTransactionIdsState,
                 onToggleTransactionSelection = onToggleTransactionSelection,
@@ -269,11 +273,13 @@ private fun SettledActivityRowSelectionSlot(
     totalCount: Int,
     hideBalances: Boolean,
     customCategories: List<PassbookCustomCategory>,
+    customCategoriesById: Map<String, PassbookCustomCategory>,
     categoryOverrides: Map<String, PassbookExpenseCategory>,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
     merchantCategoryRules: Map<String, PassbookCategoryKey>,
     annotation: TransactionAnnotation?,
     refundDisplayInfo: TransactionRefundDisplayInfo?,
+    selectedCategoryKey: PassbookCategoryKey?,
     isSelectionMode: Boolean,
     selectedTransactionIdsState: State<Set<String>>,
     onToggleTransactionSelection: ((String) -> Unit)?,
@@ -304,6 +310,33 @@ private fun SettledActivityRowSelectionSlot(
         remember(txn.id, explicitKey, categoryOverrides) {
             categoryOverrides[txn.id] ?: explicitKey?.builtInOrNull
         }
+    val splitAllocations =
+        remember(
+            txn,
+            annotation,
+            explicitKey,
+            merchantCategoryRules,
+            customCategoriesById,
+            refundDisplayInfo,
+        ) {
+            if (annotation?.categorySplits.orEmpty().isNotEmpty() && !annotation!!.excludedFromSpend) {
+                val fallbackKey =
+                    explicitKey ?: PassbookExpenseCategorizer.categorizeKey(
+                        txn = txn,
+                        merchantRules = merchantCategoryRules,
+                        validCustomCategoryIds = customCategoriesById.keys,
+                    )
+                resolveCategoryAllocationsPaise(
+                    transaction = txn,
+                    annotation = annotation,
+                    fallbackCategory = resolvePassbookCategory(fallbackKey, customCategoriesById),
+                    customCategoriesById = customCategoriesById,
+                    linkedRefundPaise = refundDisplayInfo?.cappedRefundedPaise ?: 0L,
+                )
+            } else {
+                emptyList()
+            }
+        }
     val onClick =
         remember(txn, isSelectionMode, onToggleTransactionSelection, onRowClick) {
             {
@@ -327,6 +360,8 @@ private fun SettledActivityRowSelectionSlot(
         customCategoryLabel = customLabel,
         annotation = annotation,
         refundDisplayInfo = refundDisplayInfo,
+        splitAllocations = splitAllocations,
+        selectedCategoryKey = selectedCategoryKey,
         isSelectionMode = isSelectionMode,
         isSelected = isSelected,
         onClick = onClick,
@@ -883,6 +918,8 @@ private fun SettledActivityRowSurface(
     customCategoryLabel: String? = null,
     annotation: TransactionAnnotation? = null,
     refundDisplayInfo: TransactionRefundDisplayInfo? = null,
+    splitAllocations: List<PassbookCategoryAllocation> = emptyList(),
+    selectedCategoryKey: PassbookCategoryKey? = null,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onClick: () -> Unit,
@@ -941,6 +978,8 @@ private fun SettledActivityRowSurface(
                 customCategoryLabel = customCategoryLabel,
                 annotation = annotation,
                 refundDisplayInfo = refundDisplayInfo,
+                splitAllocations = splitAllocations,
+                selectedCategoryKey = selectedCategoryKey,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
                 onClick = onClick,

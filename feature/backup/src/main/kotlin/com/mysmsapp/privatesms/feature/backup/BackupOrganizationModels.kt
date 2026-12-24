@@ -302,6 +302,13 @@ data class PassbookManualCashExpenseBackupRecord(
 )
 
 @Serializable
+data class PassbookCategorySplitBackupRecord(
+    val categoryKey: String,
+    val amountPaise: Long,
+    val note: String = "",
+)
+
+@Serializable
 data class PassbookTransactionAnnotationBackupRecord(
     val transactionId: String,
     val note: String = "",
@@ -311,6 +318,7 @@ data class PassbookTransactionAnnotationBackupRecord(
     val protocol: String? = null,
     val excludedFromSpend: Boolean = false,
     val personalSharePaise: Long? = null,
+    val categorySplits: List<PassbookCategorySplitBackupRecord> = emptyList(),
 )
 
 @Serializable
@@ -394,6 +402,14 @@ data class ThreadCustomizationBackupRecord(
     val updatedAtEpochMillis: Long = 0L,
     val normalizedAddressKey: String? = null,
     val repeatUnreadIntervalMinutes: Int? = null,
+)
+
+@Serializable
+data class ThreadAutoDeleteTimerBackupRecord(
+    val threadKey: String,
+    val retentionDays: Int,
+    val updatedAtEpochMillis: Long = 0L,
+    val normalizedAddressKey: String? = null,
 )
 
 @Serializable

@@ -1,6 +1,17 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import java.math.BigInteger
+
+/**
+ * Resolved per-category spend allocation for a single Passbook transaction.
+ */
+data class PassbookCategoryAllocation(
+    val categoryKey: PassbookCategoryKey,
+    val resolvedCategory: PassbookResolvedCategory,
+    val amountPaise: Long,
+    val note: String = "",
+)
 
 /**
  * Single pure effective-spend helper for Passbook totals, categories, budgets, and analytics.
@@ -28,6 +39,113 @@ fun effectiveSpendPaise(
         }
     val cappedRefund = linkedRefundPaise.coerceIn(0L, baseSpend)
     return (baseSpend - cappedRefund).coerceAtLeast(0L)
+}
+
+/**
+ * Resolves exact integer paise category allocations for [transaction], guaranteeing that the sum
+ * of returned [PassbookCategoryAllocation.amountPaise] values always equals [effectiveSpendPaise].
+ *
+ * - Returns an empty list when [effectiveSpendPaise] is `0L`.
+ * - Falls back to allocating 100% of [effectiveSpendPaise] to [fallbackCategory] when no positive
+ *   [TransactionAnnotation.categorySplits] exist.
+ * - Remaps any deleted custom category leg gracefully to [PassbookExpenseCategory.OTHER].
+ * - When a linked refund, personal share, or amount override causes the raw split sum to differ
+ *   from [effectiveSpendPaise], scales split legs proportionally using exact integer arithmetic
+ *   with deterministic largest-remainder tie-breaking (remainder descending, then index ascending).
+ * - Merges legs that resolve to the same [PassbookCategoryKey] in insertion order without losing
+ *   any paise.
+ */
+fun resolveCategoryAllocationsPaise(
+    transaction: FinancialTransaction,
+    annotation: TransactionAnnotation?,
+    fallbackCategory: PassbookResolvedCategory,
+    customCategoriesById: Map<String, PassbookCustomCategory> = emptyMap(),
+    linkedRefundPaise: Long = 0L,
+): List<PassbookCategoryAllocation> {
+    val targetPaise = effectiveSpendPaise(transaction, annotation, linkedRefundPaise)
+    if (targetPaise <= 0L) return emptyList()
+    val rawSplits = annotation?.categorySplits.orEmpty().filter { it.amountPaise > 0L }
+    if (rawSplits.isEmpty()) {
+        return listOf(
+            PassbookCategoryAllocation(
+                categoryKey = fallbackCategory.key,
+                resolvedCategory = fallbackCategory,
+                amountPaise = targetPaise,
+            ),
+        )
+    }
+
+    val scaledAmounts = scaleSplitAmountsExactPaise(rawSplits, targetPaise)
+    val merged = LinkedHashMap<PassbookCategoryKey, PassbookCategoryAllocation>(rawSplits.size)
+    rawSplits.forEachIndexed { index, split ->
+        val allocated = scaledAmounts[index]
+        if (allocated <= 0L) return@forEachIndexed
+        val resolved = resolvePassbookCategory(split.categoryKey, customCategoriesById)
+        val trimmedNote = split.note.trim()
+        val existing = merged[resolved.key]
+        if (existing == null) {
+            merged[resolved.key] =
+                PassbookCategoryAllocation(
+                    categoryKey = resolved.key,
+                    resolvedCategory = resolved,
+                    amountPaise = allocated,
+                    note = trimmedNote,
+                )
+        } else {
+            val combinedNote =
+                when {
+                    existing.note.isEmpty() -> trimmedNote
+                    trimmedNote.isEmpty() -> existing.note
+                    else -> "${existing.note}; $trimmedNote"
+                }
+            merged[resolved.key] =
+                existing.copy(
+                    amountPaise = existing.amountPaise + allocated,
+                    note = combinedNote,
+                )
+        }
+    }
+    return merged.values.toList()
+}
+
+private fun scaleSplitAmountsExactPaise(
+    splits: List<TransactionCategorySplit>,
+    targetPaise: Long,
+): LongArray {
+    val result = LongArray(splits.size)
+    var rawTotal = BigInteger.ZERO
+    for (split in splits) {
+        rawTotal = rawTotal.add(BigInteger.valueOf(split.amountPaise))
+    }
+    val targetBig = BigInteger.valueOf(targetPaise)
+    if (rawTotal == targetBig) {
+        for (i in splits.indices) {
+            result[i] = splits[i].amountPaise
+        }
+        return result
+    }
+    val remainders = arrayOfNulls<BigInteger>(splits.size)
+    var allocatedSum = 0L
+    for (i in splits.indices) {
+        val numerator = BigInteger.valueOf(splits[i].amountPaise).multiply(targetBig)
+        val divAndRem = numerator.divideAndRemainder(rawTotal)
+        val floorShare = divAndRem[0].toLong()
+        result[i] = floorShare
+        remainders[i] = divAndRem[1]
+        allocatedSum += floorShare
+    }
+    val leftover = (targetPaise - allocatedSum).toInt()
+    if (leftover > 0) {
+        val sortedIndices =
+            splits.indices.sortedWith(
+                compareByDescending<Int> { remainders[it]!! }
+                    .thenBy { it },
+            )
+        for (k in 0 until leftover) {
+            result[sortedIndices[k]] += 1L
+        }
+    }
+    return result
 }
 
 private val REFUND_OR_REVERSAL_SMS_REGEX =

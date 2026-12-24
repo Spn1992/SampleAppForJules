@@ -38,6 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -250,6 +251,163 @@ class WaveN53PassbookWindowedLedgerTest {
                     "fullEngineMs=${"%.2f".format(fullElapsedMs)} windowedVmMs=${"%.2f".format(windowedElapsedMs)} " +
                     "rebuilds=${countingEngine.persistedBuildCount.get()}",
             )
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun fullSettledCsvExport_exportsAllHistoricalMonthsBeyondActiveWindowAndPopulatesCount() {
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val countingDao = CountingPassbookDao(db.passbookDao())
+            val repository = OfflinePassbookRepository(countingDao)
+            val anchorMonth = YearMonth.of(2025, 11)
+            seedMultiMonthHistory(db.passbookDao(), monthsBack = 12, txnsPerMonth = 3, anchorYearMonth = anchorMonth)
+
+            val vm = createViewModel(epochMillis(2025, 11, 20), repository)
+            ShadowLooper.idleMainLooper()
+
+            assertTrue(
+                "Windowed settledActivity should be strictly smaller than full 36-row history",
+                vm.uiState.value.summary.settledActivity.size < 36,
+            )
+
+            vm.openExportCsvDialog()
+            ShadowLooper.idleMainLooper()
+            assertEquals(36, vm.uiState.value.fullSettledExportCount)
+
+            val fullOut = ByteArrayOutputStream()
+            vm.exportCsvToStream(PassbookCsvExportScope.FULL_SETTLED) { fullOut }
+            ShadowLooper.idleMainLooper()
+
+            val fullCsvLines = fullOut.toString(Charsets.UTF_8).trim().lines()
+            assertEquals(37, fullCsvLines.size)
+            assertTrue("Expected oldest out-of-window month (2024-12) in CSV", fullCsvLines.any { it.contains("2024-12-") })
+            assertTrue("Expected active anchor month (2025-11) in CSV", fullCsvLines.any { it.contains("2025-11-") })
+            assertEquals(
+                PassbookCsvExportFeedback.Success(36, PassbookCsvExportScope.FULL_SETTLED),
+                vm.uiState.value.csvExportFeedback,
+            )
+
+            val filteredOut = ByteArrayOutputStream()
+            val expectedFilteredCount = vm.uiState.value.filteredSettledActivity.size
+            vm.exportCsvToStream(PassbookCsvExportScope.ACTIVE_FILTERED) { filteredOut }
+            ShadowLooper.idleMainLooper()
+            assertEquals(
+                expectedFilteredCount + 1,
+                filteredOut
+                    .toString(Charsets.UTF_8)
+                    .trim()
+                    .lines()
+                    .size,
+            )
+            assertEquals("Must never call unbounded observeTransactions()", 0, countingDao.fullObserveCalls.get())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun fullSettledCsvExport_appliesOverridesHiddenAccountsAndManualCashAcrossFullHistory() {
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val dao = db.passbookDao()
+            val countingDao = CountingPassbookDao(dao)
+            val repository = OfflinePassbookRepository(countingDao)
+            seedMultiMonthHistory(dao, monthsBack = 12, txnsPerMonth = 2, anchorYearMonth = YearMonth.of(2025, 11))
+            seedHiddenAccountAndOverrides(dao, epochMillis(2024, 12, 5, 11, 0))
+
+            val metadataStore =
+                InMemoryPassbookLocalMetadataStore(
+                    initialHiddenAccountIds = setOf("card_hidden_9999"),
+                    initialManualExpenses =
+                        listOf(
+                            ManualCashExpense(
+                                id = "manual_cash_old_1",
+                                merchantName = "HistoricalCashVendor",
+                                amountPaise = 45000L,
+                                occurredAtEpochMillis = epochMillis(2024, 12, 12, 16, 30),
+                            ),
+                        ),
+                )
+            val vm =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = epochMillis(2025, 11, 20),
+                    repository = repository,
+                    financeAuthSessionManager = FinanceAuthSessionManager(),
+                    localMetadataStore = metadataStore,
+                    categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+                    budgetStore = InMemoryPassbookBudgetStore(),
+                    defaultDispatcher = Dispatchers.Unconfined,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            ShadowLooper.idleMainLooper()
+
+            // 24 seeded bank txns - 1 overridden to UPCOMING_MANDATE + 1 manual cash (hidden account excluded) = 24
+            vm.openExportCsvDialog()
+            ShadowLooper.idleMainLooper()
+            assertEquals(24, vm.uiState.value.fullSettledExportCount)
+
+            val fullOut = ByteArrayOutputStream()
+            vm.exportCsvToStream(PassbookCsvExportScope.FULL_SETTLED) { fullOut }
+            ShadowLooper.idleMainLooper()
+
+            val csv = fullOut.toString(Charsets.UTF_8)
+            assertEquals(25, csv.trim().lines().size)
+            assertTrue("Expected overridden out-of-window merchant in CSV", csv.contains("HistoricalOverrideMerchant"))
+            assertTrue("Expected manual cash entry in CSV", csv.contains("HistoricalCashVendor"))
+            assertFalse("Hidden account transaction must be excluded from CSV", csv.contains("HiddenAccountMerchant"))
+            assertFalse("Transaction overridden to UPCOMING_MANDATE must be excluded", csv.contains("DemotedMandateMerchant"))
+            assertEquals("Must never call unbounded observeTransactions()", 0, countingDao.fullObserveCalls.get())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun fullSettledCsvExport_abortsWithoutWritingIfFinanceLocksWhileSnapshotLoads() {
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val authManager = FinanceAuthSessionManager()
+            val countingDao =
+                CountingPassbookDao(
+                    delegate = db.passbookDao(),
+                    onGetTransactionsSnapshot = {
+                        authManager.setFinanceLockEnabled(true)
+                        authManager.lockSession()
+                    },
+                )
+            val repository = OfflinePassbookRepository(countingDao)
+            seedMultiMonthHistory(db.passbookDao(), monthsBack = 12, txnsPerMonth = 2, anchorYearMonth = YearMonth.of(2025, 11))
+
+            val vm =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = epochMillis(2025, 11, 20),
+                    repository = repository,
+                    financeAuthSessionManager = authManager,
+                    localMetadataStore = InMemoryPassbookLocalMetadataStore(),
+                    categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+                    budgetStore = InMemoryPassbookBudgetStore(),
+                    defaultDispatcher = Dispatchers.Unconfined,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            ShadowLooper.idleMainLooper()
+            assertFalse(vm.uiState.value.isFinanceLocked)
+
+            val openStreamCalls = AtomicInteger(0)
+            val out = ByteArrayOutputStream()
+            vm.exportCsvToStream(PassbookCsvExportScope.FULL_SETTLED) {
+                openStreamCalls.incrementAndGet()
+                out
+            }
+            ShadowLooper.idleMainLooper()
+
+            assertTrue(vm.uiState.value.isFinanceLocked)
+            assertFalse("isExportingCsv must be cleared after abort", vm.uiState.value.isExportingCsv)
+            assertEquals("Output stream must not be opened when finance locks mid-load", 0, openStreamCalls.get())
+            assertEquals("No CSV bytes should be written when aborted", 0, out.size())
+            assertEquals(0, countingDao.fullObserveCalls.get())
         } finally {
             db.close()
         }
@@ -473,202 +631,297 @@ class WaveN53PassbookWindowedLedgerTest {
             )
         return sms to txn
     }
+}
 
-    private suspend fun seedParityAccountsAndReminders(
-        dao: PassbookDao,
-        now: Long,
-        mandateTs: Long,
-        lastSmsId: String,
-        totalRuPayCycleSpend: Long,
-    ) {
-        dao.upsertAccounts(
-            listOf(
-                makeBankAccountEntity(4250000L, now, lastSmsId),
-                FinancialAccountEntity(
-                    accountId = "card_icici_5678",
-                    institution = "ICICI Bank",
-                    displayName = "ICICI RuPay",
-                    accountKind = AccountKind.RUPAY_CREDIT_CARD,
-                    last4 = "5678",
-                    reportedBalancePaise = null,
-                    availableCreditLimitPaise = 15000000L,
-                    cycleUpiSpendPaise = totalRuPayCycleSpend,
-                    lastSmsTimestampMillis = now,
-                    lastSmsId = lastSmsId,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
+private suspend fun seedParityAccountsAndReminders(
+    dao: PassbookDao,
+    now: Long,
+    mandateTs: Long,
+    lastSmsId: String,
+    totalRuPayCycleSpend: Long,
+) {
+    dao.upsertAccounts(
+        listOf(
+            makeBankAccountEntity(4250000L, now, lastSmsId),
+            FinancialAccountEntity(
+                accountId = "card_icici_5678",
+                institution = "ICICI Bank",
+                displayName = "ICICI RuPay",
+                accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                last4 = "5678",
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = 15000000L,
+                cycleUpiSpendPaise = totalRuPayCycleSpend,
+                lastSmsTimestampMillis = now,
+                lastSmsId = lastSmsId,
+                createdAt = now,
+                updatedAt = now,
             ),
-        )
-        dao.upsertReminders(
-            listOf(
-                SmartReminderEntity(
-                    reminderId = "rem_old_open_mandate",
-                    sourceSmsId = "sms_old_open_mandate",
-                    linkedTransactionId = "txn_old_open_mandate",
-                    title = "Netflix AutoPay",
-                    provider = "Netflix",
-                    amountPaise = 64900L,
-                    dueAtEpochMillis = now + 86_400_000L,
-                    umnOrMandateRef = "umn_old_open",
-                    accountLast4 = "1234",
-                    state = ReminderLifecycleState.ACTIVE,
-                    createdAt = mandateTs,
-                    updatedAt = now,
-                ),
+        ),
+    )
+    dao.upsertReminders(
+        listOf(
+            SmartReminderEntity(
+                reminderId = "rem_old_open_mandate",
+                sourceSmsId = "sms_old_open_mandate",
+                linkedTransactionId = "txn_old_open_mandate",
+                title = "Netflix AutoPay",
+                provider = "Netflix",
+                amountPaise = 64900L,
+                dueAtEpochMillis = now + 86_400_000L,
+                umnOrMandateRef = "umn_old_open",
+                accountLast4 = "1234",
+                state = ReminderLifecycleState.ACTIVE,
+                createdAt = mandateTs,
+                updatedAt = now,
             ),
-        )
-    }
+        ),
+    )
+}
 
-    private fun makeSmsEntity(
-        smsId: String,
-        body: String,
-        timestampMillis: Long,
-    ): SmsMessageMetaEntity =
-        SmsMessageMetaEntity(
-            smsId = smsId,
-            senderAddress = "AD-HDFCBK-T",
-            previewBody = body,
-            timestampEpochMillis = timestampMillis,
-            simSlot = 0,
-            category = "Transactions",
-            createdAt = timestampMillis,
-            updatedAt = timestampMillis,
-        )
-
-    private fun makeBankAccountEntity(
-        balancePaise: Long,
-        timestampMillis: Long,
-        lastSmsId: String,
-    ): FinancialAccountEntity =
-        FinancialAccountEntity(
-            accountId = "bank_hdfc_1234",
-            institution = "HDFC Bank",
-            displayName = "HDFC Savings",
-            accountKind = AccountKind.BANK_ACCOUNT,
-            last4 = "1234",
-            reportedBalancePaise = balancePaise,
-            availableCreditLimitPaise = null,
-            cycleUpiSpendPaise = 0L,
-            lastSmsTimestampMillis = timestampMillis,
-            lastSmsId = lastSmsId,
-            createdAt = timestampMillis,
-            updatedAt = timestampMillis,
-        )
-
-    private data class SeedTxnSpec(
-        val id: String,
-        val sourceSmsId: String,
-        val merchant: String,
-        val amountPaise: Long,
-        val occurredAt: Long,
-        val accountId: String = "bank_hdfc_1234",
-        val accountKind: AccountKind = AccountKind.BANK_ACCOUNT,
-        val last4: String = "1234",
-        val currencyCode: String = "INR",
-        val state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
-        val mandateStatus: MandateLifecycleStatus = MandateLifecycleStatus.NONE,
-        val direction: TransactionDirection = TransactionDirection.DEBIT,
-        val scheduledDebitEpochMillis: Long? = null,
+private fun makeSmsEntity(
+    smsId: String,
+    body: String,
+    timestampMillis: Long,
+): SmsMessageMetaEntity =
+    SmsMessageMetaEntity(
+        smsId = smsId,
+        senderAddress = "AD-HDFCBK-T",
+        previewBody = body,
+        timestampEpochMillis = timestampMillis,
+        simSlot = 0,
+        category = "Transactions",
+        createdAt = timestampMillis,
+        updatedAt = timestampMillis,
     )
 
-    private fun makeTxnEntity(spec: SeedTxnSpec): FinancialTransactionEntity =
-        FinancialTransactionEntity(
-            id = spec.id,
-            sourceSmsId = spec.sourceSmsId,
-            pairedSourceSmsId = null,
-            accountId = spec.accountId,
-            counterpartyAccountId = null,
-            institution = if (spec.accountKind == AccountKind.RUPAY_CREDIT_CARD) "ICICI Bank" else "HDFC Bank",
-            accountKind = spec.accountKind,
-            last4 = spec.last4,
-            counterpartyLast4 = null,
-            state = spec.state,
-            mandateStatus = spec.mandateStatus,
-            supersededByTransactionId = null,
-            matchedMandateId = null,
-            umnOrMandateRef = if (spec.state == FinancialTransactionState.UPCOMING_MANDATE) "umn_${spec.id}" else null,
-            rrn = "rrn_${spec.id}",
-            merchantRaw = spec.merchant.uppercase(),
-            merchantNormalized = spec.merchant.lowercase(),
-            merchantDisplayName = spec.merchant,
-            amountPaise = spec.amountPaise,
-            currencyCode = spec.currencyCode,
-            maxMandateCapPaise = null,
-            scheduledDebitEpochMillis = spec.scheduledDebitEpochMillis,
-            occurredAtEpochMillis = spec.occurredAt,
-            paymentRail = if (spec.accountKind == AccountKind.RUPAY_CREDIT_CARD) PaymentRail.RUPAY_CREDIT_UPI else PaymentRail.UPI,
-            direction = spec.direction,
-            reportedBalanceAfterPaise = null,
-            availableLimitAfterPaise = null,
-            confidence = 0.95f,
-            userOverridden = false,
-            createdAt = spec.occurredAt,
-            updatedAt = spec.occurredAt,
+private fun makeBankAccountEntity(
+    balancePaise: Long,
+    timestampMillis: Long,
+    lastSmsId: String,
+): FinancialAccountEntity =
+    FinancialAccountEntity(
+        accountId = "bank_hdfc_1234",
+        institution = "HDFC Bank",
+        displayName = "HDFC Savings",
+        accountKind = AccountKind.BANK_ACCOUNT,
+        last4 = "1234",
+        reportedBalancePaise = balancePaise,
+        availableCreditLimitPaise = null,
+        cycleUpiSpendPaise = 0L,
+        lastSmsTimestampMillis = timestampMillis,
+        lastSmsId = lastSmsId,
+        createdAt = timestampMillis,
+        updatedAt = timestampMillis,
+    )
+
+private data class SeedTxnSpec(
+    val id: String,
+    val sourceSmsId: String,
+    val merchant: String,
+    val amountPaise: Long,
+    val occurredAt: Long,
+    val accountId: String = "bank_hdfc_1234",
+    val accountKind: AccountKind = AccountKind.BANK_ACCOUNT,
+    val last4: String = "1234",
+    val currencyCode: String = "INR",
+    val state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
+    val mandateStatus: MandateLifecycleStatus = MandateLifecycleStatus.NONE,
+    val direction: TransactionDirection = TransactionDirection.DEBIT,
+    val scheduledDebitEpochMillis: Long? = null,
+)
+
+private fun makeTxnEntity(spec: SeedTxnSpec): FinancialTransactionEntity =
+    FinancialTransactionEntity(
+        id = spec.id,
+        sourceSmsId = spec.sourceSmsId,
+        pairedSourceSmsId = null,
+        accountId = spec.accountId,
+        counterpartyAccountId = null,
+        institution = if (spec.accountKind == AccountKind.RUPAY_CREDIT_CARD) "ICICI Bank" else "HDFC Bank",
+        accountKind = spec.accountKind,
+        last4 = spec.last4,
+        counterpartyLast4 = null,
+        state = spec.state,
+        mandateStatus = spec.mandateStatus,
+        supersededByTransactionId = null,
+        matchedMandateId = null,
+        umnOrMandateRef = if (spec.state == FinancialTransactionState.UPCOMING_MANDATE) "umn_${spec.id}" else null,
+        rrn = "rrn_${spec.id}",
+        merchantRaw = spec.merchant.uppercase(),
+        merchantNormalized = spec.merchant.lowercase(),
+        merchantDisplayName = spec.merchant,
+        amountPaise = spec.amountPaise,
+        currencyCode = spec.currencyCode,
+        maxMandateCapPaise = null,
+        scheduledDebitEpochMillis = spec.scheduledDebitEpochMillis,
+        occurredAtEpochMillis = spec.occurredAt,
+        paymentRail = if (spec.accountKind == AccountKind.RUPAY_CREDIT_CARD) PaymentRail.RUPAY_CREDIT_UPI else PaymentRail.UPI,
+        direction = spec.direction,
+        reportedBalanceAfterPaise = null,
+        availableLimitAfterPaise = null,
+        confidence = 0.95f,
+        userOverridden = false,
+        createdAt = spec.occurredAt,
+        updatedAt = spec.occurredAt,
+    )
+
+private fun waitUntil(
+    timeoutMillis: Long = 3_000L,
+    predicate: () -> Boolean,
+) {
+    val deadline = System.currentTimeMillis() + timeoutMillis
+    while (System.currentTimeMillis() < deadline) {
+        ShadowLooper.idleMainLooper()
+        if (predicate()) return
+        Thread.sleep(15L)
+    }
+    assertTrue("Condition not met within ${timeoutMillis}ms", predicate())
+}
+
+private fun seedHiddenAccountAndOverrides(
+    dao: PassbookDao,
+    oldMonthTs: Long,
+) = runBlocking {
+    dao.upsertSmsMessages(
+        listOf(
+            SmsMessageMetaEntity(
+                smsId = "sms_hidden_old_1",
+                senderAddress = "AD-HDFCBK-T",
+                previewBody = "INR 900 debited at HiddenAccountMerchant",
+                timestampEpochMillis = oldMonthTs,
+                simSlot = 0,
+                category = "Transactions",
+                createdAt = oldMonthTs,
+                updatedAt = oldMonthTs,
+            ),
+        ),
+    )
+    dao.upsertAccounts(listOf(makeHiddenCardAccountEntity(oldMonthTs)))
+    dao.upsertTransactions(listOf(makeHiddenCardTxnEntity(oldMonthTs)))
+    dao.upsertUserOverride(
+        UserTransactionOverrideEntity(
+            transactionId = "txn_2024-12_0",
+            overriddenState = FinancialTransactionState.POSTED_EXPENSE,
+            overriddenMerchantName = "HistoricalOverrideMerchant",
+            updatedAtEpochMillis = oldMonthTs + 60_000L,
+        ),
+    )
+    dao.upsertUserOverride(
+        UserTransactionOverrideEntity(
+            transactionId = "txn_2024-12_1",
+            overriddenState = FinancialTransactionState.UPCOMING_MANDATE,
+            overriddenMerchantName = "DemotedMandateMerchant",
+            updatedAtEpochMillis = oldMonthTs + 120_000L,
+        ),
+    )
+}
+
+private fun makeHiddenCardAccountEntity(timestampMillis: Long): FinancialAccountEntity =
+    FinancialAccountEntity(
+        accountId = "card_hidden_9999",
+        institution = "Axis Bank",
+        displayName = "Axis Hidden Card",
+        accountKind = AccountKind.CREDIT_CARD,
+        last4 = "9999",
+        reportedBalancePaise = null,
+        availableCreditLimitPaise = 5000000L,
+        cycleUpiSpendPaise = 0L,
+        lastSmsTimestampMillis = timestampMillis,
+        lastSmsId = "sms_hidden_old_1",
+        createdAt = timestampMillis,
+        updatedAt = timestampMillis,
+    )
+
+private fun makeHiddenCardTxnEntity(timestampMillis: Long): FinancialTransactionEntity =
+    FinancialTransactionEntity(
+        id = "txn_hidden_old_1",
+        sourceSmsId = "sms_hidden_old_1",
+        pairedSourceSmsId = null,
+        accountId = "card_hidden_9999",
+        counterpartyAccountId = null,
+        institution = "Axis Bank",
+        accountKind = AccountKind.CREDIT_CARD,
+        last4 = "9999",
+        counterpartyLast4 = null,
+        state = FinancialTransactionState.POSTED_EXPENSE,
+        mandateStatus = MandateLifecycleStatus.NONE,
+        supersededByTransactionId = null,
+        matchedMandateId = null,
+        umnOrMandateRef = null,
+        rrn = "rrn_txn_hidden_old_1",
+        merchantRaw = "HIDDENACCOUNTMERCHANT",
+        merchantNormalized = "hiddenaccountmerchant",
+        merchantDisplayName = "HiddenAccountMerchant",
+        amountPaise = 90000L,
+        currencyCode = "INR",
+        maxMandateCapPaise = null,
+        scheduledDebitEpochMillis = null,
+        occurredAtEpochMillis = timestampMillis,
+        paymentRail = PaymentRail.UPI,
+        direction = TransactionDirection.DEBIT,
+        reportedBalanceAfterPaise = null,
+        availableLimitAfterPaise = null,
+        confidence = 0.95f,
+        userOverridden = false,
+        createdAt = timestampMillis,
+        updatedAt = timestampMillis,
+    )
+
+private class CountingPassbookDao(
+    private val delegate: PassbookDao,
+    private val onGetTransactionsSnapshot: (() -> Unit)? = null,
+) : PassbookDao by delegate {
+    val fullObserveCalls = AtomicInteger(0)
+    val windowObserveCalls = AtomicInteger(0)
+    val lastWindowRowCount = AtomicInteger(0)
+    val getByIdCalls = AtomicInteger(0)
+
+    override fun observeTransactions(): Flow<List<FinancialTransactionEntity>> {
+        fullObserveCalls.incrementAndGet()
+        return delegate.observeTransactions()
+    }
+
+    override suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity> {
+        onGetTransactionsSnapshot?.invoke()
+        return delegate.getTransactionsSnapshot()
+    }
+
+    override fun observeTransactionsInWindow(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): Flow<List<FinancialTransactionEntity>> {
+        windowObserveCalls.incrementAndGet()
+        return delegate
+            .observeTransactionsInWindow(startInclusiveMillis, endExclusiveMillis)
+            .onEach { rows -> lastWindowRowCount.set(rows.size) }
+    }
+
+    override suspend fun getTransactionById(transactionId: String): FinancialTransactionEntity? {
+        getByIdCalls.incrementAndGet()
+        return delegate.getTransactionById(transactionId)
+    }
+}
+
+private class CountingLedgerEngine : PassbookLedgerEngine() {
+    val persistedBuildCount = AtomicInteger(0)
+
+    override fun buildSummaryFromPersistedRows(
+        transactions: List<FinancialTransaction>,
+        accounts: List<FinancialAccountRef>,
+        reminders: List<SmartReminderItem>,
+        userOverrides: Map<String, UserTransactionOverride>,
+        referenceTimeEpochMillis: Long?,
+        monthLabelOverride: String?,
+    ): MonthlyPassbookSummary {
+        persistedBuildCount.incrementAndGet()
+        return super.buildSummaryFromPersistedRows(
+            transactions = transactions,
+            accounts = accounts,
+            reminders = reminders,
+            userOverrides = userOverrides,
+            referenceTimeEpochMillis = referenceTimeEpochMillis,
+            monthLabelOverride = monthLabelOverride,
         )
-
-    private fun waitUntil(
-        timeoutMillis: Long = 3_000L,
-        predicate: () -> Boolean,
-    ) {
-        val deadline = System.currentTimeMillis() + timeoutMillis
-        while (System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper()
-            if (predicate()) return
-            Thread.sleep(15L)
-        }
-        assertTrue("Condition not met within ${timeoutMillis}ms", predicate())
-    }
-
-    private class CountingPassbookDao(
-        private val delegate: PassbookDao,
-    ) : PassbookDao by delegate {
-        val fullObserveCalls = AtomicInteger(0)
-        val windowObserveCalls = AtomicInteger(0)
-        val lastWindowRowCount = AtomicInteger(0)
-        val getByIdCalls = AtomicInteger(0)
-
-        override fun observeTransactions(): Flow<List<FinancialTransactionEntity>> {
-            fullObserveCalls.incrementAndGet()
-            return delegate.observeTransactions()
-        }
-
-        override fun observeTransactionsInWindow(
-            startInclusiveMillis: Long,
-            endExclusiveMillis: Long,
-        ): Flow<List<FinancialTransactionEntity>> {
-            windowObserveCalls.incrementAndGet()
-            return delegate
-                .observeTransactionsInWindow(startInclusiveMillis, endExclusiveMillis)
-                .onEach { rows -> lastWindowRowCount.set(rows.size) }
-        }
-
-        override suspend fun getTransactionById(transactionId: String): FinancialTransactionEntity? {
-            getByIdCalls.incrementAndGet()
-            return delegate.getTransactionById(transactionId)
-        }
-    }
-
-    private class CountingLedgerEngine : PassbookLedgerEngine() {
-        val persistedBuildCount = AtomicInteger(0)
-
-        override fun buildSummaryFromPersistedRows(
-            transactions: List<FinancialTransaction>,
-            accounts: List<FinancialAccountRef>,
-            reminders: List<SmartReminderItem>,
-            userOverrides: Map<String, UserTransactionOverride>,
-            referenceTimeEpochMillis: Long?,
-            monthLabelOverride: String?,
-        ): MonthlyPassbookSummary {
-            persistedBuildCount.incrementAndGet()
-            return super.buildSummaryFromPersistedRows(
-                transactions = transactions,
-                accounts = accounts,
-                reminders = reminders,
-                userOverrides = userOverrides,
-                referenceTimeEpochMillis = referenceTimeEpochMillis,
-                monthLabelOverride = monthLabelOverride,
-            )
-        }
     }
 }

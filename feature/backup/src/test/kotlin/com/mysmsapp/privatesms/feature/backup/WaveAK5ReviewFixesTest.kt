@@ -444,6 +444,7 @@ class WaveAK5ReviewFixesTest {
                         BackupSettingsTestFixtures.previewMockupState().copy(
                             showScheduleDialog = true,
                             isDriveSupportedInFlavor = true,
+                            driveStatus = DriveSyncStatus(enabled = true),
                             scheduleConfig =
                                 BackupScheduleConfig(
                                     frequency = ScheduleFrequency.DAILY,
@@ -466,6 +467,52 @@ class WaveAK5ReviewFixesTest {
 
         assertEquals(1, updateScheduleCalls)
         assertEquals(false, savedWifiOnly)
+    }
+
+    @Test
+    fun scheduleDialog_hidesInactiveTogglesWhenDriveDisabledOrManual() {
+        var savedFrequency: ScheduleFrequency? = null
+        var savedWifiOnly: Boolean? = null
+        var savedChargingOnly: Boolean? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state =
+                        BackupSettingsTestFixtures.previewMockupState().copy(
+                            showScheduleDialog = true,
+                            isDriveSupportedInFlavor = true,
+                            driveStatus = DriveSyncStatus(enabled = false),
+                            scheduleConfig =
+                                BackupScheduleConfig(
+                                    frequency = ScheduleFrequency.DAILY,
+                                    wifiOnlyForDriveMirror = true,
+                                    chargingOnly = true,
+                                ),
+                        ),
+                    onSaveScheduleConfig = { frequency, wifiOnly, chargingOnly, _, _ ->
+                        savedFrequency = frequency
+                        savedWifiOnly = wifiOnly
+                        savedChargingOnly = chargingOnly
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("schedule_wifi_only_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("schedule_freq_manual").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("schedule_save_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(ScheduleFrequency.MANUAL, savedFrequency)
+        assertEquals(true, savedWifiOnly)
+        assertEquals(true, savedChargingOnly)
     }
 
     private fun waitUntilMainIdle(condition: () -> Boolean) {

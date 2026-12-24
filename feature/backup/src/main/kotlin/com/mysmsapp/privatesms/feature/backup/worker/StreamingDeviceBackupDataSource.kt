@@ -52,6 +52,7 @@ import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsThreadAddressBatchResolver
 import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookCategorySplitBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
@@ -72,6 +73,7 @@ import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SmsRecordWithThread
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.ThreadAutoDeleteTimerBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
@@ -476,6 +478,43 @@ internal class StreamingDeviceBackupDataSource(
             }
         }
 
+    override fun threadAutoDeleteTimers(): Flow<ThreadAutoDeleteTimerBackupRecord> =
+        flow {
+            val entities =
+                database
+                    .threadAutoDeleteDao()
+                    .getAll()
+                    .filter { it.toWindow().isEnabled }
+            if (entities.isEmpty()) return@flow
+            val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
+            val addressByThreadId =
+                if (hasThreadIdKeys) {
+                    getOrLoadNormalizedAddressByThreadId()
+                } else {
+                    emptyMap()
+                }
+            for (entity in entities) {
+                currentCoroutineContext().ensureActive()
+                val normalizedAddressKey =
+                    if (entity.threadKey.startsWith(THREAD_KEY_PREFIX)) {
+                        entity.threadKey
+                            .removePrefix(THREAD_KEY_PREFIX)
+                            .toLongOrNull()
+                            ?.let { addressByThreadId[it] }
+                    } else {
+                        null
+                    }
+                emit(
+                    ThreadAutoDeleteTimerBackupRecord(
+                        threadKey = entity.threadKey,
+                        retentionDays = entity.retentionDays,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        normalizedAddressKey = normalizedAddressKey,
+                    ),
+                )
+            }
+        }
+
     override fun threadCustomizations(): Flow<ThreadCustomizationBackupRecord> =
         flow {
             val byThreadKey = loadThreadCustomizationsByKey(database.appMetadataDao())
@@ -753,6 +792,14 @@ internal class StreamingDeviceBackupDataSource(
                         updatedAtEpochMillis = wire.updatedAtEpochMillis,
                         excludedFromSpend = wire.excludedFromSpend,
                         personalSharePaise = wire.personalSharePaise,
+                        categorySplits =
+                            wire.categorySplits.map { split ->
+                                PassbookCategorySplitBackupRecord(
+                                    categoryKey = split.categoryKey,
+                                    amountPaise = split.amountPaise,
+                                    note = split.note,
+                                )
+                            },
                     ),
                 )
             }

@@ -645,6 +645,11 @@ class BackupOrchestrator
                                         NdjsonArchiveRecord.ThreadCustomization(customization),
                                     )
                                 }
+                                dataSource.threadAutoDeleteTimers().collect { timer ->
+                                    ndjsonWriter.writeRecord(
+                                        NdjsonArchiveRecord.ThreadAutoDeleteTimer(timer),
+                                    )
+                                }
                                 val scheduledMmsOpener = dataSource as? ScheduledMmsAttachmentStreamProvider
                                 dataSource.pendingScheduledSms().collect { scheduledSms ->
                                     val (resolvedRecord, delta) =

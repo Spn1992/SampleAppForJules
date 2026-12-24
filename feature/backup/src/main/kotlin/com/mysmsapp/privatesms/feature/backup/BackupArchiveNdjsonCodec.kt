@@ -246,6 +246,12 @@ sealed interface NdjsonArchiveRecord {
     data class ThreadCustomization(
         val record: ThreadCustomizationBackupRecord,
     ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("thread_auto_delete_timer")
+    data class ThreadAutoDeleteTimer(
+        val record: ThreadAutoDeleteTimerBackupRecord,
+    ) : NdjsonArchiveRecord
 }
 
 data class ExtractedManifestBlobs(

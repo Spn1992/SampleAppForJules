@@ -38,6 +38,7 @@ import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
+import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
@@ -50,6 +51,7 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
+import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
@@ -67,6 +69,7 @@ import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
+import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
@@ -107,6 +110,7 @@ import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
+import com.mysmsapp.privatesms.feature.backup.ThreadAutoDeleteTimerBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
@@ -867,6 +871,37 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 }
             if (entities.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().conversationNotificationPreferenceDao()
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
+            }
+            entities.size
+        }
+    }
+
+    override suspend fun restoreThreadAutoDeleteTimersBatch(
+        timers: List<ThreadAutoDeleteTimerBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
+        if (timers.isEmpty()) return 0
+        return withRestoreIoContext {
+            val entities =
+                timers.mapNotNull { record ->
+                    val window = ThreadAutoDeleteWindow.fromDays(record.retentionDays)
+                    val validDays = window.days ?: return@mapNotNull null
+                    val remappedKey =
+                        remapThreadTriageKey(
+                            rawThreadKey = record.threadKey,
+                            normalizedAddressKey = record.normalizedAddressKey,
+                            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                        ) ?: return@mapNotNull null
+                    ThreadAutoDeleteEntity(
+                        threadKey = remappedKey,
+                        retentionDays = validDays,
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
+                    )
+                }
+            if (entities.isEmpty()) return@withRestoreIoContext 0
+            val dao = databaseProvider.get().threadAutoDeleteDao()
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
                 dao.upsertAll(chunk)
             }
@@ -2679,11 +2714,26 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val excludedFromSpend = record.excludedFromSpend
         val personalSharePaise =
             if (excludedFromSpend) null else record.personalSharePaise?.takeIf { it > 0L }
+        val categorySplits =
+            if (excludedFromSpend) {
+                emptyList()
+            } else {
+                PassbookLocalMetadataJsonCodec.normalizeCategorySplits(
+                    record.categorySplits.map { split ->
+                        PassbookCategorySplitWireRecord(
+                            categoryKey = split.categoryKey,
+                            amountPaise = split.amountPaise,
+                            note = split.note,
+                        )
+                    },
+                )
+            }
         val hasContent =
             note.isNotEmpty() ||
                 tags.isNotEmpty() ||
                 excludedFromSpend ||
-                personalSharePaise != null
+                personalSharePaise != null ||
+                categorySplits.isNotEmpty()
         if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txId,
@@ -2692,6 +2742,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             updatedAtEpochMillis = record.updatedAtEpochMillis,
             excludedFromSpend = excludedFromSpend,
             personalSharePaise = personalSharePaise,
+            categorySplits = categorySplits,
         )
     }
 

@@ -63,6 +63,7 @@ import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.SuspendRestoreTransactionRunner
+import com.mysmsapp.privatesms.feature.backup.ThreadAutoDeleteTimerBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
@@ -581,6 +582,11 @@ interface SmsRestoreStore {
 
     suspend fun restoreThreadCustomizationsBatch(
         customizations: List<ThreadCustomizationBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
+    ): Int = 0
+
+    suspend fun restoreThreadAutoDeleteTimersBatch(
+        timers: List<ThreadAutoDeleteTimerBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Int = 0
 
@@ -1890,6 +1896,7 @@ private fun bufferSmsMetadataOrganizationRecord(
 ): Boolean {
     val isSmsRecord =
         record is NdjsonArchiveRecord.ConversationNotificationPreference ||
+            record is NdjsonArchiveRecord.ThreadAutoDeleteTimer ||
             record is NdjsonArchiveRecord.PendingScheduledSms ||
             record is NdjsonArchiveRecord.SavedOfferBookmark ||
             record is NdjsonArchiveRecord.PinnedMessage
@@ -1898,6 +1905,8 @@ private fun bufferSmsMetadataOrganizationRecord(
     when (record) {
         is NdjsonArchiveRecord.ConversationNotificationPreference ->
             acc.conversationNotificationPreferenceBuffer.add(record.record)
+        is NdjsonArchiveRecord.ThreadAutoDeleteTimer ->
+            acc.threadAutoDeleteTimerBuffer.add(record.record)
         is NdjsonArchiveRecord.PendingScheduledSms ->
             acc.pendingScheduledSmsBuffer.add(acc.simRemapper.remapPendingScheduledSmsRecord(record.record))
         is NdjsonArchiveRecord.SavedOfferBookmark ->
@@ -2181,6 +2190,7 @@ private class StreamingApplyAccumulator(
     val threadTriageBuffer = ArrayList<ThreadTriageStateBackupRecord>()
     val conversationNotificationPreferenceBuffer = ArrayList<ConversationNotificationPreferenceBackupRecord>()
     val threadCustomizationBuffer = ArrayList<ThreadCustomizationBackupRecord>()
+    val threadAutoDeleteTimerBuffer = ArrayList<ThreadAutoDeleteTimerBackupRecord>()
     val pendingScheduledSmsBuffer = ArrayList<PendingScheduledSmsBackupRecord>()
     val passbookTransactionOverrideBuffer = ArrayList<PassbookTransactionOverrideBackupRecord>()
     val passbookCategoryOverrideBuffer = ArrayList<PassbookCategoryOverrideBackupRecord>()
@@ -2203,6 +2213,7 @@ private class StreamingApplyAccumulator(
     var threadTriageStatesRestored = 0
     var conversationNotificationPreferencesRestored = 0
     var threadCustomizationsRestored = 0
+    var threadAutoDeleteTimersRestored = 0
     var pendingScheduledSmsRestored = 0
     var passbookTransactionOverridesRestored = 0
     var passbookCategoryOverridesRestored = 0
@@ -2378,6 +2389,10 @@ private suspend fun flushRelinkedOrganizationBuffers(
     acc.threadCustomizationsRestored +=
         flushChunkedOrgBuffer(acc.threadCustomizationBuffer) { chunk ->
             store.restoreThreadCustomizationsBatch(chunk, session::resolveThreadIdByNormalizedAddress)
+        }
+    acc.threadAutoDeleteTimersRestored +=
+        flushChunkedOrgBuffer(acc.threadAutoDeleteTimerBuffer) { chunk ->
+            store.restoreThreadAutoDeleteTimersBatch(chunk, session::resolveThreadIdByNormalizedAddress)
         }
     if (acc.pendingScheduledSmsBuffer.isNotEmpty()) {
         for (chunk in acc.pendingScheduledSmsBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {

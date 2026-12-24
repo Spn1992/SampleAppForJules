@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
+import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.model.MessageLabel
@@ -32,6 +33,7 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.ProviderMessageMetadata
@@ -100,6 +102,7 @@ class RetentionCleanupCoordinator(
     private val keywordSortingRuleDao: KeywordSortingRuleDao? = null,
     private val telephonyProviderGateway: TelephonyProviderGateway? = null,
     private val pinnedMessageDao: PinnedMessageDao? = null,
+    private val threadAutoDeleteDao: ThreadAutoDeleteDao? = null,
 ) {
     private data class CleanupRuleSnapshot(
         val starredIds: Set<String>,
@@ -131,7 +134,8 @@ class RetentionCleanupCoordinator(
         }
 
         val preferences = retentionPreferencesStore.getPreferences()
-        if (!preferences.hasAnyEnabled) {
+        val activeThreadTimers = loadActiveThreadTimers()
+        if (!preferences.hasAnyEnabled && activeThreadTimers.isEmpty()) {
             return RetentionCleanupReport(skippedAllDisabled = true)
         }
 
@@ -211,6 +215,11 @@ class RetentionCleanupCoordinator(
                             senderAddress = entity.address,
                             messageBody = entity.previewSummary,
                         )
+                val threadAutoDeleteWindowMillis =
+                    resolveThreadAutoDeleteWindowMillis(
+                        entity = entity,
+                        activeThreadTimers = activeThreadTimers,
+                    )
                 val retentionWindowMillis =
                     resolveEffectiveRetentionWindowMillis(
                         entity = entity,
@@ -221,6 +230,7 @@ class RetentionCleanupCoordinator(
                         isTrustedSender = isTrustedSender,
                         hasNonSpamOverride = resolution.hasNonSpamOverride,
                         preferences = preferences,
+                        threadAutoDeleteWindowMillis = threadAutoDeleteWindowMillis,
                     ) ?: continue
 
                 val eligible =
@@ -243,6 +253,7 @@ class RetentionCleanupCoordinator(
                                 isTrustedSender = isTrustedSender,
                                 compiledKeywordRules = rules.compiledKeywordRules,
                                 preferences = preferences,
+                                threadAutoDeleteWindowMillis = threadAutoDeleteWindowMillis,
                                 now = now,
                             )
                     if (!rescuedByFullBody) {
@@ -387,6 +398,36 @@ class RetentionCleanupCoordinator(
         )
     }
 
+    private suspend fun loadActiveThreadTimers(): Map<String, Long> =
+        threadAutoDeleteDao
+            ?.getAll()
+            .orEmpty()
+            .mapNotNull { entity ->
+                val window = entity.toWindow()
+                if (window.isEnabled) entity.threadKey to window.retentionMillis else null
+            }.toMap()
+
+    private fun resolveThreadAutoDeleteWindowMillis(
+        entity: MessageMetaEntity,
+        activeThreadTimers: Map<String, Long>,
+    ): Long? {
+        if (activeThreadTimers.isEmpty()) return null
+        val candidateKeys =
+            SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
+                threadId = entity.threadId,
+                senderAddress = entity.address,
+                includeSenderKeysWithThreadId = true,
+                includeLowercaseRawSender = true,
+            )
+        for (key in candidateKeys) {
+            val windowMillis = activeThreadTimers[key]
+            if (windowMillis != null && windowMillis > 0L) {
+                return windowMillis
+            }
+        }
+        return null
+    }
+
     @Suppress("LongParameterList")
     private fun resolveEffectiveRetentionWindowMillis(
         entity: MessageMetaEntity,
@@ -397,10 +438,11 @@ class RetentionCleanupCoordinator(
         isTrustedSender: Boolean,
         hasNonSpamOverride: Boolean,
         preferences: RetentionPreferences,
+        threadAutoDeleteWindowMillis: Long? = null,
     ): Long? {
         if (entity.storageState != MessageStorageState.PROVIDER_BACKED) return null
 
-        val candidateWindows = ArrayList<Long>(4)
+        val candidateWindows = ArrayList<Long>(5)
 
         fun addWindow(millis: Long) {
             if (millis > 0L) candidateWindows += millis
@@ -416,6 +458,9 @@ class RetentionCleanupCoordinator(
         } else if (effectiveCategory == SmsCategory.SPAM && !isTrustedSender && !hasNonSpamOverride) {
             addWindow(preferences.spam.retentionMillis)
         }
+        if (threadAutoDeleteWindowMillis != null) {
+            addWindow(threadAutoDeleteWindowMillis)
+        }
         return candidateWindows.minOrNull()
     }
 
@@ -427,6 +472,7 @@ class RetentionCleanupCoordinator(
         isTrustedSender: Boolean,
         compiledKeywordRules: CompiledKeywordRuleMatcher,
         preferences: RetentionPreferences,
+        threadAutoDeleteWindowMillis: Long?,
         now: EpochMillis,
     ): Boolean {
         val gateway = telephonyProviderGateway ?: return false
@@ -461,6 +507,7 @@ class RetentionCleanupCoordinator(
                 isTrustedSender = isTrustedSender,
                 hasNonSpamOverride = resolution.hasNonSpamOverride,
                 preferences = preferences,
+                threadAutoDeleteWindowMillis = threadAutoDeleteWindowMillis,
             ) ?: return true
 
         return !RetentionPolicy.isEligibleForCleanup(
@@ -619,6 +666,7 @@ class RetentionCleanupWorkerFactory
         private val keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
         private val telephonyProviderGateway: Lazy<TelephonyProviderGateway>,
         private val pinnedMessageDao: Lazy<PinnedMessageDao>,
+        private val threadAutoDeleteDao: Lazy<ThreadAutoDeleteDao>,
     ) : WorkerFactory() {
         override fun createWorker(
             appContext: Context,
@@ -644,6 +692,7 @@ class RetentionCleanupWorkerFactory
                     keywordSortingRuleDao = keywordSortingRuleDao.get(),
                     telephonyProviderGateway = telephonyProviderGateway.get(),
                     pinnedMessageDao = pinnedMessageDao.get(),
+                    threadAutoDeleteDao = threadAutoDeleteDao.get(),
                 )
             return RetentionCleanupWorker(
                 appContext = appContext,

@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
@@ -724,6 +725,93 @@ class PassbookLocalMetadataBackupRestoreTest {
 
     @Test
     @Suppress("LongMethod")
+    fun exportAndRestore_roundTripsCategorySplitsInEncryptedArchiveAndLegacyRecords() =
+        runBlocking {
+            val now = 1_765_750_000_000L
+            val splitAnnotation =
+                PassbookTransactionAnnotationBackupRecord(
+                    transactionId = "txn_sms:88",
+                    note = "Target run",
+                    tags = listOf("weekly"),
+                    updatedAtEpochMillis = now,
+                    excludedFromSpend = false,
+                    personalSharePaise = null,
+                    categorySplits =
+                        listOf(
+                            PassbookCategorySplitBackupRecord(
+                                categoryKey = "builtin:GROCERIES",
+                                amountPaise = 65000L,
+                                note = "Produce",
+                            ),
+                            PassbookCategorySplitBackupRecord(
+                                categoryKey = "custom:household",
+                                amountPaise = 35000L,
+                                note = "Detergent",
+                            ),
+                        ),
+                )
+            val splitOnlyAnnotation =
+                PassbookTransactionAnnotationBackupRecord(
+                    transactionId = "txn_sms:89",
+                    note = "",
+                    tags = emptyList(),
+                    updatedAtEpochMillis = now + 500L,
+                    categorySplits =
+                        listOf(
+                            PassbookCategorySplitBackupRecord(
+                                categoryKey = "builtin:FOOD",
+                                amountPaise = 20000L,
+                            ),
+                            PassbookCategorySplitBackupRecord(
+                                categoryKey = "builtin:ENTERTAINMENT",
+                                amountPaise = 30000L,
+                            ),
+                        ),
+                )
+            seedPassbookLocalMetadata(sourceDb, emptyList(), listOf(splitAnnotation, splitOnlyAnnotation), now)
+
+            val passphrase = "category-splits-roundtrip!".toCharArray()
+            val archiveFile = writeArchiveFromSourceDb(sourceDb, passphrase, now)
+
+            val outcome = restoreArchiveToTargetDb(archiveFile, passphrase, targetDb)
+            assertEquals(2, outcome.organizationCounts.passbookTransactionAnnotationsRestored)
+
+            val restored =
+                PassbookLocalMetadataJsonCodec
+                    .decodeTransactionAnnotations(
+                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS)?.metadataValue,
+                    ).associateBy { it.transactionId }
+
+            assertEquals(2, restored.size)
+            val restored88 = restored.getValue("txn_sms:88")
+            assertEquals("Target run", restored88.note)
+            assertEquals(2, restored88.categorySplits.size)
+            assertEquals("builtin:GROCERIES", restored88.categorySplits[0].categoryKey)
+            assertEquals(65000L, restored88.categorySplits[0].amountPaise)
+            assertEquals("Produce", restored88.categorySplits[0].note)
+            assertEquals("custom:household", restored88.categorySplits[1].categoryKey)
+            assertEquals(35000L, restored88.categorySplits[1].amountPaise)
+            assertEquals("Detergent", restored88.categorySplits[1].note)
+
+            val restored89 = restored.getValue("txn_sms:89")
+            assertEquals(2, restored89.categorySplits.size)
+            assertEquals(20000L, restored89.categorySplits[0].amountPaise)
+            assertEquals(30000L, restored89.categorySplits[1].amountPaise)
+
+            // Legacy NDJSON annotation line without categorySplits decodes with emptyList()
+            val legacyLine =
+                """{"type":"passbook_transaction_annotation","record":{"transactionId":"txn_sms:91",""" +
+                    """"note":"Legacy","tags":[],"updatedAtEpochMillis":1765750000000}}""" + "\n"
+            val decodedLegacy = mutableListOf<NdjsonArchiveRecord>()
+            BackupArchiveNdjsonCodec.forEachRecord(
+                ByteArrayInputStream(legacyLine.toByteArray(StandardCharsets.UTF_8)),
+            ) { decodedLegacy.add(it) }
+            val record = (decodedLegacy.single() as NdjsonArchiveRecord.PassbookTransactionAnnotation).record
+            assertTrue(record.categorySplits.isEmpty())
+        }
+
+    @Test
+    @Suppress("LongMethod")
     fun exportAndRestore_roundTripsRefundLinksWithLwwIdempotencyAndPreviewCounts() =
         runBlocking {
             val now = 1_765_800_000_000L
@@ -1038,6 +1126,14 @@ class PassbookLocalMetadataBackupRestoreTest {
                     updatedAtEpochMillis = item.updatedAtEpochMillis,
                     excludedFromSpend = item.excludedFromSpend,
                     personalSharePaise = item.personalSharePaise,
+                    categorySplits =
+                        item.categorySplits.map { split ->
+                            PassbookCategorySplitWireRecord(
+                                categoryKey = split.categoryKey,
+                                amountPaise = split.amountPaise,
+                                note = split.note,
+                            )
+                        },
                 )
             }
         db.appMetadataDao().upsertAll(

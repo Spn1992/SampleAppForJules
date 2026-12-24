@@ -232,7 +232,8 @@
     <string name="backup_schedule_frequency_manual">Manual only</string>
     <string name="backup_schedule_summary_manual">Manual backups only</string>
     <string name="backup_schedule_summary_scheduled">%1$s at %2$s</string>
-    <string name="backup_schedule_summary_scheduled_wifi_only">%1$s at %2$s · Wi-Fi only</string>
+    <string name="backup_schedule_summary_charging_only">Charging only</string>
+    <string name="backup_schedule_summary_wifi_only">Wi-Fi only</string>
     <string name="backup_schedule_time_label">Backup time</string>
     <string name="backup_schedule_time_picker_title">Choose backup time</string>
     <string name="backup_schedule_time_picker_confirm">Set time</string>

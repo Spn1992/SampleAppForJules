@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
+import com.mysmsapp.privatesms.feature.backup.ThreadAutoDeleteTimerBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
@@ -67,6 +68,7 @@ class InMemorySmsRestoreStore(
     private val threadTriageStates = mutableListOf<ThreadTriageStateBackupRecord>()
     private val conversationNotificationPreferences = mutableListOf<ConversationNotificationPreferenceBackupRecord>()
     private val threadCustomizations = mutableListOf<ThreadCustomizationBackupRecord>()
+    private val threadAutoDeleteTimers = mutableListOf<ThreadAutoDeleteTimerBackupRecord>()
     private val pendingScheduledSms = mutableListOf<PendingScheduledSmsBackupRecord>()
     private val passbookTransactionOverrides = mutableListOf<PassbookTransactionOverrideBackupRecord>()
     private val passbookCategoryOverrides = mutableListOf<PassbookCategoryOverrideBackupRecord>()
@@ -286,6 +288,14 @@ class InMemorySmsRestoreStore(
     ): Int {
         conversationNotificationPreferences.addAll(preferences)
         return preferences.size
+    }
+
+    override suspend fun restoreThreadAutoDeleteTimersBatch(
+        timers: List<ThreadAutoDeleteTimerBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
+        threadAutoDeleteTimers.addAll(timers)
+        return timers.size
     }
 
     override suspend fun restorePendingScheduledSmsBatch(

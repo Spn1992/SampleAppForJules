@@ -90,12 +90,10 @@ class ComposeLoopFindingsFixTest {
         composeRule.onNodeWithTag(ComposeTestTags.STATUS_BANNER).performScrollTo().assertIsDisplayed()
         composeRule
             .onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON)
-            .performScrollTo()
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
         composeRule
             .onNodeWithTag(ComposeTestTags.SEND_BUTTON)
-            .performScrollTo()
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
     }

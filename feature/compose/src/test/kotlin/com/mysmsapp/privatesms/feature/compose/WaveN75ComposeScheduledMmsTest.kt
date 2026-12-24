@@ -437,7 +437,7 @@ class WaveN75ComposeScheduledMmsTest {
         composeRule.onNodeWithTag("compose_remove_attachment_0").assertDoesNotExist()
         composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag(ComposeTestTags.SUBJECT_INPUT).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON).performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON).assertIsEnabled()
         composeRule.onNodeWithTag(ComposeTestTags.MULTI_RECIPIENT_MODE_ROW).assertDoesNotExist()
 
         composeRule.onNodeWithTag(ComposeTestTags.MORE_OPTIONS_BUTTON).assertIsDisplayed().performClick()

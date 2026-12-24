@@ -110,3 +110,38 @@ data class RetentionPreferences(
                 blocked != FolderRetentionWindow.OFF ||
                 spam != FolderRetentionWindow.OFF
 }
+
+/**
+ * Configurable opt-in per-conversation auto-delete timer window.
+ * Defaults to [OFF] so messages in a conversation are never auto-deleted without explicit user opt-in.
+ */
+enum class ThreadAutoDeleteWindow(
+    val days: Int?,
+) {
+    OFF(null),
+    DAYS_1(1),
+    DAYS_7(7),
+    DAYS_30(30),
+    DAYS_90(90),
+    ;
+
+    val retentionMillis: Long
+        get() = (days ?: 0) * MILLIS_PER_DAY
+
+    val isEnabled: Boolean
+        get() = days != null
+
+    companion object {
+        private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1_000L
+
+        fun fromStorageValue(raw: String?): ThreadAutoDeleteWindow {
+            if (raw.isNullOrBlank()) return OFF
+            val trimmed = raw.trim()
+            entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.let { return it }
+            val parsedDays = trimmed.toIntOrNull() ?: return OFF
+            return entries.firstOrNull { it.days == parsedDays } ?: OFF
+        }
+
+        fun fromDays(days: Int?): ThreadAutoDeleteWindow = if (days == null) OFF else entries.firstOrNull { it.days == days } ?: OFF
+    }
+}

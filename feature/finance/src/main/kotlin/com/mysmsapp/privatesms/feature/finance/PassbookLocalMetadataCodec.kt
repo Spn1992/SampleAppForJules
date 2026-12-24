@@ -4,6 +4,7 @@ import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.PassbookCashWalletOpeningBalanceWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
@@ -129,6 +130,46 @@ internal object PassbookLocalMetadataCodec {
                         ?.metadataValue,
                 ),
         )
+
+    fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookLocalMetadata {
+        val valuesByKey = entities.associate { it.metadataKey to it.metadataValue }
+        val expenses =
+            decodeManualExpenses(
+                valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES],
+            )
+        val annotations =
+            seedAnnotations(
+                expenses = expenses,
+                annotations =
+                    decodeAnnotations(
+                        valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS],
+                    ),
+            )
+        return PersistedPassbookLocalMetadata(
+            expenses = expenses,
+            annotations = annotations,
+            hiddenAccountIds =
+                decodeHiddenAccountIds(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS],
+                ),
+            accountNicknames =
+                decodeAccountNicknames(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES],
+                ),
+            refundLinks =
+                decodeRefundLinks(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS],
+                ),
+            financialMonthStartDay =
+                PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY],
+                ),
+            cashWalletOpeningBalance =
+                decodeCashWalletOpeningBalance(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE],
+                ),
+        )
+    }
 
     @Suppress("LongParameterList")
     suspend fun writeSnapshot(
@@ -317,6 +358,14 @@ internal object PassbookLocalMetadataCodec {
                     updatedAtEpochMillis = item.updatedAtEpochMillis,
                     excludedFromSpend = item.excludedFromSpend,
                     personalSharePaise = item.personalSharePaise,
+                    categorySplits =
+                        item.categorySplits.map { split ->
+                            PassbookCategorySplitWireRecord(
+                                categoryKey = split.categoryKey.rawKey,
+                                amountPaise = split.amountPaise,
+                                note = split.note,
+                            )
+                        },
                 )
             },
         )
@@ -333,6 +382,16 @@ internal object PassbookLocalMetadataCodec {
                         updatedAtEpochMillis = wire.updatedAtEpochMillis,
                         excludedFromSpend = wire.excludedFromSpend,
                         personalSharePaise = wire.personalSharePaise,
+                        categorySplits =
+                            wire.categorySplits.map { split ->
+                                TransactionCategorySplit(
+                                    categoryKey =
+                                        PassbookCategoryKey.fromPersistedOrNull(split.categoryKey)
+                                            ?: PassbookCategoryKey.of(PassbookExpenseCategory.OTHER),
+                                    amountPaise = split.amountPaise,
+                                    note = split.note,
+                                )
+                            },
                     )
             }
 
