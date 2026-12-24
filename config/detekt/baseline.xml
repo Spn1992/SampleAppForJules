@@ -37,7 +37,6 @@
     <ID>CyclomaticComplexMethod:StreamingBackupEngine.kt$StreamingBackupEngine$@Throws(IOException::class, GeneralSecurityException::class) fun &lt;T&gt; restoreBackup( sourceStore: BackupArtifactStore, credential: BackupUnlockCredential, stagingDirectory: File, expectedPlaintextSha256Hex: String? = null, transactionRunner: RestoreTransactionRunner = RestoreTransactionRunner.NO_OP, restorer: BackupArchiveRestorer&lt;T&gt;, ): T</ID>
     <ID>CyclomaticComplexMethod:TelephonyProviderGateway.kt$AndroidTelephonyProviderGateway$override fun insertMms( envelope: MmsEnvelope, writeBinaryPart: (MmsPartEntry, OutputStream) -&gt; Unit, ): InsertedProviderMessage</ID>
     <ID>CyclomaticComplexMethod:TelephonyThreadRepository.kt$AndroidTelephonyThreadRepository$override suspend fun resolveThreadId(address: String): Long?</ID>
-    <ID>CyclomaticComplexMethod:VaultTrashStateMachine.kt$VaultTrashStateMachine$private suspend fun rematerializeToProvider( meta: MessageMetaEntity, transition: VaultTrashTransition, ): MessageMetaRecord</ID>
     <ID>CyclomaticComplexMethod:VerifyBytecodeNetworkIsolationTask.kt$BannedBytecodeApis$fun scanClassBytes(bytes: ByteArray): Set&lt;String&gt;</ID>
     <ID>CyclomaticComplexMethod:VerifyBytecodeNetworkIsolationTask.kt$VerifyBytecodeNetworkIsolationTask$@TaskAction fun verify()</ID>
     <ID>CyclomaticComplexMethod:VerifyManifestPermissionsTask.kt$ManifestPermissionRules$fun validateMergedManifestXml( manifestFile: File, variantName: String, isOfflineFlavor: Boolean, baseApplicationId: String, ): List&lt;String&gt;</ID>
@@ -206,7 +205,6 @@
     <ID>LongMethod:VaultAndRecycleBinComposeUiAndScreenshotTest.kt$VaultAndRecycleBinComposeUiAndScreenshotTest$@Test fun recycleBinWhileLocked_enforcesFlagSecureMasksVaultTrashScopesEmptyBinAndCapturesScreenshot()</ID>
     <ID>LongMethod:VaultAndRecycleBinComposeUiAndScreenshotTest.kt$VaultAndRecycleBinComposeUiAndScreenshotTest$@Test fun vaultAndRecycleBinScreen_matchesApprovedStitchDesignAndCapturesScreenshot()</ID>
     <ID>LongMethod:VaultPinStoreAndAuthSessionTest.kt$VaultPinStoreAndAuthSessionTest$@Test fun `persisted vault PIN survives restarts without plaintext on disk and rejects tampering`()</ID>
-    <ID>LongMethod:VaultTrashStateMachine.kt$VaultTrashStateMachine$private suspend fun rematerializeToProvider( meta: MessageMetaEntity, transition: VaultTrashTransition, ): MessageMetaRecord</ID>
     <ID>LongMethod:VaultTrashStateMachineIntegrationTest.kt$VaultTrashStateMachineIntegrationTest$@Test fun allEightVaultAndRecycleBinTransitions_preserveFullSmsAndGroupMmsFidelityWithoutProviderLeaks()</ID>
     <ID>LongMethod:VaultTrashStateMachineIntegrationTest.kt$VaultTrashStateMachineIntegrationTest$@Test fun injectingIoFailureDuringAttachmentEncryptionOrDbCommit_leavesOriginalProviderMessageUntouched()</ID>
     <ID>LongMethod:VerifyBytecodeNetworkIsolationTask.kt$BannedBytecodeApis.&lt;no name provided&gt;$override fun visitMethod( access: Int, name: String?, descriptor: String?, signature: String?, exceptions: Array&lt;out String&gt;?, ): MethodVisitor</ID>

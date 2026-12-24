@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -284,8 +285,8 @@ internal fun PassbookBulkTagSheet(
                         .testTag(PassbookBulkSelectionTestTags.TAG_INPUT),
             )
             if (availableTags.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.passbook_bulk_tag_quick_pick_header),
+                SectionHeader(
+                    title = stringResource(R.string.passbook_bulk_tag_quick_pick_header),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -313,29 +314,29 @@ internal fun PassbookBulkTagSheet(
                     }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.passbook_cancel))
-                }
-                Button(
-                    onClick = { onApplyTags(parsedTags) },
-                    enabled = parsedTags.isNotEmpty(),
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookBulkSelectionTestTags.TAG_APPLY_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_bulk_tag_apply_cta))
-                }
-            }
+            AdaptiveActionRow(
+                primaryAction = { actionModifier ->
+                    Button(
+                        onClick = { onApplyTags(parsedTags) },
+                        enabled = parsedTags.isNotEmpty(),
+                        shape = CircleShape,
+                        modifier =
+                            actionModifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookBulkSelectionTestTags.TAG_APPLY_BUTTON),
+                    ) {
+                        Text(stringResource(R.string.passbook_bulk_tag_apply_cta))
+                    }
+                },
+                secondaryAction = { actionModifier ->
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = actionModifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.passbook_cancel))
+                    }
+                },
+            )
         }
     }
 }

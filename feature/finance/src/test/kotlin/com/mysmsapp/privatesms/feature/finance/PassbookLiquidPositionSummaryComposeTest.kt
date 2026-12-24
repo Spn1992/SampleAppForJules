@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -220,9 +221,18 @@ class PassbookLiquidPositionSummaryComposeTest {
             cardNode.fetchSemanticsNode().boundsInRoot.bottom <= accountsHeaderNode.fetchSemanticsNode().boundsInRoot.top + 1f,
         )
 
-        composeRule.onNodeWithTag(PassbookLiquidPositionTestTags.NET_POSITION_VALUE).assertTextEquals("₹33,000")
-        composeRule.onNodeWithTag(PassbookLiquidPositionTestTags.TOTAL_LIQUID_VALUE).assertTextEquals("₹45,000")
-        composeRule.onNodeWithTag(PassbookLiquidPositionTestTags.TOTAL_CARD_DUES_VALUE).assertTextEquals("₹12,000")
+        composeRule.onNodeWithTag(PassbookLiquidPositionTestTags.NET_POSITION_VALUE, useUnmergedTree = true).assertTextEquals("₹33,000")
+        composeRule.onNodeWithTag(PassbookLiquidPositionTestTags.TOTAL_LIQUID_VALUE, useUnmergedTree = true).assertTextEquals("₹45,000")
+        composeRule.onNodeWithTag(PassbookLiquidPositionTestTags.TOTAL_CARD_DUES_VALUE, useUnmergedTree = true).assertTextEquals("₹12,000")
+        composeRule
+            .onNodeWithText("Net Liquid Position", useUnmergedTree = false)
+            .assertTextEquals("Net Liquid Position", "₹33,000")
+        composeRule
+            .onNodeWithText("Total Liquid Balance", useUnmergedTree = false)
+            .assertTextEquals("Total Liquid Balance", "₹45,000")
+        composeRule
+            .onNodeWithText("Total Card Dues", useUnmergedTree = false)
+            .assertTextEquals("Total Card Dues", "₹12,000")
         composeRule
             .onNodeWithTag(PassbookLiquidPositionTestTags.COVERAGE_SUBTITLE)
             .assertTextEquals("Based on 2 of 3 accounts · Oldest SMS 18 Nov")
@@ -288,7 +298,7 @@ class PassbookLiquidPositionSummaryComposeTest {
                 PassbookLiquidPositionTestTags.TOTAL_CARD_DUES_VALUE,
             )
         maskedTags.forEach { tag ->
-            val node = composeRule.onNodeWithTag(tag).assertIsDisplayed()
+            val node = composeRule.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed()
             node.assertTextEquals("₹•••••")
             assertEquals(
                 listOf("Amount hidden"),
@@ -340,7 +350,7 @@ class PassbookLiquidPositionSummaryComposeTest {
                 PassbookLiquidPositionTestTags.COVERAGE_SUBTITLE,
             )
         checkedTags.forEach { tag ->
-            val node = composeRule.onNodeWithTag(tag).assertIsDisplayed()
+            val node = composeRule.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed()
             val bounds = node.fetchSemanticsNode().boundsInRoot
             assertTrue("Expected $tag inside card left bound", bounds.left >= cardBounds.left - 1f)
             assertTrue("Expected $tag inside card right bound", bounds.right <= cardBounds.right + 1f)

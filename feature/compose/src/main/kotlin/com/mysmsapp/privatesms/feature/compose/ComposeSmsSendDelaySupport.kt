@@ -138,12 +138,14 @@ internal fun ComposeAttachControlButton(
     onAttachVisualMediaClick: (() -> Unit)?,
     onAttachContactClick: (() -> Unit)?,
     onAttachDocumentClick: (() -> Unit)?,
+    onInsertContactTextClick: (() -> Unit)? = null,
 ) {
     Box {
         val hasSplitPickers =
             onAttachVisualMediaClick != null ||
                 onAttachDocumentClick != null ||
-                onAttachContactClick != null
+                onAttachContactClick != null ||
+                onInsertContactTextClick != null
         OutlinedButton(
             onClick = {
                 if (hasSplitPickers) {
@@ -182,6 +184,7 @@ internal fun ComposeAttachControlButton(
                 onAttachContactClick = onAttachContactClick,
                 onAttachDocumentClick = onAttachDocumentClick,
                 testTags = ComposeAttachPickerMenuTestTags,
+                onInsertContactTextClick = onInsertContactTextClick,
             )
         }
     }

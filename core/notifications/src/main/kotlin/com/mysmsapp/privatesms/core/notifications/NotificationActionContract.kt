@@ -23,6 +23,8 @@ object NotificationActionContract {
     const val ACTION_COPY_OTP = "com.mysmsapp.privatesms.action.NOTIFICATION_COPY_OTP"
     const val ACTION_COPY_AND_DELETE_OTP = "com.mysmsapp.privatesms.action.NOTIFICATION_COPY_AND_DELETE_OTP"
     const val ACTION_BLOCK_SENDER = "com.mysmsapp.privatesms.action.NOTIFICATION_BLOCK_SENDER"
+    const val ACTION_MUTE_CONVERSATION = "com.mysmsapp.privatesms.action.NOTIFICATION_MUTE_CONVERSATION"
+    const val ACTION_ARCHIVE_CONVERSATION = "com.mysmsapp.privatesms.action.NOTIFICATION_ARCHIVE_CONVERSATION"
     const val ACTION_SNOOZE_REMINDER = "com.mysmsapp.privatesms.action.NOTIFICATION_SNOOZE_REMINDER"
     const val ACTION_MARK_REMINDER_DONE = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_REMINDER_DONE"
     const val ACTION_MARK_BILL_PAID = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_BILL_PAID"
@@ -43,6 +45,7 @@ object NotificationActionContract {
     const val EXTRA_SCHEDULE_UUID = "com.mysmsapp.privatesms.extra.NOTIFICATION_SCHEDULE_UUID"
     const val EXTRA_REMINDER_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_REMINDER_ID"
     const val EXTRA_SNOOZE_DURATION_MILLIS = "com.mysmsapp.privatesms.extra.NOTIFICATION_SNOOZE_DURATION_MILLIS"
+    const val EXTRA_MUTE_DURATION_MILLIS = "com.mysmsapp.privatesms.extra.NOTIFICATION_MUTE_DURATION_MILLIS"
 
     const val EXTRA_OPEN_CONVERSATION = "com.mysmsapp.privatesms.extra.OPEN_CONVERSATION"
     const val EXTRA_CONVERSATION_SENDER = "com.mysmsapp.privatesms.extra.CONVERSATION_SENDER"
@@ -70,6 +73,16 @@ object NotificationActionContract {
             DEFAULT_REMINDER_SNOOZE_MILLIS
         }
 
+    fun resolveShadeMuteDurationMillis(requestedDurationMillis: Long): Long =
+        if (
+            requestedDurationMillis in
+            NotificationShadeMuteDuration.MIN_DURATION_MILLIS..NotificationShadeMuteDuration.MAX_DURATION_MILLIS
+        ) {
+            requestedDurationMillis
+        } else {
+            NotificationShadeMuteDuration.DEFAULT.durationMillis
+        }
+
     const val METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
     const val METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE = "notification_preview_privacy_mode"
     const val METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS = "notification_hide_sensitive_previews"
@@ -86,6 +99,10 @@ object NotificationActionContract {
     const val METADATA_KEY_QUIET_HOURS_DELIVERY_MODE = "notification_quiet_hours_delivery_mode"
     const val METADATA_KEY_QUIET_HOURS_ALLOW_OTP = "notification_quiet_hours_allow_otp"
     const val METADATA_KEY_QUIET_HOURS_ALLOW_VIP = "notification_quiet_hours_allow_vip"
+    const val METADATA_KEY_NOTIFICATION_ACTION_SLOT_1 = "notification_action_slot_1"
+    const val METADATA_KEY_NOTIFICATION_ACTION_SLOT_2 = "notification_action_slot_2"
+    const val METADATA_KEY_NOTIFICATION_ACTION_SLOT_3 = "notification_action_slot_3"
+    const val METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION = "notification_shade_mute_duration"
     const val DEFAULT_QUIET_HOURS_START_MINUTES = 22 * 60
     const val DEFAULT_QUIET_HOURS_END_MINUTES = 7 * 60
     const val DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES = 0

@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -211,41 +212,25 @@ internal fun ConversationHostChrome(
     roleRefreshTrigger: Int = 0,
     onRoleStateRefreshed: ((isRoleHeld: Boolean) -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     content: @Composable () -> Unit,
 ) {
-    var localIsRoleHeld by remember(smsRoleController) { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val currentOnRefreshConversationRoleState by rememberUpdatedState(onRefreshConversationRoleState)
-    val currentOnRoleStateRefreshed by rememberUpdatedState(onRoleStateRefreshed)
+    val ownsRoleRefresh = hostIsSmsRoleHeld == null
+    var localIsRoleHeld by remember(smsRoleController) { mutableStateOf(true) }
 
-    fun refreshRoleState() {
-        val currentlyHeld = smsRoleController.isSmsRoleHeld()
-        localIsRoleHeld = currentlyHeld
-        currentOnRoleStateRefreshed?.invoke(currentlyHeld)
-        backgroundInboxSorter.syncAuthorizationState()
-        currentOnRefreshConversationRoleState()
-    }
+    ConversationHostRoleRefreshEffects(
+        ownsRoleRefresh = ownsRoleRefresh,
+        hostIsSmsRoleHeld = hostIsSmsRoleHeld,
+        roleRefreshTrigger = roleRefreshTrigger,
+        smsRoleController = smsRoleController,
+        backgroundInboxSorter = backgroundInboxSorter,
+        ioDispatcher = ioDispatcher,
+        onLocalRoleUpdated = { currentlyHeld -> localIsRoleHeld = currentlyHeld },
+        onRoleStateRefreshed = onRoleStateRefreshed,
+        onRefreshConversationRoleState = onRefreshConversationRoleState,
+    )
 
-    DisposableEffect(lifecycleOwner, smsRoleController, backgroundInboxSorter) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    refreshRoleState()
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    LaunchedEffect(roleRefreshTrigger) {
-        if (roleRefreshTrigger > 0) {
-            refreshRoleState()
-        }
-    }
-
-    val effectiveRoleHeld = (hostIsSmsRoleHeld ?: true) && localIsRoleHeld
+    val effectiveRoleHeld = hostIsSmsRoleHeld ?: localIsRoleHeld
     val showLostRoleBanner = !effectiveRoleHeld || !isConversationSmsRoleHeld
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -283,6 +268,94 @@ internal fun ConversationHostChrome(
     }
 }
 
+@Composable
+@Suppress("LongParameterList")
+private fun ConversationHostRoleRefreshEffects(
+    ownsRoleRefresh: Boolean,
+    hostIsSmsRoleHeld: Boolean?,
+    roleRefreshTrigger: Int,
+    smsRoleController: SmsRoleController,
+    backgroundInboxSorter: BackgroundInboxSorter,
+    ioDispatcher: CoroutineDispatcher,
+    onLocalRoleUpdated: (Boolean) -> Unit,
+    onRoleStateRefreshed: ((isRoleHeld: Boolean) -> Unit)?,
+    onRefreshConversationRoleState: () -> Unit,
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
+    val roleRefreshCoordinator =
+        remember(coroutineScope, ioDispatcher) {
+            AsyncRoleRefreshCoordinator(
+                scope = coroutineScope,
+                ioDispatcher = ioDispatcher,
+            )
+        }
+    val currentOnLocalRoleUpdated by rememberUpdatedState(onLocalRoleUpdated)
+    val currentOnRefreshConversationRoleState by rememberUpdatedState(onRefreshConversationRoleState)
+    val currentOnRoleStateRefreshed by rememberUpdatedState(onRoleStateRefreshed)
+
+    fun triggerRefresh(syncSorter: Boolean) {
+        if (!ownsRoleRefresh) {
+            if (syncSorter) {
+                currentOnRefreshConversationRoleState()
+            }
+            return
+        }
+        roleRefreshCoordinator.launchResumeRefresh(
+            readRoleAndSync = {
+                val currentlyHeld = smsRoleController.isSmsRoleHeld()
+                if (syncSorter) {
+                    backgroundInboxSorter.syncAuthorizationState()
+                }
+                currentlyHeld
+            },
+            onResultOnMain = { currentlyHeld ->
+                currentOnLocalRoleUpdated(currentlyHeld)
+                currentOnRoleStateRefreshed?.invoke(currentlyHeld)
+                if (syncSorter) {
+                    currentOnRefreshConversationRoleState()
+                }
+            },
+        )
+    }
+
+    LaunchedEffect(ownsRoleRefresh, smsRoleController, lifecycleOwner, roleRefreshCoordinator) {
+        if (ownsRoleRefresh && !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            triggerRefresh(syncSorter = false)
+        }
+    }
+
+    var previousHostRoleHeld by remember { mutableStateOf(hostIsSmsRoleHeld) }
+    LaunchedEffect(hostIsSmsRoleHeld) {
+        if (hostIsSmsRoleHeld != null && previousHostRoleHeld != hostIsSmsRoleHeld) {
+            currentOnRefreshConversationRoleState()
+        }
+        previousHostRoleHeld = hostIsSmsRoleHeld
+    }
+
+    DisposableEffect(lifecycleOwner, smsRoleController, backgroundInboxSorter, ownsRoleRefresh, roleRefreshCoordinator) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    triggerRefresh(syncSorter = true)
+                } else if (event == Lifecycle.Event.ON_PAUSE && ownsRoleRefresh) {
+                    roleRefreshCoordinator.cancelResumeRefresh()
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            roleRefreshCoordinator.cancelResumeRefresh()
+        }
+    }
+
+    LaunchedEffect(roleRefreshTrigger, ownsRoleRefresh) {
+        if (roleRefreshTrigger > 0) {
+            triggerRefresh(syncSorter = true)
+        }
+    }
+}
+
 /**
  * Registers an inline default SMS role picker launcher for conversation hosts such as
  * [BubbleConversationActivity], delegating to [launchInlineDefaultSmsRolePicker] and refreshing
@@ -297,21 +370,27 @@ internal fun rememberInlineDefaultSmsRoleRestoreAction(
     onRefreshInbox: () -> Unit,
     onRolePickerReturned: (isRoleHeld: Boolean) -> Unit,
     onFallbackOpenSettings: () -> Unit,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): () -> Unit {
     val currentOnRefreshInbox by rememberUpdatedState(onRefreshInbox)
     val currentOnRolePickerReturned by rememberUpdatedState(onRolePickerReturned)
     val currentOnFallbackOpenSettings by rememberUpdatedState(onFallbackOpenSettings)
+    val coroutineScope = rememberCoroutineScope()
 
     val roleLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartActivityForResult(),
         ) {
-            val currentlyHeld = smsRoleController.isSmsRoleHeld()
-            backgroundInboxSorter.syncAuthorizationState()
-            if (currentlyHeld) {
-                currentOnRefreshInbox()
+            coroutineScope.launch(ioDispatcher) {
+                val currentlyHeld = smsRoleController.isSmsRoleHeld()
+                backgroundInboxSorter.syncAuthorizationState()
+                if (currentlyHeld) {
+                    currentOnRefreshInbox()
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    currentOnRolePickerReturned(currentlyHeld)
+                }
             }
-            currentOnRolePickerReturned(currentlyHeld)
         }
 
     return remember(smsRoleController, defaultSmsRoleController, roleLauncher) {

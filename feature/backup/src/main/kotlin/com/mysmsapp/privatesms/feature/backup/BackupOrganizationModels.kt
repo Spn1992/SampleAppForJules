@@ -37,12 +37,15 @@ object BackupSettingsAllowlist {
     const val PASSBOOK_MERCHANT_CATEGORY_RULES_KEY: String = "passbook_merchant_category_rules_json"
     const val PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY: String =
         PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
+    const val PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY: String =
+        PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
 
     val PASSBOOK_METADATA_KEYS: Set<String> =
         setOf(
             PASSBOOK_CUSTOM_CATEGORIES_KEY,
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
+            PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
         )
 
     val ALLOWED_KEYS: Set<String> =
@@ -98,6 +101,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_CUSTOM_CATEGORIES_KEY,
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
+            PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
         )
 
     fun isAllowedKey(key: String): Boolean =
@@ -115,6 +119,10 @@ object BackupSettingsAllowlist {
                 val maxDay = PassbookLocalMetadataJsonCodec.MAX_FINANCIAL_MONTH_START_DAY
                 normalizeIntInRange(value = value, validRange = minDay..maxDay)
             }
+            PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY ->
+                PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(value)?.let { decoded ->
+                    PassbookLocalMetadataJsonCodec.encodeCashWalletOpeningBalance(decoded).takeIf { it.isNotEmpty() }
+                }
             NOTIFICATION_QUIET_HOURS_START_MINUTES_KEY,
             NOTIFICATION_QUIET_HOURS_END_MINUTES_KEY,
             -> normalizeIntInRange(value = value, validRange = QUIET_HOURS_MINUTES_RANGE)

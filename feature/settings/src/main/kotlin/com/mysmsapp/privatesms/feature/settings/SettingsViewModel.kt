@@ -39,8 +39,11 @@ import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelSupport
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.notifications.QuietHoursPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.SimSlotChannelDescriptor
@@ -140,6 +143,7 @@ data class SettingsUiState(
     val hideNotificationPreviews: Boolean = false,
     val repeatUnreadIntervalMinutes: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
     val repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
+    val notificationActionSlots: NotificationActionSlotsConfig = NotificationActionSlotsConfig.DEFAULT,
     val quietHoursConfig: QuietHoursConfig = QuietHoursConfig(),
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
     val simpleCharactersEnabled: Boolean = false,
@@ -761,6 +765,7 @@ class SettingsViewModel private constructor(
                             hideNotificationPreviews = prefs.hideNotificationPreviews,
                             repeatUnreadIntervalMinutes = prefs.repeatUnreadIntervalMinutes,
                             repeatUnreadMaxCount = prefs.repeatUnreadMaxCount,
+                            notificationActionSlots = prefs.notificationActionSlots,
                             perSimNotificationChannelsEnabled = prefs.perSimNotificationChannelsEnabled,
                             simNotificationChannels = nextSimChannels,
                             askSimEveryTimeEnabled = prefs.askSimEveryTimeEnabled,
@@ -1942,6 +1947,62 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun onSelectNotificationActionSlot(
+        slotIndex: Int,
+        action: NotificationActionSlotOption,
+    ) {
+        if (slotIndex !in NotificationActionSlotsConfig.SLOT_INDEX_1..NotificationActionSlotsConfig.SLOT_INDEX_3) {
+            return
+        }
+        val updated = _uiState.value.notificationActionSlots.withSlot(slotIndex, action)
+        val statusMessage =
+            context.getString(
+                R.string.settings_status_notification_action_slot_set_format,
+                slotIndex + 1,
+                context.getString(action.labelRes()),
+            )
+        _uiState.update {
+            it.copy(
+                notificationActionSlots = updated,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setNotificationActionSlots(updated)
+        }
+    }
+
+    fun onSelectNotificationShadeMuteDuration(duration: NotificationShadeMuteDuration) {
+        val updated = _uiState.value.notificationActionSlots.copy(defaultMuteDuration = duration)
+        val statusMessage =
+            context.getString(
+                R.string.settings_status_notification_mute_duration_set_format,
+                context.getString(duration.labelRes()),
+            )
+        _uiState.update {
+            it.copy(
+                notificationActionSlots = updated,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setNotificationShadeMuteDuration(duration)
+        }
+    }
+
+    fun onResetNotificationActionSlots() {
+        val statusMessage = context.getString(R.string.settings_status_notification_actions_reset)
+        _uiState.update {
+            it.copy(
+                notificationActionSlots = NotificationActionSlotsConfig.DEFAULT,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.resetNotificationActionSlots()
+        }
+    }
+
     fun onSelectChatFontSize(fontSize: ChatFontSizeOption) {
         _uiState.update {
             it.copy(
@@ -2344,7 +2405,12 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 snackbarEvent =
-                    newSnackbarEvent(context.getString(R.string.settings_status_retention_cleanup_scheduled)),
+                    newSnackbarEvent(
+                        context.getString(
+                            R.string.settings_status_retention_cleanup_scheduled,
+                            it.retentionPreferences.recycleBin.days,
+                        ),
+                    ),
             )
         }
     }
