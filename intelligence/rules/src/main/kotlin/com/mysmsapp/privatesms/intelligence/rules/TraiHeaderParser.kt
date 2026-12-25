@@ -46,6 +46,8 @@ object TraiHeaderParser {
 
     private const val PERSONAL_NUMBER_SUBTITLE = "Personal number"
     private const val TRAI_NUMERIC_LENGTH = 10
+    private const val INDIAN_TOLL_FREE_E164_MIN_LENGTH = 12
+    private const val INDIAN_TOLL_FREE_E164_MAX_LENGTH = 13
 
     fun parse(rawSender: String): TraiHeaderInfo {
         val trimmed = rawSender.trim()
@@ -218,5 +220,10 @@ object TraiHeaderParser {
     private fun isExcludedTraiSeries(digits: String): Boolean =
         (digits.length == TRAI_NUMERIC_LENGTH && (digits.startsWith("140") || digits.startsWith("160"))) ||
             digits.startsWith("91140") ||
-            digits.startsWith("91160")
+            digits.startsWith("91160") ||
+            isIndianTollFreeE164Digits(digits)
+
+    private fun isIndianTollFreeE164Digits(digits: String): Boolean =
+        digits.length in INDIAN_TOLL_FREE_E164_MIN_LENGTH..INDIAN_TOLL_FREE_E164_MAX_LENGTH &&
+            (digits.startsWith("911800") || digits.startsWith("911860"))
 }

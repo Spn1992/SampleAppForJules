@@ -208,6 +208,42 @@ class AwayModeAutoReplyEvaluatorTest {
                     "",
                     "   ",
                     "insert-address-token",
+                    "1408001234",
+                    "01408001234",
+                    "911408001234",
+                    "0911408001234",
+                    "+911408001234",
+                    "00911408001234",
+                    "1600123456",
+                    "01600123456",
+                    "911600123456",
+                    "0911600123456",
+                    "+911600123456",
+                    "00911600123456",
+                    "1800123456",
+                    "01800123456",
+                    "911800123456",
+                    "0911800123456",
+                    "+911800123456",
+                    "00911800123456",
+                    "18001234567",
+                    "018001234567",
+                    "9118001234567",
+                    "09118001234567",
+                    "+9118001234567",
+                    "009118001234567",
+                    "1860123456",
+                    "01860123456",
+                    "911860123456",
+                    "0911860123456",
+                    "+911860123456",
+                    "00911860123456",
+                    "18601234567",
+                    "018601234567",
+                    "9118601234567",
+                    "09118601234567",
+                    "+9118601234567",
+                    "009118601234567",
                 )
 
             nonPersonalSenders.forEach { sender ->
@@ -243,6 +279,41 @@ class AwayModeAutoReplyEvaluatorTest {
                 )
             assertEquals(AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.SELF_NUMBER), selfOutcome)
             assertTrue(sentReplies.isEmpty())
+
+            // Personal Indian mobile, 091-prefixed mobile, Indian STD landline, and international numbers still pass
+            val personalSenders =
+                listOf(
+                    "9876543210",
+                    "+919876543211",
+                    "0919876543212",
+                    "+912212345678",
+                    "01123456789",
+                    "+14085551234",
+                    "+16045551234",
+                )
+
+            personalSenders.forEachIndexed { index, sender ->
+                assertTrue(
+                    "Expected personal sender '$sender' to pass isPersonalPhoneAddress",
+                    AwayModeAutoReplyEvaluator.isPersonalPhoneAddress(sender),
+                )
+                val outcome =
+                    evaluator.evaluateAndReplyIfEligible(
+                        AwayModeInboundCandidate(
+                            senderAddress = sender,
+                            body = "Hello there",
+                            subId = 1,
+                            threadId = 30L + index,
+                            receivedAtEpochMs = now,
+                            isSavedContact = true,
+                        ),
+                    )
+                assertTrue(
+                    "Expected personal sender '$sender' to receive Away Mode reply, got $outcome",
+                    outcome is AwayModeEvaluationOutcome.Replied,
+                )
+            }
+            assertEquals(personalSenders.size, sentReplies.size)
         }
 
     @Test
