@@ -98,11 +98,11 @@ class TransactionDetailUnsavedValidationTest {
         return expense to expense.toFinancialTransaction()
     }
 
-    private fun summaryWith(txn: FinancialTransaction): MonthlyPassbookSummary =
+    private fun summaryWith(vararg txns: FinancialTransaction): MonthlyPassbookSummary =
         MonthlyPassbookSummary(
             monthLabel = "Dec 2026",
-            netSpendPaise = txn.amountPaise,
-            settledExpenseCount = 1,
+            netSpendPaise = txns.first().amountPaise,
+            settledExpenseCount = txns.size,
             excludedInternalTransferPaise = 0L,
             excludedMandateCapPaise = 0L,
             expiredOptOutMandatePaise = 0L,
@@ -112,8 +112,8 @@ class TransactionDetailUnsavedValidationTest {
             openUpcomingMandates = emptyList(),
             expiredMandates = emptyList(),
             mandateRegistrations = emptyList(),
-            settledActivity = listOf(txn),
-            allTransactions = listOf(txn),
+            settledActivity = txns.toList(),
+            allTransactions = txns.toList(),
             syncedReminders = emptyList(),
             spendChartBuckets = emptyList(),
         )
@@ -482,4 +482,182 @@ class TransactionDetailUnsavedValidationTest {
         assertEquals(sms.smsId, openedSmsId)
         assertFalse("commitBufferedChanges(false) should not call onSelectTransaction(null)", dismissCalled)
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `paired transaction navigation bypasses dialog when clean and guards Keep editing, Save, and Discard`() {
+        val (debitSms, debitTxn) = smsFixture()
+        val (refundSms, refundTxn, link) = pairedRefundFixture(debitTxn)
+        var selectedId by mutableStateOf<String?>(debitTxn.id)
+        var dismissCalled = false
+        var savedNote: String? = null
+        var annotationSaves = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = listOf(debitSms, refundSms),
+                            summary = summaryWith(debitTxn, refundTxn),
+                            refundLinks = listOf(link),
+                            selectedTransactionId = selectedId,
+                        ),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = { id ->
+                        if (id == null) dismissCalled = true
+                        selectedId = id
+                    },
+                    onApplyOverride = { _, _, _ -> },
+                    onSaveTransactionCategorySplitsAnnotation = { _, note, _, _, _, _ ->
+                        annotationSaves++
+                        savedNote = note
+                    },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Clean paired navigation jumps directly without prompting (More details auto-expands for linked refunds)
+        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.openPairedButton(refundTxn.id)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_unsaved_changes_dialog").assertDoesNotExist()
+        assertEquals(refundTxn.id, selectedId)
+
+        // Switch back to debit, make a valid edit, and verify Keep editing stays on debit with edits intact
+        selectedId = debitTxn.id
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_note_input").performScrollTo().performTextReplacement("Refund expected")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.openPairedButton(refundTxn.id)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_unsaved_changes_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_unsaved_save_button").assertIsEnabled()
+        composeRule.onNodeWithTag("detail_unsaved_keep_editing_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_unsaved_changes_dialog").assertDoesNotExist()
+        assertEquals(debitTxn.id, selectedId)
+        assertEquals(0, annotationSaves)
+
+        // Tap paired button again -> Save and continue commits edits and navigates without dismissing
+        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.openPairedButton(refundTxn.id)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_unsaved_save_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals("Refund expected", savedNote)
+        assertEquals(1, annotationSaves)
+        assertEquals(refundTxn.id, selectedId)
+        assertFalse("commitBufferedChanges(false) should not call onSelectTransaction(null)", dismissCalled)
+
+        // Switch back, edit note, tap paired button -> Discard navigates without saving
+        selectedId = debitTxn.id
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_note_input").performScrollTo().performTextReplacement("Throwaway edit")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.openPairedButton(refundTxn.id)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_unsaved_discard_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(refundTxn.id, selectedId)
+        assertEquals(1, annotationSaves)
+        assertEquals("Refund expected", savedNote)
+    }
+
+    @Test
+    fun `invalid edits disable Save on paired transaction navigation and recover via Keep editing or Discard`() {
+        val (debitSms, debitTxn) = smsFixture()
+        val (refundSms, refundTxn, link) = pairedRefundFixture(debitTxn)
+        var selectedId by mutableStateOf<String?>(debitTxn.id)
+        var annotationSaves = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = listOf(debitSms, refundSms),
+                            summary = summaryWith(debitTxn, refundTxn),
+                            refundLinks = listOf(link),
+                            selectedTransactionId = selectedId,
+                        ),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = { selectedId = it },
+                    onApplyOverride = { _, _, _ -> },
+                    onSaveTransactionCategorySplitsAnnotation = { _, _, _, _, _, _ -> annotationSaves++ },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("detail_split_categories_toggle_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_split_leg_amount_0").performScrollTo().performTextReplacement("100")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.openPairedButton(refundTxn.id)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("detail_unsaved_changes_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_unsaved_validation_issues").assertIsDisplayed()
+        composeRule.onNodeWithText("Category splits:", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_unsaved_save_button").assertIsNotEnabled()
+        assertEquals(debitTxn.id, selectedId)
+
+        // Keep editing closes dialog and scrolls back to invalid splits editor without navigating
+        composeRule.onNodeWithTag("detail_unsaved_keep_editing_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_unsaved_changes_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("detail_category_splits_editor").assertIsDisplayed()
+        assertEquals(debitTxn.id, selectedId)
+
+        // Discard navigates to paired transaction without saving invalid edits
+        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.openPairedButton(refundTxn.id)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_unsaved_save_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("detail_unsaved_discard_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(refundTxn.id, selectedId)
+        assertEquals(0, annotationSaves)
+    }
+}
+
+private fun pairedRefundFixture(debitTxn: FinancialTransaction): Triple<PassbookSmsRecord, FinancialTransaction, RefundLink> {
+    val refundSms =
+        PassbookSmsRecord(
+            smsId = "sms-refund-1",
+            senderAddress = "AX-HDFCBK",
+            body = "Rs.200.00 credited to HDFC Bank A/c XX4321 refund from Swiggy",
+            timestampEpochMillis = debitTxn.occurredAtEpochMillis + 3_600_000L,
+        )
+    val refundTxn =
+        FinancialTransaction(
+            id = "txn-refund-1",
+            sourceSmsId = refundSms.smsId,
+            accountId = debitTxn.accountId,
+            institution = debitTxn.institution,
+            last4 = debitTxn.last4,
+            accountKind = debitTxn.accountKind,
+            paymentRail = debitTxn.paymentRail,
+            amountPaise = 20_000L,
+            direction = TransactionDirection.CREDIT,
+            state = FinancialTransactionState.POSTED_EXPENSE,
+            merchantRaw = "Swiggy Refund",
+            merchantNormalized = "swiggy",
+            merchantDisplayName = "Swiggy Refund",
+            occurredAtEpochMillis = refundSms.timestampEpochMillis,
+        )
+    val link =
+        RefundLink(
+            refundTransactionId = refundTxn.id,
+            debitTransactionId = debitTxn.id,
+            appliedAmountPaise = 20_000L,
+        )
+    return Triple(refundSms, refundTxn, link)
 }
