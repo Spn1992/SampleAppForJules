@@ -9,6 +9,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -560,7 +564,7 @@ class SchedulerQueueControlsTest {
                             isLoading = false,
                             needsAttentionItems = listOf(attentionItem),
                             retryingScheduleUuids = setOf(attentionItem.scheduleUuid),
-                            statusMessage = "Retrying failed SMS parts…",
+                            statusMessage = "Retrying failed parts…",
                             statusMessageDisplay = SchedulerStatusMessage.RetryingFailedParts,
                         ),
                 )
@@ -569,17 +573,19 @@ class SchedulerQueueControlsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("scheduler_status_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Retrying failed SMS parts…").assertIsDisplayed()
+        composeRule
+            .onNode(hasText("Retrying failed parts…") and hasAnyAncestor(hasTestTag("scheduler_status_banner")))
+            .assertIsDisplayed()
 
         composeRule
             .onNodeWithTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_BUTTON_PREFIX}${attentionItem.scheduleUuid}")
             .performScrollTo()
             .assertIsDisplayed()
             .assertIsNotEnabled()
+            .assertTextContains("Retrying failed parts…")
         composeRule
             .onNodeWithTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_PROGRESS_TAG_PREFIX}${attentionItem.scheduleUuid}")
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Retrying failed parts…").assertIsDisplayed()
     }
 
     private companion object {
