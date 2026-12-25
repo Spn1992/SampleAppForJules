@@ -45,6 +45,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -561,6 +562,197 @@ class WaveN75ScheduledMmsSupportTest {
                 ScheduledSmsRadioDispatcher.FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE,
                 updated.orderedParts.single().failureReason,
             )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun editingFailedMmsClearsCorrelationIgnoresLateOutcomeAndSendsEditedContentOnRetry() =
+        runTest {
+            val payload = "EDITED-RETRY-PAYLOAD".encodeToByteArray()
+            val loader =
+                fakeLoader {
+                    MmsAttachmentInput(contentType = "image/jpeg", bytes = payload, filename = "edited.jpg")
+                }
+            val now = 1_750_000_000_000L
+            val firstDue = now + 60_000L
+
+            val bundle =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 107L,
+                    recipientAddresses = listOf("+15550008888"),
+                    recipientDisplayName = "Heidi",
+                    bodyText = "Original caption",
+                    mmsSubject = "Original subject",
+                    attachments =
+                        listOf(
+                            DraftMmsAttachment("content://picker/edited", "image/jpeg", "edited.jpg", 20L),
+                        ),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = firstDue,
+                    nowEpochMillis = now,
+                )
+            val scheduleUuid = bundle.message.scheduleUuid
+            val stagedFile = File(filesRoot, bundle.orderedAttachments.single().relativeFilePath)
+            val dao = database.scheduledMessageLedgerDao()
+
+            // Initial dispatch correlates providerMmsId and mmsTransferId, then fails asynchronously.
+            assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = firstDue))
+            val inFlight = dao.getWithParts(scheduleUuid)!!
+            val staleProviderMmsId = inFlight.message.providerMmsId!!
+            assertNotNull(inFlight.message.mmsTransferId)
+            dispatcher.onMmsTransferOutcome(
+                mmsId = staleProviderMmsId,
+                succeeded = false,
+                nowEpochMillis = firstDue + 1_000L,
+            )
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, dao.getWithParts(scheduleUuid)!!.message.state)
+
+            // Editing the failed MMS must clear correlation IDs while preserving staged attachments.
+            val editedDue = firstDue + 120_000L
+            val edited =
+                dispatcher.updateScheduledMessage(
+                    scheduleUuid = scheduleUuid,
+                    scheduledForEpochMillis = editedDue,
+                    bodyText = "Edited caption",
+                    mmsSubject = "Edited subject",
+                    updateMmsSubject = true,
+                    nowEpochMillis = firstDue + 2_000L,
+                )
+            assertNotNull(edited)
+            assertEquals(ScheduledMessageState.SCHEDULED.name, edited!!.message.state)
+            assertNull(edited.message.providerMmsId)
+            assertNull(edited.message.mmsTransferId)
+            assertTrue("Staged file must remain intact after edit", stagedFile.exists())
+
+            // A late carrier callback for the old providerMmsId must be ignored.
+            val lateOutcome =
+                dispatcher.onMmsTransferOutcome(
+                    mmsId = staleProviderMmsId,
+                    succeeded = true,
+                    nowEpochMillis = firstDue + 3_000L,
+                )
+            assertNull(lateOutcome)
+            val afterLateOutcome = dao.getWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.SCHEDULED.name, afterLateOutcome.message.state)
+            assertNull(afterLateOutcome.message.providerMmsId)
+            assertTrue("Late callback for old providerMmsId must not delete staged file", stagedFile.exists())
+
+            // Simulate a pre-send failure (missing SMS role) when the edited message becomes due.
+            smsRoleHeld.set(false)
+            assertFalse(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = editedDue))
+            val failedAfterEdit = dao.getWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, failedAfterEdit.message.state)
+            assertNull(failedAfterEdit.message.providerMmsId)
+            assertEquals(1, fakeMmsTransport.requests.size)
+
+            // Restore SMS role and manually retry: must send fresh edited content, not retry stale ID.
+            smsRoleHeld.set(true)
+            val retriedCount = dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = editedDue + 1_000L)
+            assertEquals(1, retriedCount)
+            assertTrue("Retry after edit must not reuse stale providerMmsId", fakeMmsTransport.retriedMmsIds.isEmpty())
+            assertEquals(2, fakeMmsTransport.requests.size)
+            val editedRequest = fakeMmsTransport.requests.last()
+            assertEquals("Edited caption", editedRequest.textBody)
+            assertEquals("Edited subject", editedRequest.subject)
+            assertEquals(1, editedRequest.attachments.size)
+            assertArrayEquals(payload, editedRequest.attachments.single().bytes)
+
+            val newProviderMmsId = dao.getWithParts(scheduleUuid)!!.message.providerMmsId!!
+            assertNotEquals(staleProviderMmsId, newProviderMmsId)
+            assertEquals(
+                ScheduledMessageState.SENT,
+                dispatcher.onMmsTransferOutcome(
+                    mmsId = newProviderMmsId,
+                    succeeded = true,
+                    nowEpochMillis = editedDue + 2_000L,
+                ),
+            )
+            assertFalse("Staged file should be deleted once edited retry succeeds", stagedFile.exists())
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun onMmsTransferOutcomeIgnoresScheduledAndPausedRowsWithStaleProviderMmsId() =
+        runTest {
+            val payload = "LEGACY-CORRELATION-PAYLOAD".encodeToByteArray()
+            val loader =
+                fakeLoader {
+                    MmsAttachmentInput(contentType = "image/png", bytes = payload, filename = "legacy.png")
+                }
+            val now = 1_750_000_000_000L
+            val due = now + 60_000L
+
+            val bundle =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 108L,
+                    recipientAddresses = listOf("+15550009999"),
+                    recipientDisplayName = "Ivan",
+                    bodyText = "Legacy stale correlation",
+                    attachments =
+                        listOf(
+                            DraftMmsAttachment("content://picker/legacy", "image/png", "legacy.png", 26L),
+                        ),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = due,
+                    nowEpochMillis = now,
+                )
+            val scheduleUuid = bundle.message.scheduleUuid
+            val stagedFile = File(filesRoot, bundle.orderedAttachments.single().relativeFilePath)
+            val dao = database.scheduledMessageLedgerDao()
+            val legacyProviderMmsId = 777L
+
+            // Simulate a legacy pre-fix row retaining a stale providerMmsId while SCHEDULED.
+            dao.replaceScheduledMessageWithParts(
+                message =
+                    bundle.message.copy(
+                        providerMmsId = legacyProviderMmsId,
+                        mmsTransferId = "legacy-tx-777",
+                        state = ScheduledMessageState.SCHEDULED.name,
+                    ),
+                parts = bundle.orderedParts,
+            )
+            assertNull(
+                dispatcher.onMmsTransferOutcome(
+                    mmsId = legacyProviderMmsId,
+                    succeeded = true,
+                    nowEpochMillis = now + 1_000L,
+                ),
+            )
+            assertEquals(ScheduledMessageState.SCHEDULED.name, dao.getWithParts(scheduleUuid)!!.message.state)
+            assertTrue("SCHEDULED row must ignore late callback and keep staged file", stagedFile.exists())
+
+            // PAUSED row with stale providerMmsId must also ignore late callbacks.
+            dao.updateMessageState(
+                scheduleUuid = scheduleUuid,
+                state = ScheduledMessageState.PAUSED.name,
+                updatedAtEpochMillis = now + 2_000L,
+            )
+            assertNull(
+                dispatcher.onMmsTransferOutcome(
+                    mmsId = legacyProviderMmsId,
+                    succeeded = false,
+                    nowEpochMillis = now + 3_000L,
+                ),
+            )
+            assertEquals(ScheduledMessageState.PAUSED.name, dao.getWithParts(scheduleUuid)!!.message.state)
+            assertTrue("PAUSED row must ignore late callback and keep staged file", stagedFile.exists())
+
+            // Unedited NEEDS_ATTENTION row with matching providerMmsId still accepts legitimate late outcomes.
+            dao.updateMessageState(
+                scheduleUuid = scheduleUuid,
+                state = ScheduledMessageState.NEEDS_ATTENTION.name,
+                updatedAtEpochMillis = now + 4_000L,
+            )
+            assertEquals(
+                ScheduledMessageState.SENT,
+                dispatcher.onMmsTransferOutcome(
+                    mmsId = legacyProviderMmsId,
+                    succeeded = true,
+                    nowEpochMillis = now + 5_000L,
+                ),
+            )
+            assertEquals(ScheduledMessageState.SENT.name, dao.getWithParts(scheduleUuid)!!.message.state)
+            assertFalse("Staged file should be deleted when late success resolves NEEDS_ATTENTION", stagedFile.exists())
         }
 
     private fun fakeLoader(read: (Uri) -> MmsAttachmentInput?): MmsAttachmentUriLoader =
