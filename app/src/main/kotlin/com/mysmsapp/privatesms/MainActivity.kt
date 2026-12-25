@@ -174,6 +174,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -5719,10 +5720,12 @@ internal fun InboxThreadRow(
                                     .clip(CircleShape),
                         )
                     } else {
-                        Text(
-                            text = thread.avatarInitials,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = avatarFg,
+                        DecorativeInitialsCircle(
+                            initials = thread.avatarInitials,
+                            size = 48.dp,
+                            containerColor = avatarBg,
+                            contentColor = avatarFg,
+                            textStyle = MaterialTheme.typography.titleMedium,
                         )
                     }
                 }

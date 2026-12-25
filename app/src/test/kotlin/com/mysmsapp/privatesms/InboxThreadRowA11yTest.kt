@@ -8,13 +8,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -26,6 +30,7 @@ import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -76,7 +81,7 @@ class InboxThreadRowA11yTest {
 
         assertNoNestedInteractiveNodes(composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode())
         assertNoNestedInteractiveNodes(composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
-        assertSiblingRolesAndTouchTargets(thread.threadKey)
+        assertSiblingRolesAndTouchTargets(thread)
 
         composeRule.onNodeWithTag(InboxTestTags.threadSelectAvatar(thread.threadKey)).performClick()
         composeRule.waitForIdle()
@@ -152,14 +157,21 @@ class InboxThreadRowA11yTest {
         composeRule.waitForIdle()
     }
 
-    private fun assertSiblingRolesAndTouchTargets(threadKey: String) {
-        composeRule
-            .onNodeWithTag(InboxTestTags.threadSelectAvatar(threadKey))
+    private fun assertSiblingRolesAndTouchTargets(thread: InboxThreadSummary) {
+        val threadKey = thread.threadKey
+        val avatarCheckbox = composeRule.onNodeWithTag(InboxTestTags.threadSelectAvatar(threadKey))
+        avatarCheckbox
             .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+            .assertContentDescriptionEquals("Select ${thread.displayTitle} for more actions")
+        assertNull(
+            "Unselected photo-less avatar checkbox must not expose raw initials in SemanticsProperties.Text",
+            avatarCheckbox.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text),
+        )
+        composeRule.onAllNodesWithText(thread.avatarInitials).assertCountEquals(0)
 
         val bodyNode = composeRule.onNodeWithTag(InboxTestTags.threadRow(threadKey))
         bodyNode

@@ -182,6 +182,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MultiNumberContactPickerDialog
@@ -209,6 +210,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -4347,21 +4349,19 @@ private fun GroupParticipantRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Surface(
-            color = colors.secondaryContainer,
-            shape = CircleShape,
-            modifier = Modifier.size(40.dp),
+        DecorativeInitialsCircle(
+            initials = participant.initials,
+            size = 40.dp,
+            containerColor = colors.secondaryContainer,
+            contentColor = colors.onSecondaryContainer,
+            textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+        )
+        Column(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .mergedSemanticGroup(),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = participant.initials,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSecondaryContainer,
-                    maxLines = 1,
-                )
-            }
-        }
-        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = participant.primaryLabel,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -4930,13 +4930,13 @@ private fun ConversationTopBarContactAvatar(
                     },
                 ),
     ) {
-        Surface(
-            color = colors.secondaryContainer,
-            shape = CircleShape,
-            modifier = Modifier.size(40.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (contactBitmap != null) {
+        if (contactBitmap != null) {
+            Surface(
+                color = colors.secondaryContainer,
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     Image(
                         bitmap = contactBitmap,
                         contentDescription = null,
@@ -4947,14 +4947,23 @@ private fun ConversationTopBarContactAvatar(
                                 .clip(CircleShape)
                                 .decorativeSemantics(),
                     )
-                } else if (avatarInitials != null) {
-                    Text(
-                        text = avatarInitials,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = colors.onSecondaryContainer,
-                        modifier = Modifier.decorativeSemantics(),
-                    )
-                } else {
+                }
+            }
+        } else if (avatarInitials != null) {
+            DecorativeInitialsCircle(
+                initials = avatarInitials,
+                size = 40.dp,
+                containerColor = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+                textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            )
+        } else {
+            Surface(
+                color = colors.secondaryContainer,
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Outlined.Person,
                         contentDescription = null,
@@ -5479,6 +5488,9 @@ private fun GroupOverlappingAvatarBadge(
     val badgeWidth = (44f * fontScale).dp
     val firstInitials = participants.getOrNull(0)?.initials ?: "G"
     val secondInitials = participants.getOrNull(1)?.initials ?: "+"
+    val actionLabel = stringResource(R.string.inbox_view_group_participants_action)
+    val badgeBorder = BorderStroke(1.5.dp, colors.surfaceContainerLow)
+    val initialsStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
     Box(
         modifier =
             modifier
@@ -5487,9 +5499,11 @@ private fun GroupOverlappingAvatarBadge(
                 .clip(MaterialTheme.shapes.medium)
                 .clickable(
                     role = Role.Button,
-                    onClickLabel = stringResource(R.string.inbox_view_group_participants_action),
+                    onClickLabel = actionLabel,
                     onClick = onClick,
-                ).testTag("conversation_group_avatar_badge"),
+                ).semantics {
+                    contentDescription = actionLabel
+                }.testTag("conversation_group_avatar_badge"),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -5498,44 +5512,24 @@ private fun GroupOverlappingAvatarBadge(
                     .width(badgeWidth)
                     .height(avatarSize),
         ) {
-            Surface(
-                color = colors.tertiaryContainer,
-                shape = CircleShape,
-                border = BorderStroke(1.5.dp, colors.surfaceContainerLow),
-                modifier =
-                    Modifier
-                        .size(avatarSize)
-                        .align(Alignment.CenterEnd),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = secondInitials,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onTertiaryContainer,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-            Surface(
-                color = colors.secondaryContainer,
-                shape = CircleShape,
-                border = BorderStroke(1.5.dp, colors.surfaceContainerLow),
-                modifier =
-                    Modifier
-                        .size(avatarSize)
-                        .align(Alignment.CenterStart),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = firstInitials,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSecondaryContainer,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
+            DecorativeInitialsCircle(
+                initials = secondInitials,
+                size = avatarSize,
+                containerColor = colors.tertiaryContainer,
+                contentColor = colors.onTertiaryContainer,
+                textStyle = initialsStyle,
+                border = badgeBorder,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+            DecorativeInitialsCircle(
+                initials = firstInitials,
+                size = avatarSize,
+                containerColor = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+                textStyle = initialsStyle,
+                border = badgeBorder,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
         }
     }
 }

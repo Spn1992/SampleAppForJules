@@ -23,7 +23,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -859,6 +861,45 @@ class SemanticModifierHelpersTest {
         composeRule.onAllNodesWithText("AS").assertCountEquals(0)
         composeRule.onAllNodesWithContentDescription("Decorative star").assertCountEquals(0)
         composeRule.onAllNodesWithText("Aarav Sharma").assertCountEquals(1)
+    }
+
+    @Test
+    fun decorativeInitialsCircle_setsHideFromAccessibilityWithEmptyTextAndDoesNotLeakIntoInteractiveParent() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    DecorativeInitialsCircle(
+                        initials = "JD",
+                        modifier = Modifier.testTag("standalone_initials_circle"),
+                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .clickable(role = Role.Button, onClick = {})
+                                .semantics { contentDescription = "View group participants" }
+                                .testTag("interactive_initials_wrapper"),
+                    ) {
+                        DecorativeInitialsCircle(initials = "AK")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val standalone = composeRule.onNodeWithTag("standalone_initials_circle", useUnmergedTree = false)
+        standalone.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
+        assertNull(standalone.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text))
+        assertNull(standalone.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription))
+
+        val wrapper = composeRule.onNodeWithTag("interactive_initials_wrapper", useUnmergedTree = false)
+        wrapper
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertContentDescriptionEquals("View group participants")
+        assertNull(wrapper.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text))
+
+        composeRule.onAllNodesWithText("JD").assertCountEquals(0)
+        composeRule.onAllNodesWithText("AK").assertCountEquals(0)
     }
 
     @Test
