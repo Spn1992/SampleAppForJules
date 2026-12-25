@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleType
@@ -266,4 +268,156 @@ class BlockingScreenAndViewModelTest {
             repo.removeRule(keywordRule.ruleId)
             assertEquals(3, dao.getAllRules().size)
         }
+
+    @Test
+    fun blockingRepository_blockQuarantinedSenders_deduplicatesReEnablesPausedAndSkipsBlankInvalid() =
+        runTest {
+            val dao = InMemoryBlockRuleDao()
+            val now = 1_740_000_000_000L
+            dao.upsertRule(
+                BlockRuleEntity(
+                    ruleId = "active-sender",
+                    ruleType = BlockRuleType.SENDER.name,
+                    pattern = "+919900112233",
+                    normalizedPattern = "+919900112233",
+                    createdAtEpochMillis = now - 2_000L,
+                    updatedAtEpochMillis = now - 2_000L,
+                    isEnabled = true,
+                ),
+            )
+            dao.upsertRule(
+                BlockRuleEntity(
+                    ruleId = "paused-sender",
+                    ruleType = BlockRuleType.SENDER.name,
+                    pattern = "+918800112233",
+                    normalizedPattern = "+918800112233",
+                    createdAtEpochMillis = now - 1_000L,
+                    updatedAtEpochMillis = now - 1_000L,
+                    isEnabled = false,
+                ),
+            )
+            val repo = BlockingRepository(dao)
+
+            val result =
+                repo.blockQuarantinedSenders(
+                    senderAddresses =
+                        listOf(
+                            "+91 98765-43210",
+                            "+919876543210",
+                            "+91 88001-12233",
+                            "+919900112233",
+                            "",
+                            "   ",
+                            "---",
+                        ),
+                    nowEpochMillis = now,
+                )
+
+            assertEquals(1, result.blockedCount)
+            assertEquals(1, result.reEnabledCount)
+            assertEquals(1, result.alreadyBlockedCount)
+            assertEquals(3, result.skippedInvalidCount)
+            assertEquals(2, result.newlyActiveCount)
+
+            val allRules = dao.getAllRules()
+            assertEquals(3, allRules.size)
+            assertTrue(allRules.all { it.ruleType == BlockRuleType.SENDER.name && it.isEnabled })
+            assertTrue(allRules.any { it.ruleId == "paused-sender" && it.isEnabled && it.updatedAtEpochMillis == now })
+            assertTrue(allRules.any { it.normalizedPattern == "+919876543210" })
+        }
+
+    @Test
+    fun quarantinedReviewModal_showsBlockSenderForSpamAndKeyword() {
+        val spamItem =
+            QuarantinedMessageItem(
+                smsId = "sms:1",
+                senderAddress = "+919876543210",
+                body = "Win cash now",
+                timestampEpochMillis = 1_740_000_000_000L,
+                reason = QuarantineReason.Spam,
+            )
+        val keywordItem =
+            QuarantinedMessageItem(
+                smsId = "sms:2",
+                senderAddress = "AX-PROMO",
+                body = "Claim jackpot prize",
+                timestampEpochMillis = 1_740_000_001_000L,
+                reason =
+                    QuarantineReason.BlockedRule(
+                        ruleId = "r-kw",
+                        ruleType = BlockRuleType.KEYWORD,
+                        pattern = "jackpot",
+                        ruleKind = BlockingRuleKind.KEYWORD,
+                    ),
+            )
+        var blockedItem: QuarantinedMessageItem? = null
+        var uiState by mutableStateOf(
+            BlockingUiState(
+                selectedTab = BlockingTab.QUARANTINED,
+                activeOverlay = BlockingOverlayState.ReviewingQuarantined(spamItem),
+            ),
+        )
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state = uiState,
+                    onBlockQuarantinedSender = { blockedItem = it },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("quarantined_review_block_sender_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(spamItem, blockedItem)
+
+        uiState = uiState.copy(activeOverlay = BlockingOverlayState.ReviewingQuarantined(keywordItem))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quarantined_review_block_sender_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun quarantinedReviewModal_hidesBlockSenderForBlankOrActiveSenderRule() {
+        val blankSenderItem =
+            QuarantinedMessageItem(
+                smsId = "sms:3",
+                senderAddress = "   ",
+                body = "Unknown sender spam",
+                timestampEpochMillis = 1_740_000_002_000L,
+                reason = QuarantineReason.UnknownSender,
+            )
+        val senderBlockedItem =
+            QuarantinedMessageItem(
+                smsId = "sms:4",
+                senderAddress = "+919900112233",
+                body = "Already blocked sender",
+                timestampEpochMillis = 1_740_000_003_000L,
+                reason =
+                    QuarantineReason.BlockedRule(
+                        ruleId = "r-sender",
+                        ruleType = BlockRuleType.SENDER,
+                        pattern = "+919900112233",
+                        ruleKind = BlockingRuleKind.SENDER,
+                    ),
+            )
+        var uiState by mutableStateOf(
+            BlockingUiState(
+                selectedTab = BlockingTab.QUARANTINED,
+                activeOverlay = BlockingOverlayState.ReviewingQuarantined(blankSenderItem),
+            ),
+        )
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(state = uiState)
+            }
+        }
+
+        composeRule.onNodeWithTag("quarantined_review_block_sender_button").assertDoesNotExist()
+
+        uiState = uiState.copy(activeOverlay = BlockingOverlayState.ReviewingQuarantined(senderBlockedItem))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quarantined_review_block_sender_button").assertDoesNotExist()
+    }
 }

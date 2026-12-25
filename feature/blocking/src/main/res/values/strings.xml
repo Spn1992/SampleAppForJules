@@ -23,6 +23,7 @@
     <string name="blocking_restore">Restore</string>
     <string name="blocking_delete_quarantined_cd_format">Delete quarantined message from %1$s</string>
     <string name="blocking_restore_to_inbox">Restore to inbox</string>
+    <string name="blocking_block_sender">Block sender</string>
     <string name="blocking_report_1909">Report 1909</string>
     <string name="blocking_delete">Delete</string>
     <string name="blocking_close">Close</string>
@@ -117,6 +118,10 @@
     <string name="blocking_status_restored_with_rule">Message restored to inbox. Your %1$s block rule remains active.</string>
     <string name="blocking_status_restored">Message restored to inbox.</string>
     <string name="blocking_error_restore">Could not restore message. Please try again.</string>
+    <string name="blocking_status_sender_blocked">Blocked %1$s.</string>
+    <string name="blocking_status_sender_already_blocked">%1$s is already blocked.</string>
+    <string name="blocking_status_sender_block_invalid">Could not block sender because the address is unavailable.</string>
+    <string name="blocking_error_block_sender">Could not block sender. Please try again.</string>
     <string name="blocking_error_delete_quarantined">Could not remove quarantined message. Make sure this app is your default SMS app and try again.</string>
     <string name="blocking_error_rule_value_empty">Enter a value to block.</string>
     <string name="blocking_error_keyword_min_length">Keyword must be at least 2 characters.</string>
@@ -186,6 +191,7 @@
     <string name="blocking_quarantine_select_all_cta">Select all visible</string>
     <string name="blocking_quarantine_clear_selection_cta">Clear selection</string>
     <string name="blocking_quarantine_restore_selected_cta">Restore selected</string>
+    <string name="blocking_quarantine_block_selected_cta">Block senders</string>
     <string name="blocking_quarantine_delete_selected_cta">Delete selected</string>
     <string name="blocking_quarantine_empty_cta">Empty quarantine</string>
     <string name="blocking_quarantine_empty_filtered_cta">Empty matching</string>
@@ -219,6 +225,14 @@
         <item quantity="other">Restored %1$d messages to inbox. Broader block rules remain active.</item>
     </plurals>
     <string name="blocking_error_bulk_restore">Could not restore selected messages. Please try again.</string>
+    <plurals name="blocking_status_bulk_senders_blocked">
+        <item quantity="one">Blocked %1$d sender.</item>
+        <item quantity="other">Blocked %1$d senders.</item>
+    </plurals>
+    <string name="blocking_status_bulk_senders_already_blocked">All selected senders are already blocked.</string>
+    <string name="blocking_status_bulk_senders_already_blocked_or_invalid">Selected senders are already blocked or unavailable.</string>
+    <string name="blocking_status_bulk_senders_invalid">No valid sender addresses to block.</string>
+    <string name="blocking_error_bulk_block_senders">Could not block selected senders. Please try again.</string>
     <plurals name="blocking_status_bulk_moved_to_bin">
         <item quantity="one">Moved %1$d quarantined message to Recycle Bin.</item>
         <item quantity="other">Moved %1$d quarantined messages to Recycle Bin.</item>

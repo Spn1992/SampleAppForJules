@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 
 @Composable
@@ -177,6 +178,7 @@ internal fun QuarantineSelectionBar(
     onRestoreSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     modifier: Modifier = Modifier,
+    onBlockSelectedSenders: () -> Unit = {},
 ) {
     PrivateSmsBulkSelectionBar(
         selectedCountText =
@@ -205,6 +207,13 @@ internal fun QuarantineSelectionBar(
                     .testTag("blocking_quarantine_bulk_restore_btn"),
         ) {
             Text(text = stringResource(R.string.blocking_quarantine_restore_selected_cta))
+        }
+        PrivateSmsOutlinedButton(
+            onClick = onBlockSelectedSenders,
+            enabled = selectedCount > 0,
+            modifier = Modifier.testTag("blocking_quarantine_bulk_block_btn"),
+        ) {
+            Text(text = stringResource(R.string.blocking_quarantine_block_selected_cta))
         }
         OutlinedButton(
             onClick = onDeleteSelected,
