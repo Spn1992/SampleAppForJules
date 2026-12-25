@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import android.app.Application
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -200,7 +201,7 @@ class WaveN538BudgetGlobalScopeGuardsTest {
                     .alertLevel,
             )
 
-            // Unfiltered dismissal persists globally
+            // Unfiltered dismissal persists globally with active month and removes banner
             vm.toggleAccountFilter(hdfcId)
             vm.dismissBudgetAlert(
                 scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
@@ -213,6 +214,204 @@ class WaveN538BudgetGlobalScopeGuardsTest {
                     .getAllSnapshot()
                     .first { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
             assertEquals(BudgetAlertLevel.EXCEEDED_100.name, persistedAfterGlobalDismiss.dismissedAlertLevel)
+            assertEquals("2026-11", persistedAfterGlobalDismiss.dismissedYearMonth)
+            assertTrue(
+                "Unfiltered recurring dismissal must remove active alert banner for the current month",
+                vm.uiState.value.budgetSummary.activeAlerts
+                    .none { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL },
+            )
+            assertTrue(
+                vm.uiState.value.budgetSummary.overallProgress
+                    ?.isAlertDismissed == true,
+            )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun recurringBudgetAlertDismissal_persistsActiveMonthRestoresInOtherMonthAndIsolatesFilteredByMonth() =
+        runBlocking {
+            val octoberCorpus =
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "n627-oct-hdfc-swiggy",
+                        senderAddress = "HDFCBK",
+                        body =
+                            "Rs.1,700.00 debited from A/c XX1234 to VPA swiggy@axisbank on 14-Oct-26. " +
+                                "UPI Ref 631810001122. Avl Bal Rs.48,652.00.",
+                        timestampEpochMillis = utcEpochN538(2026, 10, 14),
+                    ),
+                    PassbookSmsRecord(
+                        smsId = "n627-oct-icici-swiggy",
+                        senderAddress = "ICICIB",
+                        body =
+                            "Rs.500.00 debited from A/c XX5678 to VPA swiggy@axisbank on 18-Oct-26. " +
+                                "UPI Ref 632210003344. Avl Bal Rs.23,000.00.",
+                        timestampEpochMillis = utcEpochN538(2026, 10, 18),
+                    ),
+                )
+            val vm = createSeededViewModel(messages = multiAccountCorpusN538() + octoberCorpus)
+            vm.setBudgetForCategoryKey(categoryKey = null, limitPaise = 200_000L, monthOnly = false)
+            val hdfcId =
+                vm.uiState.value.summary.accounts
+                    .first { it.last4 == "1234" }
+                    .accountId
+
+            // 1. Account-filtered recurring dismissal in 2026-11 must not leak to 2026-10
+            assertEquals(
+                "2026-11",
+                vm.uiState.value.selectedYearMonth
+                    ?.toString(),
+            )
+            vm.toggleAccountFilter(hdfcId)
+            val novFilteredAlert =
+                vm.uiState.value.budgetSummary.activeAlerts
+                    .first { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
+            assertEquals(BudgetAlertLevel.WARNING_80, novFilteredAlert.alertLevel)
+
+            vm.dismissBudgetAlert(
+                scopeKey = novFilteredAlert.scopeKey,
+                yearMonth = novFilteredAlert.yearMonth,
+                level = novFilteredAlert.alertLevel,
+            )
+            assertTrue(
+                vm.uiState.value.budgetSummary.activeAlerts
+                    .none { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL },
+            )
+
+            vm.previousMonth()
+            composeRule.waitUntil(3_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                vm.uiState.value.selectedYearMonth
+                    ?.toString() == "2026-10"
+            }
+            assertEquals(
+                "2026-10",
+                vm.uiState.value.selectedYearMonth
+                    ?.toString(),
+            )
+            assertEquals(
+                BudgetAlertLevel.WARNING_80,
+                vm.uiState.value.budgetSummary.activeAlerts
+                    .first { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
+                    .alertLevel,
+            )
+            assertFalse(
+                vm.uiState.value.budgetSummary.overallProgress
+                    ?.isAlertDismissed == true,
+            )
+
+            // Returning to 2026-11 keeps the filtered dismissal active for 2026-11
+            vm.nextMonth()
+            composeRule.waitUntil(3_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                vm.uiState.value.selectedYearMonth
+                    ?.toString() == "2026-11"
+            }
+            assertEquals(
+                "2026-11",
+                vm.uiState.value.selectedYearMonth
+                    ?.toString(),
+            )
+            assertTrue(
+                vm.uiState.value.budgetSummary.activeAlerts
+                    .none { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL },
+            )
+
+            // 2. Unfiltered recurring dismissal in 2026-11 persists dismissedYearMonth and restores in 2026-10
+            vm.toggleAccountFilter(hdfcId)
+            assertNull(vm.uiState.value.selectedAccountId)
+            val novGlobalAlert =
+                vm.uiState.value.budgetSummary.activeAlerts
+                    .first { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
+            assertEquals(BudgetAlertLevel.EXCEEDED_100, novGlobalAlert.alertLevel)
+
+            vm.dismissBudgetAlert(
+                scopeKey = novGlobalAlert.scopeKey,
+                yearMonth = novGlobalAlert.yearMonth,
+                level = novGlobalAlert.alertLevel,
+            )
+            val persisted =
+                database
+                    .passbookMonthlyBudgetDao()
+                    .getAllSnapshot()
+                    .first { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
+            assertEquals(BudgetAlertLevel.EXCEEDED_100.name, persisted.dismissedAlertLevel)
+            assertEquals("2026-11", persisted.dismissedYearMonth)
+            assertTrue(
+                vm.uiState.value.budgetSummary.activeAlerts
+                    .none { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL },
+            )
+            assertTrue(
+                vm.uiState.value.budgetSummary.overallProgress
+                    ?.isAlertDismissed == true,
+            )
+
+            // Navigating to 2026-10 restores the recurring alert banner
+            vm.previousMonth()
+            composeRule.waitUntil(3_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                vm.uiState.value.selectedYearMonth
+                    ?.toString() == "2026-10"
+            }
+            assertEquals(
+                "2026-10",
+                vm.uiState.value.selectedYearMonth
+                    ?.toString(),
+            )
+            assertEquals(
+                BudgetAlertLevel.EXCEEDED_100,
+                vm.uiState.value.budgetSummary.activeAlerts
+                    .first { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
+                    .alertLevel,
+            )
+            assertFalse(
+                vm.uiState.value.budgetSummary.overallProgress
+                    ?.isAlertDismissed == true,
+            )
+
+            // Returning to 2026-11 keeps the banner dismissed
+            vm.nextMonth()
+            composeRule.waitUntil(3_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                vm.uiState.value.selectedYearMonth
+                    ?.toString() == "2026-11"
+            }
+            assertEquals(
+                "2026-11",
+                vm.uiState.value.selectedYearMonth
+                    ?.toString(),
+            )
+            assertTrue(
+                vm.uiState.value.budgetSummary.activeAlerts
+                    .none { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL },
+            )
+        }
+
+    @Test
+    fun recurringBudgetAlertDismissal_whenSelectedYearMonthIsNull_persistsNullDismissedYearMonthSafely() =
+        runBlocking {
+            val budgetStore =
+                RoomPassbookBudgetStore(
+                    dao = database.passbookMonthlyBudgetDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            val vm = PassbookViewModel(repository = repository, engine = engine, budgetStore = budgetStore)
+            assertNull(vm.uiState.value.selectedYearMonth)
+            vm.setBudgetForCategoryKey(categoryKey = null, limitPaise = 200_000L, monthOnly = false)
+
+            vm.dismissBudgetAlert(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                level = BudgetAlertLevel.EXCEEDED_100,
+            )
+
+            val persisted =
+                database
+                    .passbookMonthlyBudgetDao()
+                    .getAllSnapshot()
+                    .first { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
+            assertEquals(BudgetAlertLevel.EXCEEDED_100.name, persisted.dismissedAlertLevel)
+            assertNull(persisted.dismissedYearMonth)
         }
 
     @Test

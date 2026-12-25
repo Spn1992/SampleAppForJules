@@ -93,6 +93,7 @@ data class FilteredBudgetAlertDismissalKey(
     val scopeKey: String,
     val yearMonth: String,
     val alertLevel: BudgetAlertLevel,
+    val dismissedYearMonth: String = yearMonth,
 )
 
 /**
