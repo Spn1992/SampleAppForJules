@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -653,6 +654,17 @@ internal fun SettingsSmartSortingCard(
     onResortAllMessages: () -> Unit,
     modifier: Modifier = Modifier,
     onCreateCustomFolder: (String) -> Unit = {},
+    onCreateCustomFolderWithStyle: ((name: String, iconKey: String?, accentColorKey: String?) -> Unit)? = null,
+    onUpdateCustomFolder: (
+        (
+            folderId: String,
+            oldName: String,
+            newName: String,
+            iconKey: String?,
+            accentColorKey: String?,
+        ) -> Unit
+    )? = null,
+    onMoveCustomFolder: (folderId: String, moveUp: Boolean) -> Unit = { _, _ -> },
     savedKeywordRules: List<SavedKeywordRuleSummary> = emptyList(),
     onUpdateMoveRule: (
         ruleId: String,
@@ -999,60 +1011,18 @@ internal fun SettingsSmartSortingCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    customFolders.forEach { folder ->
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = folder.displayName,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { renamingFolder = folder },
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(SettingsTestTags.renameFolderButton(folder.folderId)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Edit,
-                                        contentDescription =
-                                            stringResource(
-                                                R.string.settings_smart_sorting_rename_folder_cd,
-                                                folder.displayName,
-                                            ),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { pendingDeleteFolder = folder },
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(SettingsTestTags.deleteFolderButton(folder.folderId)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription =
-                                            stringResource(
-                                                R.string.settings_smart_sorting_delete_folder_cd,
-                                                folder.displayName,
-                                            ),
-                                        tint = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
-                        }
+                    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                    customFolders.forEachIndexed { index, folder ->
+                        SettingsCustomFolderRow(
+                            folder = folder,
+                            canMoveUp = index > 0,
+                            canMoveDown = index < customFolders.lastIndex,
+                            isDarkTheme = isDarkTheme,
+                            onMoveUp = { onMoveCustomFolder(folder.folderId, true) },
+                            onMoveDown = { onMoveCustomFolder(folder.folderId, false) },
+                            onEdit = { renamingFolder = folder },
+                            onDelete = { pendingDeleteFolder = folder },
+                        )
                     }
                 }
 
@@ -1096,6 +1066,13 @@ internal fun SettingsSmartSortingCard(
                 onCreateCustomFolder(trimmed)
                 showCreateFolderDialog = false
             },
+            onCreateWithStyle =
+                onCreateCustomFolderWithStyle?.let { handler ->
+                    { trimmed, iconKey, accentColorKey ->
+                        handler(trimmed, iconKey, accentColorKey)
+                        showCreateFolderDialog = false
+                    }
+                },
             onDismiss = { showCreateFolderDialog = false },
         )
     }
@@ -1109,6 +1086,13 @@ internal fun SettingsSmartSortingCard(
                 onRenameCustomFolder(oldName, newName)
                 renamingFolder = null
             },
+            onUpdateFolder =
+                onUpdateCustomFolder?.let { handler ->
+                    { folderId, oldName, newName, iconKey, accentColorKey ->
+                        handler(folderId, oldName, newName, iconKey, accentColorKey)
+                        renamingFolder = null
+                    }
+                },
             onDismiss = { renamingFolder = null },
         )
     }
