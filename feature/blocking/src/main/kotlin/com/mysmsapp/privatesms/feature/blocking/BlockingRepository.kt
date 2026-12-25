@@ -15,6 +15,9 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
+import com.mysmsapp.privatesms.core.database.Trai1909ReportDao
+import com.mysmsapp.privatesms.core.database.Trai1909ReportEntity
+import com.mysmsapp.privatesms.core.database.Trai1909ReportStatus
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -155,12 +158,17 @@ class BlockingRepository internal constructor(
     private val database: PrivateSmsDatabase? = null,
     private val classificationAuditDao: ClassificationAuditDao? = null,
     private val inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
+    private val trai1909ReportDao: Trai1909ReportDao? = null,
 ) {
     private val resolvedClassificationAuditDao: ClassificationAuditDao?
         get() = classificationAuditDao ?: database?.classificationAuditDao()
     private val resolvedInboxThreadSummaryDao: InboxThreadSummaryDao?
         get() = inboxThreadSummaryDao ?: database?.inboxThreadSummaryDao()
+    private val resolvedTrai1909ReportDao: Trai1909ReportDao?
+        get() = trai1909ReportDao ?: database?.trai1909ReportDao()
     private val fallbackUnknownSenderQuarantineMode = MutableStateFlow(UnknownSenderQuarantineMode.OFF)
+    private val fallbackReport1909History = MutableStateFlow<List<Trai1909ReportItem>>(emptyList())
+    private val senderAddressNormalizer = SenderAddressNormalizer()
     private val restoredOverrideVersion = MutableStateFlow(0L)
 
     @Volatile
@@ -263,6 +271,69 @@ class BlockingRepository internal constructor(
     }
 
     fun observeTrustedSenders(): Flow<List<String>> = trustedSenderStore.observeTrustedSenders()
+
+    fun observeReport1909History(): Flow<List<Trai1909ReportItem>> =
+        resolvedTrai1909ReportDao
+            ?.observeAll()
+            ?.map { entities -> entities.map(Trai1909ReportEntity::toDomain) }
+            ?: fallbackReport1909History.asStateFlow()
+
+    suspend fun recordReport1909Attempt(
+        senderAddress: String,
+        complaintExcerpt: String,
+        dispatchedPayload: String,
+        result: Report1909DispatchResult,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Trai1909ReportItem {
+        val cleanSender = senderAddress.trim()
+        val normalizedSender = senderAddressNormalizer.normalize(cleanSender)
+        val cleanExcerpt = complaintExcerpt.trim()
+        val status =
+            when (result) {
+                Report1909DispatchResult.Queued -> Trai1909ReportStatus.QUEUED
+                is Report1909DispatchResult.Failed -> Trai1909ReportStatus.FAILED
+            }
+        val failureReason = (result as? Report1909DispatchResult.Failed)?.reason?.trim()?.ifEmpty { null }
+        val entity =
+            Trai1909ReportEntity(
+                reportId = UUID.randomUUID().toString(),
+                senderAddress = cleanSender,
+                normalizedSender = normalizedSender,
+                complaintExcerpt = cleanExcerpt,
+                dispatchedPayload = dispatchedPayload,
+                status = status.name,
+                failureReason = failureReason,
+                carrierReferenceId = null,
+                createdAtEpochMillis = nowEpochMillis,
+                updatedAtEpochMillis = nowEpochMillis,
+                acknowledgedAtEpochMillis = null,
+            )
+        val dao = resolvedTrai1909ReportDao
+        val item = entity.toDomain()
+        if (dao != null) {
+            dao.upsert(entity)
+        } else {
+            fallbackReport1909History.value =
+                (listOf(item) + fallbackReport1909History.value)
+                    .sortedWith(compareByDescending<Trai1909ReportItem> { it.createdAtEpochMillis }.thenByDescending { it.reportId })
+        }
+        return item
+    }
+
+    /**
+     * Removes only the local `trai_1909_reports` ledger row. Never touches provider-backed SMS rows.
+     */
+    suspend fun deleteReport1909Entry(reportId: String): Boolean {
+        val dao = resolvedTrai1909ReportDao
+        return if (dao != null) {
+            dao.deleteById(reportId) > 0
+        } else {
+            val previous = fallbackReport1909History.value
+            val updated = previous.filterNot { it.reportId == reportId }
+            fallbackReport1909History.value = updated
+            updated.size < previous.size
+        }
+    }
 
     suspend fun getTrustedSenders(): List<String> = trustedSenderStore.getTrustedSenders()
 

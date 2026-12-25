@@ -2892,6 +2892,47 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v50 -> v51: Non-destructive additive migration creating `trai_1909_reports` to persist a
+     * local offline ledger of TRAI DND 1909 spam complaint attempts, dispatch outcomes, and
+     * carrier acknowledgement reference IDs.
+     */
+    val MIGRATION_50_51: Migration =
+        object : Migration(50, 51) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trai_1909_reports` (
+                        `report_id` TEXT NOT NULL,
+                        `sender_address` TEXT NOT NULL,
+                        `normalized_sender` TEXT NOT NULL,
+                        `complaint_excerpt` TEXT NOT NULL,
+                        `dispatched_payload` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `failure_reason` TEXT,
+                        `carrier_reference_id` TEXT,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        `acknowledged_at_epoch_millis` INTEGER,
+                        PRIMARY KEY(`report_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_trai_1909_reports_created_at_epoch_millis` " +
+                        "ON `trai_1909_reports` (`created_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_trai_1909_reports_normalized_sender_created_at_epoch_millis` " +
+                        "ON `trai_1909_reports` (`normalized_sender`, `created_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_trai_1909_reports_status_created_at_epoch_millis` " +
+                        "ON `trai_1909_reports` (`status`, `created_at_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2943,6 +2984,7 @@ object DatabaseMigrations {
             MIGRATION_47_48,
             MIGRATION_48_49,
             MIGRATION_49_50,
+            MIGRATION_50_51,
         )
 }
 
@@ -2986,8 +3028,9 @@ object DatabaseMigrations {
         ConversationNotificationPreferenceEntity::class,
         PinnedMessageEntity::class,
         ThreadAutoDeleteEntity::class,
+        Trai1909ReportEntity::class,
     ],
-    version = 50,
+    version = 51,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -3054,6 +3097,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun pinnedMessageDao(): PinnedMessageDao
 
     abstract fun threadAutoDeleteDao(): ThreadAutoDeleteDao
+
+    abstract fun trai1909ReportDao(): Trai1909ReportDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -3313,6 +3358,9 @@ object DatabaseModule {
 
     @Provides
     fun provideThreadAutoDeleteDao(database: PrivateSmsDatabase): ThreadAutoDeleteDao = database.threadAutoDeleteDao()
+
+    @Provides
+    fun provideTrai1909ReportDao(database: PrivateSmsDatabase): Trai1909ReportDao = database.trai1909ReportDao()
 
     @Provides
     @Singleton

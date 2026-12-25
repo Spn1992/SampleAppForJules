@@ -1,0 +1,434 @@
+package com.mysmsapp.privatesms.feature.blocking
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.database.Trai1909ReportStatus
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+internal fun Report1909HistoryOverlay(
+    allReports: List<Trai1909ReportItem>,
+    filteredReports: List<Trai1909ReportItem>,
+    filterQuery: String,
+    onFilterQueryChanged: (String) -> Unit,
+    onClearFilter: () -> Unit,
+    onReReportOrRetry: (Trai1909ReportItem) -> Unit,
+    onDeleteEntry: (String) -> Unit,
+    onNewReport: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceContainerLowest,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        testTag = "report_1909_history_overlay",
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .testTag("report_1909_history_sheet_content"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.blocking_report_1909_history_title),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = stringResource(R.string.blocking_report_1909_history_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("report_1909_history_close_button"),
+                ) {
+                    Text(stringResource(R.string.blocking_close))
+                }
+            }
+
+            if (allReports.isNotEmpty()) {
+                Report1909HistoryFilterBar(
+                    filterQuery = filterQuery,
+                    onFilterQueryChanged = onFilterQueryChanged,
+                    onClearFilter = onClearFilter,
+                )
+            }
+
+            when {
+                allReports.isEmpty() -> {
+                    AccessibleListEmptyState(
+                        icon = Icons.Outlined.History,
+                        title = stringResource(R.string.blocking_report_1909_history_empty_title),
+                        message = stringResource(R.string.blocking_report_1909_history_empty_body),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("report_1909_history_empty_state"),
+                        actionContent = {
+                            Button(
+                                onClick = onNewReport,
+                                shape = CircleShape,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("report_1909_history_new_report_button"),
+                            ) {
+                                Text(stringResource(R.string.blocking_report_1909))
+                            }
+                        },
+                    )
+                }
+
+                filteredReports.isEmpty() -> {
+                    AccessibleListEmptyState(
+                        icon = Icons.Outlined.History,
+                        title = stringResource(R.string.blocking_report_1909_history_filtered_empty_title),
+                        message = stringResource(R.string.blocking_report_1909_history_filtered_empty_body),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("report_1909_history_filtered_empty_state"),
+                        actionContent = {
+                            PrivateSmsOutlinedButton(
+                                onClick = onClearFilter,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("report_1909_history_clear_filter_cta"),
+                            ) {
+                                Text(stringResource(R.string.blocking_clear_filter_cta))
+                            }
+                        },
+                    )
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 420.dp)
+                                .testTag("report_1909_history_list"),
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(
+                            items = filteredReports,
+                            key = { it.reportId },
+                        ) { item ->
+                            Report1909HistoryCard(
+                                item = item,
+                                onReReportOrRetry = { onReReportOrRetry(item) },
+                                onDelete = { onDeleteEntry(item.reportId) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Report1909HistoryFilterBar(
+    filterQuery: String,
+    onFilterQueryChanged: (String) -> Unit,
+    onClearFilter: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PrivateSmsLabeledTextField(
+            value = filterQuery,
+            onValueChange = onFilterQueryChanged,
+            label = stringResource(R.string.blocking_report_1909_history_filter_label),
+            placeholder = stringResource(R.string.blocking_report_1909_history_filter_placeholder),
+            singleLine = true,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag("report_1909_history_filter_input"),
+        )
+        if (filterQuery.isNotBlank()) {
+            TextButton(
+                onClick = onClearFilter,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("report_1909_history_clear_filter_button"),
+            ) {
+                Text(stringResource(R.string.blocking_clear_filter_cta))
+            }
+        }
+    }
+}
+
+@Suppress("LongMethod")
+@Composable
+private fun Report1909HistoryCard(
+    item: Trai1909ReportItem,
+    onReReportOrRetry: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    val locale = LocalLocale.current.platformLocale
+    val formattedTime = formatQuarantineTimestamp(item.createdAtEpochMillis, locale = locale)
+    val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
+
+    Surface(
+        color = colors.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("report_1909_history_row_${item.reportId}"),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = senderDisplay,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = formattedTime,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                Report1909StatusBadge(item = item)
+            }
+
+            Text(
+                text = item.complaintExcerpt,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            if (item.status == Trai1909ReportStatus.ACKNOWLEDGED && !item.carrierReferenceId.isNullOrBlank()) {
+                Text(
+                    text =
+                        stringResource(
+                            R.string.blocking_report_1909_history_ref_format,
+                            item.carrierReferenceId,
+                        ),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = colors.primary,
+                    modifier = Modifier.testTag("report_1909_history_ref_${item.reportId}"),
+                )
+            }
+
+            if (item.status == Trai1909ReportStatus.FAILED && !item.failureReason.isNullOrBlank()) {
+                Text(
+                    text =
+                        stringResource(
+                            R.string.blocking_report_1909_history_failure_format,
+                            item.failureReason,
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.error,
+                    modifier = Modifier.testTag("report_1909_history_failure_${item.reportId}"),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val actionLabelRes =
+                    if (item.status == Trai1909ReportStatus.FAILED) {
+                        R.string.blocking_report_1909_history_retry_cta
+                    } else {
+                        R.string.blocking_report_1909_history_rereport_cta
+                    }
+                PrivateSmsOutlinedButton(
+                    onClick = onReReportOrRetry,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("report_1909_history_rereport_${item.reportId}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(stringResource(actionLabelRes))
+                }
+
+                IconButton(
+                    onClick = onDelete,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("report_1909_history_delete_${item.reportId}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription =
+                            stringResource(
+                                R.string.blocking_report_1909_history_delete_cd_format,
+                                senderDisplay,
+                            ),
+                        tint = colors.error,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Report1909StatusBadge(item: Trai1909ReportItem) {
+    val colors = MaterialTheme.colorScheme
+    val style =
+        when (item.status) {
+            Trai1909ReportStatus.QUEUED ->
+                Report1909StatusBadgeStyle(
+                    containerColor = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                    labelText = stringResource(R.string.blocking_report_1909_status_queued),
+                    statusDescription = stringResource(R.string.blocking_report_1909_status_queued_cd),
+                )
+
+            Trai1909ReportStatus.FAILED -> {
+                val reason = item.failureReason.orEmpty()
+                Report1909StatusBadgeStyle(
+                    containerColor = colors.errorContainer,
+                    contentColor = colors.onErrorContainer,
+                    labelText = stringResource(R.string.blocking_report_1909_status_failed),
+                    statusDescription =
+                        if (reason.isNotBlank()) {
+                            stringResource(R.string.blocking_report_1909_status_failed_reason_cd, reason)
+                        } else {
+                            stringResource(R.string.blocking_report_1909_status_failed_cd)
+                        },
+                )
+            }
+
+            Trai1909ReportStatus.ACKNOWLEDGED -> {
+                val refId = item.carrierReferenceId.orEmpty()
+                Report1909StatusBadgeStyle(
+                    containerColor = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                    labelText = stringResource(R.string.blocking_report_1909_status_acknowledged),
+                    statusDescription =
+                        if (refId.isNotBlank()) {
+                            stringResource(R.string.blocking_report_1909_status_acknowledged_ref_cd, refId)
+                        } else {
+                            stringResource(R.string.blocking_report_1909_status_acknowledged_cd)
+                        },
+                )
+            }
+        }
+
+    Surface(
+        color = style.containerColor,
+        contentColor = style.contentColor,
+        shape = CircleShape,
+        modifier =
+            Modifier
+                .semantics(mergeDescendants = true) {
+                    contentDescription = style.statusDescription
+                }.testTag("report_1909_history_status_${item.reportId}"),
+    ) {
+        Text(
+            text = style.labelText,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+private data class Report1909StatusBadgeStyle(
+    val containerColor: androidx.compose.ui.graphics.Color,
+    val contentColor: androidx.compose.ui.graphics.Color,
+    val labelText: String,
+    val statusDescription: String,
+)
