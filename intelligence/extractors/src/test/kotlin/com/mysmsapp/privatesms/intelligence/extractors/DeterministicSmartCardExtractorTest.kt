@@ -955,3 +955,119 @@ class ExpressDisambiguationSmartCardExtractorTest {
         assertEquals("Karnataka Express", amexBeforeTrainName.title)
     }
 }
+
+class CancelledBookingSmartCardExtractorTest {
+    private val extractor = DeterministicSmartCardExtractor()
+    private val istZone = ZoneId.of("Asia/Kolkata")
+    private val anchorMillis: Long =
+        LocalDate
+            .of(2026, 12, 10)
+            .atTime(10, 0)
+            .atZone(istZone)
+            .toInstant()
+            .toEpochMilli()
+
+    @Test
+    fun `suppresses cancelled train, flight, bus, hotel, movie, and appointment SMS`() {
+        val cancelledMessages =
+            listOf(
+                "AD-IRCTCi-T" to
+                    "IRCTC: PNR 8421904412 Train No 12009 Shatabdi Express DOJ 16-Dec-2026 06:20 " +
+                    "has been cancelled. Cancellation charges Rs 240 deducted. Refund Rs 960 initiated.",
+                "AD-IRCTCi-T" to
+                    "IRCTC: Cancellation of PNR 8421904412 Train No 12009 DOJ 16-Dec-2026 processed.",
+                "VM-INDIGO-S" to
+                    "IndiGo: Your flight 6E-204 BLR to DEL on 18 Dec 2026 at 07:15 AM is canceled. " +
+                    "PNR AB12CD. Full refund initiated.",
+                "AX-AIRIND-S" to
+                    "Air India: We have cancelled flight AI-101 DEL to LHR on 20 Dec 2026 at 14:00. PNR XY98ZW.",
+                "AX-REDBUS-S" to
+                    "redBus: Cancellation confirmed for Booking ID RB99887 from Bengaluru to Hyderabad " +
+                    "on 16-Dec-2026 22:00.",
+                "VM-MMTHTL-S" to
+                    "MakeMyTrip: Your hotel booking MMT445566 with check-in on 19-Dec-2026 " +
+                    "has been cancelled successfully.",
+                "JD-BMSHOW-S" to
+                    "BookMyShow: Your 2 movie tickets for PVR Orion on 14-Dec-2026 07:30 PM " +
+                    "(Booking BMS77889) have been cancelled.",
+                "AX-APOLLO-S" to
+                    "Apollo Clinic: Your appointment on 15-Dec-2026 at 11:30 AM (Booking ID AP12345) " +
+                    "has been canceled as requested.",
+                "AX-PRACTO-S" to
+                    "Practo: Consultation on 15-Dec-2026 at 03:00 PM (Booking ID PR9988) stands cancelled.",
+            )
+
+        cancelledMessages.forEachIndexed { idx, (sender, body) ->
+            val card =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:cancelled-$idx",
+                        sender = sender,
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNull(card, "Expected cancelled booking SMS to be suppressed: $body")
+        }
+    }
+
+    @Test
+    fun `preserves active bookings mentioning cancellation policies, fees, or instructions to cancel`() {
+        val activeBookings =
+            listOf(
+                Triple(
+                    "AD-IRCTCi-T",
+                    "IRCTC: PNR 8421904412 Train No 12009 Shatabdi Express from Mumbai to Ahmedabad " +
+                        "DOJ 16-Dec-2026 06:20 Coach C4 Seat 21 Confirmed. " +
+                        "Cancellation policy applies; full refund if cancelled 48 hrs prior.",
+                    SmartCardCategory.TRAIN,
+                ),
+                Triple(
+                    "VM-INDIGO-S",
+                    "Your IndiGo flight 6E-204 BLR to DEL on 18 Dec 2026 at 07:15 AM is confirmed. " +
+                        "PNR AB12CD. Cancellation charges apply. To cancel or reschedule, visit goindigo.in.",
+                    SmartCardCategory.FLIGHT,
+                ),
+                Triple(
+                    "AX-REDBUS-S",
+                    "redBus ticket confirmed! Booking ID RB99887 from Bengaluru to Hyderabad on 16-Dec-2026 22:00. " +
+                        "Rs 150 cancellation fee applies if ticket is cancelled before departure.",
+                    SmartCardCategory.BUS,
+                ),
+                Triple(
+                    "VM-MMTHTL-S",
+                    "MakeMyTrip Hotel booking confirmed! Check-in on 19-Dec-2026. Booking ID MMT445566. " +
+                        "Free cancellation till 17-Dec-2026.",
+                    SmartCardCategory.HOTEL,
+                ),
+                Triple(
+                    "JD-BMSHOW-S",
+                    "BookMyShow: 2 movie tickets booked for PVR Orion on 14-Dec-2026 07:30 PM. " +
+                        "Seats F12, F13. Booking BMS77889. Tickets once booked cannot be cancelled or refunded.",
+                    SmartCardCategory.MOVIE,
+                ),
+                Triple(
+                    "AX-APOLLO-S",
+                    "Apollo Clinic appointment confirmed for 15-Dec-2026 at 11:30 AM. Booking ID AP12345. " +
+                        "Please ignore if already cancelled. You can cancel or reschedule up to 2 hrs prior.",
+                    SmartCardCategory.APPOINTMENT,
+                ),
+            )
+
+        activeBookings.forEachIndexed { idx, (sender, body, expectedCategory) ->
+            val card =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:active-policy-$idx",
+                        sender = sender,
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull(card, "Expected active booking with cancellation disclaimer to extract: $body")
+            assertEquals(expectedCategory, card!!.category)
+        }
+    }
+}
