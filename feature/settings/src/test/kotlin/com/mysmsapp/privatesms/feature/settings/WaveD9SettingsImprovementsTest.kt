@@ -38,6 +38,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -432,6 +433,99 @@ class WaveD9SettingsImprovementsTest {
                 viewModel.uiState.value.snackbarEvent
                     ?.message,
             )
+        }
+
+    @Test
+    fun `SettingsViewModel maps empty, duplicate, and too long quick reply errors for add and edit`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val viewModel =
+                createTestViewModel(
+                    context = context,
+                    testScheduler = testScheduler,
+                    customQuickRepliesStore = CustomQuickRepliesStore(InMemoryAppMetadataDao()),
+                )
+
+            val emptyMessage = context.getString(R.string.settings_status_quick_reply_empty)
+            viewModel.onAddQuickReply("   ")
+            val emptyAddEvent = requireNotNull(viewModel.uiState.value.snackbarEvent)
+            assertEquals(emptyMessage, emptyAddEvent.message)
+            viewModel.onEditQuickReply(index = 0, newText = " \t ")
+            val emptyEditEvent = requireNotNull(viewModel.uiState.value.snackbarEvent)
+            assertEquals(emptyMessage, emptyEditEvent.message)
+            assertTrue(emptyEditEvent.id != emptyAddEvent.id)
+
+            val duplicateMessage = context.getString(R.string.settings_status_quick_reply_duplicate)
+            val templates = viewModel.uiState.value.quickReplyTemplates
+            viewModel.onAddQuickReply(templates[0].uppercase())
+            val duplicateAddEvent = requireNotNull(viewModel.uiState.value.snackbarEvent)
+            assertEquals(duplicateMessage, duplicateAddEvent.message)
+            viewModel.onEditQuickReply(index = 0, newText = templates[1].lowercase())
+            val duplicateEditEvent = requireNotNull(viewModel.uiState.value.snackbarEvent)
+            assertEquals(duplicateMessage, duplicateEditEvent.message)
+            assertTrue(duplicateEditEvent.id != duplicateAddEvent.id)
+
+            val tooLongMessage =
+                context.getString(
+                    R.string.settings_status_quick_reply_too_long_format,
+                    CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
+                )
+            val oversizedText = "x".repeat(CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH + 1)
+            viewModel.onAddQuickReply(oversizedText)
+            val tooLongAddEvent = requireNotNull(viewModel.uiState.value.snackbarEvent)
+            assertEquals(tooLongMessage, tooLongAddEvent.message)
+            viewModel.onEditQuickReply(index = 0, newText = oversizedText)
+            val tooLongEditEvent = requireNotNull(viewModel.uiState.value.snackbarEvent)
+            assertEquals(tooLongMessage, tooLongEditEvent.message)
+            assertTrue(tooLongEditEvent.id != tooLongAddEvent.id)
+        }
+
+    @Test
+    fun `SettingsViewModel maps limit reached and preserves snackbar on invalid index for quick replies`() =
+        runTest {
+            val dao = InMemoryAppMetadataDao()
+            val store = CustomQuickRepliesStore(dao)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val viewModel =
+                createTestViewModel(
+                    context = context,
+                    testScheduler = testScheduler,
+                    customQuickRepliesStore = store,
+                )
+
+            // INVALID_INDEX when no snackbar exists leaves snackbarEvent null
+            val initialTemplates = viewModel.uiState.value.quickReplyTemplates
+            viewModel.onEditQuickReply(index = -1, newText = "Valid text")
+            assertEquals(initialTemplates, viewModel.uiState.value.quickReplyTemplates)
+            assertNull(viewModel.uiState.value.snackbarEvent)
+
+            // LIMIT_REACHED: add at max capacity
+            var suffix = 1
+            while (viewModel.uiState.value.quickReplyTemplates.size < CustomQuickRepliesStore.MAX_TEMPLATES_COUNT) {
+                viewModel.onAddQuickReply("Extra template $suffix")
+                suffix++
+            }
+            assertEquals(CustomQuickRepliesStore.MAX_TEMPLATES_COUNT, viewModel.uiState.value.quickReplyTemplates.size)
+
+            val limitMessage =
+                context.getString(
+                    R.string.settings_status_quick_reply_limit_reached_format,
+                    CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
+                )
+            viewModel.onAddQuickReply("One beyond limit")
+            assertEquals(
+                limitMessage,
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
+            assertEquals(CustomQuickRepliesStore.MAX_TEMPLATES_COUNT, viewModel.uiState.value.quickReplyTemplates.size)
+
+            // INVALID_INDEX when a snackbar already exists preserves current.snackbarEvent without emitting a new one
+            val priorSnackbar = viewModel.uiState.value.snackbarEvent
+            val fullTemplates = viewModel.uiState.value.quickReplyTemplates
+            viewModel.onEditQuickReply(index = 999, newText = "Out of bounds update")
+            assertEquals(priorSnackbar, viewModel.uiState.value.snackbarEvent)
+            assertEquals(fullTemplates, viewModel.uiState.value.quickReplyTemplates)
         }
 
     @Test

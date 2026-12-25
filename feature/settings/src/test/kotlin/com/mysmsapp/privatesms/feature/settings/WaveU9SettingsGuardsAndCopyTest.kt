@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -319,6 +322,89 @@ class WaveU9SettingsGuardsAndCopyTest {
             .performClick()
         composeRule.onNodeWithTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_CONFIRM_BUTTON).performClick()
         assertEquals(2, dismissCount)
+    }
+
+    @Test
+    fun `KeywordRuleEditorSheet clears discard dialog when switching rules`() {
+        var editingKeywordRule by mutableStateOf<SavedKeywordRuleSummary?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                KeywordRuleEditorSheet(
+                    editingRule = editingKeywordRule,
+                    customFolders = emptyList(),
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_INPUT).performTextInput("invoice")
+        composeRule
+            .onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_CANCEL_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_DIALOG).assertIsDisplayed()
+
+        composeRule.runOnUiThread {
+            editingKeywordRule =
+                SavedKeywordRuleSummary(
+                    ruleId = "kw-2",
+                    keyword = "statement",
+                    matchStrategy = KeywordRuleMatchStrategy.CONTAINS,
+                    destinationCategory = SmsCategory.TRANSACTIONS,
+                    customFolderName = null,
+                    isEnabled = true,
+                )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_DIALOG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `EditMoveRuleSheet clears discard dialog when switching rules`() {
+        val firstMoveRule =
+            SavedMoveRuleSummary(
+                ruleId = "move-1",
+                sender = "HDFCBK",
+                scope = RuleScope.SIMILAR_MESSAGES,
+                destinationCategory = SmsCategory.TRANSACTIONS,
+                customFolderName = null,
+            )
+        val secondMoveRule =
+            SavedMoveRuleSummary(
+                ruleId = "move-2",
+                sender = "ICICIB",
+                scope = RuleScope.SIMILAR_MESSAGES,
+                destinationCategory = SmsCategory.PROMOTIONS,
+                customFolderName = null,
+            )
+        var editingMoveRule by mutableStateOf(firstMoveRule)
+
+        composeRule.setContent {
+            MySmsTheme {
+                EditMoveRuleSheet(
+                    rule = editingMoveRule,
+                    customFolders = emptyList(),
+                    onDismiss = {},
+                    onSave = { _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(SettingsWaveAm1TestTags.ruleScopeOption(RuleScope.ALL_NON_OTP))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_CANCEL_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_DIALOG).assertIsDisplayed()
+
+        composeRule.runOnUiThread { editingMoveRule = secondMoveRule }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_DIALOG).assertDoesNotExist()
     }
 
     @Test
