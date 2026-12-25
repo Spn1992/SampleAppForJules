@@ -418,6 +418,81 @@ class PassbookActivityCalendarCacheTest {
             assertEquals(LocalDate.of(2026, 3, 10), vm.uiState.value.activityCalendarMonth.selectedDate)
         }
 
+    private fun daySpendPaise(
+        vm: PassbookViewModel,
+        date: LocalDate,
+    ): Long =
+        vm.uiState.value.activityCalendarMonth.days
+            .first { it.date == date }
+            .netSpendPaise
+
+    private fun setFoodShoppingSplits(
+        vm: PassbookViewModel,
+        transactionId: String,
+        foodPaise: Long,
+        shoppingPaise: Long,
+    ) {
+        vm.setTransactionAnnotation(
+            transactionId = transactionId,
+            note = "",
+            tags = emptyList(),
+            categorySplits =
+                listOf(
+                    TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING), foodPaise),
+                    TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING), shoppingPaise),
+                ),
+        )
+    }
+
+    @Test
+    fun `selecting category attributes matched split leg in calendar and invalidates cache when splits change`() =
+        runTest(mainDispatcher) {
+            val bgDispatcher = StandardTestDispatcher(testScheduler)
+            val vm =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = istNoon(2026, 3, 20),
+                    defaultDispatcher = bgDispatcher,
+                    ioDispatcher = bgDispatcher,
+                )
+            vm.ingestMessages(
+                listOf(
+                    PassbookSmsRecord("sms-split", "AD-HDFCBK", "Rs 1000.00 debited for SUPERMART on A/C *1234", istNoon(2026, 3, 12)),
+                ),
+                referenceTimeMillis = istNoon(2026, 3, 20),
+            )
+            advanceUntilIdle()
+
+            val splitTxnId =
+                vm.uiState.value.summary.settledActivity
+                    .single()
+                    .id
+            val targetDate = LocalDate.of(2026, 3, 12)
+
+            setFoodShoppingSplits(vm, splitTxnId, foodPaise = 35_000L, shoppingPaise = 65_000L)
+            vm.selectTab(PassbookTab.ACTIVITY)
+            vm.setActivityViewMode(PassbookActivityViewMode.CALENDAR)
+            advanceUntilIdle()
+
+            val cache = vm.uiState.value.derivedCache
+            assertEquals(100_000L, daySpendPaise(vm, targetDate))
+            val computeCountBeforeCategory = cache.calendarBaseIndexComputeCount.get()
+
+            vm.toggleCategoryFilter(PassbookExpenseCategory.FOOD_AND_DINING)
+            advanceUntilIdle()
+            assertEquals(35_000L, daySpendPaise(vm, targetDate))
+            val computeCountAfterFood = cache.calendarBaseIndexComputeCount.get()
+            assertTrue(computeCountAfterFood > computeCountBeforeCategory)
+
+            setFoodShoppingSplits(vm, splitTxnId, foodPaise = 60_000L, shoppingPaise = 40_000L)
+            advanceUntilIdle()
+            assertEquals(60_000L, daySpendPaise(vm, targetDate))
+            assertTrue(cache.calendarBaseIndexComputeCount.get() > computeCountAfterFood)
+
+            vm.toggleCategoryFilter(PassbookExpenseCategory.FOOD_AND_DINING)
+            advanceUntilIdle()
+            assertEquals(100_000L, daySpendPaise(vm, targetDate))
+        }
+
     private fun runLegacyUncachedCalendarTaps(
         state: PassbookUiState,
         targetDates: List<LocalDate>,

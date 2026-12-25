@@ -44,6 +44,7 @@ class ScheduleNotificationHelper private constructor(
         previewPreferencesStoreProvider = { previewPreferencesStore.get() },
     )
 
+    @JvmOverloads
     constructor(
         context: Context,
         vaultAuthSessionManager: VaultAuthSessionManager? = null,

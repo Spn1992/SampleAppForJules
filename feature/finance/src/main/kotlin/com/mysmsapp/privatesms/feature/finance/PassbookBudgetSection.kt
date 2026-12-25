@@ -53,8 +53,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
@@ -312,23 +310,12 @@ private fun OverallBudgetProgressContent(
     val spentDisplay = passbookMaskedAmountDisplay(overallProgress.spentPaise, hideBalances)
     val limitDisplay = passbookMaskedAmountDisplay(overallProgress.limitPaise, hideBalances)
     val statusLabel =
-        if (overallProgress.overspentPaise > 0L) {
-            val overspentDisplay = passbookMaskedAmountDisplay(overallProgress.overspentPaise, hideBalances)
-            stringResource(
-                R.string.passbook_budget_progress_overspent,
-                spentDisplay.visualText,
-                limitDisplay.visualText,
-                overspentDisplay.visualText,
-            )
-        } else {
-            val remainingDisplay = passbookMaskedAmountDisplay(overallProgress.remainingPaise, hideBalances)
-            stringResource(
-                R.string.passbook_budget_progress_remaining,
-                spentDisplay.visualText,
-                limitDisplay.visualText,
-                remainingDisplay.visualText,
-            )
-        }
+        budgetProgressStatusLabel(
+            progress = overallProgress,
+            spentVisualText = spentDisplay.visualText,
+            limitVisualText = limitDisplay.visualText,
+            hideBalances = hideBalances,
+        )
     val scopeTitle = stringResource(R.string.passbook_budget_overall_label)
     val hasMonthOverride = overallProgress.isMonthOverride && monthLabel.isNotBlank()
     val headerLabel =
@@ -340,24 +327,16 @@ private fun OverallBudgetProgressContent(
             else -> null
         }
     val progressCd =
-        if (selectedAccountDisplayName != null) {
-            stringResource(
-                R.string.passbook_budget_progress_filtered_cd,
-                scopeTitle,
-                overallProgress.utilizationPercent,
-                spentDisplay.spokenText,
-                limitDisplay.spokenText,
-                selectedAccountDisplayName,
-            )
-        } else {
-            stringResource(
-                R.string.passbook_budget_progress_cd,
-                scopeTitle,
-                overallProgress.utilizationPercent,
-                spentDisplay.spokenText,
-                limitDisplay.spokenText,
-            )
-        }
+        budgetProgressContentDescription(
+            scopeTitle = scopeTitle,
+            progress = overallProgress,
+            spentSpokenText = spentDisplay.spokenText,
+            limitSpokenText = limitDisplay.spokenText,
+            hideBalances = hideBalances,
+            selectedAccountDisplayName = selectedAccountDisplayName,
+        )
+    val indicatorColor = budgetProgressIndicatorColor(overallProgress.alertLevel)
+    val statusColor = budgetProgressStatusColor(overallProgress.alertLevel, hideBalances)
     Column(
         modifier =
             Modifier
@@ -387,30 +366,25 @@ private fun OverallBudgetProgressContent(
                 )
             }
             Text(
-                text = "${overallProgress.utilizationPercent}%",
+                text = passbookMaskedPercentLabel(overallProgress.utilizationPercent, hideBalances),
                 style = percentTextStyle,
-                color = budgetProgressIndicatorColor(overallProgress.alertLevel),
+                color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = indicatorColor),
             )
         }
-        AccessibleProgressIndicator(
+        PassbookPrivacyGatedProgressBar(
+            hideBalances = hideBalances,
             contentDescription = progressCd,
-            variant = AccessibleProgressIndicatorVariant.Linear,
             progress = { overallProgress.utilizationRatio.coerceIn(0f, 1f) },
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .height(8.dp),
-            color = budgetProgressIndicatorColor(overallProgress.alertLevel),
+            color = indicatorColor,
         )
         Text(
             text = statusLabel,
             style = statusTextStyle,
-            color =
-                if (overallProgress.alertLevel == BudgetAlertLevel.EXCEEDED_100) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+            color = statusColor,
         )
     }
 }
@@ -438,40 +412,22 @@ private fun resolveBudgetAlertBannerCopy(
     val isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100
     val spentDisplay = passbookMaskedAmountDisplay(alert.spentPaise, hideBalances)
     val limitDisplay = passbookMaskedAmountDisplay(alert.limitPaise, hideBalances)
-    val overspentDisplay =
-        if (isExceeded) {
-            passbookMaskedAmountDisplay(alert.overspentPaise, hideBalances)
-        } else {
-            null
-        }
     val title =
-        if (isExceeded) {
-            stringResource(R.string.passbook_budget_alert_exceeded_title, scopeLabel, alert.utilizationPercent)
-        } else {
-            stringResource(R.string.passbook_budget_alert_warning_title, scopeLabel, alert.utilizationPercent)
+        when {
+            hideBalances -> stringResource(R.string.passbook_budget_alert_masked_title, scopeLabel)
+            isExceeded ->
+                stringResource(R.string.passbook_budget_alert_exceeded_title, scopeLabel, alert.utilizationPercent)
+            else ->
+                stringResource(R.string.passbook_budget_alert_warning_title, scopeLabel, alert.utilizationPercent)
         }
-    val visualBody =
-        if (isExceeded && overspentDisplay != null) {
-            stringResource(
-                R.string.passbook_budget_alert_exceeded_body,
-                overspentDisplay.visualText,
-                spentDisplay.visualText,
-                limitDisplay.visualText,
-            )
-        } else {
-            stringResource(R.string.passbook_budget_alert_warning_body, spentDisplay.visualText, limitDisplay.visualText)
-        }
-    val spokenBody =
-        if (isExceeded && overspentDisplay != null) {
-            stringResource(
-                R.string.passbook_budget_alert_exceeded_body,
-                overspentDisplay.spokenText,
-                spentDisplay.spokenText,
-                limitDisplay.spokenText,
-            )
-        } else {
-            stringResource(R.string.passbook_budget_alert_warning_body, spentDisplay.spokenText, limitDisplay.spokenText)
-        }
+    val (visualBody, spokenBody) =
+        resolveBudgetAlertBody(
+            alert = alert,
+            hideBalances = hideBalances,
+            isExceeded = isExceeded,
+            spentDisplay = spentDisplay,
+            limitDisplay = limitDisplay,
+        )
     val scopeNoteText =
         activeAccountLabel?.let { accountLabel ->
             stringResource(R.string.passbook_budget_account_scope_note, accountLabel)
@@ -509,16 +465,32 @@ internal fun PassbookBudgetAlertBannerItem(
     val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     val isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100
     val containerColor =
-        if (isExceeded) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.tertiaryContainer
-        }
+        passbookPrivacyStatusColor(
+            hideBalances = hideBalances,
+            visibleColor =
+                if (isExceeded) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.tertiaryContainer
+                },
+            maskedColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
     val contentColor =
-        if (isExceeded) {
-            MaterialTheme.colorScheme.onErrorContainer
-        } else {
-            MaterialTheme.colorScheme.onTertiaryContainer
+        passbookPrivacyStatusColor(
+            hideBalances = hideBalances,
+            visibleColor =
+                if (isExceeded) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onTertiaryContainer
+                },
+            maskedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    val bannerIcon =
+        when {
+            hideBalances -> Icons.Outlined.Info
+            isExceeded -> Icons.Outlined.ErrorOutline
+            else -> Icons.Outlined.WarningAmber
         }
     val copy =
         resolveBudgetAlertBannerCopy(
@@ -549,7 +521,7 @@ internal fun PassbookBudgetAlertBannerItem(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                imageVector = if (isExceeded) Icons.Outlined.ErrorOutline else Icons.Outlined.WarningAmber,
+                imageVector = bannerIcon,
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier.size(20.dp),
@@ -638,23 +610,12 @@ internal fun PassbookCategoryBudgetsCard(
                 val spentDisplay = passbookMaskedAmountDisplay(progress.spentPaise, hideBalances)
                 val limitDisplay = passbookMaskedAmountDisplay(progress.limitPaise, hideBalances)
                 val statusLabel =
-                    if (progress.overspentPaise > 0L) {
-                        val overspentDisplay = passbookMaskedAmountDisplay(progress.overspentPaise, hideBalances)
-                        stringResource(
-                            R.string.passbook_budget_progress_overspent,
-                            spentDisplay.visualText,
-                            limitDisplay.visualText,
-                            overspentDisplay.visualText,
-                        )
-                    } else {
-                        val remainingDisplay = passbookMaskedAmountDisplay(progress.remainingPaise, hideBalances)
-                        stringResource(
-                            R.string.passbook_budget_progress_remaining,
-                            spentDisplay.visualText,
-                            limitDisplay.visualText,
-                            remainingDisplay.visualText,
-                        )
-                    }
+                    budgetProgressStatusLabel(
+                        progress = progress,
+                        spentVisualText = spentDisplay.visualText,
+                        limitVisualText = limitDisplay.visualText,
+                        hideBalances = hideBalances,
+                    )
                 val categoryLabel =
                     builtIn?.let { stringResource(it.labelResId) }
                         ?: progress.categoryLabel
@@ -666,24 +627,16 @@ internal fun PassbookCategoryBudgetsCard(
                         PassbookBudgetTestTags.categoryRowByKey(categoryKey)
                     }
                 val rowCd =
-                    if (activeAccountLabel != null) {
-                        stringResource(
-                            R.string.passbook_budget_progress_filtered_cd,
-                            categoryLabel,
-                            progress.utilizationPercent,
-                            spentDisplay.spokenText,
-                            limitDisplay.spokenText,
-                            activeAccountLabel,
-                        )
-                    } else {
-                        stringResource(
-                            R.string.passbook_budget_progress_cd,
-                            categoryLabel,
-                            progress.utilizationPercent,
-                            spentDisplay.spokenText,
-                            limitDisplay.spokenText,
-                        )
-                    }
+                    budgetProgressContentDescription(
+                        scopeTitle = categoryLabel,
+                        progress = progress,
+                        spentSpokenText = spentDisplay.spokenText,
+                        limitSpokenText = limitDisplay.spokenText,
+                        hideBalances = hideBalances,
+                        selectedAccountDisplayName = activeAccountLabel,
+                    )
+                val indicatorColor = budgetProgressIndicatorColor(progress.alertLevel)
+                val statusColor = budgetProgressStatusColor(progress.alertLevel, hideBalances)
                 Column(
                     modifier =
                         Modifier
@@ -718,30 +671,25 @@ internal fun PassbookCategoryBudgetsCard(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "${progress.utilizationPercent}%",
+                            text = passbookMaskedPercentLabel(progress.utilizationPercent, hideBalances),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = budgetProgressIndicatorColor(progress.alertLevel),
+                            color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = indicatorColor),
                         )
                     }
-                    AccessibleProgressIndicator(
+                    PassbookPrivacyGatedProgressBar(
+                        hideBalances = hideBalances,
                         contentDescription = rowCd,
-                        variant = AccessibleProgressIndicatorVariant.Linear,
                         progress = { progress.utilizationRatio.coerceIn(0f, 1f) },
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .height(6.dp),
-                        color = budgetProgressIndicatorColor(progress.alertLevel),
+                        color = indicatorColor,
                     )
                     Text(
                         text = statusLabel,
                         style = MaterialTheme.typography.bodySmall,
-                        color =
-                            if (progress.alertLevel == BudgetAlertLevel.EXCEEDED_100) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                        color = statusColor,
                     )
                 }
             }

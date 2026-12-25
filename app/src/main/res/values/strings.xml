@@ -336,6 +336,16 @@
     <string name="widget_load_error_title">Unable to load unread messages</string>
     <string name="widget_load_error_subtitle">Tap to open inbox</string>
     <string name="widget_unread_overflow">99+</string>
+    <plurals name="widget_unread_conversations_cd">
+        <item quantity="one">%1$d unread conversation</item>
+        <item quantity="other">%1$d unread conversations</item>
+    </plurals>
+    <string name="widget_unread_conversations_overflow_cd">More than 99 unread conversations</string>
+    <plurals name="widget_row_unread_messages_cd">
+        <item quantity="one">%1$d unread message</item>
+        <item quantity="other">%1$d unread messages</item>
+    </plurals>
+    <string name="widget_row_unread_messages_overflow_cd">More than 99 unread messages</string>
 
     <!-- Disguised launcher activity-alias labels -->
     <string name="launcher_alias_calculator_label">Calculator</string>

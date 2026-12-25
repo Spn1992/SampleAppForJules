@@ -131,6 +131,19 @@ fun interface ScheduledMessageCleanupHook {
 }
 
 /**
+ * Callback invoked after archived messages are re-materialized into `TelephonyProvider`
+ * and committed back to `PROVIDER_BACKED` in SQLCipher so [TelephonySyncReconciler]
+ * tracks the newly assigned provider IDs for external read-state and deletion sync.
+ */
+fun interface ProviderRestoreSyncHook {
+    fun onMessagesRestoredToProvider(restoredRecords: List<MessageMetaRecord>)
+
+    companion object {
+        val NO_OP = ProviderRestoreSyncHook { _ -> }
+    }
+}
+
+/**
  * Explicit state machine coordinating all eight Private Vault (`VAULT_OWNED`) and
  * 30-day Recycle Bin (`TRASH_OWNED`) transitions across `TelephonyProvider`, SQLCipher,
  * and Google Tink `StreamingAead` app-private media storage.
@@ -152,6 +165,7 @@ class VaultTrashStateMachine(
     private val recycleBinRetentionMillisProvider: suspend () -> Long = {
         VaultTrashTransition.RECYCLE_BIN_RETENTION_MILLIS
     },
+    private val providerRestoreSyncHook: ProviderRestoreSyncHook = ProviderRestoreSyncHook.NO_OP,
 ) {
     private class RefCountedMutex {
         val mutex = Mutex()
@@ -1483,7 +1497,9 @@ class VaultTrashStateMachine(
         for (item in prepared) {
             deferredCiphertextPathsToDelete.addAll(item.ciphertextPaths)
         }
-        return prepared.map { it.batchItem.restoredMeta.toDomainModel() }
+        val restoredRecords = prepared.map { it.batchItem.restoredMeta.toDomainModel() }
+        providerRestoreSyncHook.onMessagesRestoredToProvider(restoredRecords)
+        return restoredRecords
     }
 
     private fun insertAndVerifySingleProviderRow(
@@ -1687,7 +1703,9 @@ class VaultTrashStateMachine(
                     clearVaultThreadIfEmpty = true,
                     originalThreadId = meta.threadId,
                 )
-                restoredMeta.toDomainModel()
+                val restoredRecord = restoredMeta.toDomainModel()
+                providerRestoreSyncHook.onMessagesRestoredToProvider(listOf(restoredRecord))
+                restoredRecord
             }
 
             MessageProtocol.MMS -> {
@@ -1761,6 +1779,8 @@ class VaultTrashStateMachine(
                     clearVaultThreadIfEmpty = true,
                     originalThreadId = meta.threadId,
                 )
+                val restoredRecord = restoredMeta.toDomainModel()
+                providerRestoreSyncHook.onMessagesRestoredToProvider(listOf(restoredRecord))
 
                 // Remove Tink ciphertext files only after provider + SQLCipher commits succeeded
                 // (deferred until after per-message lock release when caller supplies a collector).
@@ -1773,7 +1793,7 @@ class VaultTrashStateMachine(
                     }
                 }
 
-                restoredMeta.toDomainModel()
+                restoredRecord
             }
         }
     }

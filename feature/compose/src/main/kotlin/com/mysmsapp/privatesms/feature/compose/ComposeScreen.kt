@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.telephony.SubscriptionManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -102,6 +103,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalcu
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSettings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -280,6 +282,9 @@ object ComposeTestTags {
     const val SAVE_LIST_CONFIRM_BUTTON = "compose_save_list_confirm_button"
     const val SAVE_LIST_CANCEL_BUTTON = "compose_save_list_cancel_button"
     const val SAVE_LIST_ERROR_TEXT = "compose_save_list_error_text"
+    const val SCHEDULED_EDIT_DISCARD_DIALOG = "compose_scheduled_edit_discard_dialog"
+    const val SCHEDULED_EDIT_DISCARD_CONFIRM_BUTTON = "compose_scheduled_edit_discard_confirm_button"
+    const val SCHEDULED_EDIT_DISCARD_KEEP_BUTTON = "compose_scheduled_edit_discard_keep_button"
 
     fun sendSimPickerOption(subscriptionId: Int): String = "compose_send_sim_picker_option_$subscriptionId"
 
@@ -381,6 +386,16 @@ data class ScheduledMmsAttachmentSummary(
         }
 }
 
+data class ScheduledEditBaseline(
+    val body: String,
+    val subject: String,
+    val selectedSubscriptionId: Int,
+    val customScheduledEpochMillis: Long?,
+    val selectedRecurrenceRule: String?,
+    val selectedRecurrenceEndEpochMillis: Long?,
+    val selectedRecurrenceMaxOccurrences: Int?,
+)
+
 internal var composeUiStateTransliterator: (String) -> String =
     SmsSimpleCharacterTransliterator::transliterate
 
@@ -417,6 +432,7 @@ data class ComposeUiState(
     val multiNumberContactPurpose: MultiNumberContactPurpose = MultiNumberContactPurpose.ADD_RECIPIENT,
     val editingScheduleUuid: String? = null,
     val isEditingScheduledMms: Boolean = false,
+    val scheduledEditBaseline: ScheduledEditBaseline? = null,
     val showScheduleSheet: Boolean = false,
     val canScheduleExactAlarms: Boolean = true,
     val selectedPreset: SchedulePresetOption = SchedulePresetOption.TOMORROW_MORNING,
@@ -596,6 +612,28 @@ data class ComposeUiState(
 
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
+
+    val hasUnsavedScheduledEdits: Boolean
+        get() {
+            val baseline = scheduledEditBaseline ?: return false
+            if (!isEditingScheduledSms || scheduledSuccessfully) return false
+            val currentEffectiveEndEpochMillis =
+                if (selectedRecurrenceRule == null) null else selectedRecurrenceEndEpochMillis
+            val currentEffectiveMaxOccurrences =
+                if (selectedRecurrenceRule == null) null else selectedRecurrenceMaxOccurrences
+            val baselineEffectiveEndEpochMillis =
+                if (baseline.selectedRecurrenceRule == null) null else baseline.selectedRecurrenceEndEpochMillis
+            val baselineEffectiveMaxOccurrences =
+                if (baseline.selectedRecurrenceRule == null) null else baseline.selectedRecurrenceMaxOccurrences
+            return body != baseline.body ||
+                subject != baseline.subject ||
+                selectedSubscriptionId != baseline.selectedSubscriptionId ||
+                selectedPreset != SchedulePresetOption.CUSTOM ||
+                customScheduledEpochMillis != baseline.customScheduledEpochMillis ||
+                selectedRecurrenceRule != baseline.selectedRecurrenceRule ||
+                currentEffectiveEndEpochMillis != baselineEffectiveEndEpochMillis ||
+                currentEffectiveMaxOccurrences != baselineEffectiveMaxOccurrences
+        }
 
     val canEditSubject: Boolean
         get() = !isEditingScheduledSms || isEditingScheduledMms
@@ -3078,49 +3116,68 @@ internal object ComposeScheduledEditHelpers {
                 hydratedChips.size > 1
         val hydratedSubject =
             if (isMms) sanitizeMmsSubjectInput(loaded.message.mmsSubject.orEmpty()) else ""
-        val hydratedAttachments =
-            if (isMms) {
-                orderedAttachments.map { attachment ->
-                    ScheduledMmsAttachmentSummary(
-                        attachmentUuid = attachment.attachmentUuid,
-                        contentType = attachment.contentType,
-                        displayName = attachment.displayName,
-                        plaintextByteSize = attachment.plaintextByteSize,
-                    )
-                }
-            } else {
-                emptyList()
-            }
-        return current.copy(
-            recipients = formattedRecipients,
-            selectedRecipients = hydratedChips,
-            recipientQuery = "",
-            body = loaded.message.bodyText,
-            subject = hydratedSubject,
-            isSubjectFieldVisible = isMms,
-            pendingAttachments = emptyList(),
-            scheduledMmsAttachments = hydratedAttachments,
-            mmsBudget = null,
-            isEditingScheduledMms = isMms,
-            multiRecipientSendMode =
-                if (isMms && hydratedChips.size > 1) {
-                    MultiRecipientSendMode.GROUP_MMS
-                } else {
-                    current.multiRecipientSendMode
-                },
-            selectedSubscriptionId = loaded.message.subId ?: current.selectedSubscriptionId,
-            hasManualSimSelection = loaded.message.subId != null || current.hasManualSimSelection,
-            editingScheduleUuid = loaded.message.scheduleUuid,
-            selectedPreset = SchedulePresetOption.CUSTOM,
-            customScheduledEpochMillis = loaded.message.scheduledForEpochMillis,
-            selectedRecurrenceRule = loaded.message.recurrenceRule,
-            selectedRecurrenceEndEpochMillis = loaded.message.recurrenceEndEpochMillis,
-            selectedRecurrenceMaxOccurrences = loaded.message.recurrenceMaxOccurrences,
-            isSignatureEnabled = false,
-            statusMessage = null,
-            statusText = null,
-        )
+        val hydratedAttachments = if (isMms) hydrateScheduledAttachments(orderedAttachments) else emptyList()
+        val hydratedSubId = loaded.message.subId ?: current.selectedSubscriptionId
+        val recurrenceRule = loaded.message.recurrenceRule
+        return current
+            .copy(
+                recipients = formattedRecipients,
+                selectedRecipients = hydratedChips,
+                recipientQuery = "",
+                body = loaded.message.bodyText,
+                subject = hydratedSubject,
+                isSubjectFieldVisible = isMms,
+                pendingAttachments = emptyList(),
+                scheduledMmsAttachments = hydratedAttachments,
+                mmsBudget = null,
+                isEditingScheduledMms = isMms,
+                multiRecipientSendMode =
+                    if (isMms && hydratedChips.size > 1) {
+                        MultiRecipientSendMode.GROUP_MMS
+                    } else {
+                        current.multiRecipientSendMode
+                    },
+                selectedSubscriptionId = hydratedSubId,
+                hasManualSimSelection = loaded.message.subId != null || current.hasManualSimSelection,
+                editingScheduleUuid = loaded.message.scheduleUuid,
+                selectedPreset = SchedulePresetOption.CUSTOM,
+                customScheduledEpochMillis = loaded.message.scheduledForEpochMillis,
+                selectedRecurrenceRule = recurrenceRule,
+                selectedRecurrenceEndEpochMillis =
+                    if (recurrenceRule == null) null else loaded.message.recurrenceEndEpochMillis,
+                selectedRecurrenceMaxOccurrences =
+                    if (recurrenceRule == null) null else loaded.message.recurrenceMaxOccurrences,
+                isSignatureEnabled = false,
+                statusMessage = null,
+                statusText = null,
+            ).withCurrentScheduledEditBaseline()
     }
+
+    private fun hydrateScheduledAttachments(
+        orderedAttachments: List<com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity>,
+    ): List<ScheduledMmsAttachmentSummary> =
+        orderedAttachments.map { attachment ->
+            ScheduledMmsAttachmentSummary(
+                attachmentUuid = attachment.attachmentUuid,
+                contentType = attachment.contentType,
+                displayName = attachment.displayName,
+                plaintextByteSize = attachment.plaintextByteSize,
+            )
+        }
+
+    private fun ComposeUiState.withCurrentScheduledEditBaseline(): ComposeUiState =
+        copy(
+            scheduledEditBaseline =
+                ScheduledEditBaseline(
+                    body = body,
+                    subject = subject,
+                    selectedSubscriptionId = selectedSubscriptionId,
+                    customScheduledEpochMillis = customScheduledEpochMillis,
+                    selectedRecurrenceRule = selectedRecurrenceRule,
+                    selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                    selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                ),
+        )
 
     private fun hydrateRecipients(
         message: com.mysmsapp.privatesms.core.database.ScheduledMessageEntity,
@@ -3636,6 +3693,22 @@ fun ComposeRoute(
         onMessageScheduled = onMessageScheduled,
     )
 
+    var showDiscardScheduledEditsDialog by remember(uiState.editingScheduleUuid) { mutableStateOf(false) }
+    val exitCompose: () -> Unit = {
+        viewModel.flushPendingSmsSendOnExit()
+        onBackClick()
+    }
+    val requestExitCompose: () -> Unit = {
+        if (uiState.hasUnsavedScheduledEdits) {
+            showDiscardScheduledEditsDialog = true
+        } else {
+            exitCompose()
+        }
+    }
+    BackHandler(enabled = uiState.hasUnsavedScheduledEdits) {
+        showDiscardScheduledEditsDialog = true
+    }
+
     var pendingContactPickAction by remember { mutableStateOf(PendingContactPickAction.NONE) }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -3843,10 +3916,7 @@ fun ComposeRoute(
             }
         },
         onRetryStatusActionClick = viewModel::onRetryStatusAction,
-        onBackClick = {
-            viewModel.flushPendingSmsSendOnExit()
-            onBackClick()
-        },
+        onBackClick = requestExitCompose,
         onDismissAttachmentValidationError = viewModel::dismissAttachmentValidationError,
         onToggleSignatureEnabled = viewModel::setSignatureEnabled,
         onToggleSimpleCharacters = viewModel::setSimpleCharactersEnabled,
@@ -3881,6 +3951,21 @@ fun ComposeRoute(
         onConfirmSaveRecipientList = viewModel::onConfirmSaveRecipientList,
         onDismissSaveListDialog = viewModel::onDismissSaveListDialog,
     )
+
+    if (showDiscardScheduledEditsDialog && uiState.hasUnsavedScheduledEdits) {
+        UnsavedChangesDiscardDialog(
+            dialogTestTag = ComposeTestTags.SCHEDULED_EDIT_DISCARD_DIALOG,
+            confirmTestTag = ComposeTestTags.SCHEDULED_EDIT_DISCARD_CONFIRM_BUTTON,
+            dismissTestTag = ComposeTestTags.SCHEDULED_EDIT_DISCARD_KEEP_BUTTON,
+            onConfirmDiscard = {
+                showDiscardScheduledEditsDialog = false
+                exitCompose()
+            },
+            onKeepEditing = {
+                showDiscardScheduledEditsDialog = false
+            },
+        )
+    }
 }
 
 private object ComposeScreenHeader {

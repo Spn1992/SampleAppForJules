@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
+import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.ProviderMessageMetadata
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
@@ -121,6 +122,7 @@ class RetentionCleanupCoordinator(
         val isOtpRetentionExempt: Boolean,
         val hasNonSpamOverride: Boolean,
         val resolvedByHigherPrecedenceRule: Boolean,
+        val hasProtectedAnchor: Boolean,
     )
 
     private data class ExpiredCandidate(
@@ -387,21 +389,13 @@ class RetentionCleanupCoordinator(
         singleOverride: SingleMessageOverrideEntity?,
         rules: CleanupRuleSnapshot,
     ): CategoryResolution {
-        val auditLabels =
-            audit
-                ?.labelsCsv
-                ?.takeIf { it.isNotBlank() }
-                ?.split(',')
-                ?.mapNotNull { runCatching { MessageLabel.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull() }
-                ?.toSet()
-                .orEmpty()
+        val auditLabels = parseAuditLabels(audit)
         val hasOtpLabel = MessageLabel.OTP in auditLabels
         val hasOtpRetentionGuard = audit?.passbookEligible == true || auditLabels.any { it in OTP_RETENTION_EXEMPT_LABELS }
+        val header = TraiHeaderParser.parse(entity.address)
+        val hasProtectedAnchor = hasProtectedAnchor(header.suffix, audit, hasOtpLabel, hasOtpRetentionGuard)
 
-        val overrideCategory =
-            singleOverride?.targetCategory?.let {
-                runCatching { SmsCategory.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull()
-            }
+        val overrideCategory = parseSmsCategory(singleOverride?.targetCategory)
         if (overrideCategory != null) {
             val isSingleOverrideRescue = overrideCategory != SmsCategory.PROMOTIONS && overrideCategory != SmsCategory.SPAM
             return CategoryResolution(
@@ -410,12 +404,12 @@ class RetentionCleanupCoordinator(
                 isOtpRetentionExempt = hasOtpRetentionGuard || isSingleOverrideRescue,
                 hasNonSpamOverride = overrideCategory != SmsCategory.SPAM,
                 resolvedByHigherPrecedenceRule = true,
+                hasProtectedAnchor = hasProtectedAnchor,
             )
         }
 
         if (rules.scopedRulesBySender.isNotEmpty()) {
-            val normalizedSender = TraiHeaderParser.parse(entity.address).normalizedSender.uppercase(Locale.ROOT)
-            val senderRules = rules.scopedRulesBySender[normalizedSender].orEmpty()
+            val senderRules = rules.scopedRulesBySender[header.normalizedSender.uppercase(Locale.ROOT)].orEmpty()
             val templateHash = audit?.normalizedTemplateHash.orEmpty()
             val matchingScopedRule =
                 senderRules.firstOrNull { rule ->
@@ -426,24 +420,27 @@ class RetentionCleanupCoordinator(
                 } ?: senderRules.firstOrNull { !hasOtpLabel && it.scope == RuleScope.ALL_NON_OTP }
             if (matchingScopedRule != null) {
                 return CategoryResolution(
-                    effectiveCategory = matchingScopedRule.targetCategory,
+                    effectiveCategory = applyProtectedAnchorGuard(matchingScopedRule.targetCategory, hasProtectedAnchor),
                     hasOtpLabel = hasOtpLabel,
                     isOtpRetentionExempt = hasOtpRetentionGuard,
                     hasNonSpamOverride = false,
                     resolvedByHigherPrecedenceRule = true,
+                    hasProtectedAnchor = hasProtectedAnchor,
                 )
             }
         }
 
+        val matchedKeywordRule = rules.compiledKeywordRules.findFirstMatch(entity.previewSummary)
         val effectiveCategory =
-            rules.compiledKeywordRules.findFirstMatch(entity.previewSummary)?.targetCategory
-                ?: audit?.category?.let { runCatching { SmsCategory.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull() }
+            matchedKeywordRule?.let { applyProtectedAnchorGuard(it.targetCategory, hasProtectedAnchor) }
+                ?: parseSmsCategory(audit?.category)
         return CategoryResolution(
             effectiveCategory = effectiveCategory,
             hasOtpLabel = hasOtpLabel,
             isOtpRetentionExempt = hasOtpRetentionGuard,
             hasNonSpamOverride = false,
             resolvedByHigherPrecedenceRule = false,
+            hasProtectedAnchor = hasProtectedAnchor,
         )
     }
 
@@ -523,20 +520,8 @@ class RetentionCleanupCoordinator(
         if (!isSmsRoleHeld()) {
             return pendingCandidates.map { it.toExpiredCandidate() }
         }
-        val smsIds =
-            pendingCandidates
-                .asSequence()
-                .filter { it.entity.protocol == MessageProtocol.SMS }
-                .mapNotNull { it.entity.providerMessageId }
-                .distinct()
-                .toList()
-        val mmsIds =
-            pendingCandidates
-                .asSequence()
-                .filter { it.entity.protocol == MessageProtocol.MMS }
-                .mapNotNull { it.entity.providerMessageId }
-                .distinct()
-                .toList()
+        val smsIds = distinctProviderIds(pendingCandidates, MessageProtocol.SMS)
+        val mmsIds = distinctProviderIds(pendingCandidates, MessageProtocol.MMS)
         val smsEnvelopesById =
             if (smsIds.isEmpty()) emptyMap() else gateway.readSmsEnvelopesByIds(smsIds).associateBy { it.originalProviderId }
         val mmsRecordsById =
@@ -551,7 +536,9 @@ class RetentionCleanupCoordinator(
                     } else {
                         compiledKeywordRules.findFirstMatch(fullBody)
                     }
-                if (matchedRule == null || matchedRule.targetCategory == candidate.resolution.effectiveCategory) {
+                val guardedCategory =
+                    matchedRule?.let { applyProtectedAnchorGuard(it.targetCategory, candidate.resolution.hasProtectedAnchor) }
+                if (guardedCategory == null || guardedCategory == candidate.resolution.effectiveCategory) {
                     false
                 } else {
                     val updatedWindowMillis =
@@ -559,7 +546,7 @@ class RetentionCleanupCoordinator(
                             entity = candidate.entity,
                             hasOtpLabel = candidate.resolution.hasOtpLabel,
                             isOtpRetentionExempt = candidate.resolution.isOtpRetentionExempt,
-                            effectiveCategory = matchedRule.targetCategory,
+                            effectiveCategory = guardedCategory,
                             isBlocked = candidate.isBlocked,
                             isTrustedSender = candidate.isTrustedSender,
                             hasNonSpamOverride = candidate.resolution.hasNonSpamOverride,
@@ -636,8 +623,60 @@ class RetentionCleanupCoordinator(
                     MessageLabel.DELIVERY,
                     MessageLabel.TRAVEL,
                 )
+
+        private fun distinctProviderIds(
+            candidates: List<PendingKeywordRescueCandidate>,
+            protocol: MessageProtocol,
+        ): List<Long> =
+            candidates
+                .asSequence()
+                .filter { it.entity.protocol == protocol }
+                .mapNotNull { it.entity.providerMessageId }
+                .distinct()
+                .toList()
     }
 }
+
+private const val SAFETY_GUARD_RULE_SUFFIX = ".safety_guard"
+
+private fun parseAuditLabels(audit: ClassificationAuditEntity?): Set<MessageLabel> =
+    audit
+        ?.labelsCsv
+        ?.takeIf { it.isNotBlank() }
+        ?.split(',')
+        ?.mapNotNull { runCatching { MessageLabel.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull() }
+        ?.toSet()
+        .orEmpty()
+
+private fun parseSmsCategory(rawCategory: String?): SmsCategory? =
+    rawCategory?.let { runCatching { SmsCategory.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull() }
+
+private fun hasProtectedAnchor(
+    headerSuffix: TraiSuffix,
+    audit: ClassificationAuditEntity?,
+    hasOtpLabel: Boolean,
+    hasOtpRetentionGuard: Boolean,
+): Boolean {
+    val auditSuffix =
+        audit?.traiSuffix?.let {
+            runCatching { TraiSuffix.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull()
+        }
+    val isPromotionalCapped = headerSuffix == TraiSuffix.P || auditSuffix == TraiSuffix.P
+    if (isPromotionalCapped) return false
+    return hasOtpRetentionGuard ||
+        hasOtpLabel ||
+        audit?.winningRuleId?.endsWith(SAFETY_GUARD_RULE_SUFFIX) == true
+}
+
+private fun applyProtectedAnchorGuard(
+    targetCategory: SmsCategory,
+    hasProtectedAnchor: Boolean,
+): SmsCategory =
+    if (hasProtectedAnchor && targetCategory != SmsCategory.TRANSACTIONS) {
+        SmsCategory.TRANSACTIONS
+    } else {
+        targetCategory
+    }
 
 /**
  * Daily background `WorkManager` worker enforcing user-configured auto-delete retention windows

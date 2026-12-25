@@ -1146,8 +1146,8 @@
     <string name="settings_health_exact_alarm_settings_unavailable">Exact alarm settings are unavailable on this device.</string>
 
     <string name="settings_health_check_default_sms_title">Default SMS app</string>
-    <string name="settings_health_check_default_sms_pass">MySMSApp holds the default SMS role and can receive and send messages normally.</string>
-    <string name="settings_health_check_default_sms_critical">MySMSApp is not your default SMS app. Incoming texts and sending are paused until restored.</string>
+    <string name="settings_health_check_default_sms_pass">%1$s holds the default SMS role and can receive and send messages normally.</string>
+    <string name="settings_health_check_default_sms_critical">%1$s is not your default SMS app. Incoming texts and sending are paused until restored.</string>
     <string name="settings_health_fix_default_sms_cta">Set default</string>
 
     <string name="settings_health_check_notifications_title">Notifications &amp; channels</string>

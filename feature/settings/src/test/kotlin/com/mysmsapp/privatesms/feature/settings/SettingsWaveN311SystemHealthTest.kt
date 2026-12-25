@@ -207,6 +207,7 @@ class SettingsWaveN311SystemHealthTest {
             val contactsResolver = MutableHealthContactsResolver(granted = false)
             var batteryStatus = BatteryOptimizationStatus.RESTRICTED
             var exactAlarmsAllowed = false
+            var otpMuted = true
             var backupSnapshot =
                 BackupHealthSnapshot(
                     level = BackupHealthLevel.WARNING,
@@ -228,6 +229,7 @@ class SettingsWaveN311SystemHealthTest {
                             override fun createRequestExactAlarmIntent(): Intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
                         },
                     backupHealthProvider = BackupHealthProvider { backupSnapshot },
+                    notificationChannelReader = { listOf(otpChannelStatus(muted = otpMuted)) },
                 )
             advanceUntilIdle()
 
@@ -239,6 +241,7 @@ class SettingsWaveN311SystemHealthTest {
             contactsResolver.granted = true
             batteryStatus = BatteryOptimizationStatus.EXEMPTED
             exactAlarmsAllowed = true
+            otpMuted = false
             backupSnapshot = BackupHealthSnapshot(BackupHealthLevel.HEALTHY, BackupHealthIssueKind.NONE)
 
             viewModel.onForegroundResume()
@@ -494,12 +497,15 @@ class SettingsWaveN311SystemHealthTest {
         assertNull(healthyState.systemHealthChecklist.items.firstOrNull { !it.isPassing })
     }
 
+    @Suppress("LongParameterList")
     private fun createHealthViewModel(
         roleController: SmsRoleController,
         contactsResolver: ContactsResolver,
         batteryChecker: BatteryOptimizationChecker,
         exactAlarmCapability: ExactAlarmCapability,
         backupHealthProvider: BackupHealthProvider,
+        notificationChannelReader: (android.content.Context) -> List<NotificationChannelStatus> =
+            NotificationChannelStatusReader::readChannels,
     ): SettingsViewModel {
         val onboardingStore =
             object : OnboardingStateStore {
@@ -541,6 +547,7 @@ class SettingsWaveN311SystemHealthTest {
             batteryOptimizationChecker = batteryChecker,
             exactAlarmCapability = exactAlarmCapability,
             backupHealthProvider = backupHealthProvider,
+            notificationChannelReader = notificationChannelReader,
             ioDispatcher = testDispatcher,
         )
     }
@@ -580,3 +587,11 @@ class SettingsWaveN311SystemHealthTest {
         override fun clearCache() = Unit
     }
 }
+
+private fun otpChannelStatus(muted: Boolean): NotificationChannelStatus =
+    NotificationChannelStatus(
+        channelId = NotificationChannelStatusReader.CHANNEL_OTP,
+        title = "One-Time Passwords (OTP)",
+        statusLabel = if (muted) "Muted" else "Alerting",
+        isMuted = muted,
+    )

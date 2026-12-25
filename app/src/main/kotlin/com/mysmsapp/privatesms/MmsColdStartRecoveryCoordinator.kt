@@ -88,81 +88,117 @@ class MmsColdStartRecoveryCoordinator
             )
         }
 
+        private enum class StaleReconciliationResult {
+            RECONCILED,
+            ALREADY_RESOLVED,
+            FAILED,
+        }
+
         private suspend fun reconcileStaleEntry(
             entry: MmsTransferMetadata,
             canTouchProvider: Boolean,
             nowEpochMs: Long,
         ): Pair<Int, Int> {
             runCatching { stagingStore.deleteSlot(entry.slotId) }
+            val requiresProviderReconciliation =
+                entry.mmsId > 0L && entry.kind != MmsTransferKind.OUTBOUND_ACK
+            if (!requiresProviderReconciliation) {
+                runCatching { transferJournal.remove(entry.transferId) }
+                return 0 to 0
+            }
+            if (!canTouchProvider) {
+                return 0 to 0
+            }
+
             var outboundCount = 0
             var inboundCount = 0
-
-            if (canTouchProvider && entry.mmsId > 0L) {
+            val outcome =
                 when (entry.kind) {
                     MmsTransferKind.OUTBOUND_SEND -> {
-                        if (reconcileStaleOutbound(entry)) {
+                        val result = reconcileStaleOutbound(entry)
+                        if (result == StaleReconciliationResult.RECONCILED) {
                             outboundCount++
                         }
+                        result
                     }
                     MmsTransferKind.INBOUND_DOWNLOAD -> {
-                        if (reconcileStaleInbound(entry, nowEpochMs)) {
+                        val result = reconcileStaleInbound(entry, nowEpochMs)
+                        if (result == StaleReconciliationResult.RECONCILED) {
                             inboundCount++
                         }
+                        result
                     }
-                    MmsTransferKind.OUTBOUND_ACK -> Unit
+                    MmsTransferKind.OUTBOUND_ACK -> StaleReconciliationResult.ALREADY_RESOLVED
                 }
+            if (outcome != StaleReconciliationResult.FAILED) {
+                runCatching { transferJournal.remove(entry.transferId) }
             }
-            runCatching { transferJournal.remove(entry.transferId) }
             return outboundCount to inboundCount
         }
 
-        private suspend fun reconcileStaleOutbound(entry: MmsTransferMetadata): Boolean {
-            val row = runCatching { persistenceAdapter.readTransferRowForCustody(entry.mmsId) }.getOrNull()
-            val reconciled =
+        private suspend fun reconcileStaleOutbound(entry: MmsTransferMetadata): StaleReconciliationResult {
+            val row =
+                runCatching { persistenceAdapter.readTransferRowForCustody(entry.mmsId) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+            val reconcileResult =
                 runCatching {
                     persistenceAdapter.reconcileAbandonedTransfer(entry.mmsId, isOutbound = true)
-                }.getOrDefault(false)
-            if (reconciled) {
-                val error = MmsErrorMapper.mapSmsManagerError(android.telephony.SmsManager.MMS_ERROR_UNSPECIFIED)
-                val event =
-                    OutboundMmsFailedEvent(
-                        mmsId = entry.mmsId,
-                        mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, entry.mmsId),
-                        subscriptionId = entry.subscriptionId,
-                        recipientSummary = row?.recipientAddresses?.joinToString(", ").orEmpty(),
-                        error = error,
-                    )
-                runCatching { lifecycleHooks.onOutboundMmsFailedSuspend(event) }
-                    .onFailure { if (it is CancellationException) throw it }
+                }.onFailure { if (it is CancellationException) throw it }
+            if (reconcileResult.isFailure) {
+                return StaleReconciliationResult.FAILED
             }
-            return reconciled
+            if (!reconcileResult.getOrDefault(false)) {
+                return StaleReconciliationResult.ALREADY_RESOLVED
+            }
+
+            val error = MmsErrorMapper.mapSmsManagerError(android.telephony.SmsManager.MMS_ERROR_UNSPECIFIED)
+            val event =
+                OutboundMmsFailedEvent(
+                    mmsId = entry.mmsId,
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, entry.mmsId),
+                    subscriptionId = entry.subscriptionId,
+                    recipientSummary = row?.recipientAddresses?.joinToString(", ").orEmpty(),
+                    error = error,
+                )
+            runCatching { lifecycleHooks.onOutboundMmsFailedSuspend(event) }
+                .onFailure { if (it is CancellationException) throw it }
+            return StaleReconciliationResult.RECONCILED
         }
 
         private suspend fun reconcileStaleInbound(
             entry: MmsTransferMetadata,
             nowEpochMs: Long,
-        ): Boolean {
-            val row = runCatching { persistenceAdapter.readTransferRowForCustody(entry.mmsId) }.getOrNull()
-            val reconciled =
+        ): StaleReconciliationResult {
+            val row =
+                runCatching { persistenceAdapter.readTransferRowForCustody(entry.mmsId) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+            val reconcileResult =
                 runCatching {
                     persistenceAdapter.reconcileAbandonedTransfer(entry.mmsId, isOutbound = false)
-                }.getOrDefault(false)
-            if (reconciled) {
-                val error = MmsErrorMapper.mapSmsManagerError(android.telephony.SmsManager.MMS_ERROR_UNSPECIFIED)
-                val event =
-                    InboundMmsDownloadFailedEvent(
-                        mmsId = entry.mmsId,
-                        mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, entry.mmsId),
-                        subscriptionId = entry.subscriptionId,
-                        threadId = row?.threadId?.takeIf { it > 0L },
-                        senderAddress = row?.senderAddress,
-                        subject = row?.subject,
-                        error = error,
-                        occurredAtEpochMs = nowEpochMs,
-                    )
-                runCatching { lifecycleHooks.onInboundMmsDownloadFailedSuspend(event) }
-                    .onFailure { if (it is CancellationException) throw it }
+                }.onFailure { if (it is CancellationException) throw it }
+            if (reconcileResult.isFailure) {
+                return StaleReconciliationResult.FAILED
             }
-            return reconciled
+            if (!reconcileResult.getOrDefault(false)) {
+                return StaleReconciliationResult.ALREADY_RESOLVED
+            }
+
+            val error = MmsErrorMapper.mapSmsManagerError(android.telephony.SmsManager.MMS_ERROR_UNSPECIFIED)
+            val event =
+                InboundMmsDownloadFailedEvent(
+                    mmsId = entry.mmsId,
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, entry.mmsId),
+                    subscriptionId = entry.subscriptionId,
+                    threadId = row?.threadId?.takeIf { it > 0L },
+                    senderAddress = row?.senderAddress,
+                    subject = row?.subject,
+                    error = error,
+                    occurredAtEpochMs = nowEpochMs,
+                )
+            runCatching { lifecycleHooks.onInboundMmsDownloadFailedSuspend(event) }
+                .onFailure { if (it is CancellationException) throw it }
+            return StaleReconciliationResult.RECONCILED
         }
     }
