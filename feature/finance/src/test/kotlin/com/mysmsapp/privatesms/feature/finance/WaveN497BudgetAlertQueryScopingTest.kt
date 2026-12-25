@@ -259,6 +259,7 @@ class WaveN497BudgetAlertQueryScopingTest {
                         limitPaise = 300_000L,
                         dismissedAlertLevel = BudgetAlertLevel.WARNING_80.name,
                         updatedAtEpochMillis = nowMs,
+                        dismissedYearMonth = "2026-12",
                     ),
                 ),
         )

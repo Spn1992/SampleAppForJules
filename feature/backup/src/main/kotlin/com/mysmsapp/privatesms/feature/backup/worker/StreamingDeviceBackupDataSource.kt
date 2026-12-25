@@ -773,6 +773,7 @@ internal class StreamingDeviceBackupDataSource(
                         limitPaise = entity.limitPaise,
                         dismissedAlertLevel = entity.dismissedAlertLevel,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        dismissedYearMonth = entity.dismissedYearMonth,
                     ),
                 )
             }

@@ -251,6 +251,113 @@ class WaveAp2FinanceTest {
     }
 
     @Test
+    fun `recurring budget dismissal scopes to active month, escalates same month, and reactivates next month`() =
+        runBlocking {
+            val budgetStore =
+                RoomPassbookBudgetStore(
+                    dao = database.passbookMonthlyBudgetDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            budgetStore.setBudget(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                limitPaise = 100_000L,
+            )
+            budgetStore.dismissAlert(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                level = BudgetAlertLevel.WARNING_80,
+                dismissedYearMonth = "2026-11",
+            )
+            budgetStore.awaitPendingWrites()
+
+            val novWarning =
+                PassbookBudgetCalculator.computeSummaryByCategoryKey(
+                    activeYearMonth = "2026-11",
+                    netSpendPaise = 85_000L,
+                    categoryTotalsByKeyPaise = emptyMap(),
+                    budgets = budgetStore.budgets.value,
+                )
+            assertTrue(novWarning.overallProgress?.isAlertDismissed == true)
+            assertTrue(novWarning.activeAlerts.isEmpty())
+
+            val novExceeded =
+                PassbookBudgetCalculator.computeSummaryByCategoryKey(
+                    activeYearMonth = "2026-11",
+                    netSpendPaise = 110_000L,
+                    categoryTotalsByKeyPaise = emptyMap(),
+                    budgets = budgetStore.budgets.value,
+                )
+            assertFalse(novExceeded.overallProgress?.isAlertDismissed == true)
+            assertEquals(BudgetAlertLevel.EXCEEDED_100, novExceeded.activeAlerts.single().alertLevel)
+
+            budgetStore.dismissAlert(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                level = BudgetAlertLevel.EXCEEDED_100,
+                dismissedYearMonth = "2026-11",
+            )
+            budgetStore.awaitPendingWrites()
+            val decRollover =
+                PassbookBudgetCalculator.computeSummaryByCategoryKey(
+                    activeYearMonth = "2026-12",
+                    netSpendPaise = 85_000L,
+                    categoryTotalsByKeyPaise = emptyMap(),
+                    budgets = budgetStore.budgets.value,
+                )
+            assertFalse(decRollover.overallProgress?.isAlertDismissed == true)
+            assertEquals(BudgetAlertLevel.WARNING_80, decRollover.activeAlerts.single().alertLevel)
+        }
+
+    @Test
+    fun `setBudget clears dismissedYearMonth and legacy null recurring dismissal recovers`() =
+        runBlocking {
+            val budgetStore =
+                RoomPassbookBudgetStore(
+                    dao = database.passbookMonthlyBudgetDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            budgetStore.setBudget(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                limitPaise = 100_000L,
+            )
+            budgetStore.dismissAlert(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                level = BudgetAlertLevel.EXCEEDED_100,
+                dismissedYearMonth = "2026-11",
+            )
+            budgetStore.setBudget(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                limitPaise = 120_000L,
+            )
+            budgetStore.awaitPendingWrites()
+            val persisted = database.passbookMonthlyBudgetDao().getAllSnapshot().single()
+            assertNull(persisted.dismissedAlertLevel)
+            assertNull(persisted.dismissedYearMonth)
+
+            val legacyRecurring =
+                PassbookBudgetConfig(
+                    scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                    yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                    limitPaise = 100_000L,
+                    dismissedAlertLevel = BudgetAlertLevel.EXCEEDED_100,
+                    dismissedYearMonth = null,
+                )
+            val legacySummary =
+                PassbookBudgetCalculator.computeSummaryByCategoryKey(
+                    activeYearMonth = "2026-12",
+                    netSpendPaise = 110_000L,
+                    categoryTotalsByKeyPaise = emptyMap(),
+                    budgets = listOf(legacyRecurring),
+                )
+            assertFalse(legacySummary.overallProgress?.isAlertDismissed == true)
+            assertEquals(1, legacySummary.activeAlerts.size)
+        }
+
+    @Test
     fun `PassbookScreen budget editor validates, alerts, masks on hideBalances, and dismisses`() {
         val vm = mountBudgetPassbookScreen()
 
