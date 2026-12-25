@@ -176,6 +176,7 @@ data class BackupSettingsUiState(
     val showConversationPickerSheet: Boolean = false,
     val isLoadingConversations: Boolean = false,
     val availableConversations: List<BackupConversationSummary> = emptyList(),
+    val conversationLoadError: String? = null,
     val conversationSearchQuery: String = "",
     val showCustomDateRangeDialog: Boolean = false,
     val isDeletingDriveBackups: Boolean = false,

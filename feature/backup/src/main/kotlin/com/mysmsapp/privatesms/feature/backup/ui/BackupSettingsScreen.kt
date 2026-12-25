@@ -133,7 +133,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
+import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
@@ -680,6 +682,7 @@ fun BackupSettingsRoute(
             onApplyCustomDateRange = viewModel::onApplyCustomDateRange,
             onOpenConversationPicker = viewModel::onOpenConversationPicker,
             onDismissConversationPicker = viewModel::onDismissConversationPicker,
+            onRetryLoadConversations = viewModel::onRetryLoadConversations,
             onUpdateConversationSearchQuery = viewModel::onUpdateConversationSearchQuery,
             onApplySelectedConversations = viewModel::onApplySelectedConversations,
             onDeleteDriveArchive = { archive ->
@@ -1026,6 +1029,7 @@ fun BackupSettingsScreen(
     onApplyCustomDateRange: (Long?, Long?) -> Unit = { _, _ -> },
     onOpenConversationPicker: () -> Unit = {},
     onDismissConversationPicker: () -> Unit = {},
+    onRetryLoadConversations: () -> Unit = {},
     onUpdateConversationSearchQuery: (String) -> Unit = {},
     onApplySelectedConversations: (Set<Long>) -> Unit = {},
     onDeleteDriveArchive: (DriveRemoteArchive) -> Unit = {},
@@ -1483,6 +1487,8 @@ fun BackupSettingsScreen(
                 selectedThreadIds = state.contentSelection.includedThreadIds,
                 searchQuery = state.conversationSearchQuery,
                 isLoading = state.isLoadingConversations,
+                errorMessage = state.conversationLoadError,
+                onRetry = onRetryLoadConversations,
                 onUpdateSearchQuery = onUpdateConversationSearchQuery,
                 onApplySelection = onApplySelectedConversations,
                 onDismiss = onDismissConversationPicker,
@@ -1850,9 +1856,26 @@ internal fun BackupScheduleDialog(
     var draftHourOfDay by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.hourOfDay) }
     var draftMinute by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.minute) }
     var showTimePickerDialog by remember { mutableStateOf(false) }
+    var showDiscardConfirmDialog by remember(scheduleConfig) { mutableStateOf(false) }
+    val draftConfig =
+        scheduleConfig.copy(
+            frequency = draftFrequency,
+            hourOfDay = draftHourOfDay,
+            minute = draftMinute,
+            chargingOnly = draftChargingOnly,
+            wifiOnlyForDriveMirror = draftWifiOnly,
+        )
+    val hasUnsavedChanges = draftConfig != scheduleConfig
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirmDialog = true
+        } else {
+            onDismiss()
+        }
+    }
 
     PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         title = stringResource(R.string.backup_schedule_dialog_title),
         text = {
             Column(
@@ -2026,6 +2049,16 @@ internal fun BackupScheduleDialog(
             modalTestTag = "schedule_time_picker_dialog",
             confirmTestTag = "schedule_time_picker_confirm_btn",
             dismissTestTag = "schedule_time_picker_cancel_btn",
+        )
+    }
+
+    if (showDiscardConfirmDialog && hasUnsavedChanges) {
+        UnsavedChangesDiscardDialog(
+            onConfirmDiscard = {
+                showDiscardConfirmDialog = false
+                onDismiss()
+            },
+            onKeepEditing = { showDiscardConfirmDialog = false },
         )
     }
 }
@@ -2962,7 +2995,9 @@ private fun SetBackupPassphraseDialog(
     var confirmPassphrase by remember { mutableStateOf("") }
     var showPassphrase by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var showDiscardConfirmDialog by remember { mutableStateOf(false) }
 
+    val hasUnsavedChanges = newPassphrase.isNotEmpty() || confirmPassphrase.isNotEmpty()
     val strengthLabel = passphraseStrengthLabel(newPassphrase)
     val shortErrorMessage =
         stringResource(R.string.backup_passphrase_error_short, BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH)
@@ -2976,8 +3011,21 @@ private fun SetBackupPassphraseDialog(
     val clearAndDismiss = {
         newPassphrase = ""
         confirmPassphrase = ""
+        showDiscardConfirmDialog = false
         onDismiss()
     }
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirmDialog = true
+        } else {
+            clearAndDismiss()
+        }
+    }
+    val sheetState =
+        rememberDiscardGuardedSheetState(
+            hasUnsavedChanges = hasUnsavedChanges,
+            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
+        )
 
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val textFieldColors =
@@ -2988,7 +3036,8 @@ private fun SetBackupPassphraseDialog(
             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
         )
     MySmsModalBottomSheet(
-        onDismissRequest = clearAndDismiss,
+        onDismissRequest = requestDismiss,
+        sheetState = sheetState,
         securePolicy = SecureFlagPolicy.SecureOn,
         testTag = "set_passphrase_dialog",
         shape = MaterialTheme.shapes.extraLarge.topOnly(),
@@ -3095,7 +3144,7 @@ private fun SetBackupPassphraseDialog(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 PrivateSmsAccentTextButton(
-                    onClick = clearAndDismiss,
+                    onClick = requestDismiss,
                     modifier = Modifier.testTag("cancel_passphrase_btn"),
                 ) {
                     Text(stringResource(R.string.backup_cancel))
@@ -3124,6 +3173,13 @@ private fun SetBackupPassphraseDialog(
                 }
             }
         }
+    }
+
+    if (showDiscardConfirmDialog && hasUnsavedChanges) {
+        UnsavedChangesDiscardDialog(
+            onConfirmDiscard = clearAndDismiss,
+            onKeepEditing = { showDiscardConfirmDialog = false },
+        )
     }
 }
 
