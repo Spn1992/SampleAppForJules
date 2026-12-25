@@ -2422,6 +2422,7 @@ class BackupSettingsViewModel
             request: StreamingRestoreRequest,
             onFailure: (Exception) -> Unit,
         ) {
+            val configuredSafTreeUri = withContext(effectiveIoDispatcher) { configRepository.getSafFolderConfig()?.treeUri }
             executeStreamingRestore(
                 request = request,
                 archiveStreamOpener = archiveStreamOpener,
@@ -2450,7 +2451,7 @@ class BackupSettingsViewModel
                 },
                 onFailure = onFailure,
                 safStorage = safStorage,
-                configuredSafTreeUri = configRepository.getSafFolderConfig()?.treeUri,
+                configuredSafTreeUri = configuredSafTreeUri,
                 driveSyncClient = driveSyncClient,
                 driveOAuthClient = driveOAuthClient,
                 configRepository = configRepository,
@@ -2651,6 +2652,8 @@ class BackupSettingsViewModel
             archiveViewerJob =
                 viewModelScope.launch {
                     try {
+                        val configuredSafTreeUri =
+                            withContext(effectiveIoDispatcher) { configRepository.getSafFolderConfig()?.treeUri }
                         val session =
                             indexArchiveForViewerFromPreview(
                                 environment = environment,
@@ -2659,7 +2662,7 @@ class BackupSettingsViewModel
                                 restoreStagingDirectoryProvider = restoreStagingDirectoryProvider,
                                 ioDispatcher = effectiveIoDispatcher,
                                 safStorage = safStorage,
-                                configuredSafTreeUri = configRepository.getSafFolderConfig()?.treeUri,
+                                configuredSafTreeUri = configuredSafTreeUri,
                                 driveSyncClient = driveSyncClient,
                                 driveOAuthClient = driveOAuthClient,
                                 configRepository = configRepository,
@@ -2726,6 +2729,8 @@ class BackupSettingsViewModel
             credentialClaimed: AtomicBoolean,
         ) {
             try {
+                val configuredSafTreeUri =
+                    withContext(effectiveIoDispatcher) { configRepository.getSafFolderConfig()?.treeUri }
                 val session =
                     indexArchiveForViewerFromUnlock(
                         environment = environment,
@@ -2735,7 +2740,7 @@ class BackupSettingsViewModel
                         restoreStagingDirectoryProvider = restoreStagingDirectoryProvider,
                         ioDispatcher = effectiveIoDispatcher,
                         safStorage = safStorage,
-                        configuredSafTreeUri = configRepository.getSafFolderConfig()?.treeUri,
+                        configuredSafTreeUri = configuredSafTreeUri,
                         driveSyncClient = driveSyncClient,
                         driveOAuthClient = driveOAuthClient,
                         configRepository = configRepository,

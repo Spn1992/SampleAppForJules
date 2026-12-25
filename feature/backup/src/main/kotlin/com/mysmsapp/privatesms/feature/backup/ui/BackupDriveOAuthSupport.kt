@@ -78,24 +78,26 @@ internal suspend fun persistDriveOAuthOutcome(
                     refreshToken = result.token.refreshToken ?: existingRefreshToken,
                     expiresAtEpochMs = result.token.expiresAtEpochMs,
                 )
+                val current = configRepository.getDriveSyncStatus()
+                configRepository.updateDriveSyncStatus(
+                    current.copy(
+                        enabled = true,
+                        scopeMode = grantedScopeMode,
+                        grantedScopeMode = grantedScopeMode,
+                        tokenIssuedAtEpochMs = now,
+                        lastErrorType = DriveOAuthErrorType.NONE,
+                    ),
+                )
             }
-            val current = configRepository.getDriveSyncStatus()
-            configRepository.updateDriveSyncStatus(
-                current.copy(
-                    enabled = true,
-                    scopeMode = grantedScopeMode,
-                    grantedScopeMode = grantedScopeMode,
-                    tokenIssuedAtEpochMs = now,
-                    lastErrorType = DriveOAuthErrorType.NONE,
-                ),
-            )
             DriveOAuthFlowOutcome.Connected(
                 message = resources?.getString(R.string.backup_drive_connected) ?: "Google Drive connected",
             )
         }
         is DriveOAuthResult.Cancelled -> DriveOAuthFlowOutcome.Cancelled(result.reason)
         is DriveOAuthResult.Failed -> {
-            recordDriveOAuthErrorIfEnabled(configRepository, result.errorType)
+            withContext(ioDispatcher) {
+                recordDriveOAuthErrorIfEnabled(configRepository, result.errorType)
+            }
             DriveOAuthFlowOutcome.Failed(result.message)
         }
     }
@@ -170,7 +172,7 @@ internal suspend fun processPendingDriveOAuthRedirect(
         }
         is DriveOAuthRedirectResult.Cancelled -> DriveOAuthFlowOutcome.Cancelled(parsed.reason)
         is DriveOAuthRedirectResult.Failed -> {
-            recordDriveOAuthErrorIfEnabled(context.configRepository, parsed.errorType)
+            withContext(context.ioDispatcher) { recordDriveOAuthErrorIfEnabled(context.configRepository, parsed.errorType) }
             DriveOAuthFlowOutcome.Failed(parsed.message)
         }
     }

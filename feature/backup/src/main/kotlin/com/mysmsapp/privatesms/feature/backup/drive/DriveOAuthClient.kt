@@ -7,9 +7,16 @@ import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.R
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.net.URI
 import java.net.URLDecoder
 import java.security.MessageDigest
@@ -236,24 +243,55 @@ object DriveOAuthRedirectBridge {
     @Volatile
     private var inMemoryPendingRedirectUri: String? = null
 
+    @Volatile
+    private var redirectGeneration: Long = 0L
+
+    @Volatile
+    private var pendingPersistenceJob: Job? = null
+
+    @Volatile
+    internal var persistenceDispatcher: CoroutineDispatcher = Dispatchers.IO
+
+    private val persistenceScope = CoroutineScope(SupervisorJob())
+
     fun deliverRedirect(
         uriString: String,
         context: Context? = null,
         nowEpochMs: Long = System.currentTimeMillis(),
+        ioDispatcher: CoroutineDispatcher = persistenceDispatcher,
     ) {
         if (uriString.isBlank()) return
-        val prefs = resolvePrefs(context)
-        synchronized(lock) {
-            inMemoryPendingRedirectUri = uriString
-            prefs?.edit {
-                putString(KEY_PENDING_REDIRECT_URI, uriString)
-                putLong(KEY_PENDING_REDIRECT_AT_MS, nowEpochMs)
+        val appContext = context?.applicationContext
+        val generation =
+            synchronized(lock) {
+                pendingPersistenceJob?.cancel()
+                pendingPersistenceJob = null
+                inMemoryPendingRedirectUri = uriString
+                ++redirectGeneration
+            }
+        _redirectUris.tryEmit(uriString)
+        if (appContext != null) {
+            val job =
+                persistenceScope.launch(ioDispatcher) {
+                    persistRedirectIfCurrent(
+                        appContext = appContext,
+                        uriString = uriString,
+                        nowEpochMs = nowEpochMs,
+                        generation = generation,
+                    )
+                }
+            synchronized(lock) {
+                if (redirectGeneration == generation) {
+                    pendingPersistenceJob = job
+                } else {
+                    job.cancel()
+                }
             }
         }
-        _redirectUris.tryEmit(uriString)
     }
 
     fun hasPendingRedirect(context: Context? = null): Boolean {
+        if (!inMemoryPendingRedirectUri.isNullOrBlank()) return true
         val prefs = resolvePrefs(context)
         return synchronized(lock) {
             if (!inMemoryPendingRedirectUri.isNullOrBlank()) return true
@@ -265,6 +303,9 @@ object DriveOAuthRedirectBridge {
     fun consumePendingRedirect(context: Context? = null): String? {
         val prefs = resolvePrefs(context)
         return synchronized(lock) {
+            ++redirectGeneration
+            pendingPersistenceJob?.cancel()
+            pendingPersistenceJob = null
             val uri =
                 inMemoryPendingRedirectUri
                     ?: prefs?.getString(KEY_PENDING_REDIRECT_URI, null)
@@ -285,12 +326,35 @@ object DriveOAuthRedirectBridge {
         consumePendingRedirect(context)
     }
 
+    private fun persistRedirectIfCurrent(
+        appContext: Context,
+        uriString: String,
+        nowEpochMs: Long,
+        generation: Long,
+    ) {
+        if (redirectGeneration != generation) return
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        synchronized(lock) {
+            if (redirectGeneration != generation) return
+            prefs.edit {
+                putString(KEY_PENDING_REDIRECT_URI, uriString)
+                putLong(KEY_PENDING_REDIRECT_AT_MS, nowEpochMs)
+            }
+        }
+    }
+
     private fun resolvePrefs(context: Context?): SharedPreferences? =
         context
             ?.applicationContext
             ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    internal fun clearInMemoryForTest() {
+    internal fun clearInMemoryForTest(awaitPendingPersistence: Boolean = true) {
+        if (awaitPendingPersistence) {
+            val job = synchronized(lock) { pendingPersistenceJob }
+            if (job != null) {
+                runBlocking { job.join() }
+            }
+        }
         synchronized(lock) {
             inMemoryPendingRedirectUri = null
         }
