@@ -9,18 +9,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -51,6 +47,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.ExportDateRangeSelector
+import com.mysmsapp.privatesms.core.designsystem.component.ExportMatchCountBanner
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -488,9 +485,15 @@ internal fun PlaintextExportConfirmationDialog(
                 )
 
                 if (isCountingMatches || matchedMessageCount != null) {
-                    PlaintextExportMatchCountBanner(
+                    ExportMatchCountBanner(
                         matchedMessageCount = matchedMessageCount,
                         isCountingMatches = isCountingMatches,
+                        countingText = stringResource(R.string.backup_export_plaintext_counting_matches),
+                        zeroMatchText = stringResource(R.string.backup_export_plaintext_zero_match_notice),
+                        matchCountText = plaintextExportMatchCountText(matchedMessageCount),
+                        loadingTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING,
+                        zeroMatchTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE,
+                        matchCountTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT,
                     )
                 }
             }
@@ -499,86 +502,16 @@ internal fun PlaintextExportConfirmationDialog(
 }
 
 @Composable
-private fun PlaintextExportMatchCountBanner(
-    matchedMessageCount: Int?,
-    isCountingMatches: Boolean,
-) {
-    val colors = MaterialTheme.colorScheme
-    when {
-        isCountingMatches -> {
-            val countingText = stringResource(R.string.backup_export_plaintext_counting_matches)
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AccessibleProgressIndicator(
-                    contentDescription = countingText,
-                    variant = AccessibleProgressIndicatorVariant.Circular,
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                )
-                Text(
-                    text = countingText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-        }
-
-        matchedMessageCount == 0 -> {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = colors.errorContainer,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = null,
-                        tint = colors.onErrorContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.backup_export_plaintext_zero_match_notice),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onErrorContainer,
-                    )
-                }
-            }
-        }
-
-        matchedMessageCount != null -> {
-            Text(
-                text =
-                    pluralStringResource(
-                        R.plurals.backup_export_plaintext_match_count,
-                        matchedMessageCount,
-                        matchedMessageCount,
-                    ),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT),
+private fun plaintextExportMatchCountText(matchedMessageCount: Int?): String =
+    matchedMessageCount
+        ?.takeIf { it > 0 }
+        ?.let { count ->
+            pluralStringResource(
+                R.plurals.backup_export_plaintext_match_count,
+                count,
+                count,
             )
-        }
-    }
-}
+        }.orEmpty()
 
 @Composable
 internal fun DeleteAllCloudBackupsDialog(

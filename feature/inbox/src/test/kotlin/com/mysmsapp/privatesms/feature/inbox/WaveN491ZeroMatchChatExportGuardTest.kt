@@ -12,6 +12,12 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -37,6 +43,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -76,7 +83,35 @@ class WaveN491ZeroMatchChatExportGuardTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("export_match_count_loading").assertIsDisplayed()
+        val loadingNode =
+            composeRule
+                .onNodeWithTag("export_match_count_loading")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals(
+            "Counting banner must expose counting text once in merged semantics",
+            1,
+            loadingNode.config[SemanticsProperties.Text].size,
+        )
+        assertNull(
+            "Counting banner must not duplicate counting text via ContentDescription",
+            loadingNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        val loadingDescendants =
+            collectDescendants(
+                composeRule
+                    .onNodeWithTag("export_match_count_loading", useUnmergedTree = true)
+                    .fetchSemanticsNode(),
+            )
+        assertTrue(
+            "Counting spinner must not create a nested live region",
+            loadingDescendants.none { it.config.getOrNull(SemanticsProperties.LiveRegion) != null },
+        )
+        assertTrue(
+            "Counting spinner must not duplicate ContentDescription",
+            loadingDescendants.none { it.config.getOrNull(SemanticsProperties.ContentDescription) != null },
+        )
         composeRule.onNodeWithTag("export_format_confirm_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("export_format_cancel_button").assertIsEnabled().performClick()
         composeRule
@@ -108,7 +143,20 @@ class WaveN491ZeroMatchChatExportGuardTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("export_zero_match_notice").assertIsDisplayed()
+        val zeroMatchNode =
+            composeRule
+                .onNodeWithTag("export_zero_match_notice")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertTrue(
+            "Zero-match banner must merge warning text onto the polite live-region node",
+            zeroMatchNode.config[SemanticsProperties.Text].isNotEmpty(),
+        )
+        assertNull(
+            "Zero-match warning icon must remain decorative",
+            zeroMatchNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
         composeRule.onNodeWithTag("export_format_confirm_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("export_format_cancel_button").assertIsEnabled()
         composeRule
@@ -140,6 +188,7 @@ class WaveN491ZeroMatchChatExportGuardTest {
         composeRule
             .onNodeWithTag("export_match_count_preview")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
             .assertTextContains("3 messages match")
         composeRule.onNodeWithTag("export_format_confirm_button").assertIsEnabled().performClick()
         assertEquals(1, confirmClicks)
@@ -359,6 +408,9 @@ class WaveN491ZeroMatchChatExportGuardTest {
         composeRule.onNodeWithTag("export_format_confirm_button").assertIsEnabled()
         assertEquals(1, loadCount.get())
     }
+
+    private fun collectDescendants(node: SemanticsNode): List<SemanticsNode> =
+        node.children.flatMap { child -> listOf(child) + collectDescendants(child) }
 
     private fun openExportDialog() {
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
