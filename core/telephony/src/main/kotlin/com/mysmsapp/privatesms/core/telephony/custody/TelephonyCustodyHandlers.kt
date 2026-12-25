@@ -1882,13 +1882,19 @@ internal suspend fun evaluateInboundSmsSafetySuspend(
         }.getOrNull()
     val phishingBanner = decision?.phishingBanner
     val isScamFlagged = (phishingBanner != null) || (scamResult?.isSuspicious == true)
-    val matchedUserRule =
+    val matchedScopedOrGuard =
         decision != null &&
             (
                 decision.whyIsThisHere.appliedScopedRule != null ||
-                    singleOverrides.containsKey(sms.messageId) ||
+                    decision.whyIsThisHere.safetyGuardTriggered
+            )
+    val matchedOverrideOrKeyword =
+        decision != null &&
+            (
+                singleOverrides.containsKey(sms.messageId) ||
                     keywordRules.any { it.ruleId == decision.winningRuleId }
             )
+    val matchedUserRule = matchedScopedOrGuard || matchedOverrideOrKeyword
     return InboundSmsSafetyEvaluation(
         category = decision?.category,
         isScamFlagged = isScamFlagged,

@@ -17,8 +17,14 @@ import android.telephony.SmsMessage
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -32,11 +38,14 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsEncodedText
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
 import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
+import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
+import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -204,6 +213,93 @@ class InboundCategoryNotificationWiringTest {
         )
     }
 
+    @Test
+    fun `InboundSmsPersistenceHandler preserves safety-guard categoryOverride for protected alerts under scoped rules`() {
+        val debitBody = "Rs. 1,250.00 debited from HDFC A/c XX4821 at SWIGGY on 05-Dec-2026."
+        val mandateBody =
+            "AutoPay pre-debit alert: Rs. 499.00 will be debited from HDFC A/c XX4821 on 28-Dec-2026 for Netflix Mandate Ref UMN12345."
+        val securityBody = "Security alert: Unauthorized login attempt detected on your NetBanking account."
+        val promoBody = "Exclusive festive offer: Get 10% cashback on HDFC credit card spends this weekend."
+        val debitLabels = JointSmsScorer().classify(IncomingSms("m-debit", "AX-HDFCBK-S", debitBody)).labels
+
+        kotlinx.coroutines.runBlocking {
+            database.scopedMoveRuleDao().upsertRule(inboundAllNonOtpRule("sc-all-promo", "AX-HDFCBK-S", SmsCategory.PROMOTIONS))
+            database.scopedMoveRuleDao().upsertRule(
+                inboundSimilarMessagesRule(
+                    ruleId = "sc-sim-debit",
+                    sender = "AX-HDFCBK-S",
+                    category = SmsCategory.PROMOTIONS,
+                    templateHash = SmsTemplateNormalizer.computeTemplateHash(debitBody),
+                    intentLabels = debitLabels,
+                ),
+            )
+            database.scopedMoveRuleDao().upsertRule(inboundAllNonOtpRule("sc-all-spam", "VM-ICICIB-T", SmsCategory.SPAM))
+        }
+
+        val dispatcher = RecordingNotificationDispatcher()
+        val handler =
+            InboundSmsPersistenceHandler(
+                context = context,
+                notificationDispatcher = dispatcher,
+                backgroundInboxSorter = NoOpInboxSorter(),
+                notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                isUserUnlocked = { true },
+            )
+
+        persistSingleSms(handler, "AX-HDFCBK-S", debitBody, 1_730_000_101_000L)
+        persistSingleSms(handler, "AX-HDFCBK-S", mandateBody, 1_730_000_102_000L)
+        persistSingleSms(handler, "VM-ICICIB-T", securityBody, 1_730_000_103_000L)
+        persistSingleSms(handler, "AX-HDFCBK-S", promoBody, 1_730_000_104_000L)
+
+        assertEquals(4, dispatcher.smsCalls.size)
+        assertEquals(SmsCategory.TRANSACTIONS, dispatcher.smsCalls[0].category)
+        assertEquals(SmsCategory.TRANSACTIONS, dispatcher.smsCalls[0].categoryOverride)
+        assertEquals(SmsCategory.TRANSACTIONS, dispatcher.smsCalls[1].category)
+        assertEquals(SmsCategory.TRANSACTIONS, dispatcher.smsCalls[1].categoryOverride)
+        assertEquals(SmsCategory.TRANSACTIONS, dispatcher.smsCalls[2].category)
+        assertEquals(SmsCategory.TRANSACTIONS, dispatcher.smsCalls[2].categoryOverride)
+        assertEquals(SmsCategory.PROMOTIONS, dispatcher.smsCalls[3].category)
+        assertEquals(SmsCategory.PROMOTIONS, dispatcher.smsCalls[3].categoryOverride)
+    }
+
+    @Test
+    fun `InboundSmsPersistenceHandler respects TRAI promotional hard-cap and SIMILAR_MESSAGES intentLabels mismatch`() {
+        val statementBody = "Your monthly statement is ready for viewing."
+        kotlinx.coroutines.runBlocking {
+            database.scopedMoveRuleDao().upsertRule(inboundAllNonOtpRule("sc-trai-p", "VM-SHOP-P", SmsCategory.TRANSACTIONS))
+            database.scopedMoveRuleDao().upsertRule(
+                inboundSimilarMessagesRule(
+                    ruleId = "sc-sim-mismatch",
+                    sender = "AD-ACMEBK-S",
+                    category = SmsCategory.PROMOTIONS,
+                    templateHash = SmsTemplateNormalizer.computeTemplateHash(statementBody),
+                    intentLabels = setOf(MessageLabel.SECURITY_ALERT),
+                ),
+            )
+        }
+
+        val dispatcher = RecordingNotificationDispatcher()
+        val handler =
+            InboundSmsPersistenceHandler(
+                context = context,
+                notificationDispatcher = dispatcher,
+                backgroundInboxSorter = NoOpInboxSorter(),
+                notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                isUserUnlocked = { true },
+            )
+
+        persistSingleSms(handler, "VM-SHOP-P", "Mega sale ends tonight!", 1_730_000_105_000L)
+        persistSingleSms(handler, "AD-ACMEBK-S", statementBody, 1_730_000_106_000L)
+
+        assertEquals(2, dispatcher.smsCalls.size)
+        assertEquals(SmsCategory.PROMOTIONS, dispatcher.smsCalls[0].category)
+        assertNull(dispatcher.smsCalls[0].categoryOverride)
+        assertEquals(SmsCategory.TRANSACTIONS, dispatcher.smsCalls[1].category)
+        assertNull(dispatcher.smsCalls[1].categoryOverride)
+    }
+
     private fun persistSingleSms(
         handler: InboundSmsPersistenceHandler,
         sender: String,
@@ -312,6 +408,7 @@ class InboundCategoryNotificationWiringTest {
         val senderDisplayName: String?,
         val category: SmsCategory?,
         val otpMetadata: OtpNotificationMetadata = OtpNotificationMetadata(),
+        val categoryOverride: SmsCategory? = null,
     )
 
     private class RecordingNotificationDispatcher : SmsNotificationDispatcher {
@@ -353,6 +450,29 @@ class InboundCategoryNotificationWiringTest {
             otpMetadata: OtpNotificationMetadata,
         ) {
             smsCalls += RecordedNotification(senderDisplayName, category, otpMetadata)
+        }
+
+        @Suppress("LongParameterList")
+        override fun notifyIncomingSms(
+            messageUri: Uri?,
+            sender: String,
+            body: String,
+            subId: Int,
+            threadId: Long?,
+            senderDisplayName: String?,
+            category: SmsCategory?,
+            otpMetadata: OtpNotificationMetadata,
+            smartRepliesEnabled: Boolean,
+            isScamFlagged: Boolean,
+            routingOptions: IncomingNotificationRoutingOptions,
+        ) {
+            smsCalls +=
+                RecordedNotification(
+                    senderDisplayName = senderDisplayName,
+                    category = category,
+                    otpMetadata = otpMetadata,
+                    categoryOverride = routingOptions.categoryOverride,
+                )
         }
 
         override fun notifyIncomingMms(
@@ -458,3 +578,45 @@ class InboundCategoryNotificationWiringTest {
         override fun getType(uri: Uri): String = "vnd.android-dir/mms-sms"
     }
 }
+
+private fun inboundAllNonOtpRule(
+    ruleId: String,
+    sender: String,
+    category: SmsCategory,
+): ScopedMoveRuleEntity =
+    ScopedMoveRuleEntity.fromModel(
+        ScopedMoveRule(
+            ruleId = ruleId,
+            normalizedSender = sender,
+            displaySender = sender,
+            scope = RuleScope.ALL_NON_OTP,
+            targetCategory = category,
+            customFolderName = null,
+            normalizedTemplateHash = "",
+            intentLabels = emptySet(),
+            createdAtEpochMs = 1_000L,
+            updatedAtEpochMs = 1_000L,
+        ),
+    )
+
+private fun inboundSimilarMessagesRule(
+    ruleId: String,
+    sender: String,
+    category: SmsCategory,
+    templateHash: String,
+    intentLabels: Set<MessageLabel>,
+): ScopedMoveRuleEntity =
+    ScopedMoveRuleEntity.fromModel(
+        ScopedMoveRule(
+            ruleId = ruleId,
+            normalizedSender = sender,
+            displaySender = sender,
+            scope = RuleScope.SIMILAR_MESSAGES,
+            targetCategory = category,
+            customFolderName = null,
+            normalizedTemplateHash = templateHash,
+            intentLabels = intentLabels,
+            createdAtEpochMs = 1_000L,
+            updatedAtEpochMs = 1_000L,
+        ),
+    )
