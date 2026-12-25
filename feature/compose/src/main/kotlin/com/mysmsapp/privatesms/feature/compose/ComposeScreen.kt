@@ -358,6 +358,14 @@ enum class ComposeRetryAction {
     SCHEDULE,
 }
 
+sealed interface ComposePendingSimPickerAction {
+    data object SendNow : ComposePendingSimPickerAction
+
+    data class Schedule(
+        val scheduledEpochMillis: Long,
+    ) : ComposePendingSimPickerAction
+}
+
 enum class MultiRecipientSendMode {
     GROUP_MMS,
     MASS_SMS,
@@ -424,6 +432,7 @@ data class ComposeUiState(
     val askSimEveryTime: Boolean = false,
     val hasManualSimSelection: Boolean = false,
     val showSendSimPickerSheet: Boolean = false,
+    val pendingSimPickerAction: ComposePendingSimPickerAction = ComposePendingSimPickerAction.SendNow,
     val hasReadContactsPermission: Boolean = false,
     val showContactsPermissionRationale: Boolean = false,
     val contactsPermissionDeniedOnce: Boolean = false,
@@ -729,9 +738,23 @@ class ComposeViewModel(
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
 ) : ViewModel() {
+    internal data class ScheduledMessageCreateArgs(
+        val recipientList: List<String>,
+        val bodyText: String,
+        val isMms: Boolean,
+        val mmsSubject: String?,
+        val attachments: List<DraftMmsAttachment>,
+        val subId: Int?,
+        val simLabel: String?,
+        val scheduledForEpochMillis: Long,
+        val nowEpochMillis: Long,
+    )
+
     internal var scheduledMessageUpdaterOverride:
         (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)? =
         null
+
+    internal var scheduledMessageCreatorOverride: (suspend (ScheduledMessageCreateArgs) -> Boolean)? = null
 
     @Inject
     @Suppress("LongParameterList")
@@ -890,6 +913,12 @@ class ComposeViewModel(
                                 askSimEveryTime = enabled,
                                 showSendSimPickerSheet =
                                     if (enabled) current.showSendSimPickerSheet else false,
+                                pendingSimPickerAction =
+                                    if (enabled) {
+                                        current.pendingSimPickerAction
+                                    } else {
+                                        ComposePendingSimPickerAction.SendNow
+                                    },
                             )
                     }
                 }
@@ -1484,6 +1513,7 @@ class ComposeViewModel(
                 .copy(
                     hasManualSimSelection = true,
                     showSendSimPickerSheet = false,
+                    pendingSimPickerAction = ComposePendingSimPickerAction.SendNow,
                 )
         }
         refreshCarrierGroupMmsCapability(subscriptionId)
@@ -1491,16 +1521,30 @@ class ComposeViewModel(
     }
 
     fun onDismissSendSimPickerSheet() {
-        _uiState.update { it.copy(showSendSimPickerSheet = false) }
+        _uiState.update {
+            it.copy(
+                showSendSimPickerSheet = false,
+                pendingSimPickerAction = ComposePendingSimPickerAction.SendNow,
+            )
+        }
     }
 
-    fun onSendSimSelected(subscriptionId: Int) {
+    fun onSendSimSelected(
+        subscriptionId: Int,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
         val current = _uiState.value
         if (current.isSendCountdownActive || current.isSending) return
         if (current.availableSims.none { it.subscriptionId == subscriptionId }) {
-            _uiState.update { it.copy(showSendSimPickerSheet = false) }
+            _uiState.update {
+                it.copy(
+                    showSendSimPickerSheet = false,
+                    pendingSimPickerAction = ComposePendingSimPickerAction.SendNow,
+                )
+            }
             return
         }
+        val pendingAction = current.pendingSimPickerAction
         val updatedSnapshot =
             _uiState.updateAndGet { state ->
                 state
@@ -1508,10 +1552,19 @@ class ComposeViewModel(
                     .copy(
                         hasManualSimSelection = true,
                         showSendSimPickerSheet = false,
+                        pendingSimPickerAction = ComposePendingSimPickerAction.SendNow,
                     )
             }
         refreshCarrierGroupMmsCapability(subscriptionId)
         recalculateMmsBudget()
+        if (pendingAction is ComposePendingSimPickerAction.Schedule) {
+            dispatchPendingScheduleAfterSimSelection(
+                snapshot = _uiState.value,
+                scheduledEpochMillis = pendingAction.scheduledEpochMillis,
+                nowEpochMillis = nowEpochMillis,
+            )
+            return
+        }
         val recipientList = updatedSnapshot.parsedRecipients
         if (isSendDispatchBlocked(updatedSnapshot, recipientList)) return
         if (updatedSnapshot.isMmsMode) {
@@ -2711,7 +2764,8 @@ class ComposeViewModel(
         }
         val dispatcher = scheduledSmsRadioDispatcher
         val updaterOverride = scheduledMessageUpdaterOverride
-        if (!canDispatchSchedule(snapshot, dispatcher, updaterOverride)) {
+        val creatorOverride = scheduledMessageCreatorOverride
+        if (!canDispatchSchedule(snapshot, dispatcher, updaterOverride, creatorOverride)) {
             _uiState.update {
                 it.copy(
                     showScheduleSheet = false,
@@ -2740,6 +2794,103 @@ class ComposeViewModel(
             }
             return
         }
+        if (snapshot.shouldPromptForSimBeforeSend) {
+            _uiState.update {
+                it.copy(
+                    showScheduleSheet = false,
+                    showSendSimPickerSheet = true,
+                    pendingSimPickerAction = ComposePendingSimPickerAction.Schedule(scheduledEpochMillis),
+                    scheduleValidationError = null,
+                    scheduleValidationErrorText = null,
+                )
+            }
+            return
+        }
+        dispatchValidatedSchedule(
+            snapshot = snapshot,
+            dispatcher = dispatcher,
+            updaterOverride = updaterOverride,
+            creatorOverride = creatorOverride,
+            recipientList = recipientList,
+            scheduledEpochMillis = scheduledEpochMillis,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
+
+    private fun dispatchPendingScheduleAfterSimSelection(
+        snapshot: ComposeUiState,
+        scheduledEpochMillis: Long,
+        nowEpochMillis: Long,
+    ) {
+        if (!smsRoleController.isSmsRoleHeld()) {
+            _uiState.update {
+                it.copy(
+                    isSmsRoleHeld = false,
+                    showScheduleSheet = false,
+                    statusMessage = null,
+                    statusText = ComposeUiText.Resource(R.string.compose_role_required_schedule_error),
+                    isStatusError = true,
+                    lastFailedAction = null,
+                )
+            }
+            return
+        }
+        val recipientList = snapshot.parsedRecipients
+        val isSendActive = snapshot.isSending || snapshot.isSendCountdownActive
+        val hasContent =
+            snapshot.body.isNotBlank() ||
+                snapshot.hasAnyAttachments ||
+                snapshot.hasSubject
+        if (recipientList.isEmpty() || !hasContent || isSendActive) {
+            return
+        }
+        val dispatcher = scheduledSmsRadioDispatcher
+        val updaterOverride = scheduledMessageUpdaterOverride
+        val creatorOverride = scheduledMessageCreatorOverride
+        if (!canDispatchSchedule(snapshot, dispatcher, updaterOverride, creatorOverride)) {
+            _uiState.update {
+                it.copy(
+                    showScheduleSheet = false,
+                    statusMessage = null,
+                    statusText = ComposeUiText.Resource(R.string.compose_scheduler_unavailable_error),
+                    isStatusError = true,
+                    lastFailedAction = null,
+                )
+            }
+            return
+        }
+        if (!ScheduleSendTimeCalculator.isFutureTimestamp(scheduledEpochMillis, nowEpochMillis)) {
+            _uiState.update {
+                it.copy(
+                    showScheduleSheet = true,
+                    scheduleValidationError = null,
+                    scheduleValidationErrorText =
+                        ComposeUiText.Resource(R.string.compose_schedule_future_time_error),
+                )
+            }
+            return
+        }
+        dispatchValidatedSchedule(
+            snapshot = snapshot,
+            dispatcher = dispatcher,
+            updaterOverride = updaterOverride,
+            creatorOverride = creatorOverride,
+            recipientList = recipientList,
+            scheduledEpochMillis = scheduledEpochMillis,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun dispatchValidatedSchedule(
+        snapshot: ComposeUiState,
+        dispatcher: ScheduledSmsRadioDispatcher?,
+        updaterOverride: (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)?,
+        creatorOverride: (suspend (ScheduledMessageCreateArgs) -> Boolean)?,
+        recipientList: List<String>,
+        scheduledEpochMillis: Long,
+        nowEpochMillis: Long,
+    ) {
         val effectiveSubId =
             snapshot.selectedSubscriptionId
                 .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
@@ -2760,6 +2911,7 @@ class ComposeViewModel(
         launchConfirmSchedule(
             dispatcher = dispatcher,
             updaterOverride = updaterOverride,
+            creatorOverride = creatorOverride,
             recipientList = recipientList,
             snapshot = snapshot,
             effectiveSubId = effectiveSubId,
@@ -2773,12 +2925,17 @@ class ComposeViewModel(
         snapshot: ComposeUiState,
         dispatcher: ScheduledSmsRadioDispatcher?,
         updaterOverride: (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)?,
-    ): Boolean = dispatcher != null || (snapshot.isEditingScheduledSms && updaterOverride != null)
+        creatorOverride: (suspend (ScheduledMessageCreateArgs) -> Boolean)?,
+    ): Boolean =
+        dispatcher != null ||
+            (snapshot.isEditingScheduledSms && updaterOverride != null) ||
+            (!snapshot.isEditingScheduledSms && creatorOverride != null)
 
     @Suppress("LongParameterList")
     private fun launchConfirmSchedule(
         dispatcher: ScheduledSmsRadioDispatcher?,
         updaterOverride: (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)?,
+        creatorOverride: (suspend (ScheduledMessageCreateArgs) -> Boolean)?,
         recipientList: List<String>,
         snapshot: ComposeUiState,
         effectiveSubId: Int?,
@@ -2801,6 +2958,7 @@ class ComposeViewModel(
                             contactsResolver = contactsResolver,
                             attachmentUriLoader = mmsAttachmentUriLoader,
                             updateScheduledMessageAction = updaterOverride,
+                            createScheduledMessageAction = creatorOverride,
                         )
                     }
                 }.onFailure { if (it is CancellationException) throw it }
@@ -2855,7 +3013,12 @@ class ComposeViewModel(
         }
 
         if (snapshot.shouldPromptForSimBeforeSend) {
-            _uiState.update { it.copy(showSendSimPickerSheet = true) }
+            _uiState.update {
+                it.copy(
+                    showSendSimPickerSheet = true,
+                    pendingSimPickerAction = ComposePendingSimPickerAction.SendNow,
+                )
+            }
             return
         }
 
@@ -3315,6 +3478,32 @@ internal object ComposeScheduledEditHelpers {
     }
 }
 
+@Suppress("LongParameterList")
+private fun buildScheduledMessageCreateArgs(
+    recipientList: List<String>,
+    snapshot: ComposeUiState,
+    effectiveSubId: Int?,
+    simLabel: String?,
+    scheduledEpochMillis: Long,
+    nowEpochMillis: Long,
+): ComposeViewModel.ScheduledMessageCreateArgs =
+    ComposeViewModel.ScheduledMessageCreateArgs(
+        recipientList = recipientList,
+        bodyText =
+            if (snapshot.isMmsMode) {
+                snapshot.effectiveBodyWithSignature
+            } else {
+                snapshot.smsBodyWithSignature
+            },
+        isMms = snapshot.isMmsMode,
+        mmsSubject = snapshot.normalizedSubject,
+        attachments = snapshot.pendingAttachments,
+        subId = effectiveSubId,
+        simLabel = simLabel,
+        scheduledForEpochMillis = scheduledEpochMillis,
+        nowEpochMillis = nowEpochMillis,
+    )
+
 internal object ComposeViewModelHelpers {
     @Suppress("LongParameterList")
     fun buildInitialUiState(
@@ -3477,6 +3666,7 @@ internal object ComposeViewModelHelpers {
         updateScheduledMessageAction:
             (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)? =
             null,
+        createScheduledMessageAction: (suspend (ComposeViewModel.ScheduledMessageCreateArgs) -> Boolean)? = null,
     ): Boolean {
         val editingUuid = snapshot.editingScheduleUuid?.takeIf { it.isNotBlank() }
         if (editingUuid != null) {
@@ -3489,6 +3679,18 @@ internal object ComposeViewModelHelpers {
                 scheduledEpochMillis = scheduledEpochMillis,
                 nowEpochMillis = nowEpochMillis,
                 updateScheduledMessageAction = updateScheduledMessageAction,
+            )
+        }
+        if (createScheduledMessageAction != null) {
+            return createScheduledMessageAction(
+                buildScheduledMessageCreateArgs(
+                    recipientList = recipientList,
+                    snapshot = snapshot,
+                    effectiveSubId = effectiveSubId,
+                    simLabel = simLabel,
+                    scheduledEpochMillis = scheduledEpochMillis,
+                    nowEpochMillis = nowEpochMillis,
+                ),
             )
         }
         val activeDispatcher = requireNotNull(dispatcher)
