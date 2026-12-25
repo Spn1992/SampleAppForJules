@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
@@ -188,6 +189,17 @@ class RemindersViewModel(
         val completedReminders: List<ReminderCardUiModel>,
     )
 
+    private data class FilteredReminderSections(
+        val trimmedQuery: String,
+        val suggestedReminders: List<ReminderCardUiModel>,
+        val activeReminders: List<ReminderCardUiModel>,
+        val completedReminders: List<ReminderCardUiModel>,
+        val autoPayNotices: List<SmartReminderItem>,
+        val unpaidBillsTotalPaise: Long,
+        val unpaidBillsCount: Int,
+        val overdueBillsCount: Int,
+    )
+
     private data class StagedSnooze(
         val reminderId: String,
         val snoozeDurationMillis: Long,
@@ -212,6 +224,7 @@ class RemindersViewModel(
     private val searchQueryFlow = MutableStateFlow("")
     private val isClearingCompletedFlow = MutableStateFlow(false)
     internal var currentTimeMillisProvider: () -> Long = System::currentTimeMillis
+    internal var searchFieldsMatcher: SearchFieldsMatcher = ::matchesSearchFields
     private val currentTimeMillisFlow = MutableStateFlow(currentTimeMillisProvider())
     private val uiEventsChannel = Channel<RemindersUiEvent>(Channel.BUFFERED)
     val uiEvents: Flow<RemindersUiEvent> = uiEventsChannel.receiveAsFlow()
@@ -388,41 +401,57 @@ class RemindersViewModel(
         }.distinctUntilChanged()
             .flowOn(dispatcherProvider.io)
 
-    val uiState: StateFlow<RemindersUiState> =
+    private val normalizedSearchQueryFlow: Flow<String> =
+        searchQueryFlow
+            .map { it.trim() }
+            .distinctUntilChanged()
+
+    private val filteredReminderSectionsFlow: Flow<FilteredReminderSections> =
         combine(
             mappedReminderSectionsFlow,
-            mappedAttentionMessagesFlow,
             mappedAutoPayNoticesFlow,
+            normalizedSearchQueryFlow,
+        ) { sections, autoPayNotices, trimmedQuery ->
+            filterReminderSections(
+                sections = sections,
+                autoPayNotices = autoPayNotices,
+                trimmedQuery = trimmedQuery,
+                matcher = searchFieldsMatcher,
+            )
+        }.distinctUntilChanged()
+            .flowOn(dispatcherProvider.default)
+
+    val uiState: StateFlow<RemindersUiState> =
+        combine(
+            filteredReminderSectionsFlow,
+            mappedAttentionMessagesFlow,
             headerStateFlow,
             errorAndLoadStateFlow,
-        ) { sections, attentionSms, autoPayNotices, headerState, errorAndLoad ->
+        ) { filteredSections, attentionSms, headerState, errorAndLoad ->
+            if (filteredSections.trimmedQuery != headerState.searchQuery.trim()) {
+                return@combine null
+            }
             contactsPermissionTracker.syncPermissionIfChanged()
             val errorState = errorAndLoad.error
-            val query = headerState.searchQuery
-            val filteredActiveReminders = sections.activeReminders.filter { it.matchesSearchQuery(query) }
-            val activeBills = filteredActiveReminders.filter { it.reminderType == ReminderType.BILL }
-            val unpaidBillsTotalPaise =
-                activeBills.sumOf { bill -> bill.amountPaise?.takeIf { it > 0L } ?: 0L }
-            val overdueBillsCount = activeBills.count { it.isOverdue }
             RemindersUiState(
                 isLoading = false,
                 canScheduleExactAlarms = headerState.canScheduleExactAlarms,
                 isDirectBootReady = true,
                 armedDirectBootCount = headerState.armedDirectBootCount,
-                searchQuery = query,
+                searchQuery = headerState.searchQuery,
                 isClearingCompleted = headerState.isClearingCompleted,
                 autoPayNotices =
                     if (headerState.isFinanceLocked) {
                         emptyList()
                     } else {
-                        autoPayNotices.filter { it.matchesSearchQuery(query) }
+                        filteredSections.autoPayNotices
                     },
-                suggestedReminders = sections.suggestedReminders.filter { it.matchesSearchQuery(query) },
-                activeReminders = filteredActiveReminders,
-                completedReminders = sections.completedReminders.filter { it.matchesSearchQuery(query) },
-                unpaidBillsTotalPaise = unpaidBillsTotalPaise,
-                unpaidBillsCount = activeBills.size,
-                overdueBillsCount = overdueBillsCount,
+                suggestedReminders = filteredSections.suggestedReminders,
+                activeReminders = filteredSections.activeReminders,
+                completedReminders = filteredSections.completedReminders,
+                unpaidBillsTotalPaise = filteredSections.unpaidBillsTotalPaise,
+                unpaidBillsCount = filteredSections.unpaidBillsCount,
+                overdueBillsCount = filteredSections.overdueBillsCount,
                 needsAttentionMessages = attentionSms,
                 isFinanceLocked = headerState.isFinanceLocked,
                 errorMessage = null,
@@ -430,7 +459,9 @@ class RemindersViewModel(
                 canRetryError = errorState?.retryAction != null || errorAndLoad.hasLoadError,
                 hasLoadError = errorAndLoad.hasLoadError,
             )
-        }.distinctUntilChanged()
+        }.filterNotNull()
+            .distinctUntilChanged()
+            .flowOn(dispatcherProvider.default)
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000),
@@ -441,6 +472,64 @@ class RemindersViewModel(
                         isFinanceLocked = financeAuthSessionManager.isCurrentlyLocked(),
                     ),
             )
+
+    private fun filterReminderSections(
+        sections: MappedReminderSections,
+        autoPayNotices: List<SmartReminderItem>,
+        trimmedQuery: String,
+        matcher: SearchFieldsMatcher,
+    ): FilteredReminderSections {
+        val isBlankQuery = trimmedQuery.isEmpty()
+        val filteredSuggestedReminders =
+            if (isBlankQuery) {
+                sections.suggestedReminders
+            } else {
+                sections.suggestedReminders.filter { it.matchesTrimmedSearchQuery(trimmedQuery, matcher) }
+            }
+        val filteredActiveReminders =
+            if (isBlankQuery) {
+                sections.activeReminders
+            } else {
+                sections.activeReminders.filter { it.matchesTrimmedSearchQuery(trimmedQuery, matcher) }
+            }
+        val filteredCompletedReminders =
+            if (isBlankQuery) {
+                sections.completedReminders
+            } else {
+                sections.completedReminders.filter { it.matchesTrimmedSearchQuery(trimmedQuery, matcher) }
+            }
+        val filteredAutoPayNotices =
+            if (isBlankQuery) {
+                autoPayNotices
+            } else {
+                autoPayNotices.filter { it.matchesTrimmedSearchQuery(trimmedQuery, matcher) }
+            }
+        var unpaidBillsTotalPaise = 0L
+        var unpaidBillsCount = 0
+        var overdueBillsCount = 0
+        for (reminder in filteredActiveReminders) {
+            if (reminder.reminderType == ReminderType.BILL) {
+                unpaidBillsCount++
+                val amount = reminder.amountPaise
+                if (amount != null && amount > 0L) {
+                    unpaidBillsTotalPaise += amount
+                }
+                if (reminder.isOverdue) {
+                    overdueBillsCount++
+                }
+            }
+        }
+        return FilteredReminderSections(
+            trimmedQuery = trimmedQuery,
+            suggestedReminders = filteredSuggestedReminders,
+            activeReminders = filteredActiveReminders,
+            completedReminders = filteredCompletedReminders,
+            autoPayNotices = filteredAutoPayNotices,
+            unpaidBillsTotalPaise = unpaidBillsTotalPaise,
+            unpaidBillsCount = unpaidBillsCount,
+            overdueBillsCount = overdueBillsCount,
+        )
+    }
 
     fun onForegroundResume() {
         currentTimeMillisFlow.value = currentTimeMillisProvider()
@@ -802,13 +891,17 @@ class RemindersViewModel(
         }
     }
 
-    private suspend fun dismissMatchingCompletedReminders(query: String): Int {
+    private suspend fun dismissMatchingCompletedReminders(trimmedQuery: String): Int {
         val matchingIds =
             withContext(dispatcherProvider.io) {
                 reminderDao
                     .getCompletedRemindersWithSchedules()
-                    .filter { bundle -> mapCompletedReminderCard(bundle).matchesSearchQuery(query) }
-                    .map { bundle -> bundle.reminder.reminderId }
+                    .filter { bundle ->
+                        mapCompletedReminderCard(bundle).matchesTrimmedSearchQuery(
+                            trimmedQuery = trimmedQuery,
+                            matcher = searchFieldsMatcher,
+                        )
+                    }.map { bundle -> bundle.reminder.reminderId }
             }
         if (matchingIds.isEmpty()) return 0
         return coordinator.dismissCompletedRemindersByIds(matchingIds)
@@ -1303,29 +1396,37 @@ private fun buildReminderSubtitleWithDisplay(
     }
 }
 
-private fun ReminderCardUiModel.matchesSearchQuery(rawQuery: String): Boolean {
-    val normalizedQuery = rawQuery.trim()
-    if (normalizedQuery.isEmpty()) return true
-    return matchesSearchFields(
-        query = normalizedQuery,
-        title = title,
-        provider = providerName,
-        referenceCode = referenceCode,
-        amountPaise = amountPaise,
-    )
-}
+internal typealias SearchFieldsMatcher = (
+    query: String,
+    title: String,
+    provider: String?,
+    referenceCode: String?,
+    amountPaise: Long?,
+) -> Boolean
 
-private fun SmartReminderItem.matchesSearchQuery(rawQuery: String): Boolean {
-    val normalizedQuery = rawQuery.trim()
-    if (normalizedQuery.isEmpty()) return true
-    return matchesSearchFields(
-        query = normalizedQuery,
-        title = title,
-        provider = provider,
-        referenceCode = umnOrMandateRef,
-        amountPaise = amountPaise,
+private fun ReminderCardUiModel.matchesTrimmedSearchQuery(
+    trimmedQuery: String,
+    matcher: SearchFieldsMatcher,
+): Boolean =
+    matcher(
+        trimmedQuery,
+        title,
+        providerName,
+        referenceCode,
+        amountPaise,
     )
-}
+
+private fun SmartReminderItem.matchesTrimmedSearchQuery(
+    trimmedQuery: String,
+    matcher: SearchFieldsMatcher,
+): Boolean =
+    matcher(
+        trimmedQuery,
+        title,
+        provider,
+        umnOrMandateRef,
+        amountPaise,
+    )
 
 @Suppress("ReturnCount")
 private fun matchesSearchFields(
