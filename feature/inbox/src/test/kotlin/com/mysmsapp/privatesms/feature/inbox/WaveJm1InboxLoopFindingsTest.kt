@@ -320,6 +320,7 @@ class WaveJm1InboxLoopFindingsTest {
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.onNodeWithTag("conversation_menu_remind_me").performClick()
         composeRule.onNodeWithTag("remind_me_preset_IN_ONE_HOUR").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { selectedReminderPreset != null }
         assertEquals(RemindMePreset.IN_ONE_HOUR, selectedReminderPreset)
     }
 
