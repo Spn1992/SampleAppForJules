@@ -533,38 +533,193 @@ class BillReminderReconcilerTest {
         assertEquals((0 until billCount).map { "shared-bill-$it" }, matches.map { it.reminderId })
         assertTrue(matches.all { it.matchReason == BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT })
     }
-
-    @Suppress("LongParameterList")
-    private fun settledPayment(
-        id: String,
-        state: FinancialTransactionState,
-        direction: TransactionDirection,
-        merchantRaw: String,
-        merchantNormalized: String,
-        merchantDisplayName: String,
-        amountPaise: Long,
-        occurredAtEpochMillis: Long,
-        accountKind: AccountKind = AccountKind.BANK_ACCOUNT,
-        paymentRail: PaymentRail = PaymentRail.UPI,
-        last4: String = "1234",
-        counterpartyLast4: String? = null,
-        institution: String = "HDFC Bank",
-    ): FinancialTransaction =
-        FinancialTransaction(
-            id = id,
-            sourceSmsId = "sms:$id",
-            accountId = "acct_$last4",
-            institution = institution,
-            accountKind = accountKind,
-            last4 = last4,
-            counterpartyLast4 = counterpartyLast4,
-            state = state,
-            merchantRaw = merchantRaw,
-            merchantNormalized = merchantNormalized,
-            merchantDisplayName = merchantDisplayName,
-            amountPaise = amountPaise,
-            occurredAtEpochMillis = occurredAtEpochMillis,
-            paymentRail = paymentRail,
-            direction = direction,
-        )
 }
+
+class RuPayUpiBillReminderReconcilerTest {
+    private val reconciler = BillReminderReconciler()
+    private val dayMs = 24L * 60L * 60L * 1000L
+    private val billSmsTs = 1_795_000_000_000L
+    private val dueDateTs = billSmsTs + 10L * dayMs
+
+    @Test
+    fun `matches utility bill against CREDIT_CARD_UPI_SPEND debit by normalized provider`() {
+        val utilityBill =
+            OpenBillReminderCandidate(
+                reminderId = "rupay-util-bill-1",
+                status = ReminderStatus.ACTIVE,
+                title = "BESCOM Electricity Bill",
+                providerName = "BESCOM",
+                referenceCode = "CA 12345678",
+                amountPaise = 184_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val utilityPayment =
+            settledPayment(
+                id = "txn-rupay-util-1",
+                state = FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                direction = TransactionDirection.DEBIT,
+                accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                paymentRail = PaymentRail.RUPAY_CREDIT_UPI,
+                last4 = "7744",
+                institution = "ICICI Bank",
+                merchantRaw = "BESCOM BLR",
+                merchantNormalized = "bescom",
+                merchantDisplayName = "BESCOM Electricity",
+                amountPaise = 184_000L,
+                occurredAtEpochMillis = billSmsTs + 2L * dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(utilityBill), listOf(utilityPayment))
+
+        assertEquals(1, matches.size)
+        assertEquals("rupay-util-bill-1", matches.single().reminderId)
+        assertEquals("txn-rupay-util-1", matches.single().matchedTransactionId)
+        assertEquals(BillReconciliationMatchReason.PROVIDER_AND_AMOUNT, matches.single().matchReason)
+    }
+
+    @Test
+    fun `matches suggested broadband bill against CREDIT_CARD_UPI_SPEND debit by normalized provider`() {
+        val broadbandBill =
+            OpenBillReminderCandidate(
+                reminderId = "rupay-broadband-bill-1",
+                status = ReminderStatus.SUGGESTED,
+                title = "ACT Fibernet Broadband Bill",
+                providerName = "ACT Fibernet",
+                referenceCode = "AC 99887766",
+                amountPaise = 117_900L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val broadbandPayment =
+            settledPayment(
+                id = "txn-rupay-broadband-1",
+                state = FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                direction = TransactionDirection.DEBIT,
+                accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                paymentRail = PaymentRail.RUPAY_CREDIT_UPI,
+                last4 = "7744",
+                institution = "ICICI Bank",
+                merchantRaw = "ACT Fibernet",
+                merchantNormalized = "actfibernet",
+                merchantDisplayName = "ACT Fibernet",
+                amountPaise = 117_900L,
+                occurredAtEpochMillis = billSmsTs + 3L * dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(broadbandBill), listOf(broadbandPayment))
+
+        assertEquals(1, matches.size)
+        assertEquals("rupay-broadband-bill-1", matches.single().reminderId)
+        assertEquals("txn-rupay-broadband-1", matches.single().matchedTransactionId)
+        assertEquals(BillReconciliationMatchReason.PROVIDER_AND_AMOUNT, matches.single().matchReason)
+    }
+
+    @Test
+    fun `rejects non-debit CREDIT_CARD_UPI_SPEND rows such as credit reversals`() {
+        val bill =
+            OpenBillReminderCandidate(
+                reminderId = "rupay-reversal-bill-1",
+                status = ReminderStatus.ACTIVE,
+                title = "LIC Policy Renewal",
+                providerName = "LIC",
+                referenceCode = "Policy 55667788",
+                amountPaise = 1_200_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val creditReversal =
+            settledPayment(
+                id = "txn-rupay-credit-1",
+                state = FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                direction = TransactionDirection.CREDIT,
+                accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                paymentRail = PaymentRail.RUPAY_CREDIT_UPI,
+                last4 = "7744",
+                institution = "ICICI Bank",
+                merchantRaw = "LIC India Premium",
+                merchantNormalized = "licpremium",
+                merchantDisplayName = "LIC Premium",
+                amountPaise = 1_200_000L,
+                occurredAtEpochMillis = billSmsTs + 2L * dayMs,
+            )
+        val neutralRow =
+            creditReversal.copy(
+                id = "txn-rupay-neutral-1",
+                direction = TransactionDirection.NEUTRAL,
+            )
+
+        val matches = reconciler.reconcile(listOf(bill), listOf(creditReversal, neutralRow))
+
+        assertTrue(matches.isEmpty())
+    }
+
+    @Test
+    fun `rejects same-card bill self-reconciliation for CREDIT_CARD_UPI_SPEND on RUPAY_CREDIT_CARD`() {
+        val rupayCardBill =
+            OpenBillReminderCandidate(
+                reminderId = "rupay-self-bill-1",
+                status = ReminderStatus.ACTIVE,
+                title = "ICICI RuPay Credit Card Bill",
+                providerName = "ICICI Bank",
+                referenceCode = "Card XX7744",
+                amountPaise = 420_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val sameCardUpiSpend =
+            settledPayment(
+                id = "txn-rupay-self-spend-1",
+                state = FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                direction = TransactionDirection.DEBIT,
+                accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                paymentRail = PaymentRail.RUPAY_CREDIT_UPI,
+                last4 = "7744",
+                counterpartyLast4 = null,
+                institution = "ICICI Bank",
+                merchantRaw = "BigBasket UPI",
+                merchantNormalized = "bigbasket",
+                merchantDisplayName = "BigBasket",
+                amountPaise = 420_000L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(rupayCardBill), listOf(sameCardUpiSpend))
+
+        assertTrue(matches.isEmpty())
+    }
+}
+
+@Suppress("LongParameterList")
+private fun settledPayment(
+    id: String,
+    state: FinancialTransactionState,
+    direction: TransactionDirection,
+    merchantRaw: String,
+    merchantNormalized: String,
+    merchantDisplayName: String,
+    amountPaise: Long,
+    occurredAtEpochMillis: Long,
+    accountKind: AccountKind = AccountKind.BANK_ACCOUNT,
+    paymentRail: PaymentRail = PaymentRail.UPI,
+    last4: String = "1234",
+    counterpartyLast4: String? = null,
+    institution: String = "HDFC Bank",
+): FinancialTransaction =
+    FinancialTransaction(
+        id = id,
+        sourceSmsId = "sms:$id",
+        accountId = "acct_$last4",
+        institution = institution,
+        accountKind = accountKind,
+        last4 = last4,
+        counterpartyLast4 = counterpartyLast4,
+        state = state,
+        merchantRaw = merchantRaw,
+        merchantNormalized = merchantNormalized,
+        merchantDisplayName = merchantDisplayName,
+        amountPaise = amountPaise,
+        occurredAtEpochMillis = occurredAtEpochMillis,
+        paymentRail = paymentRail,
+        direction = direction,
+    )
