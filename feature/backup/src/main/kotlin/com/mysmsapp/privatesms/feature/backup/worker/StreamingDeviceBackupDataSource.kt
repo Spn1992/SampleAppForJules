@@ -573,6 +573,7 @@ internal class StreamingDeviceBackupDataSource(
                         normalizedAddressKey = normalizedAddressKey,
                         repeatUnreadIntervalMinutes = entry.repeatUnreadIntervalMinutes,
                         chatWallpaper = entry.chatWallpaper,
+                        pinnedSubscriptionId = entry.pinnedSubscriptionId,
                     ),
                 )
             }
@@ -1172,6 +1173,7 @@ private data class MutableThreadCustomization(
     var chatThemeColor: String? = null,
     var chatWallpaper: String? = null,
     var repeatUnreadIntervalMinutes: Int? = null,
+    var pinnedSubscriptionId: Int? = null,
     var updatedAtEpochMillis: Long = 0L,
 )
 
@@ -1214,6 +1216,19 @@ private suspend fun loadThreadCustomizationsByKey(dao: AppMetadataDao): Map<Stri
         val intervalMinutes = value.toIntOrNull()
         if (intervalMinutes != null && intervalMinutes in BackupSettingsAllowlist.REPEAT_UNREAD_INTERVAL_MINUTES_RANGE) {
             entry.repeatUnreadIntervalMinutes = intervalMinutes
+            true
+        } else {
+            false
+        }
+    }
+    collectPrefixedThreadCustomization(
+        dao = dao,
+        prefix = BackupSettingsAllowlist.THREAD_SIM_KEY_PREFIX,
+        byThreadKey = byThreadKey,
+    ) { entry, value ->
+        val subId = value.toIntOrNull()?.takeIf { it >= 0 }
+        if (subId != null) {
+            entry.pinnedSubscriptionId = subId
             true
         } else {
             false

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
 import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -26,6 +27,7 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeMetadataKeys
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
@@ -39,8 +41,10 @@ import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepo
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -201,6 +205,104 @@ class BackupOrganizationStateRoundTripTest {
             assertNull(metadataDao.getByKey("vault_pin_hash"))
             assertNull(metadataDao.getByKey("unknown_unlisted_key"))
         }
+
+    @Test
+    fun fullPsmsbk01RoundTrip_preservesAwayModeSavedListsThreadSimAndOffersAutoRemind() =
+        runBlocking {
+            val safRoot = tempFolder.newFolder("saf_away_lists_sim")
+            val cryptoRoot = tempFolder.newFolder("crypto_away_lists_sim")
+            val treeUri = "content://com.android.externalstorage.documents/tree/primary%3AAwayBackups"
+            val logger = PrivacySafeLogger()
+            val safStorage =
+                SafBackupStorage(
+                    DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) },
+                    logger,
+                )
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val passphrase = "away-lists-sim-roundtrip!".toCharArray()
+            val offersContributor = SharedPreferencesOffersAutoRemindBackupContributor(application)
+
+            seedAwayModeSavedListsThreadSimAndOffers(application, smsProvider, database)
+
+            val orchestrator =
+                buildAwayModeRoundTripOrchestrator(
+                    application,
+                    tempFolder,
+                    treeUri,
+                    passphrase,
+                    safStorage,
+                    database,
+                    cryptoRoot,
+                    offersContributor,
+                    dispatcherProvider,
+                    logger,
+                    fastArgon2,
+                )
+            assertNotNull(orchestrator.runBackupNow(nowEpochMs = 1_766_002_000_000L).safResult)
+
+            smsProvider.clear()
+            database.clearAllTables()
+            clearOffersPrefs(application)
+
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    application,
+                    Provider { database },
+                    AlwaysDefaultSmsRoleController,
+                    logger,
+                    null,
+                    dispatcherProvider,
+                    null,
+                    null,
+                    setOf(offersContributor),
+                )
+            val restoreManager = BackupRestoreManager(restoreStore, logger, dispatcherProvider = dispatcherProvider)
+            val latestBackup = safStorage.listBackups(treeUri).first()
+            val outcome =
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { safStorage.openBackupStream(treeUri, latestBackup.uriString) },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                ) as RestoreOutcome.Completed
+
+            assertTrue(outcome.organizationCounts.settingsRestored >= 14)
+            assertEquals(1, outcome.organizationCounts.threadCustomizationsRestored)
+            verifyRestoredAwayModeSavedListsThreadSimAndOffers(application, database)
+        }
+
+    @Test
+    fun allowlistNormalizationAndLegacyThreadCustomizationJson_handleEdgeCasesAndBackwardCompat() {
+        assertEquals("true", BackupSettingsAllowlist.normalizeAllowedValue(AwayModeMetadataKeys.KEY_ENABLED, " TRUE "))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(AwayModeMetadataKeys.KEY_ENABLED, "not-a-bool"))
+        assertEquals(
+            "false",
+            BackupSettingsAllowlist.normalizeAllowedValue(BackupSettingsAllowlist.AUTO_REMIND_BOOKMARKED_OFFERS_KEY, "False"),
+        )
+        assertEquals("60", BackupSettingsAllowlist.normalizeAllowedValue(AwayModeMetadataKeys.KEY_COOLDOWN_MINUTES, " 60 "))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(AwayModeMetadataKeys.KEY_COOLDOWN_MINUTES, "5"))
+        assertEquals(
+            "1766099999000",
+            BackupSettingsAllowlist.normalizeAllowedValue(AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS, "1766099999000"),
+        )
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS, "0"))
+        assertEquals(
+            "11,22",
+            BackupSettingsAllowlist.normalizeAllowedValue(AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS, " 22, 11, 22, -1, bad "),
+        )
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS, "0, -1, abc"))
+        assertNull(
+            BackupSettingsAllowlist.normalizeAllowedValue(
+                "${AwayModeMetadataKeys.COOLDOWN_TIMESTAMP_PREFIX}+919800001234",
+                "1766000000000",
+            ),
+        )
+
+        val legacyJson = """{"threadKey":"addr:+919800001234","customGroupName":"Family","chatThemeColor":"OCEAN"}"""
+        val decoded = Json.decodeFromString<ThreadCustomizationBackupRecord>(legacyJson)
+        assertEquals("addr:+919800001234", decoded.threadKey)
+        assertEquals("Family", decoded.customGroupName)
+        assertNull(decoded.pinnedSubscriptionId)
+    }
 
     private data class SeededSourceIds(
         val originalSmsId: Long,
@@ -536,4 +638,137 @@ class BackupOrganizationStateRoundTripTest {
         }
         return archiveFile.readBytes()
     }
+}
+
+private const val SAMPLE_SAVED_LISTS_JSON =
+    "{\"v\":1,\"lists\":[{\"id\":\"list-1\",\"name\":\"VIP Broadcast\",\"mode\":\"INDIVIDUAL_SMS\"," +
+        "\"updatedAt\":1766000014000,\"members\":[{\"p\":\"+919800001111\",\"n\":\"Alice\"}," +
+        "{\"p\":\"+919800002222\"}]}]}"
+
+private fun clearOffersPrefs(application: Application) {
+    application
+        .getSharedPreferences(SharedPreferencesOffersAutoRemindBackupContributor.PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .clear()
+        .commit()
+}
+
+private suspend fun seedAwayModeSavedListsThreadSimAndOffers(
+    application: Application,
+    smsProvider: FakeSmsContentProvider,
+    database: PrivateSmsDatabase,
+) {
+    smsProvider.insertRow(
+        address = "+919800001234",
+        body = "Thread with pinned SIM",
+        date = 1_766_000_001_000L,
+        type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+    )
+    val now = 1_766_000_014_000L
+    database.appMetadataDao().upsertAll(
+        listOf(
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_ENABLED, "true", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_ACTIVE_PRESET, "vacation", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_PRESET_TEXT_DRIVING, "Driving custom", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_PRESET_TEXT_MEETING, "Meeting custom", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_PRESET_TEXT_VACATION, "Out of office", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_AUDIENCE_SCOPE, "all_personal_numbers", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS, "+919800009999\n+919800008888", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_COOLDOWN_MINUTES, "60", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_PAUSE_WHILE_ROAMING, "false", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_CARRIER_COST_ACKNOWLEDGED, "true", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS, "1766999999000", now, now),
+            AppMetadataEntity(AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS, "22,11", now, now),
+            AppMetadataEntity("${AwayModeMetadataKeys.COOLDOWN_TIMESTAMP_PREFIX}+919800001234", "1766000010000", now, now),
+            AppMetadataEntity(BackupSettingsAllowlist.COMPOSE_SAVED_RECIPIENT_LISTS_KEY, SAMPLE_SAVED_LISTS_JSON, now, now),
+            AppMetadataEntity("${BackupSettingsAllowlist.THREAD_SIM_KEY_PREFIX}addr:+919800001234", "22", now, now),
+        ),
+    )
+    application
+        .getSharedPreferences(SharedPreferencesOffersAutoRemindBackupContributor.PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(SharedPreferencesOffersAutoRemindBackupContributor.KEY_AUTO_REMIND_BOOKMARKED_OFFERS, false)
+        .commit()
+}
+
+private suspend fun verifyRestoredAwayModeSavedListsThreadSimAndOffers(
+    application: Application,
+    database: PrivateSmsDatabase,
+) {
+    val dao = database.appMetadataDao()
+    assertEquals("true", dao.getByKey(AwayModeMetadataKeys.KEY_ENABLED)?.metadataValue)
+    assertEquals("vacation", dao.getByKey(AwayModeMetadataKeys.KEY_ACTIVE_PRESET)?.metadataValue)
+    assertEquals("Driving custom", dao.getByKey(AwayModeMetadataKeys.KEY_PRESET_TEXT_DRIVING)?.metadataValue)
+    assertEquals("Meeting custom", dao.getByKey(AwayModeMetadataKeys.KEY_PRESET_TEXT_MEETING)?.metadataValue)
+    assertEquals("Out of office", dao.getByKey(AwayModeMetadataKeys.KEY_PRESET_TEXT_VACATION)?.metadataValue)
+    assertEquals("all_personal_numbers", dao.getByKey(AwayModeMetadataKeys.KEY_AUDIENCE_SCOPE)?.metadataValue)
+    assertEquals("+919800009999\n+919800008888", dao.getByKey(AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS)?.metadataValue)
+    assertEquals("60", dao.getByKey(AwayModeMetadataKeys.KEY_COOLDOWN_MINUTES)?.metadataValue)
+    assertEquals("false", dao.getByKey(AwayModeMetadataKeys.KEY_PAUSE_WHILE_ROAMING)?.metadataValue)
+    assertEquals("true", dao.getByKey(AwayModeMetadataKeys.KEY_CARRIER_COST_ACKNOWLEDGED)?.metadataValue)
+    assertEquals("1766999999000", dao.getByKey(AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS)?.metadataValue)
+    assertEquals("11,22", dao.getByKey(AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS)?.metadataValue)
+    assertNull(dao.getByKey("${AwayModeMetadataKeys.COOLDOWN_TIMESTAMP_PREFIX}+919800001234"))
+    assertEquals(SAMPLE_SAVED_LISTS_JSON, dao.getByKey(BackupSettingsAllowlist.COMPOSE_SAVED_RECIPIENT_LISTS_KEY)?.metadataValue)
+    assertEquals("22", dao.getByKey("${BackupSettingsAllowlist.THREAD_SIM_KEY_PREFIX}addr:+919800001234")?.metadataValue)
+    assertNull(dao.getByKey(BackupSettingsAllowlist.AUTO_REMIND_BOOKMARKED_OFFERS_KEY))
+
+    val offersPrefs =
+        application.getSharedPreferences(
+            SharedPreferencesOffersAutoRemindBackupContributor.PREFS_NAME,
+            Context.MODE_PRIVATE,
+        )
+    assertTrue(offersPrefs.contains(SharedPreferencesOffersAutoRemindBackupContributor.KEY_AUTO_REMIND_BOOKMARKED_OFFERS))
+    assertFalse(
+        offersPrefs.getBoolean(SharedPreferencesOffersAutoRemindBackupContributor.KEY_AUTO_REMIND_BOOKMARKED_OFFERS, true),
+    )
+}
+
+@Suppress("LongParameterList")
+private fun buildAwayModeRoundTripOrchestrator(
+    application: Application,
+    tempFolder: TemporaryFolder,
+    treeUri: String,
+    passphrase: CharArray,
+    safStorage: SafBackupStorage,
+    database: PrivateSmsDatabase,
+    cryptoRoot: File,
+    offersContributor: BackupExternalPreferencesContributor,
+    dispatcherProvider: RoundTripTestDispatcherProvider,
+    logger: PrivacySafeLogger,
+    argon2Config: Argon2idConfig,
+): BackupOrchestrator {
+    val payloadProvider =
+        DeviceBackupPayloadProvider(
+            context = application,
+            databaseProvider = Provider { database },
+            dispatcherProvider = dispatcherProvider,
+            providerGateway = FakeTelephonyProviderGateway(),
+            attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper()),
+            externalPreferencesContributors = setOf(offersContributor),
+        )
+    val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    val credentialStore =
+        KeystoreBackupCredentialStore(
+            noBackupDir = tempFolder.newFolder("creds_${UUID.randomUUID()}"),
+            wrappingKeyProvider = { wrappingKey },
+        )
+    val configRepo =
+        SharedPrefsBackupConfigRepository(
+            context = application,
+            credentialStore = credentialStore,
+            payloadProvider = payloadProvider,
+        )
+    configRepo.updatePassphraseChars(passphrase.copyOf())
+    configRepo.updateSafFolderConfig(
+        SafFolderConfig(treeUri, "AwayBackups", SafProviderType.LOCAL_STORAGE, hasPersistedReadWritePermission = true),
+    )
+    return BackupOrchestrator(
+        configRepository = configRepo,
+        safStorage = safStorage,
+        driveSyncClient = DriveSyncClientFactory.create(logger),
+        logger = logger,
+        dispatcherProvider = dispatcherProvider,
+        argon2Config = argon2Config,
+    )
 }

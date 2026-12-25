@@ -15,11 +15,13 @@ import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeMetadataKeys
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
+import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
@@ -28,6 +30,8 @@ import com.mysmsapp.privatesms.feature.backup.ui.RestoreStagingDirectoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -297,10 +301,113 @@ class BackupRestoreSimRemappingFeedbackTest {
             )
         }
 
+    @Test
+    fun simRemapper_remapsAwayModeDisabledSubsAndThreadPinnedSimWithCleanFallback() {
+        val sourceSims =
+            listOf(
+                SimSubscriptionBackupRecord(11, 0, "Jio", "Jio", "899100001"),
+                SimSubscriptionBackupRecord(22, 1, "Airtel", "Airtel", "899100002"),
+            )
+        val dualTargetSims =
+            listOf(
+                SimSubscriptionBackupRecord(41, 1, "Jio 5G", "Jio 5G", "899100001"),
+                SimSubscriptionBackupRecord(52, 0, "Airtel 5G", "Airtel 5G", "899100002"),
+            )
+        val dualRemapper = SimSubscriptionRemapper(sourceSims = sourceSims, targetSims = dualTargetSims)
+        val remappedSettings =
+            dualRemapper.remapSettings(
+                mapOf(
+                    AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS to "22, 11",
+                    AwayModeMetadataKeys.KEY_ENABLED to "true",
+                ),
+            )
+        assertEquals("41,52", remappedSettings[AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS])
+        assertEquals("true", remappedSettings[AwayModeMetadataKeys.KEY_ENABLED])
+
+        val pinnedRecord = ThreadCustomizationBackupRecord(threadKey = "addr:+919800001111", pinnedSubscriptionId = 11)
+        assertEquals(41, dualRemapper.remapThreadCustomizationRecord(pinnedRecord).pinnedSubscriptionId)
+        val legacyRecord = ThreadCustomizationBackupRecord(threadKey = "addr:+919800002222", customGroupName = "Family")
+        assertNull(dualRemapper.remapThreadCustomizationRecord(legacyRecord).pinnedSubscriptionId)
+
+        val singleSimTarget = listOf(SimSubscriptionBackupRecord(41, 0, "Jio 5G", "Jio 5G", "899100001"))
+        val singleSimRemapper = SimSubscriptionRemapper(sourceSims = sourceSims, targetSims = singleSimTarget)
+        val partialSettings =
+            singleSimRemapper.remapSettings(mapOf(AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS to "11,22"))
+        assertEquals("22,41", partialSettings[AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS])
+        val unmatchedThread = ThreadCustomizationBackupRecord(threadKey = "addr:+919800003333", pinnedSubscriptionId = 22)
+        assertEquals(22, singleSimRemapper.remapThreadCustomizationRecord(unmatchedThread).pinnedSubscriptionId)
+
+        val emptyTargetRemapper = SimSubscriptionRemapper(sourceSims = sourceSims, targetSims = emptyList())
+        assertEquals(
+            "11,22",
+            emptyTargetRemapper.remapSettings(
+                mapOf(AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS to "11,22"),
+            )[AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS],
+        )
+        assertEquals(11, emptyTargetRemapper.remapThreadCustomizationRecord(pinnedRecord).pinnedSubscriptionId)
+    }
+
+    @Test
+    fun restoreManager_remapsAwayModeDisabledSubsAndThreadSimAcrossDevices() =
+        runBlocking {
+            val sourceSims =
+                listOf(
+                    SimSubscriptionBackupRecord(11, 0, "Jio", "Jio", "899100001"),
+                    SimSubscriptionBackupRecord(22, 1, "Airtel", "Airtel", "899100002"),
+                )
+            val targetSims =
+                listOf(
+                    SimSubscriptionBackupRecord(41, 1, "Jio 5G", "Jio 5G", "899100001"),
+                    SimSubscriptionBackupRecord(52, 0, "Airtel 5G", "Airtel 5G", "899100002"),
+                )
+            val passphrase = "away-thread-sim-remap-2026!".toCharArray()
+            val archiveBytes =
+                createDualSimArchiveBytes(
+                    folderName = "saf_away_thread_sim_remap",
+                    passphrase = passphrase,
+                    sourceSims = sourceSims,
+                    settings = mapOf(AwayModeMetadataKeys.KEY_ENABLED to "true", AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS to "11,22"),
+                    threadCustomizations =
+                        listOf(
+                            ThreadCustomizationBackupRecord(threadKey = "addr:+919800000011", pinnedSubscriptionId = 11),
+                            ThreadCustomizationBackupRecord(threadKey = "addr:+919800000022", customGroupName = "Legacy Thread"),
+                        ),
+                )
+
+            val baseStore = InMemorySmsRestoreStore()
+            val captured = mutableListOf<ThreadCustomizationBackupRecord>()
+            val capturingStore =
+                object : SmsRestoreStore by baseStore {
+                    override suspend fun restoreThreadCustomizationsBatch(
+                        customizations: List<ThreadCustomizationBackupRecord>,
+                        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+                    ): Int {
+                        captured.addAll(customizations)
+                        return customizations.size
+                    }
+                }
+            val restoreManager =
+                BackupRestoreManager(capturingStore, PrivacySafeLogger(), simMetadataProvider = BackupSimMetadataProvider { targetSims })
+            val outcome =
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { ByteArrayInputStream(archiveBytes) },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                ) as RestoreOutcome.Completed
+
+            assertEquals(RestoreSimRemappingState.REMAPPED, outcome.simRemappingReport.state)
+            assertEquals("41,52", baseStore.restoredSettings()[AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS])
+            val byKey = captured.associateBy { it.threadKey }
+            assertEquals(41, byKey["addr:+919800000011"]?.pinnedSubscriptionId)
+            assertNull(byKey["addr:+919800000022"]?.pinnedSubscriptionId)
+        }
+
     private suspend fun createDualSimArchiveBytes(
         folderName: String,
         passphrase: CharArray,
         sourceSims: List<SimSubscriptionBackupRecord>,
+        settings: Map<String, String> = emptyMap(),
+        threadCustomizations: List<ThreadCustomizationBackupRecord> = emptyList(),
     ): ByteArray {
         val safRoot = tempFolder.newFolder(folderName)
         val treeUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups"
@@ -325,6 +432,10 @@ class BackupRestoreSimRemappingFeedbackTest {
         val streamingSource =
             object : StreamingBackupDataSource by baseSource {
                 override suspend fun loadSimSubscriptions(): List<SimSubscriptionBackupRecord> = sourceSims
+
+                override suspend fun loadSettings(): Map<String, String> = settings
+
+                override fun threadCustomizations(): Flow<ThreadCustomizationBackupRecord> = flowOf(*threadCustomizations.toTypedArray())
             }
         val configRepo =
             InMemoryBackupConfigRepo(

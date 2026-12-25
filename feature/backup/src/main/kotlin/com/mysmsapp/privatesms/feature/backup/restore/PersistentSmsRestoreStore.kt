@@ -1115,60 +1115,39 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         timestampMs: Long,
         destination: MutableList<AppMetadataEntity>,
     ): Boolean {
-        var wroteAny = false
-        val customName =
-            record.customGroupName
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?.take(MAX_GROUP_NAME_LENGTH)
-        if (customName != null) {
+        val initialSize = destination.size
+
+        fun addEntry(
+            prefix: String,
+            value: String,
+        ) {
             destination +=
                 AppMetadataEntity(
-                    metadataKey = "${BackupSettingsAllowlist.GROUP_CUSTOM_NAME_KEY_PREFIX}$remappedThreadKey",
-                    metadataValue = customName,
+                    metadataKey = "$prefix$remappedThreadKey",
+                    metadataValue = value,
                     createdAtEpochMillis = timestampMs,
                     updatedAtEpochMillis = timestampMs,
                 )
-            wroteAny = true
         }
-        val themeColor = record.chatThemeColor?.trim()?.takeIf { it.isNotEmpty() }
-        if (themeColor != null) {
-            destination +=
-                AppMetadataEntity(
-                    metadataKey = "${BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX}$remappedThreadKey",
-                    metadataValue = themeColor,
-                    createdAtEpochMillis = timestampMs,
-                    updatedAtEpochMillis = timestampMs,
-                )
-            wroteAny = true
-        }
-        val normalizedWallpaper =
-            record.chatWallpaper?.let { BackupSettingsAllowlist.normalizeBackupWallpaperValue(it) }
-        if (normalizedWallpaper != null) {
-            destination +=
-                AppMetadataEntity(
-                    metadataKey = "${BackupSettingsAllowlist.CHAT_WALLPAPER_KEY_PREFIX}$remappedThreadKey",
-                    metadataValue = normalizedWallpaper,
-                    createdAtEpochMillis = timestampMs,
-                    updatedAtEpochMillis = timestampMs,
-                )
-            wroteAny = true
-        }
-        val repeatIntervalMinutes =
-            record.repeatUnreadIntervalMinutes?.takeIf {
-                it in BackupSettingsAllowlist.REPEAT_UNREAD_INTERVAL_MINUTES_RANGE
-            }
-        if (repeatIntervalMinutes != null) {
-            destination +=
-                AppMetadataEntity(
-                    metadataKey = "${BackupSettingsAllowlist.CHAT_REPEAT_INTERVAL_KEY_PREFIX}$remappedThreadKey",
-                    metadataValue = repeatIntervalMinutes.toString(),
-                    createdAtEpochMillis = timestampMs,
-                    updatedAtEpochMillis = timestampMs,
-                )
-            wroteAny = true
-        }
-        return wroteAny
+        record.customGroupName
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.take(MAX_GROUP_NAME_LENGTH)
+            ?.let { addEntry(BackupSettingsAllowlist.GROUP_CUSTOM_NAME_KEY_PREFIX, it) }
+        record.chatThemeColor
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { addEntry(BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX, it) }
+        record.chatWallpaper
+            ?.let(BackupSettingsAllowlist::normalizeBackupWallpaperValue)
+            ?.let { addEntry(BackupSettingsAllowlist.CHAT_WALLPAPER_KEY_PREFIX, it) }
+        record.repeatUnreadIntervalMinutes
+            ?.takeIf { it in BackupSettingsAllowlist.REPEAT_UNREAD_INTERVAL_MINUTES_RANGE }
+            ?.let { addEntry(BackupSettingsAllowlist.CHAT_REPEAT_INTERVAL_KEY_PREFIX, it.toString()) }
+        record.pinnedSubscriptionId
+            ?.takeIf { it >= 0 }
+            ?.let { addEntry(BackupSettingsAllowlist.THREAD_SIM_KEY_PREFIX, it.toString()) }
+        return destination.size > initialSize
     }
 
     override suspend fun restorePendingScheduledSmsBatch(
