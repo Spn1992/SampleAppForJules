@@ -319,8 +319,6 @@ class WaveN466SyncWriteBatchingAndTombstoneBenchmarkTest {
             val updatedCount = reconciler.refreshContactDisplayTitlesIfNeeded(force = true)
 
             assertEquals(119, updatedCount)
-            assertEquals(0, spyDao.updateProviderBackedDisplayTitleCalls.get())
-            assertEquals(0, spyDao.updateFtsDisplayTitleCalls.get())
             assertTrue(
                 "Expected grouped batch display-title updates (<= 8), got ${spyDao.updateProviderBackedDisplayTitlesCalls.get()}",
                 spyDao.updateProviderBackedDisplayTitlesCalls.get() in 4..8,
@@ -481,9 +479,7 @@ class WaveN466SyncWriteBatchingAndTombstoneBenchmarkTest {
         val updateMessageMetasCalls = AtomicInteger(0)
         val upsertFtsEntryCalls = AtomicInteger(0)
         val upsertFtsEntriesCalls = AtomicInteger(0)
-        val updateProviderBackedDisplayTitleCalls = AtomicInteger(0)
         val updateProviderBackedDisplayTitlesCalls = AtomicInteger(0)
-        val updateFtsDisplayTitleCalls = AtomicInteger(0)
         val updateFtsDisplayTitlesCalls = AtomicInteger(0)
         val getAllSuppressionTombstonesCalls = AtomicInteger(0)
         val findTombstonesByProviderIdsCalls = AtomicInteger(0)
@@ -496,9 +492,7 @@ class WaveN466SyncWriteBatchingAndTombstoneBenchmarkTest {
             updateMessageMetasCalls.set(0)
             upsertFtsEntryCalls.set(0)
             upsertFtsEntriesCalls.set(0)
-            updateProviderBackedDisplayTitleCalls.set(0)
             updateProviderBackedDisplayTitlesCalls.set(0)
-            updateFtsDisplayTitleCalls.set(0)
             updateFtsDisplayTitlesCalls.set(0)
             getAllSuppressionTombstonesCalls.set(0)
             findTombstonesByProviderIdsCalls.set(0)
@@ -543,15 +537,6 @@ class WaveN466SyncWriteBatchingAndTombstoneBenchmarkTest {
             return delegate.getProviderBackedIdsByIds(messageMetaIds)
         }
 
-        override suspend fun updateProviderBackedDisplayTitle(
-            messageMetaId: Long,
-            displayTitle: String,
-            updatedAtMillis: Long,
-        ): Int {
-            updateProviderBackedDisplayTitleCalls.incrementAndGet()
-            return delegate.updateProviderBackedDisplayTitle(messageMetaId, displayTitle, updatedAtMillis)
-        }
-
         override suspend fun updateProviderBackedDisplayTitles(
             messageMetaIds: List<Long>,
             displayTitle: String,
@@ -559,14 +544,6 @@ class WaveN466SyncWriteBatchingAndTombstoneBenchmarkTest {
         ): Int {
             updateProviderBackedDisplayTitlesCalls.incrementAndGet()
             return delegate.updateProviderBackedDisplayTitles(messageMetaIds, displayTitle, updatedAtMillis)
-        }
-
-        override suspend fun updateFtsDisplayTitle(
-            messageMetaId: Long,
-            displayTitle: String,
-        ) {
-            updateFtsDisplayTitleCalls.incrementAndGet()
-            delegate.updateFtsDisplayTitle(messageMetaId, displayTitle)
         }
 
         override suspend fun updateFtsDisplayTitles(

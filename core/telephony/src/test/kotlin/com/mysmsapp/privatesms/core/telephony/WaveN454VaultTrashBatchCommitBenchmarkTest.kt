@@ -13,9 +13,7 @@ import com.mysmsapp.privatesms.core.database.MmsHideSnapshotBatchItem
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RematerializationBatchItem
 import com.mysmsapp.privatesms.core.database.SmsHideSnapshotBatchItem
-import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
-import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
@@ -477,40 +475,6 @@ class WaveN454VaultTrashBatchCommitBenchmarkTest {
         ) {
             batchCommitCalls.incrementAndGet()
             delegate.transitionEncryptedOwnershipBatchWithoutProviderIo(updatedMetas, updatedTombstoneState)
-        }
-
-        override suspend fun commitSmsSnapshotAndSuppressBeforeProviderDelete(
-            updatedMeta: MessageMetaEntity,
-            smsEnvelope: ArchivedSmsEnvelopeEntity,
-            tombstone: SuppressionTombstoneEntity,
-            vaultThreadRule: VaultedThreadEntity?,
-        ) {
-            singleCommitCalls.incrementAndGet()
-            delegate.commitSmsSnapshotAndSuppressBeforeProviderDelete(
-                updatedMeta = updatedMeta,
-                smsEnvelope = smsEnvelope,
-                tombstone = tombstone,
-                vaultThreadRule = vaultThreadRule,
-            )
-        }
-
-        override suspend fun commitMmsSnapshotAndSuppressBeforeProviderDelete(
-            updatedMeta: MessageMetaEntity,
-            pdu: ArchivedMmsPduEntity,
-            addrs: List<ArchivedMmsAddrEntity>,
-            parts: List<ArchivedMmsPartEntity>,
-            tombstone: SuppressionTombstoneEntity,
-            vaultThreadRule: VaultedThreadEntity?,
-        ) {
-            singleCommitCalls.incrementAndGet()
-            delegate.commitMmsSnapshotAndSuppressBeforeProviderDelete(
-                updatedMeta = updatedMeta,
-                pdu = pdu,
-                addrs = addrs,
-                parts = parts,
-                tombstone = tombstone,
-                vaultThreadRule = vaultThreadRule,
-            )
         }
 
         override suspend fun finalizeRematerializationToProviderBacked(

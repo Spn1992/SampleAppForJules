@@ -6,10 +6,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.MmsHideSnapshotBatchItem
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.SmsHideSnapshotBatchItem
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -123,11 +125,21 @@ class PinnedMessageVaultIsolationViewModelTest {
                     pinnedAtEpochMillis = now,
                 ),
             )
-            db.vaultTrashDao().commitSmsSnapshotAndSuppressBeforeProviderDelete(
-                updatedMeta = meta.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
-                smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId, providerId, now),
-                tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.SMS, providerId, MessageStorageState.VAULT_OWNED, now),
-                vaultThreadRule = VaultedThreadEntity(threadId = threadId, normalizedAddressKey = "+15550100030", lockedAtMillis = now),
+            val tombstone =
+                sampleTombstone(meta.messageMetaId, MessageProtocol.SMS, providerId, MessageStorageState.VAULT_OWNED, now)
+            val vaultRule =
+                VaultedThreadEntity(threadId = threadId, normalizedAddressKey = "+15550100030", lockedAtMillis = now)
+            db.vaultTrashDao().commitHideSnapshotsBatchBeforeProviderDelete(
+                smsItems =
+                    listOf(
+                        SmsHideSnapshotBatchItem(
+                            updatedMeta = meta.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
+                            smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId, providerId, now),
+                            tombstone = tombstone,
+                            vaultThreadRule = vaultRule,
+                        ),
+                    ),
+                mmsItems = emptyList(),
             )
 
             assertNull(db.pinnedMessageDao().getPinnedMessage(threadId))
@@ -205,11 +217,17 @@ class PinnedMessageVaultIsolationViewModelTest {
                 ?.messageId,
         )
 
-        db.vaultTrashDao().commitSmsSnapshotAndSuppressBeforeProviderDelete(
-            updatedMeta = meta.copy(storageState = targetState, providerMessageId = null),
-            smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId, providerId, now),
-            tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.SMS, providerId, targetState, now),
-            vaultThreadRule = null,
+        db.vaultTrashDao().commitHideSnapshotsBatchBeforeProviderDelete(
+            smsItems =
+                listOf(
+                    SmsHideSnapshotBatchItem(
+                        updatedMeta = meta.copy(storageState = targetState, providerMessageId = null),
+                        smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId, providerId, now),
+                        tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.SMS, providerId, targetState, now),
+                        vaultThreadRule = null,
+                    ),
+                ),
+            mmsItems = emptyList(),
         )
 
         assertNull(db.pinnedMessageDao().getPinnedMessage(threadId))
@@ -243,13 +261,19 @@ class PinnedMessageVaultIsolationViewModelTest {
                 ?.messageId,
         )
 
-        db.vaultTrashDao().commitMmsSnapshotAndSuppressBeforeProviderDelete(
-            updatedMeta = meta.copy(storageState = targetState, providerMessageId = null),
-            pdu = sampleArchivedMmsPdu(meta.messageMetaId, threadId, providerId, now),
-            addrs = emptyList(),
-            parts = emptyList(),
-            tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.MMS, providerId, targetState, now),
-            vaultThreadRule = null,
+        db.vaultTrashDao().commitHideSnapshotsBatchBeforeProviderDelete(
+            smsItems = emptyList(),
+            mmsItems =
+                listOf(
+                    MmsHideSnapshotBatchItem(
+                        updatedMeta = meta.copy(storageState = targetState, providerMessageId = null),
+                        pdu = sampleArchivedMmsPdu(meta.messageMetaId, threadId, providerId, now),
+                        addrs = emptyList(),
+                        parts = emptyList(),
+                        tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.MMS, providerId, targetState, now),
+                        vaultThreadRule = null,
+                    ),
+                ),
         )
 
         assertNull(db.pinnedMessageDao().getPinnedMessage(threadId))
