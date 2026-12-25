@@ -84,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -304,6 +305,7 @@ fun RemindersRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resources = LocalResources.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val exactAlarmError = stringResource(R.string.reminders_error_exact_alarm_settings)
@@ -316,26 +318,19 @@ fun RemindersRoute(
         }
     }
 
-    LaunchedEffect(viewModel, snackbarHostState, resources) {
+    LaunchedEffect(viewModel, snackbarHostState, resources, accessibilityManager) {
         viewModel.uiEvents.collect { event ->
-            when (event) {
-                is RemindersUiEvent.CompletedRemindersCleared -> {
-                    snackbarHostState.showSnackbar(
-                        message =
-                            resources.getQuantityString(
-                                R.plurals.reminders_cleared_completed_snackbar,
-                                event.count,
-                                event.count,
-                            ),
-                        duration = SnackbarDuration.Short,
-                    )
-                }
-                is RemindersUiEvent.ClearCompletedFailed -> {
-                    snackbarHostState.showSnackbar(
-                        message = resources.getString(event.messageRes),
-                        duration = SnackbarDuration.Short,
-                    )
-                }
+            snackbarHostState.currentSnackbarData?.dismiss()
+            launch {
+                handleRemindersUiEvent(
+                    event = event,
+                    snackbarHostState = snackbarHostState,
+                    accessibilityManager = accessibilityManager,
+                    resources = resources,
+                    onRestoreSuggestedReminder = viewModel::onRestoreSuggestedReminder,
+                    onReopenReminder = { reminderId, title -> viewModel.onReopenReminder(reminderId, title) },
+                    onRetryLastError = viewModel::onRetryLastError,
+                )
             }
         }
     }
@@ -359,15 +354,42 @@ fun RemindersRoute(
             runCatching { context.startActivity(viewModel.createRequestExactAlarmIntent()) }
                 .onFailure { showLaunchFailure(exactAlarmError) }
         },
-        onMarkReminderCompletedClick = viewModel::onMarkReminderCompleted,
+        onMarkReminderCompletedClick = { reminderId ->
+            val target = state.activeReminders.firstOrNull { it.reminderId == reminderId }
+            viewModel.onMarkReminderCompleted(
+                reminderId = reminderId,
+                title = target?.title,
+                reminderType = target?.reminderType,
+            )
+        },
         onStageReminderCompletionClick = viewModel::onStageReminderCompletion,
         onCancelStagedReminderCompletionClick = viewModel::onCancelStagedReminderCompletion,
         onCommitStagedReminderCompletionClick = viewModel::onCommitStagedReminderCompletion,
         onConfirmSuggestedReminderClick = viewModel::onConfirmSuggestedReminder,
-        onDismissSuggestedReminderClick = viewModel::onDismissReminder,
-        onSnoozeReminderClick = { reminderId -> viewModel.onSnoozeReminder(reminderId) },
+        onDismissSuggestedReminderClick = { reminderId ->
+            val target = state.suggestedReminders.firstOrNull { it.reminderId == reminderId }
+            viewModel.onDismissReminder(reminderId = reminderId, title = target?.title)
+        },
+        onSnoozeReminderClick = { reminderId ->
+            val target = state.activeReminders.firstOrNull { it.reminderId == reminderId }
+            viewModel.onSnoozeReminder(reminderId = reminderId, title = target?.title)
+        },
         onSnoozeReminderWithDuration = { reminderId, durationMillis ->
-            viewModel.onSnoozeReminder(reminderId, durationMillis)
+            val target = state.activeReminders.firstOrNull { it.reminderId == reminderId }
+            viewModel.onSnoozeReminder(
+                reminderId = reminderId,
+                snoozeDurationMillis = durationMillis,
+                title = target?.title,
+            )
+        },
+        onSnoozeReminderWithLabel = { reminderId, durationMillis, summaryLabel ->
+            val target = state.activeReminders.firstOrNull { it.reminderId == reminderId }
+            viewModel.onSnoozeReminder(
+                reminderId = reminderId,
+                snoozeDurationMillis = durationMillis,
+                title = target?.title,
+                snoozeLabel = summaryLabel,
+            )
         },
         onStageReminderSnoozeClick = { reminderId, durationMillis ->
             viewModel.onStageReminderSnooze(reminderId, durationMillis)
@@ -444,19 +466,129 @@ fun RemindersRoute(
             viewModel.onCreateReminder(title, type, triggerMillis, providerName, recurrenceRule)
         },
         onCreateReminderWithAlerts = viewModel::onCreateReminder,
-        onReopenReminderClick = viewModel::onReopenReminder,
+        onReopenReminderClick = { reminderId ->
+            val target = state.completedReminders.firstOrNull { it.reminderId == reminderId }
+            viewModel.onReopenReminder(reminderId = reminderId, title = target?.title)
+        },
         onRestoreSuggestedReminderClick = viewModel::onRestoreSuggestedReminder,
-        onDeleteReminderClick = viewModel::onDeleteReminder,
+        onDeleteReminderClick = { reminderId ->
+            val target =
+                state.activeReminders.firstOrNull { it.reminderId == reminderId }
+                    ?: state.completedReminders.firstOrNull { it.reminderId == reminderId }
+            viewModel.onDeleteReminder(reminderId = reminderId, title = target?.title)
+        },
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onClearCompletedRemindersClick = viewModel::onClearCompletedReminders,
-        onRetryErrorClick = viewModel::onRetryLastError,
-        onDismissErrorClick = viewModel::onDismissError,
+        onRetryErrorClick = {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            viewModel.onRetryLastError()
+        },
+        onDismissErrorClick = {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            viewModel.onDismissError()
+        },
         onUnlockFinanceClick = onUnlockFinanceClick,
         focusedReminderId = focusedReminderId,
         onFocusedReminderConsumed = onFocusedReminderConsumed,
         snackbarHostState = snackbarHostState,
+        showImmediateActionSnackbars = false,
         modifier = modifier,
     )
+}
+
+@Suppress("LongParameterList")
+private suspend fun handleRemindersUiEvent(
+    event: RemindersUiEvent,
+    snackbarHostState: SnackbarHostState,
+    accessibilityManager: AccessibilityManager?,
+    resources: Resources,
+    onRestoreSuggestedReminder: (String) -> Unit,
+    onReopenReminder: (String, String) -> Unit,
+    onRetryLastError: () -> Unit,
+) {
+    resolveShortEventMessage(event, resources)?.let { message ->
+        snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+        return
+    }
+    when (event) {
+        is RemindersUiEvent.ReminderDismissed ->
+            showActionableReminderEventSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
+                message = resources.getString(R.string.reminders_dismissed_snackbar, event.title),
+                actionLabel = resources.getString(R.string.reminders_undo_action),
+                onActionPerformed = { onRestoreSuggestedReminder(event.reminderId) },
+            )
+        is RemindersUiEvent.ReminderCompleted -> {
+            val snackbarRes =
+                if (event.reminderType == ReminderType.BILL) {
+                    R.string.reminders_marked_paid_snackbar
+                } else {
+                    R.string.reminders_marked_done_snackbar
+                }
+            showActionableReminderEventSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
+                message = resources.getString(snackbarRes, event.title),
+                actionLabel = resources.getString(R.string.reminders_undo_action),
+                onActionPerformed = { onReopenReminder(event.reminderId, event.title) },
+            )
+        }
+        is RemindersUiEvent.ReminderMutationFailed ->
+            showActionableReminderEventSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
+                message = resources.getString(event.messageRes),
+                actionLabel =
+                    if (event.canRetry) {
+                        resources.getString(R.string.reminders_error_retry_action)
+                    } else {
+                        null
+                    },
+                onActionPerformed = if (event.canRetry) onRetryLastError else null,
+            )
+        else -> Unit
+    }
+}
+
+private fun resolveShortEventMessage(
+    event: RemindersUiEvent,
+    resources: Resources,
+): String? =
+    when (event) {
+        is RemindersUiEvent.CompletedRemindersCleared ->
+            resources.getQuantityString(
+                R.plurals.reminders_cleared_completed_snackbar,
+                event.count,
+                event.count,
+            )
+        is RemindersUiEvent.ClearCompletedFailed -> resources.getString(event.messageRes)
+        is RemindersUiEvent.ReminderReopened ->
+            resources.getString(R.string.reminders_reopened_snackbar, event.title)
+        is RemindersUiEvent.ReminderDeleted ->
+            resources.getString(R.string.reminders_deleted_snackbar, event.title)
+        is RemindersUiEvent.ReminderSnoozed ->
+            resources.getString(R.string.reminders_snoozed_snackbar, event.title, event.snoozeLabel)
+        else -> null
+    }
+
+private suspend fun showActionableReminderEventSnackbar(
+    snackbarHostState: SnackbarHostState,
+    accessibilityManager: AccessibilityManager?,
+    message: String,
+    actionLabel: String?,
+    onActionPerformed: (() -> Unit)?,
+) {
+    val result =
+        showAccessibleActionSnackbar(
+            snackbarHostState = snackbarHostState,
+            accessibilityManager = accessibilityManager,
+            message = message,
+            actionLabel = actionLabel,
+        )
+    if (result == SnackbarResult.ActionPerformed) {
+        onActionPerformed?.invoke()
+    }
 }
 
 @Suppress("LongMethod", "CyclomaticComplexMethod")
@@ -479,6 +611,7 @@ fun RemindersScreen(
     onCreateReminder: (String, ReminderType, Long, String?) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier,
     onSnoozeReminderWithDuration: ((String, Long) -> Unit)? = null,
+    onSnoozeReminderWithLabel: ((String, Long, String) -> Unit)? = null,
     onStageReminderSnoozeClick: ((String, Long) -> Unit)? = null,
     onCancelStagedReminderSnoozeClick: ((String) -> Unit)? = null,
     onCommitStagedReminderSnoozeClick: ((String) -> Unit)? = null,
@@ -502,6 +635,7 @@ fun RemindersScreen(
     focusedReminderId: String? = null,
     onFocusedReminderConsumed: () -> Unit = {},
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
+    showImmediateActionSnackbars: Boolean = true,
 ) {
     val notificationPermissionGuard =
         rememberNotificationPermissionGuard(
@@ -819,21 +953,23 @@ fun RemindersScreen(
                             },
                             onDismissClick = {
                                 onDismissSuggestedReminderClick(suggestion.reminderId)
-                                coroutineScope.launch {
-                                    snackbarHostState.currentSnackbarData?.dismiss()
-                                    val result =
-                                        showAccessibleActionSnackbar(
-                                            snackbarHostState = snackbarHostState,
-                                            accessibilityManager = accessibilityManager,
-                                            message =
-                                                resources.getString(
-                                                    R.string.reminders_dismissed_snackbar,
-                                                    suggestion.title,
-                                                ),
-                                            actionLabel = undoActionLabel,
-                                        )
-                                    if (result == SnackbarResult.ActionPerformed) {
-                                        onRestoreSuggestedReminderClick(suggestion.reminderId)
+                                if (showImmediateActionSnackbars) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val result =
+                                            showAccessibleActionSnackbar(
+                                                snackbarHostState = snackbarHostState,
+                                                accessibilityManager = accessibilityManager,
+                                                message =
+                                                    resources.getString(
+                                                        R.string.reminders_dismissed_snackbar,
+                                                        suggestion.title,
+                                                    ),
+                                                actionLabel = undoActionLabel,
+                                            )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            onRestoreSuggestedReminderClick(suggestion.reminderId)
+                                        }
                                     }
                                 }
                             },
@@ -908,32 +1044,34 @@ fun RemindersScreen(
                             } else {
                                 onMarkReminderCompletedClick(reminder.reminderId)
                             }
-                            val snackbarRes =
-                                if (reminder.reminderType == ReminderType.BILL) {
-                                    R.string.reminders_marked_paid_snackbar
-                                } else {
-                                    R.string.reminders_marked_done_snackbar
-                                }
-                            coroutineScope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                val result =
-                                    showAccessibleActionSnackbar(
-                                        snackbarHostState = snackbarHostState,
-                                        accessibilityManager = accessibilityManager,
-                                        message = resources.getString(snackbarRes, reminder.title),
-                                        actionLabel = undoActionLabel,
-                                    )
-                                if (useStagedCompletion) {
-                                    when (result) {
-                                        SnackbarResult.ActionPerformed -> {
-                                            onCancelStagedReminderCompletionClick?.invoke(reminder.reminderId)
-                                        }
-                                        SnackbarResult.Dismissed -> {
-                                            onCommitStagedReminderCompletionClick?.invoke(reminder.reminderId)
-                                        }
+                            if (useStagedCompletion || showImmediateActionSnackbars) {
+                                val snackbarRes =
+                                    if (reminder.reminderType == ReminderType.BILL) {
+                                        R.string.reminders_marked_paid_snackbar
+                                    } else {
+                                        R.string.reminders_marked_done_snackbar
                                     }
-                                } else if (result == SnackbarResult.ActionPerformed) {
-                                    onReopenReminderClick(reminder.reminderId)
+                                coroutineScope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    val result =
+                                        showAccessibleActionSnackbar(
+                                            snackbarHostState = snackbarHostState,
+                                            accessibilityManager = accessibilityManager,
+                                            message = resources.getString(snackbarRes, reminder.title),
+                                            actionLabel = undoActionLabel,
+                                        )
+                                    if (useStagedCompletion) {
+                                        when (result) {
+                                            SnackbarResult.ActionPerformed -> {
+                                                onCancelStagedReminderCompletionClick?.invoke(reminder.reminderId)
+                                            }
+                                            SnackbarResult.Dismissed -> {
+                                                onCommitStagedReminderCompletionClick?.invoke(reminder.reminderId)
+                                            }
+                                        }
+                                    } else if (result == SnackbarResult.ActionPerformed) {
+                                        onReopenReminderClick(reminder.reminderId)
+                                    }
                                 }
                             }
                         },
@@ -1045,15 +1183,17 @@ fun RemindersScreen(
                             item = completed,
                             onReopenClick = {
                                 onReopenReminderClick(completed.reminderId)
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        message =
-                                            resources.getString(
-                                                R.string.reminders_reopened_snackbar,
-                                                completed.title,
-                                            ),
-                                        duration = SnackbarDuration.Short,
-                                    )
+                                if (showImmediateActionSnackbars) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            message =
+                                                resources.getString(
+                                                    R.string.reminders_reopened_snackbar,
+                                                    completed.title,
+                                                ),
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                    }
                                 }
                             },
                             onDeleteClick = { deletingReminderId = completed.reminderId },
@@ -1268,11 +1408,13 @@ fun RemindersScreen(
                 onConfirm = {
                     deletingReminderId = null
                     onDeleteReminderClick(target.reminderId)
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(
-                            message = resources.getString(R.string.reminders_deleted_snackbar, target.title),
-                            duration = SnackbarDuration.Short,
-                        )
+                    if (showImmediateActionSnackbars) {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(
+                                message = resources.getString(R.string.reminders_deleted_snackbar, target.title),
+                                duration = SnackbarDuration.Short,
+                            )
+                        }
                     }
                 },
             )
@@ -1309,16 +1451,18 @@ fun RemindersScreen(
                     val useStagedSnooze = onStageReminderSnoozeClick != null
                     if (useStagedSnooze) {
                         onStageReminderSnoozeClick(target.reminderId, durationMillis)
+                    } else if (onSnoozeReminderWithLabel != null) {
+                        onSnoozeReminderWithLabel(target.reminderId, durationMillis, summaryLabel)
                     } else if (onSnoozeReminderWithDuration != null) {
                         onSnoozeReminderWithDuration(target.reminderId, durationMillis)
                     } else {
                         onSnoozeReminderClick(target.reminderId)
                     }
                     snoozingReminderId = null
-                    coroutineScope.launch {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        val message = resources.getString(R.string.reminders_snoozed_snackbar, target.title, summaryLabel)
-                        if (useStagedSnooze) {
+                    if (useStagedSnooze) {
+                        coroutineScope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            val message = resources.getString(R.string.reminders_snoozed_snackbar, target.title, summaryLabel)
                             val result =
                                 showAccessibleActionSnackbar(
                                     snackbarHostState = snackbarHostState,
@@ -1334,7 +1478,11 @@ fun RemindersScreen(
                                     onCommitStagedReminderSnoozeClick?.invoke(target.reminderId)
                                 }
                             }
-                        } else {
+                        }
+                    } else if (showImmediateActionSnackbars) {
+                        coroutineScope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            val message = resources.getString(R.string.reminders_snoozed_snackbar, target.title, summaryLabel)
                             snackbarHostState.showSnackbar(
                                 message = message,
                                 duration = SnackbarDuration.Short,

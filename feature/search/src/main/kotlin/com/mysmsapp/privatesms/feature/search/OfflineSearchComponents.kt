@@ -356,13 +356,28 @@ private fun buildActiveFilterSummaries(
                 onRemove = { callbacks.onToggleStarredOnly?.invoke() },
             )
     }
-    filters.category?.let { cat ->
+    val activeCustomFolder = filters.normalizedCustomFolderName
+    if (activeCustomFolder != null) {
         items +=
             ActiveFilterSummaryItem(
-                testTag = "search_active_filter_category",
-                label = stringResource(cat.badgeLabelRes),
-                onRemove = { callbacks.onToggleCategoryFilter?.invoke(cat) },
+                testTag = "search_active_filter_custom_folder",
+                label = stringResource(R.string.offline_search_filter_custom_folder_value, activeCustomFolder),
+                onRemove = {
+                    if (filters.category != null) {
+                        callbacks.onToggleCategoryFilter?.invoke(filters.category)
+                    }
+                    callbacks.onSetCustomFolderFilter?.invoke(null)
+                },
             )
+    } else {
+        filters.category?.let { cat ->
+            items +=
+                ActiveFilterSummaryItem(
+                    testTag = "search_active_filter_category",
+                    label = stringResource(cat.badgeLabelRes),
+                    onRemove = { callbacks.onToggleCategoryFilter?.invoke(cat) },
+                )
+        }
     }
     if (filters.directionFilter != SearchDirectionFilter.ANY) {
         items +=
@@ -370,14 +385,6 @@ private fun buildActiveFilterSummaries(
                 testTag = "search_active_filter_direction",
                 label = stringResource(filters.directionFilter.labelRes),
                 onRemove = { callbacks.onSetDirectionFilter?.invoke(SearchDirectionFilter.ANY) },
-            )
-    }
-    filters.customFolderName?.trim()?.takeIf { it.isNotEmpty() }?.let { folder ->
-        items +=
-            ActiveFilterSummaryItem(
-                testTag = "search_active_filter_custom_folder",
-                label = stringResource(R.string.offline_search_filter_custom_folder_value, folder),
-                onRemove = { callbacks.onSetCustomFolderFilter?.invoke(null) },
             )
     }
     if (filters.mediaFilter != SearchMediaFilter.ANY) {
