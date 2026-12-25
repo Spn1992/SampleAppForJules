@@ -15,9 +15,18 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,14 +37,18 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ComposeSignatureOverrideTest {
     private lateinit var context: Context
     private lateinit var db: PrivateSmsDatabase
+    private lateinit var testDispatcher: TestDispatcher
 
     @Before
     fun setUp() {
+        testDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
         db = PrivateSmsDatabase.buildInMemoryForTest(context)
     }
@@ -43,32 +56,38 @@ class ComposeSignatureOverrideTest {
     @After
     fun tearDown() {
         db.close()
+        Dispatchers.resetMain()
     }
 
     @Test
     fun composeViewModel_resolvesThreadAndSenderSignatureOverridesForSingleRecipientAndResetsOnMultiple() =
-        runBlocking {
+        runTest(testDispatcher) {
             seedSignatureOverrides()
             val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
-            coEvery { threadRepo.resolveThreadId("+919820100088") } returns 88L
-            coEvery { threadRepo.resolveThreadId("56767") } returns null
+            coEvery { threadRepo.findExistingThreadId("+919820100088") } returns 88L
+            coEvery { threadRepo.findExistingThreadId("56767") } returns null
             coEvery { threadRepo.loadMessagesForThread(any(), any()) } returns emptyList<ThreadSmsRecord>()
 
             val viewModel = buildComposeViewModel(threadRepository = threadRepo)
+            advanceUntilIdle()
             viewModel.onBodyChanged("STOP")
 
             // Default with no recipient inherits per-SIM signature
             assertEquals("-- Work SIM", viewModel.uiState.value.activeSignature)
 
-            // Single short-code recipient with Disabled override suppresses signature completely
+            // Single short-code recipient with Disabled override suppresses signature completely after debounce
             viewModel.onRecipientsChanged("56767")
+            advanceTimeBy(COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS)
+            runCurrent()
             assertEquals(ConversationSignatureOverride.Disabled, viewModel.uiState.value.conversationSignatureOverride)
             assertNull(viewModel.uiState.value.activeSignature)
             assertFalse(viewModel.uiState.value.hasConfiguredSignature)
             assertEquals("STOP", viewModel.uiState.value.effectiveBodyWithSignature)
 
-            // Single known recipient mapped to thread:88 resolves Custom override
+            // Single known recipient mapped to thread:88 resolves Custom override after debounce
             viewModel.onRecipientsChanged("+919820100088")
+            advanceTimeBy(COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS)
+            runCurrent()
             assertEquals(
                 ConversationSignatureOverride.Custom("-- VIP Client"),
                 viewModel.uiState.value.conversationSignatureOverride,
@@ -76,10 +95,101 @@ class ComposeSignatureOverrideTest {
             assertEquals("-- VIP Client", viewModel.uiState.value.activeSignature)
             assertEquals("STOP\n-- VIP Client", viewModel.uiState.value.effectiveBodyWithSignature)
 
-            // Multiple recipients resets override back to Inherit (uses per-SIM signature)
+            // Multiple recipients resets override back to Inherit immediately without waiting for debounce
             viewModel.onRecipientsChanged("+919820100088, +919820100099")
+            runCurrent()
             assertEquals(ConversationSignatureOverride.Inherit, viewModel.uiState.value.conversationSignatureOverride)
             assertEquals("-- Work SIM", viewModel.uiState.value.activeSignature)
+
+            coVerify(exactly = 0) { threadRepo.resolveThreadId(any()) }
+        }
+
+    @Test
+    fun composeViewModel_skipsThreadLookupOnPartialInvalidRecipientText() =
+        runTest(testDispatcher) {
+            seedSignatureOverrides()
+            val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
+            coEvery { threadRepo.findExistingThreadId(any()) } returns 88L
+            coEvery { threadRepo.loadMessagesForThread(any(), any()) } returns emptyList<ThreadSmsRecord>()
+
+            val viewModel = buildComposeViewModel(threadRepository = threadRepo)
+            advanceUntilIdle()
+
+            for (partial in listOf("+", "+9", "+91", "56", "Al", "user@")) {
+                viewModel.onRecipientsChanged(partial)
+                advanceTimeBy(COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS * 2)
+                runCurrent()
+                assertEquals(ConversationSignatureOverride.Inherit, viewModel.uiState.value.conversationSignatureOverride)
+            }
+
+            coVerify(exactly = 0) { threadRepo.findExistingThreadId(any()) }
+            coVerify(exactly = 0) { threadRepo.resolveThreadId(any()) }
+        }
+
+    @Test
+    fun composeViewModel_coalescesRapidTypingIntoSingleDebouncedLookup() =
+        runTest(testDispatcher) {
+            seedSignatureOverrides()
+            val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
+            coEvery { threadRepo.findExistingThreadId(any()) } returns null
+            coEvery { threadRepo.findExistingThreadId("+919820100088") } returns 88L
+            coEvery { threadRepo.loadMessagesForThread(any(), any()) } returns emptyList<ThreadSmsRecord>()
+
+            val viewModel = buildComposeViewModel(threadRepository = threadRepo)
+            advanceUntilIdle()
+
+            viewModel.onRecipientsChanged("+919")
+            advanceTimeBy(100L)
+            runCurrent()
+            viewModel.onRecipientsChanged("+9198")
+            advanceTimeBy(100L)
+            runCurrent()
+            viewModel.onRecipientsChanged("+919820100088")
+            advanceTimeBy(COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS - 1L)
+            runCurrent()
+
+            coVerify(exactly = 0) { threadRepo.findExistingThreadId(any()) }
+            assertEquals(ConversationSignatureOverride.Inherit, viewModel.uiState.value.conversationSignatureOverride)
+
+            advanceTimeBy(1L)
+            runCurrent()
+
+            assertEquals(
+                ConversationSignatureOverride.Custom("-- VIP Client"),
+                viewModel.uiState.value.conversationSignatureOverride,
+            )
+            coVerify(exactly = 1) { threadRepo.findExistingThreadId("+919820100088") }
+            coVerify(exactly = 0) { threadRepo.findExistingThreadId("+919") }
+            coVerify(exactly = 0) { threadRepo.findExistingThreadId("+9198") }
+            coVerify(exactly = 0) { threadRepo.resolveThreadId(any()) }
+        }
+
+    @Test
+    fun composeViewModel_resolvesConfirmedChipAndClearsImmediatelyWithoutDebounce() =
+        runTest(testDispatcher) {
+            seedSignatureOverrides()
+            val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
+            coEvery { threadRepo.findExistingThreadId("+919820100088") } returns 88L
+            coEvery { threadRepo.loadMessagesForThread(any(), any()) } returns emptyList<ThreadSmsRecord>()
+
+            val viewModel = buildComposeViewModel(threadRepository = threadRepo)
+            advanceUntilIdle()
+
+            viewModel.onRecipientQueryChanged("+919820100088")
+            viewModel.onCommitRecipientQuery()
+            runCurrent()
+
+            assertEquals(
+                ConversationSignatureOverride.Custom("-- VIP Client"),
+                viewModel.uiState.value.conversationSignatureOverride,
+            )
+            coVerify(exactly = 1) { threadRepo.findExistingThreadId("+919820100088") }
+            coVerify(exactly = 0) { threadRepo.resolveThreadId(any()) }
+
+            // Removing the chip resets override immediately without debounce
+            viewModel.onRemoveRecipientChip("+919820100088")
+            runCurrent()
+            assertEquals(ConversationSignatureOverride.Inherit, viewModel.uiState.value.conversationSignatureOverride)
         }
 
     private suspend fun seedSignatureOverrides() {
@@ -137,7 +247,7 @@ class ComposeSignatureOverrideTest {
             scheduledMessageLedgerDao = db.scheduledMessageLedgerDao(),
             appMetadataDao = db.appMetadataDao(),
             telephonyThreadRepository = threadRepository,
-            ioDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = testDispatcher,
         )
     }
 }
