@@ -56,6 +56,117 @@ class MessageReplyExtrasSupportTest {
     }
 
     @Test
+    fun `resolveActiveSignature enforces thread override precedence over per-SIM and global`() {
+        // Thread Disabled overrides per-SIM and global
+        assertNull(
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = true,
+                globalSignature = "-- Global",
+                perSimSignatures = mapOf(1 to "-- Work SIM"),
+                selectedSubscriptionId = 1,
+                conversationOverride = ConversationSignatureOverride.Disabled,
+            ),
+        )
+
+        // Thread Custom overrides per-SIM and global and trims whitespace
+        assertEquals(
+            "-- Casual",
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = true,
+                globalSignature = "-- Global",
+                perSimSignatures = mapOf(1 to "-- Work SIM"),
+                selectedSubscriptionId = 1,
+                conversationOverride = ConversationSignatureOverride.Custom("  -- Casual  "),
+            ),
+        )
+
+        // Thread Custom stays active even when global signatures are disabled
+        assertEquals(
+            "-- Work Client",
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = false,
+                globalSignature = "-- Global",
+                perSimSignatures = mapOf(1 to "-- Work SIM"),
+                selectedSubscriptionId = 1,
+                conversationOverride = ConversationSignatureOverride.Custom("-- Work Client"),
+            ),
+        )
+
+        // Blank Custom input trims to null (effectively Disabled)
+        assertNull(
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = true,
+                globalSignature = "-- Global",
+                perSimSignatures = mapOf(1 to "-- Work SIM"),
+                selectedSubscriptionId = 1,
+                conversationOverride = ConversationSignatureOverride.Custom("   "),
+            ),
+        )
+
+        // Inherit keeps global disabled effective when isSignatureEnabled is false
+        assertNull(
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = false,
+                globalSignature = "-- Global",
+                perSimSignatures = mapOf(1 to "-- Work SIM"),
+                selectedSubscriptionId = 1,
+                conversationOverride = ConversationSignatureOverride.Inherit,
+            ),
+        )
+    }
+
+    @Test
+    fun `threadSignatureKey and conversation override serialization round-trip cleanly`() {
+        assertEquals("sms_signature_thread:thread:42", SmsSignatureResolver.threadSignatureKey("  thread:42  "))
+        assertEquals("sms_signature_thread:sender:56767", SmsSignatureResolver.threadSignatureKey("sender:56767"))
+
+        assertNull(SmsSignatureResolver.serializeConversationOverride(ConversationSignatureOverride.Inherit))
+        assertEquals(
+            ConversationSignatureOverride.Inherit,
+            SmsSignatureResolver.parseConversationOverride(null),
+        )
+        assertEquals(
+            ConversationSignatureOverride.Inherit,
+            SmsSignatureResolver.parseConversationOverride("   "),
+        )
+
+        val disabledRaw = SmsSignatureResolver.serializeConversationOverride(ConversationSignatureOverride.Disabled)
+        assertEquals(
+            ConversationSignatureOverride.Disabled,
+            SmsSignatureResolver.parseConversationOverride(disabledRaw),
+        )
+
+        val customRaw =
+            SmsSignatureResolver.serializeConversationOverride(
+                ConversationSignatureOverride.Custom("  -- Sent from work  "),
+            )
+        assertEquals(
+            ConversationSignatureOverride.Custom("-- Sent from work"),
+            SmsSignatureResolver.parseConversationOverride(customRaw),
+        )
+
+        // Blank Custom normalizes and serializes to Disabled
+        val blankCustomRaw =
+            SmsSignatureResolver.serializeConversationOverride(
+                ConversationSignatureOverride.Custom("   "),
+            )
+        assertEquals(
+            ConversationSignatureOverride.Disabled,
+            SmsSignatureResolver.parseConversationOverride(blankCustomRaw),
+        )
+
+        // Literal "disabled" custom text does not collide with Disabled sentinel
+        val literalDisabledCustom =
+            SmsSignatureResolver.serializeConversationOverride(
+                ConversationSignatureOverride.Custom("disabled"),
+            )
+        assertEquals(
+            ConversationSignatureOverride.Custom("disabled"),
+            SmsSignatureResolver.parseConversationOverride(literalDisabledCustom),
+        )
+    }
+
+    @Test
     fun `applySignatureToBody appends newline signature and guards against duplicates`() {
         assertEquals("", SmsSignatureResolver.applySignatureToBody("", "-- Sig"))
         assertEquals("   ", SmsSignatureResolver.applySignatureToBody("   ", "-- Sig"))

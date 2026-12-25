@@ -208,6 +208,22 @@ internal fun ConversationDetailsAndPrivacySheet(
                     triageActions.onOpenChatThemePicker()
                 },
             )
+            triageActions.onOpenSignatureOverrideSheet?.let { onOpenSignatureOverrideSheet ->
+                val currentSignatureLabel =
+                    formatConversationSignatureOverrideLabel(triageActions.conversationSignatureOverride)
+                ConversationOptionsActionRow(
+                    label = stringResource(R.string.inbox_menu_signature),
+                    trailingLabel = currentSignatureLabel,
+                    contentDescriptionOverride =
+                        stringResource(R.string.inbox_menu_signature_cd, currentSignatureLabel),
+                    icon = Icons.Outlined.Edit,
+                    testTag = "conversation_menu_signature",
+                    onClick = {
+                        onDismiss()
+                        onOpenSignatureOverrideSheet()
+                    },
+                )
+            }
             triageActions.onOpenAutoDeleteTimerSheet?.let { onOpenAutoDeleteTimerSheet ->
                 val currentTimerLabel = formatThreadAutoDeleteWindowLabel(triageActions.autoDeleteWindow)
                 ConversationOptionsActionRow(

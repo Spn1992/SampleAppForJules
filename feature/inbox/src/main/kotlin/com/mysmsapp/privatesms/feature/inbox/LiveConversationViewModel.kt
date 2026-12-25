@@ -11,6 +11,7 @@ import androidx.annotation.StringRes
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS
 import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
@@ -421,6 +422,7 @@ class LiveConversationViewModel(
         )
     private var accessibilityRecommendedSendDelayMillis: Long? = null
     private var manualSelectedSubscriptionId: Int? = null
+    private var hasUserChangedConversationSignatureOverride: Boolean = false
     private var persistedThreadSubscriptionId: Int? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
     private var loadedThreadRecords: List<ThreadSmsRecord> = emptyList()
@@ -518,6 +520,7 @@ class LiveConversationViewModel(
                 onReorderQuickReplyTemplate(fromIndex, toIndex)
             },
             onResetQuickReplyTemplates = { onResetQuickReplyTemplatesToDefaults() },
+            onSelectConversationSignatureOverride = { override -> setConversationSignatureOverride(override) },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -970,6 +973,7 @@ class LiveConversationViewModel(
 
     private fun resetConversationLocalCaches() {
         manualSelectedSubscriptionId = null
+        hasUserChangedConversationSignatureOverride = false
         persistedThreadSubscriptionId = null
         loadedThreadRecords = emptyList()
         cachedUnansweredNudgesEnabled = true
@@ -1059,6 +1063,7 @@ class LiveConversationViewModel(
             unreadMessageCount = 0,
             threadId = -1L,
             chatThemeColor = ChatThemeColor.DEFAULT,
+            conversationSignatureOverride = ConversationSignatureOverride.Inherit,
             chatWallpaper = ChatWallpaperConfig.DEFAULT,
             isImportingWallpaperPhoto = false,
             showIphoneReactionsAsEmoji = true,
@@ -6889,6 +6894,58 @@ class LiveConversationViewModel(
         )
     }
 
+    fun setConversationSignatureOverride(
+        override: ConversationSignatureOverride,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val normalizedOverride = SmsSignatureResolver.normalizeConversationOverride(override)
+        hasUserChangedConversationSignatureOverride = true
+        val feedback =
+            when (normalizedOverride) {
+                ConversationSignatureOverride.Inherit ->
+                    resolveText(R.string.inbox_feedback_signature_inherit, "Signature reset to default")
+                ConversationSignatureOverride.Disabled ->
+                    resolveText(R.string.inbox_feedback_signature_disabled, "Signature turned off for this chat")
+                is ConversationSignatureOverride.Custom ->
+                    resolveText(R.string.inbox_feedback_signature_custom, "Custom signature saved for this chat")
+            }
+        _uiState.update { current ->
+            current.copy(
+                conversationSignatureOverride = normalizedOverride,
+                actionFeedbackMessage = feedback,
+            )
+        }
+        val sender = boundSenderAddress.orEmpty()
+        val canonicalKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(
+                threadId = boundThreadId.takeIf { it > 0L },
+                sender = sender,
+            ) ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        val metadataKey = SmsSignatureResolver.threadSignatureKey(canonicalKey)
+        val serialized = SmsSignatureResolver.serializeConversationOverride(normalizedOverride)
+        val cleanupKeys =
+            if (serialized == null) {
+                PerThreadNotificationChannelManager
+                    .candidateThreadKeys(threadId = boundThreadId.takeIf { it > 0L }, sender = sender)
+                    .map(SmsSignatureResolver::threadSignatureKey)
+                    .plus(metadataKey)
+                    .distinct()
+            } else {
+                emptyList()
+            }
+        viewModelScope.launch(ioDispatcher) {
+            if (serialized == null) {
+                cleanupKeys.forEach { key -> appMetadataDao?.deleteByKey(key) }
+            } else {
+                appMetadataDao?.upsertValue(
+                    key = metadataKey,
+                    value = serialized,
+                    nowMillis = nowMillis,
+                )
+            }
+        }
+    }
+
     fun setChatThemeColor(
         color: ChatThemeColor,
         nowMillis: Long = System.currentTimeMillis(),
@@ -7614,6 +7671,12 @@ class LiveConversationViewModel(
                 isChatMuted = restored.isMuted,
                 chatNotificationMode = restored.notificationMode,
                 chatThemeColor = restored.themeColor,
+                conversationSignatureOverride =
+                    if (hasUserChangedConversationSignatureOverride) {
+                        current.conversationSignatureOverride
+                    } else {
+                        restored.signatureOverride
+                    },
                 chatWallpaper = restored.wallpaper,
                 threadAutoDeleteWindow = restored.autoDeleteWindow,
                 showIphoneReactionsAsEmoji = restored.showIphoneReactionsAsEmoji,
@@ -7665,6 +7728,8 @@ class LiveConversationViewModel(
         val modeKey = buildChatNotificationModeMetadataKey(nudgeThreadKey)
         val themeColorKey = buildChatThemeColorMetadataKey(canonicalKey)
         val wallpaperKey = buildChatWallpaperMetadataKey(canonicalKey)
+        val signatureOverrideCandidateKeys =
+            buildSignatureOverrideCandidateKeys(threadIdOpt = threadIdOpt, address = address, canonicalKey = canonicalKey)
         val metadataKeys =
             collectRestoredChatMetadataKeys(
                 snoozeCandidateKeys = snoozeCandidateKeys,
@@ -7673,6 +7738,7 @@ class LiveConversationViewModel(
                 wallpaperKey = wallpaperKey,
                 nudgeThreadKey = nudgeThreadKey,
                 canonicalKey = canonicalKey,
+                signatureOverrideCandidateKeys = signatureOverrideCandidateKeys,
             )
         return resolveRestoredChatSettingsAsync(
             threadId = threadId,
@@ -7686,6 +7752,7 @@ class LiveConversationViewModel(
             modeKey = modeKey,
             themeColorKey = themeColorKey,
             wallpaperKey = wallpaperKey,
+            signatureOverrideCandidateKeys = signatureOverrideCandidateKeys,
             metadataKeys = metadataKeys,
         )
     }
@@ -7703,6 +7770,7 @@ class LiveConversationViewModel(
         modeKey: String,
         themeColorKey: String,
         wallpaperKey: String,
+        signatureOverrideCandidateKeys: List<String>,
         metadataKeys: Set<String>,
     ): RestoredChatSettings =
         coroutineScope {
@@ -7734,6 +7802,11 @@ class LiveConversationViewModel(
                 } ?: ChatNotificationMode.fromStorageValue(metadataByKey[modeKey])
             val themeColor = ChatThemeColor.fromStorageValue(metadataByKey[themeColorKey])
             val restoredWallpaper = resolveRestoredWallpaper(metadataByKey[wallpaperKey])
+            val signatureOverride =
+                signatureOverrideCandidateKeys
+                    .firstNotNullOfOrNull { key -> metadataByKey[key]?.takeIf { it.isNotBlank() } }
+                    ?.let(SmsSignatureResolver::parseConversationOverride)
+                    ?: ConversationSignatureOverride.Inherit
             buildRestoredChatSettings(
                 nudgeThreadKey = nudgeThreadKey,
                 canonicalKey = canonicalKey,
@@ -7745,6 +7818,7 @@ class LiveConversationViewModel(
                 themeColor = themeColor,
                 wallpaper = restoredWallpaper,
                 autoDeleteWindow = autoDeleteWindow,
+                signatureOverride = signatureOverride,
                 metadataByKey = metadataByKey,
                 nowMillis = nowMillis,
             )
@@ -7758,12 +7832,14 @@ class LiveConversationViewModel(
         wallpaperKey: String,
         nudgeThreadKey: String,
         canonicalKey: String,
+        signatureOverrideCandidateKeys: List<String>,
     ): Set<String> =
         buildSet {
             addAll(snoozeCandidateKeys)
             add(modeKey)
             add(themeColorKey)
             add(wallpaperKey)
+            addAll(signatureOverrideCandidateKeys)
             add(PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI)
             add(PREF_UNANSWERED_NUDGES_ENABLED)
             if (nudgeThreadKey.isNotBlank()) add(buildUnansweredNudgeMetadataKey(nudgeThreadKey))
@@ -7829,6 +7905,7 @@ class LiveConversationViewModel(
         themeColor: ChatThemeColor,
         wallpaper: ChatWallpaperConfig = ChatWallpaperConfig.DEFAULT,
         autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
+        signatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
         metadataByKey: Map<String, String?>,
         nowMillis: Long = System.currentTimeMillis(),
     ): RestoredChatSettings {
@@ -7856,6 +7933,7 @@ class LiveConversationViewModel(
             unansweredNudgeSuppression = primarySuppression ?: fallbackSuppression,
             isArchived = triageArchived,
             customGroupName = customGroupName,
+            signatureOverride = signatureOverride,
         )
     }
 
@@ -7886,7 +7964,19 @@ class LiveConversationViewModel(
         val unansweredNudgeSuppression: UnansweredNudgeSuppression? = null,
         val isArchived: Boolean = false,
         val customGroupName: String? = null,
+        val signatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     )
+
+    private fun buildSignatureOverrideCandidateKeys(
+        threadIdOpt: Long?,
+        address: String,
+        canonicalKey: String,
+    ): List<String> =
+        PerThreadNotificationChannelManager
+            .candidateThreadKeys(threadId = threadIdOpt, sender = address)
+            .plus(canonicalKey)
+            .distinct()
+            .map(SmsSignatureResolver::threadSignatureKey)
 
     private fun buildChatThemeColorMetadataKey(threadKey: String): String = "$CHAT_THEME_COLOR_METADATA_PREFIX$threadKey"
 

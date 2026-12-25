@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.telephony.SubscriptionManager
+import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.SignatureSettings
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -9,8 +10,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Persists global and per-SIM SMS signature settings inside encrypted [AppMetadataDao]
- * using the canonical keys read by [SmsSignatureResolver] in Compose and Conversation screens.
+ * Persists global, per-SIM, and per-conversation SMS signature settings inside encrypted
+ * [AppMetadataDao] using the canonical keys read by [SmsSignatureResolver].
  */
 @Singleton
 class SmsSignaturePreferencesStore
@@ -83,6 +84,39 @@ class SmsSignaturePreferencesStore
                 upsertValue(
                     key = key,
                     value = cleaned,
+                    nowMillis = nowMillis,
+                )
+            }
+        }
+
+        suspend fun loadConversationOverride(threadKey: String): ConversationSignatureOverride {
+            val cleanedThreadKey = threadKey.trim()
+            if (cleanedThreadKey.isEmpty()) return ConversationSignatureOverride.Inherit
+            val key = SmsSignatureResolver.threadSignatureKey(cleanedThreadKey)
+            val rawValue =
+                runCatching {
+                    appMetadataDao.getByKey(key)?.metadataValue
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrNull()
+            return SmsSignatureResolver.parseConversationOverride(rawValue)
+        }
+
+        suspend fun setConversationOverride(
+            threadKey: String,
+            override: ConversationSignatureOverride,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            val cleanedThreadKey = threadKey.trim()
+            if (cleanedThreadKey.isEmpty()) return
+            val key = SmsSignatureResolver.threadSignatureKey(cleanedThreadKey)
+            val serialized = SmsSignatureResolver.serializeConversationOverride(override)
+            if (serialized == null) {
+                appMetadataDao.deleteByKey(key)
+            } else {
+                upsertValue(
+                    key = key,
+                    value = serialized,
                     nowMillis = nowMillis,
                 )
             }

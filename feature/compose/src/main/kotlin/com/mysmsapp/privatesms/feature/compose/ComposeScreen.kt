@@ -78,6 +78,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
@@ -108,6 +109,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSettings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
@@ -160,7 +162,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
@@ -462,6 +467,7 @@ data class ComposeUiState(
     val globalSignature: String = "",
     val perSimSignatures: Map<Int, String> = emptyMap(),
     val isSignatureEnabled: Boolean = true,
+    val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
     val voiceTypingHintMessage: String? = null,
     val selectedRecipients: List<SelectedRecipientChip> = emptyList(),
@@ -508,16 +514,19 @@ data class ComposeUiState(
                 globalSignature = globalSignature,
                 perSimSignatures = perSimSignatures,
                 selectedSubscriptionId = selectedSubscriptionId,
+                conversationOverride = conversationSignatureOverride,
             )
 
     val hasConfiguredSignature: Boolean
         get() =
-            SmsSignatureResolver.resolveActiveSignature(
-                isSignatureEnabled = true,
-                globalSignature = globalSignature,
-                perSimSignatures = perSimSignatures,
-                selectedSubscriptionId = selectedSubscriptionId,
-            ) != null
+            conversationSignatureOverride !is ConversationSignatureOverride.Disabled &&
+                SmsSignatureResolver.resolveActiveSignature(
+                    isSignatureEnabled = true,
+                    globalSignature = globalSignature,
+                    perSimSignatures = perSimSignatures,
+                    selectedSubscriptionId = selectedSubscriptionId,
+                    conversationOverride = conversationSignatureOverride,
+                ) != null
 
     val rawBodyWithSignature: String by lazy {
         SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
@@ -879,6 +888,7 @@ class ComposeViewModel(
     init {
         refreshRoleState()
         loadSignatureSettings()
+        observeRecipientSignatureOverride()
         loadRecentContacts()
         loadSavedRecipientLists()
         observeOutgoingSendModePreferences()
@@ -1252,6 +1262,90 @@ class ComposeViewModel(
             }
         }
     }
+
+    private fun observeRecipientSignatureOverride() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            _uiState
+                .map { state ->
+                    if (state.isEditingScheduledSms) {
+                        null
+                    } else {
+                        val recipients = state.parsedRecipients
+                        if (recipients.size == 1) recipients.single() else null
+                    }
+                }.distinctUntilChanged()
+                .collectLatest { singleRecipient ->
+                    val resolved =
+                        if (singleRecipient.isNullOrBlank()) {
+                            ConversationSignatureOverride.Inherit
+                        } else {
+                            withContext(ioDispatcher) {
+                                resolveConversationSignatureOverrideForRecipient(
+                                    recipient = singleRecipient,
+                                    dao = dao,
+                                )
+                            }
+                        }
+                    var updated = false
+                    _uiState.update { current ->
+                        if (current.conversationSignatureOverride == resolved) {
+                            current
+                        } else {
+                            updated = true
+                            current.copy(conversationSignatureOverride = resolved)
+                        }
+                    }
+                    if (updated) {
+                        recalculateMmsBudget()
+                    }
+                }
+        }
+    }
+
+    private suspend fun resolveConversationSignatureOverrideForRecipient(
+        recipient: String,
+        dao: AppMetadataDao,
+    ): ConversationSignatureOverride {
+        val trimmed = recipient.trim()
+        if (trimmed.isEmpty()) return ConversationSignatureOverride.Inherit
+        val threadId =
+            runCatching { telephonyThreadRepository?.resolveThreadId(trimmed) }
+                .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+                .getOrNull()
+                ?.takeIf { it > 0L }
+        val candidateKeys = buildRecipientSignatureCandidateKeys(threadId = threadId, recipient = trimmed)
+        if (candidateKeys.isEmpty()) return ConversationSignatureOverride.Inherit
+        val metadataKeys = candidateKeys.map(SmsSignatureResolver::threadSignatureKey)
+        val valuesByKey =
+            runCatching {
+                dao
+                    .getByKeys(metadataKeys)
+                    .associateBy({ it.metadataKey }, { it.metadataValue })
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrDefault(emptyMap())
+        val rawValue = metadataKeys.firstNotNullOfOrNull { key -> valuesByKey[key]?.takeIf { it.isNotBlank() } }
+        return SmsSignatureResolver.parseConversationOverride(rawValue)
+    }
+
+    private fun buildRecipientSignatureCandidateKeys(
+        threadId: Long?,
+        recipient: String,
+    ): List<String> =
+        buildList {
+            if (threadId != null && threadId > 0L) {
+                add("thread:$threadId")
+            }
+            val lower = recipient.lowercase(Locale.ROOT)
+            if (lower.isNotEmpty()) {
+                add("sender:$lower")
+            }
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(recipient)
+            if (normalized.isNotEmpty() && "sender:$normalized" !in this) {
+                add("sender:$normalized")
+            }
+        }
 
     private fun loadPerSimSignaturesForSims(sims: List<ActiveSimSlot>) {
         val dao = appMetadataDao ?: return
