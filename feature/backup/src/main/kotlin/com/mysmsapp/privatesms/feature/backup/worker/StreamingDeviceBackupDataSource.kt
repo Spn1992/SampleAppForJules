@@ -61,6 +61,8 @@ import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalContributionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
@@ -902,6 +904,44 @@ internal class StreamingDeviceBackupDataSource(
                         remainingInstallments = entity.remainingInstallments,
                         cadenceOverride = entity.cadenceOverride,
                         commitmentKindOverride = entity.commitmentKindOverride,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookSavingsGoals(): Flow<PassbookSavingsGoalBackupRecord> =
+        flow {
+            for (entity in database.passbookSavingsGoalDao().getAllGoalsSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookSavingsGoalBackupRecord(
+                        goalId = entity.goalId,
+                        name = entity.name,
+                        targetAmountPaise = entity.targetAmountPaise,
+                        currencyCode = entity.currencyCode,
+                        targetDateEpochMillis = entity.targetDateEpochMillis,
+                        note = entity.note,
+                        isArchived = entity.isArchived,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookSavingsGoalContributions(): Flow<PassbookSavingsGoalContributionBackupRecord> =
+        flow {
+            for (entity in database.passbookSavingsGoalDao().getAllContributionsSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookSavingsGoalContributionBackupRecord(
+                        contributionId = entity.contributionId,
+                        goalId = entity.goalId,
+                        amountPaise = entity.amountPaise,
+                        note = entity.note,
+                        occurredAtEpochMillis = entity.occurredAtEpochMillis,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
                     ),
                 )

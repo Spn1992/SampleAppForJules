@@ -419,6 +419,39 @@ internal fun FinancePassbookSection(
             onToggleCalendarDate = passbookViewModel::toggleCalendarDateSelection,
             onClearCalendarDate = passbookViewModel::clearCalendarDateSelection,
             onNavigateCalendarMonth = passbookViewModel::navigateCalendarMonth,
+            onCreateSavingsGoal = { name, targetPaise, targetDateMillis, note ->
+                passbookViewModel.createSavingsGoal(
+                    name = name,
+                    targetAmountPaise = targetPaise,
+                    targetDateEpochMillis = targetDateMillis,
+                    note = note,
+                )
+            },
+            onUpdateSavingsGoal = { goalId, name, targetPaise, targetDateMillis, note ->
+                passbookViewModel.updateSavingsGoal(
+                    goalId = goalId,
+                    name = name,
+                    targetAmountPaise = targetPaise,
+                    targetDateEpochMillis = targetDateMillis,
+                    note = note,
+                )
+            },
+            onSetSavingsGoalArchived = { goalId, archived ->
+                passbookViewModel.setSavingsGoalArchived(goalId = goalId, archived = archived)
+            },
+            onDeleteSavingsGoal = { goalId ->
+                passbookViewModel.deleteSavingsGoal(goalId = goalId)
+            },
+            onLogSavingsGoalContribution = { goalId, amountPaise, note ->
+                passbookViewModel.logSavingsGoalContribution(
+                    goalId = goalId,
+                    amountPaise = amountPaise,
+                    note = note,
+                )
+            },
+            onDeleteSavingsGoalContribution = { contributionId ->
+                passbookViewModel.deleteSavingsGoalContribution(contributionId = contributionId)
+            },
         )
 
         val activeMode = passbookAuthMode

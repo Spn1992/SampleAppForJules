@@ -1,0 +1,366 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.content.Context
+import android.os.Build
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.InMemoryFinancePinStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class WaveN644PassbookSavingsGoalsTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val utc = ZoneOffset.UTC
+
+    private fun epochMillisOf(
+        year: Int,
+        month: Int,
+        day: Int,
+    ): Long =
+        LocalDate
+            .of(year, month, day)
+            .atStartOfDay(utc)
+            .toInstant()
+            .toEpochMilli()
+
+    @Test
+    fun `calculator computes exact monthly pace for future deadline with ceiling rounding`() {
+        val created = epochMillisOf(2026, 1, 1)
+        val now = epochMillisOf(2026, 1, 1)
+        val target = epochMillisOf(2026, 4, 15) // 3 months ahead
+        val goal =
+            PassbookSavingsGoal(
+                goalId = "g1",
+                name = "Emergency Fund",
+                targetAmountPaise = 1_000_000L, // ₹10,000
+                targetDateEpochMillis = target,
+                createdAtEpochMillis = created,
+                updatedAtEpochMillis = created,
+            )
+        val contributions =
+            listOf(
+                PassbookSavingsGoalContribution(
+                    contributionId = "c1",
+                    goalId = "g1",
+                    amountPaise = 100_000L, // ₹1,000
+                    occurredAtEpochMillis = now,
+                ),
+            )
+
+        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, contributions, now, utc)
+
+        assertEquals(100_000L, progress.savedPaise)
+        assertEquals(900_000L, progress.remainingPaise)
+        assertEquals(10, progress.progressPercent)
+        assertEquals(0.1f, progress.progressRatio, 0.001f)
+        assertEquals(3, progress.remainingMonths)
+        assertEquals(300_000L, progress.requiredMonthlyPacePaise)
+        assertEquals(PassbookSavingsGoalStatus.ON_TRACK, progress.status)
+
+        // Check ceiling division when remaining is not divisible by remainingMonths (100001 / 3 = ceil -> 33334)
+        val oddGoal = goal.copy(targetAmountPaise = 200_001L)
+        val oddProgress = PassbookSavingsGoalCalculator.evaluateGoal(oddGoal, contributions, now, utc)
+        assertEquals(100_001L, oddProgress.remainingPaise)
+        assertEquals(33_334L, oddProgress.requiredMonthlyPacePaise)
+    }
+
+    @Test
+    fun `calculator handles same-month deadline, past-due, behind, and overfunded goals`() {
+        val created = epochMillisOf(2026, 1, 1)
+        val now = epochMillisOf(2026, 3, 10)
+
+        // Same-month deadline (March 28): remainingMonths = 1
+        val sameMonthGoal =
+            PassbookSavingsGoal(
+                goalId = "g-same",
+                name = "Taxes",
+                targetAmountPaise = 500_000L,
+                targetDateEpochMillis = epochMillisOf(2026, 3, 28),
+                createdAtEpochMillis = epochMillisOf(2026, 3, 10),
+                updatedAtEpochMillis = epochMillisOf(2026, 3, 10),
+            )
+        val sameMonth = PassbookSavingsGoalCalculator.evaluateGoal(sameMonthGoal, emptyList(), now, utc)
+        assertEquals(1, sameMonth.remainingMonths)
+        assertEquals(500_000L, sameMonth.requiredMonthlyPacePaise)
+        assertEquals(PassbookSavingsGoalStatus.ON_TRACK, sameMonth.status)
+
+        // Behind schedule: created Jan 1, target May 1, now Mar 10 (>50% elapsed), saved 10%
+        val behindGoal =
+            PassbookSavingsGoal(
+                goalId = "g-behind",
+                name = "Vacation",
+                targetAmountPaise = 1_000_000L,
+                targetDateEpochMillis = epochMillisOf(2026, 5, 1),
+                createdAtEpochMillis = created,
+                updatedAtEpochMillis = created,
+            )
+        val behind =
+            PassbookSavingsGoalCalculator.evaluateGoal(
+                behindGoal,
+                listOf(PassbookSavingsGoalContribution("c-b", "g-behind", 100_000L, occurredAtEpochMillis = now)),
+                now,
+                utc,
+            )
+        assertEquals(PassbookSavingsGoalStatus.BEHIND, behind.status)
+
+        // Past due: target was Feb 28, now Mar 10, still remaining
+        val pastDueGoal = behindGoal.copy(goalId = "g-past", targetDateEpochMillis = epochMillisOf(2026, 2, 28))
+        val pastDue = PassbookSavingsGoalCalculator.evaluateGoal(pastDueGoal, emptyList(), now, utc)
+        assertEquals(0, pastDue.remainingMonths)
+        assertNull(pastDue.requiredMonthlyPacePaise)
+        assertEquals(PassbookSavingsGoalStatus.PAST_DUE, pastDue.status)
+
+        // Overfunded goal: saved 120% of target
+        val overfunded =
+            PassbookSavingsGoalCalculator.evaluateGoal(
+                pastDueGoal,
+                listOf(
+                    PassbookSavingsGoalContribution("c-o1", "g-past", 1_500_000L, occurredAtEpochMillis = now),
+                    PassbookSavingsGoalContribution("c-o2", "g-past", -300_000L, occurredAtEpochMillis = now),
+                ),
+                now,
+                utc,
+            )
+        assertEquals(1_200_000L, overfunded.savedPaise)
+        assertEquals(0L, overfunded.remainingPaise)
+        assertEquals(1f, overfunded.progressRatio, 0.001f)
+        assertEquals(120, overfunded.progressPercent)
+        assertEquals(0L, overfunded.requiredMonthlyPacePaise)
+        assertEquals(PassbookSavingsGoalStatus.COMPLETED, overfunded.status)
+    }
+
+    @Test
+    fun `RoomPassbookSavingsGoalStore redacts account runs and persists create, contribute, archive, and cascade delete`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val dispatcher = UnconfinedTestDispatcher(testScheduler)
+                val store =
+                    RoomPassbookSavingsGoalStore(
+                        dao = db.passbookSavingsGoalDao(),
+                        ioDispatcher = dispatcher,
+                        clockMillis = { 1_796_000_000_000L },
+                    )
+
+                val created =
+                    store.createGoal(
+                        name = "HDFC 123456789012 Emergency",
+                        targetAmountPaise = 5_000_000L,
+                        note = "Transfer to 987654321098",
+                    )
+                assertNotNull(created)
+                store.awaitPendingWrites()
+
+                val persistedGoal = db.passbookSavingsGoalDao().getGoalById(created!!.goalId)
+                assertNotNull(persistedGoal)
+                assertFalse(persistedGoal!!.name.contains("123456789012"))
+                assertFalse(persistedGoal.note.orEmpty().contains("987654321098"))
+
+                val contrib = store.logContribution(created.goalId, 1_000_000L, note = "From 456789012345")
+                assertNotNull(contrib)
+                store.awaitPendingWrites()
+                val persistedContribs = db.passbookSavingsGoalDao().getContributionsForGoal(created.goalId)
+                assertEquals(1, persistedContribs.size)
+                assertFalse(
+                    persistedContribs
+                        .first()
+                        .note
+                        .orEmpty()
+                        .contains("456789012345"),
+                )
+
+                assertTrue(store.setGoalArchived(created.goalId, true))
+                store.awaitPendingWrites()
+                assertTrue(db.passbookSavingsGoalDao().getGoalById(created.goalId)!!.isArchived)
+
+                assertTrue(store.deleteGoal(created.goalId))
+                store.awaitPendingWrites()
+                assertNull(db.passbookSavingsGoalDao().getGoalById(created.goalId))
+                assertTrue(db.passbookSavingsGoalDao().getAllContributionsSnapshot().isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `PassbookViewModel enforces isFinanceLocked guards on savings goals`() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val authManager =
+                    FinanceAuthSessionManager(
+                        pinStore = InMemoryFinancePinStore(),
+                        pbkdf2Iterations = 10_000,
+                    ).apply {
+                        configureFinancePin("1234".toCharArray())
+                        setFinanceLockEnabled(true)
+                        lockSession()
+                    }
+                val store = InMemoryPassbookSavingsGoalStore()
+                val vm =
+                    PassbookViewModel(
+                        initialReferenceTimeMillis = epochMillisOf(2026, 4, 1),
+                        financeAuthSessionManager = authManager,
+                        defaultDispatcher = dispatcher,
+                        ioDispatcher = dispatcher,
+                        savingsGoalStore = store,
+                    )
+
+                // While locked, mutations must be blocked and progresses must be empty
+                assertTrue(vm.uiState.value.isFinanceLocked)
+                assertNull(vm.createSavingsGoal("Blocked Goal", 500_000L))
+                assertTrue(store.goals.value.isEmpty())
+
+                // Seed a goal directly in store while locked — UI must not expose progress while locked
+                val seeded = store.createGoal("Hidden Goal", 500_000L)!!
+                assertTrue(
+                    vm.uiState.value.savingsGoalProgresses
+                        .isEmpty(),
+                )
+                assertFalse(vm.updateSavingsGoal(seeded.goalId, "Mutated", 600_000L))
+                assertFalse(vm.setSavingsGoalArchived(seeded.goalId, true))
+                assertNull(vm.logSavingsGoalContribution(seeded.goalId, 100_000L))
+                assertFalse(vm.deleteSavingsGoal(seeded.goalId))
+
+                // Unlock and verify mutations succeed
+                authManager.unlockWithBiometricSuccess()
+                assertFalse(vm.uiState.value.isFinanceLocked)
+                assertEquals(1, vm.uiState.value.savingsGoalProgresses.size)
+
+                val contrib = vm.logSavingsGoalContribution(seeded.goalId, 250_000L, note = "April saving")
+                assertNotNull(contrib)
+                assertEquals(
+                    250_000L,
+                    vm.uiState.value.savingsGoalProgresses
+                        .first()
+                        .savedPaise,
+                )
+                assertEquals(
+                    50,
+                    vm.uiState.value.savingsGoalProgresses
+                        .first()
+                        .progressPercent,
+                )
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun `PassbookSavingsGoalsCard masks currency amounts under hideBalances while keeping name and percent visible`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val goal =
+            PassbookSavingsGoal(
+                goalId = "goal-trip",
+                name = "Japan Trip",
+                targetAmountPaise = 10_000_000L, // ₹1,00,000
+                targetDateEpochMillis = epochMillisOf(2026, 5, 1),
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        val progress =
+            PassbookSavingsGoalCalculator.evaluateGoal(
+                goal = goal,
+                contributions =
+                    listOf(
+                        PassbookSavingsGoalContribution("c1", "goal-trip", 4_500_000L, occurredAtEpochMillis = now),
+                    ),
+                referenceTimeMillis = now,
+                zoneId = utc,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalsCard(
+                    goalProgresses = listOf(progress),
+                    hideBalances = true,
+                    onAddGoalClick = {},
+                    onContributeClick = {},
+                    onEditGoalClick = {},
+                    onToggleArchiveGoal = {},
+                )
+            }
+        }
+
+        // Heading semantics present
+        composeRule
+            .onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.TestTag,
+                        PassbookSavingsGoalsTestTags.SECTION_HEADING,
+                    ),
+            ).assertIsDisplayed()
+
+        // Goal name and percentage remain visible
+        composeRule.onNodeWithText("Japan Trip").assertIsDisplayed()
+        composeRule.onNodeWithText("45%").assertIsDisplayed()
+
+        // Raw currency digits must NOT be rendered when hideBalances = true
+        assertTrue(composeRule.onAllNodesWithText("45,000", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("1,00,000", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("55,000", substring = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `PassbookSavingsGoalEditorDialog creates goal with validated target amount`() {
+        var savedName: String? = null
+        var savedTargetPaise: Long? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalEditorDialog(
+                    existingGoal = null,
+                    hideBalances = false,
+                    referenceTimeMillis = epochMillisOf(2026, 1, 1),
+                    onDismiss = {},
+                    onSave = { name, targetPaise, _, _ ->
+                        savedName = name
+                        savedTargetPaise = targetPaise
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_NAME_INPUT).performTextInput("Emergency Fund")
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_TARGET_INPUT).performTextInput("25000")
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON).performClick()
+
+        assertEquals("Emergency Fund", savedName)
+        assertEquals(2_500_000L, savedTargetPaise)
+    }
+}

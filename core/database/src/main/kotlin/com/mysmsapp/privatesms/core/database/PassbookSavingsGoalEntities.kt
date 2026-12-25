@@ -1,0 +1,141 @@
+package com.mysmsapp.privatesms.core.database
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Encrypted Room entity persisting target-based Passbook savings goals inside SQLCipher
+ * (`passbook_savings_goals`).
+ *
+ * Cleared automatically during full app data erasure (`database.clearAllTables()`).
+ */
+@Entity(
+    tableName = "passbook_savings_goals",
+    indices = [
+        Index(value = ["is_archived", "updated_at_epoch_millis"]),
+        Index(value = ["target_date_epoch_millis"]),
+    ],
+)
+data class PassbookSavingsGoalEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "goal_id")
+    val goalId: String,
+    @ColumnInfo(name = "name")
+    val name: String,
+    @ColumnInfo(name = "target_amount_paise")
+    val targetAmountPaise: Long,
+    @ColumnInfo(name = "currency_code", defaultValue = "'INR'")
+    val currencyCode: String = "INR",
+    @ColumnInfo(name = "target_date_epoch_millis")
+    val targetDateEpochMillis: Long? = null,
+    @ColumnInfo(name = "note")
+    val note: String? = null,
+    @ColumnInfo(name = "is_archived", defaultValue = "0")
+    val isArchived: Boolean = false,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
+/**
+ * Encrypted Room entity persisting individual contributions (positive) or withdrawals (negative)
+ * toward a [PassbookSavingsGoalEntity] inside SQLCipher (`passbook_savings_goal_contributions`).
+ *
+ * Cascades automatically when the parent goal is deleted (`ON DELETE CASCADE`).
+ */
+@Entity(
+    tableName = "passbook_savings_goal_contributions",
+    foreignKeys = [
+        ForeignKey(
+            entity = PassbookSavingsGoalEntity::class,
+            parentColumns = ["goal_id"],
+            childColumns = ["goal_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["goal_id", "occurred_at_epoch_millis"]),
+        Index(value = ["updated_at_epoch_millis"]),
+    ],
+)
+data class PassbookSavingsGoalContributionEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "contribution_id")
+    val contributionId: String,
+    @ColumnInfo(name = "goal_id")
+    val goalId: String,
+    @ColumnInfo(name = "amount_paise")
+    val amountPaise: Long,
+    @ColumnInfo(name = "note")
+    val note: String? = null,
+    @ColumnInfo(name = "occurred_at_epoch_millis")
+    val occurredAtEpochMillis: Long,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
+@Dao
+@Suppress("TooManyFunctions")
+interface PassbookSavingsGoalDao {
+    @Query("SELECT * FROM passbook_savings_goals ORDER BY is_archived ASC, updated_at_epoch_millis DESC, goal_id ASC")
+    fun observeAllGoals(): Flow<List<PassbookSavingsGoalEntity>>
+
+    @Query("SELECT * FROM passbook_savings_goals ORDER BY is_archived ASC, updated_at_epoch_millis DESC, goal_id ASC")
+    suspend fun getAllGoalsSnapshot(): List<PassbookSavingsGoalEntity>
+
+    @Query("SELECT * FROM passbook_savings_goals WHERE goal_id = :goalId LIMIT 1")
+    suspend fun getGoalById(goalId: String): PassbookSavingsGoalEntity?
+
+    @Upsert
+    suspend fun upsertGoal(entity: PassbookSavingsGoalEntity)
+
+    @Upsert
+    suspend fun upsertGoals(entities: List<PassbookSavingsGoalEntity>)
+
+    @Query("DELETE FROM passbook_savings_goals WHERE goal_id = :goalId")
+    suspend fun deleteGoalById(goalId: String)
+
+    @Query(
+        "SELECT * FROM passbook_savings_goal_contributions " +
+            "ORDER BY occurred_at_epoch_millis DESC, updated_at_epoch_millis DESC, contribution_id ASC",
+    )
+    fun observeAllContributions(): Flow<List<PassbookSavingsGoalContributionEntity>>
+
+    @Query(
+        "SELECT * FROM passbook_savings_goal_contributions " +
+            "ORDER BY occurred_at_epoch_millis DESC, updated_at_epoch_millis DESC, contribution_id ASC",
+    )
+    suspend fun getAllContributionsSnapshot(): List<PassbookSavingsGoalContributionEntity>
+
+    @Query(
+        "SELECT * FROM passbook_savings_goal_contributions " +
+            "WHERE goal_id = :goalId " +
+            "ORDER BY occurred_at_epoch_millis DESC, updated_at_epoch_millis DESC, contribution_id ASC",
+    )
+    suspend fun getContributionsForGoal(goalId: String): List<PassbookSavingsGoalContributionEntity>
+
+    @Upsert
+    suspend fun upsertContribution(entity: PassbookSavingsGoalContributionEntity)
+
+    @Upsert
+    suspend fun upsertContributions(entities: List<PassbookSavingsGoalContributionEntity>)
+
+    @Query("DELETE FROM passbook_savings_goal_contributions WHERE contribution_id = :contributionId")
+    suspend fun deleteContributionById(contributionId: String)
+
+    @Query("DELETE FROM passbook_savings_goal_contributions")
+    suspend fun clearAllContributions()
+
+    @Query("DELETE FROM passbook_savings_goals")
+    suspend fun clearAllGoals()
+}

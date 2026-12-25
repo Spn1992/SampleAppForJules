@@ -1037,6 +1037,22 @@ class BackupOrchestrator
                                             NdjsonArchiveRecord.PassbookRecurringCommitment(commitment),
                                         )
                                     }
+                                    dataSource.passbookSavingsGoals().collect { savingsGoal ->
+                                        if (!matchesScopedStandaloneRecord(savingsGoal.updatedAtEpochMillis, scopeFilter)) {
+                                            return@collect
+                                        }
+                                        ndjsonWriter.writeRecord(
+                                            NdjsonArchiveRecord.PassbookSavingsGoal(savingsGoal),
+                                        )
+                                    }
+                                    dataSource.passbookSavingsGoalContributions().collect { contribution ->
+                                        if (!matchesScopedStandaloneRecord(contribution.occurredAtEpochMillis, scopeFilter)) {
+                                            return@collect
+                                        }
+                                        ndjsonWriter.writeRecord(
+                                            NdjsonArchiveRecord.PassbookSavingsGoalContribution(contribution),
+                                        )
+                                    }
                                     for (smartReminder in passbookSmartReminders) {
                                         val enriched =
                                             enrichSmartReminderRecord(

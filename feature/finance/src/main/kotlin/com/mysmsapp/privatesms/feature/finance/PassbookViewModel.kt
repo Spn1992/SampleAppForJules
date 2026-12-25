@@ -1849,6 +1849,8 @@ data class PassbookUiState(
     internal val persistedExcludedIncomeSmsIds: Set<String> = emptySet(),
     internal val loadedSelectedTransaction: FinancialTransaction? = null,
     internal val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+    val savingsGoals: List<PassbookSavingsGoal> = emptyList(),
+    val savingsGoalContributions: List<PassbookSavingsGoalContribution> = emptyList(),
     internal val precomputedAnalytics: PassbookAnalyticsSnapshot? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
@@ -2051,6 +2053,18 @@ data class PassbookUiState(
     val cashflowTrendSummary: PassbookCashflowTrendSummary
         get() = derivedCache.cashflowTrendSummary(this)
 
+    val savingsGoalProgresses: List<PassbookSavingsGoalProgress>
+        get() =
+            if (isFinanceLocked) {
+                emptyList()
+            } else {
+                PassbookSavingsGoalCalculator.evaluateAll(
+                    goals = savingsGoals,
+                    contributions = savingsGoalContributions,
+                    referenceTimeMillis = referenceTimeMillis,
+                )
+            }
+
     internal fun toAnalyticsInputKey(): PassbookAnalyticsInputKey =
         PassbookAnalyticsInputKey(
             isFinanceLocked = isFinanceLocked,
@@ -2163,6 +2177,7 @@ class PassbookViewModel(
     private val ledgerDebounceMillis: Long = DEFAULT_LEDGER_DEBOUNCE_MILLIS,
     private val recurringCommitmentStore: PassbookRecurringCommitmentStore = InMemoryPassbookRecurringCommitmentStore(),
     private val passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
+    private val savingsGoalStore: PassbookSavingsGoalStore = InMemoryPassbookSavingsGoalStore(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -2176,6 +2191,7 @@ class PassbookViewModel(
         reminderScheduleDao: ReminderScheduleDao,
         recurringCommitmentStore: PassbookRecurringCommitmentStore,
         passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore,
+        savingsGoalStore: PassbookSavingsGoalStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -2191,6 +2207,7 @@ class PassbookViewModel(
         ledgerDebounceMillis = DEFAULT_LEDGER_DEBOUNCE_MILLIS,
         recurringCommitmentStore = recurringCommitmentStore,
         passbookPrivacyPreferencesStore = passbookPrivacyPreferencesStore,
+        savingsGoalStore = savingsGoalStore,
     )
 
     private data class LedgerTimeConfig(
@@ -2333,6 +2350,8 @@ class PassbookViewModel(
                     budgetConfigs = budgetStore.budgets.value,
                     budgetAlertNotificationsEnabled = budgetStore.budgetAlertNotificationsEnabled.value,
                     recurringCommitmentOverrides = recurringCommitmentStore.overrides.value,
+                    savingsGoals = savingsGoalStore.goals.value,
+                    savingsGoalContributions = savingsGoalStore.contributions.value,
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
                     refundLinks = localMetadataStore.refundLinks.value,
@@ -2559,6 +2578,24 @@ class PassbookViewModel(
                         current
                     } else {
                         current.copy(recurringCommitmentOverrides = overrides)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            savingsGoalStore.goals.collect { goals ->
+                _uiState.update { current ->
+                    if (current.savingsGoals == goals) current else current.copy(savingsGoals = goals)
+                }
+            }
+        }
+        viewModelScope.launch {
+            savingsGoalStore.contributions.collect { contributions ->
+                _uiState.update { current ->
+                    if (current.savingsGoalContributions == contributions) {
+                        current
+                    } else {
+                        current.copy(savingsGoalContributions = contributions)
                     }
                 }
             }
@@ -3741,6 +3778,105 @@ class PassbookViewModel(
                 current
             } else {
                 current.copy(recurringCommitmentOverrides = latest)
+            }
+        }
+    }
+
+    fun createSavingsGoal(
+        name: String,
+        targetAmountPaise: Long,
+        targetDateEpochMillis: Long? = null,
+        note: String? = null,
+        currencyCode: String = "INR",
+    ): PassbookSavingsGoal? {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return null
+        val created =
+            savingsGoalStore.createGoal(
+                name = name,
+                targetAmountPaise = targetAmountPaise,
+                currencyCode = currencyCode,
+                targetDateEpochMillis = targetDateEpochMillis,
+                note = note,
+            )
+        syncSavingsGoalsState()
+        return created
+    }
+
+    fun updateSavingsGoal(
+        goalId: String,
+        name: String,
+        targetAmountPaise: Long,
+        targetDateEpochMillis: Long? = null,
+        note: String? = null,
+        currencyCode: String = "INR",
+    ): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val updated =
+            savingsGoalStore.updateGoal(
+                goalId = goalId,
+                name = name,
+                targetAmountPaise = targetAmountPaise,
+                currencyCode = currencyCode,
+                targetDateEpochMillis = targetDateEpochMillis,
+                note = note,
+            )
+        syncSavingsGoalsState()
+        return updated
+    }
+
+    fun setSavingsGoalArchived(
+        goalId: String,
+        archived: Boolean,
+    ): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val updated = savingsGoalStore.setGoalArchived(goalId = goalId, archived = archived)
+        syncSavingsGoalsState()
+        return updated
+    }
+
+    fun deleteSavingsGoal(goalId: String): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val deleted = savingsGoalStore.deleteGoal(goalId = goalId)
+        syncSavingsGoalsState()
+        return deleted
+    }
+
+    fun logSavingsGoalContribution(
+        goalId: String,
+        amountPaise: Long,
+        note: String? = null,
+        occurredAtEpochMillis: Long? = null,
+    ): PassbookSavingsGoalContribution? {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return null
+        val logged =
+            savingsGoalStore.logContribution(
+                goalId = goalId,
+                amountPaise = amountPaise,
+                note = note,
+                occurredAtEpochMillis = occurredAtEpochMillis,
+            )
+        syncSavingsGoalsState()
+        return logged
+    }
+
+    fun deleteSavingsGoalContribution(contributionId: String): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val deleted = savingsGoalStore.deleteContribution(contributionId = contributionId)
+        syncSavingsGoalsState()
+        return deleted
+    }
+
+    private fun syncSavingsGoalsState() {
+        val latestGoals = savingsGoalStore.goals.value
+        val latestContributions = savingsGoalStore.contributions.value
+        _uiState.update { current ->
+            if (current.savingsGoals == latestGoals && current.savingsGoalContributions == latestContributions) {
+                current
+            } else {
+                current.copy(
+                    savingsGoals = latestGoals,
+                    savingsGoalContributions = latestContributions,
+                )
             }
         }
     }

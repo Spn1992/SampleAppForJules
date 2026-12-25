@@ -1,0 +1,922 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+
+object PassbookSavingsGoalsTestTags {
+    const val SECTION_CARD = "passbook_savings_goals_section_card"
+    const val SECTION_HEADING = "passbook_savings_goals_heading"
+    const val ADD_GOAL_BUTTON = "passbook_savings_goals_add_button"
+    const val EMPTY_STATE = "passbook_savings_goals_empty_state"
+    const val ARCHIVED_TOGGLE = "passbook_savings_goals_archived_toggle"
+    const val EDITOR_DIALOG = "passbook_savings_goal_editor_dialog"
+    const val EDITOR_NAME_INPUT = "passbook_savings_goal_editor_name_input"
+    const val EDITOR_TARGET_INPUT = "passbook_savings_goal_editor_target_input"
+    const val EDITOR_TARGET_REVEAL_BUTTON = "passbook_savings_goal_editor_target_reveal_button"
+    const val EDITOR_DATE_INPUT = "passbook_savings_goal_editor_date_input"
+    const val EDITOR_NOTE_INPUT = "passbook_savings_goal_editor_note_input"
+    const val EDITOR_ERROR = "passbook_savings_goal_editor_error"
+    const val EDITOR_SAVE_BUTTON = "passbook_savings_goal_editor_save_button"
+    const val EDITOR_CANCEL_BUTTON = "passbook_savings_goal_editor_cancel_button"
+    const val EDITOR_DELETE_BUTTON = "passbook_savings_goal_editor_delete_button"
+    const val CONTRIBUTION_SHEET = "passbook_savings_goal_contribution_sheet"
+    const val CONTRIBUTION_MODE_ADD = "passbook_savings_goal_contribution_mode_add"
+    const val CONTRIBUTION_MODE_WITHDRAW = "passbook_savings_goal_contribution_mode_withdraw"
+    const val CONTRIBUTION_AMOUNT_INPUT = "passbook_savings_goal_contribution_amount_input"
+    const val CONTRIBUTION_NOTE_INPUT = "passbook_savings_goal_contribution_note_input"
+    const val CONTRIBUTION_ERROR = "passbook_savings_goal_contribution_error"
+    const val CONTRIBUTION_SUBMIT_BUTTON = "passbook_savings_goal_contribution_submit_button"
+
+    fun goalCard(goalId: String): String = "passbook_savings_goal_card_$goalId"
+
+    fun contributeButton(goalId: String): String = "passbook_savings_goal_contribute_$goalId"
+
+    fun editButton(goalId: String): String = "passbook_savings_goal_edit_$goalId"
+
+    fun archiveButton(goalId: String): String = "passbook_savings_goal_archive_$goalId"
+
+    fun deleteContributionButton(contributionId: String): String = "passbook_savings_goal_contrib_delete_$contributionId"
+}
+
+private val ISO_LOCAL_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+private val DISPLAY_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
+
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+internal fun PassbookSavingsGoalsCard(
+    goalProgresses: List<PassbookSavingsGoalProgress>,
+    hideBalances: Boolean,
+    onAddGoalClick: () -> Unit,
+    onContributeClick: (PassbookSavingsGoalProgress) -> Unit,
+    onEditGoalClick: (PassbookSavingsGoal) -> Unit,
+    onToggleArchiveGoal: (PassbookSavingsGoal) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeGoals = remember(goalProgresses) { goalProgresses.filterNot { it.goal.isArchived } }
+    val archivedGoals = remember(goalProgresses) { goalProgresses.filter { it.goal.isArchived } }
+    var showArchived by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.SECTION_CARD),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Savings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_savings_goals_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier =
+                            Modifier
+                                .semantics { heading() }
+                                .testTag(PassbookSavingsGoalsTestTags.SECTION_HEADING),
+                    )
+                }
+                if (activeGoals.isNotEmpty() || archivedGoals.isNotEmpty()) {
+                    TextButton(
+                        onClick = onAddGoalClick,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookSavingsGoalsTestTags.ADD_GOAL_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            modifier = Modifier.padding(end = 4.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.passbook_savings_goals_add_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+
+            if (activeGoals.isEmpty() && archivedGoals.isEmpty()) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(PassbookSavingsGoalsTestTags.EMPTY_STATE),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_savings_goals_empty_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_savings_goals_empty_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PrivateSmsOutlinedButton(
+                        onClick = onAddGoalClick,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookSavingsGoalsTestTags.ADD_GOAL_BUTTON),
+                    ) {
+                        Text(text = stringResource(R.string.passbook_savings_goals_add_cta))
+                    }
+                }
+            } else {
+                activeGoals.forEach { progress ->
+                    PassbookSavingsGoalItemCard(
+                        progress = progress,
+                        hideBalances = hideBalances,
+                        onContributeClick = { onContributeClick(progress) },
+                        onEditGoalClick = { onEditGoalClick(progress.goal) },
+                        onToggleArchiveGoal = { onToggleArchiveGoal(progress.goal) },
+                    )
+                }
+
+                if (archivedGoals.isNotEmpty()) {
+                    TextButton(
+                        onClick = { showArchived = !showArchived },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookSavingsGoalsTestTags.ARCHIVED_TOGGLE),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_savings_goals_archived_toggle, archivedGoals.size),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    if (showArchived) {
+                        archivedGoals.forEach { progress ->
+                            PassbookSavingsGoalItemCard(
+                                progress = progress,
+                                hideBalances = hideBalances,
+                                onContributeClick = { onContributeClick(progress) },
+                                onEditGoalClick = { onEditGoalClick(progress.goal) },
+                                onToggleArchiveGoal = { onToggleArchiveGoal(progress.goal) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+private fun PassbookSavingsGoalItemCard(
+    progress: PassbookSavingsGoalProgress,
+    hideBalances: Boolean,
+    onContributeClick: () -> Unit,
+    onEditGoalClick: () -> Unit,
+    onToggleArchiveGoal: () -> Unit,
+) {
+    val goal = progress.goal
+    val statusLabel =
+        stringResource(
+            when (progress.status) {
+                PassbookSavingsGoalStatus.ON_TRACK -> R.string.passbook_savings_goal_status_on_track
+                PassbookSavingsGoalStatus.BEHIND -> R.string.passbook_savings_goal_status_behind
+                PassbookSavingsGoalStatus.COMPLETED -> R.string.passbook_savings_goal_status_completed
+                PassbookSavingsGoalStatus.PAST_DUE -> R.string.passbook_savings_goal_status_past_due
+            },
+        )
+    val statusColor: Color =
+        when (progress.status) {
+            PassbookSavingsGoalStatus.ON_TRACK, PassbookSavingsGoalStatus.COMPLETED -> MaterialTheme.colorScheme.primary
+            PassbookSavingsGoalStatus.BEHIND -> MaterialTheme.colorScheme.tertiary
+            PassbookSavingsGoalStatus.PAST_DUE -> MaterialTheme.colorScheme.error
+        }
+
+    val savedDisplay =
+        passbookMaskedAmountDisplay(
+            paise = progress.savedPaise.coerceAtLeast(0L),
+            hideBalances = hideBalances,
+            currencyCode = goal.currencyCode,
+        )
+    val targetDisplay =
+        passbookMaskedAmountDisplay(
+            paise = progress.targetPaise,
+            hideBalances = hideBalances,
+            currencyCode = goal.currencyCode,
+        )
+    val remainingDisplay =
+        passbookMaskedAmountDisplay(
+            paise = progress.remainingPaise,
+            hideBalances = hideBalances,
+            currencyCode = goal.currencyCode,
+        )
+    val paceDisplay =
+        progress.requiredMonthlyPacePaise?.takeIf { it > 0L }?.let { pace ->
+            passbookMaskedAmountDisplay(
+                paise = pace,
+                hideBalances = hideBalances,
+                currencyCode = goal.currencyCode,
+            )
+        }
+    val progressAccessibility =
+        stringResource(
+            R.string.passbook_savings_goal_progress_cd,
+            goal.name,
+            progress.progressPercent,
+            statusLabel,
+        )
+
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookSavingsGoalsTestTags.goalCard(goal.goalId)),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = goal.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = statusColor.copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PassbookMaskedText(
+                    visualText =
+                        stringResource(
+                            R.string.passbook_savings_goal_progress_saved_of_target,
+                            savedDisplay.visualText,
+                            targetDisplay.visualText,
+                        ),
+                    spokenText =
+                        stringResource(
+                            R.string.passbook_savings_goal_progress_saved_of_target,
+                            savedDisplay.spokenText,
+                            targetDisplay.spokenText,
+                        ),
+                    isMasked = hideBalances,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = "${progress.progressPercent}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor,
+                )
+            }
+
+            LinearProgressIndicator(
+                progress = { progress.progressRatio },
+                color = statusColor,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .semantics { contentDescription = progressAccessibility },
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PassbookMaskedText(
+                    visualText = stringResource(R.string.passbook_savings_goal_remaining_label, remainingDisplay.visualText),
+                    spokenText = stringResource(R.string.passbook_savings_goal_remaining_label, remainingDisplay.spokenText),
+                    isMasked = hideBalances,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (paceDisplay != null) {
+                    PassbookMaskedText(
+                        visualText = stringResource(R.string.passbook_savings_goal_monthly_pace_label, paceDisplay.visualText),
+                        spokenText = stringResource(R.string.passbook_savings_goal_monthly_pace_label, paceDisplay.spokenText),
+                        isMasked = hideBalances,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                goal.targetDateEpochMillis?.let { targetMillis ->
+                    val formattedDate =
+                        Instant
+                            .ofEpochMilli(targetMillis)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate()
+                            .format(DISPLAY_DATE_FORMATTER)
+                    Text(
+                        text = stringResource(R.string.passbook_savings_goal_target_date_label, formattedDate),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            goal.note?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onToggleArchiveGoal,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookSavingsGoalsTestTags.archiveButton(goal.goalId)),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (goal.isArchived) {
+                                    R.string.passbook_savings_goal_unarchive_cta
+                                } else {
+                                    R.string.passbook_savings_goal_archive_cta
+                                },
+                            ),
+                    )
+                }
+                IconButton(
+                    onClick = onEditGoalClick,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(PassbookSavingsGoalsTestTags.editButton(goal.goalId)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = stringResource(R.string.passbook_savings_goal_edit_cta),
+                    )
+                }
+                if (!goal.isArchived) {
+                    Button(
+                        onClick = onContributeClick,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookSavingsGoalsTestTags.contributeButton(goal.goalId)),
+                    ) {
+                        Text(text = stringResource(R.string.passbook_savings_goal_contribute_cta))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
+@Composable
+internal fun PassbookSavingsGoalEditorDialog(
+    existingGoal: PassbookSavingsGoal?,
+    hideBalances: Boolean,
+    referenceTimeMillis: Long,
+    onDismiss: () -> Unit,
+    onSave: (name: String, targetAmountPaise: Long, targetDateEpochMillis: Long?, note: String?) -> Unit,
+    onDelete: ((String) -> Unit)? = null,
+) {
+    var name by remember(existingGoal?.goalId) { mutableStateOf(existingGoal?.name.orEmpty()) }
+    val targetAmountState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = existingGoal?.targetAmountPaise,
+            hideBalances = hideBalances,
+            existingGoal?.goalId,
+        )
+    var targetDateText by remember(existingGoal?.goalId) {
+        mutableStateOf(
+            existingGoal
+                ?.targetDateEpochMillis
+                ?.let { millis ->
+                    Instant
+                        .ofEpochMilli(millis)
+                        .atZone(ZoneId.systemDefault())
+                        .toLocalDate()
+                        .format(ISO_LOCAL_DATE_FORMATTER)
+                }.orEmpty(),
+        )
+    }
+    var note by remember(existingGoal?.goalId) { mutableStateOf(existingGoal?.note.orEmpty()) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val nameRequiredError = stringResource(R.string.passbook_savings_goal_error_name_required)
+    val targetInvalidError = stringResource(R.string.passbook_savings_goal_error_target_invalid)
+    val dateInvalidError = stringResource(R.string.passbook_savings_goal_error_date_invalid)
+    val baseDate =
+        remember(referenceTimeMillis) {
+            Instant.ofEpochMilli(referenceTimeMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+        }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.EDITOR_DIALOG),
+        title = {
+            Text(
+                text =
+                    stringResource(
+                        if (existingGoal == null) {
+                            R.string.passbook_savings_goal_editor_create_title
+                        } else {
+                            R.string.passbook_savings_goal_editor_edit_title
+                        },
+                    ),
+                modifier = Modifier.semantics { heading() },
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PrivateSmsLabeledTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        validationError = null
+                    },
+                    label = stringResource(R.string.passbook_savings_goal_name_label),
+                    placeholder = stringResource(R.string.passbook_savings_goal_name_placeholder),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.EDITOR_NAME_INPUT),
+                )
+
+                PassbookPrivacyAmountField(
+                    state = targetAmountState,
+                    label = stringResource(R.string.passbook_savings_goal_target_label),
+                    placeholder = stringResource(R.string.passbook_savings_goal_target_placeholder),
+                    privacyHint = stringResource(R.string.passbook_savings_goal_target_privacy_hint),
+                    revealContentDescription = stringResource(R.string.passbook_savings_goal_target_reveal_cd),
+                    hideContentDescription = stringResource(R.string.passbook_savings_goal_target_hide_cd),
+                    onUserValueChange = { validationError = null },
+                    inputTestTag = PassbookSavingsGoalsTestTags.EDITOR_TARGET_INPUT,
+                    revealButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_TARGET_REVEAL_BUTTON,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                PrivateSmsLabeledTextField(
+                    value = targetDateText,
+                    onValueChange = {
+                        targetDateText = it
+                        validationError = null
+                    },
+                    label = stringResource(R.string.passbook_savings_goal_date_label),
+                    placeholder = stringResource(R.string.passbook_savings_goal_date_placeholder),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_INPUT),
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            targetDateText = baseDate.plusMonths(3).format(ISO_LOCAL_DATE_FORMATTER)
+                            validationError = null
+                        },
+                        label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_3m)) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            targetDateText = baseDate.plusMonths(6).format(ISO_LOCAL_DATE_FORMATTER)
+                            validationError = null
+                        },
+                        label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_6m)) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            targetDateText = baseDate.plusMonths(12).format(ISO_LOCAL_DATE_FORMATTER)
+                            validationError = null
+                        },
+                        label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_12m)) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                    if (targetDateText.isNotBlank()) {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                targetDateText = ""
+                                validationError = null
+                            },
+                            label = { Text(stringResource(R.string.passbook_savings_goal_date_clear)) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+
+                PrivateSmsLabeledTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = stringResource(R.string.passbook_savings_goal_note_label),
+                    placeholder = stringResource(R.string.passbook_savings_goal_note_placeholder),
+                    singleLine = false,
+                    modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.EDITOR_NOTE_INPUT),
+                )
+
+                validationError?.let { error ->
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag(PassbookSavingsGoalsTestTags.EDITOR_ERROR),
+                    )
+                }
+
+                if (existingGoal != null && onDelete != null) {
+                    TextButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookSavingsGoalsTestTags.EDITOR_DELETE_BUTTON),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_savings_goal_delete_cta),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookSavingsGoalsTestTags.EDITOR_CANCEL_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_savings_goal_cancel_cta))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val sanitizedName = PassbookSavingsGoalCalculator.sanitizeName(name)
+                    if (sanitizedName.isEmpty()) {
+                        validationError = nameRequiredError
+                        return@Button
+                    }
+                    val targetPaise = targetAmountState.resolveRequiredPaise()
+                    if (targetPaise == null || targetPaise <= 0L) {
+                        validationError = targetInvalidError
+                        return@Button
+                    }
+                    val parsedDateMillis: Long? =
+                        if (targetDateText.isBlank()) {
+                            null
+                        } else {
+                            parseIsoDateEndOfDayMillis(targetDateText.trim()) ?: run {
+                                validationError = dateInvalidError
+                                return@Button
+                            }
+                        }
+                    onSave(sanitizedName, targetPaise, parsedDateMillis, note.trim().ifEmpty { null })
+                    onDismiss()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_savings_goal_save_cta))
+            }
+        },
+    )
+
+    if (showDeleteConfirm && existingGoal != null && onDelete != null) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_savings_goal_delete_confirm_title),
+            impactSummary = stringResource(R.string.passbook_savings_goal_delete_confirm_message, existingGoal.name),
+            confirmLabel = stringResource(R.string.passbook_savings_goal_delete_cta),
+            cancelLabel = stringResource(R.string.passbook_savings_goal_cancel_cta),
+            onConfirm = {
+                showDeleteConfirm = false
+                onDelete(existingGoal.goalId)
+                onDismiss()
+            },
+            onDismiss = { showDeleteConfirm = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+internal fun PassbookSavingsGoalContributionSheet(
+    progress: PassbookSavingsGoalProgress,
+    hideBalances: Boolean,
+    onDismiss: () -> Unit,
+    onLogContribution: (goalId: String, amountPaise: Long, note: String?) -> Unit,
+    onDeleteContribution: (contributionId: String) -> Unit,
+) {
+    var isWithdrawal by remember(progress.goal.goalId) { mutableStateOf(false) }
+    val amountState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = null,
+            hideBalances = hideBalances,
+            progress.goal.goalId,
+        )
+    var note by remember(progress.goal.goalId) { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    val invalidAmountError = stringResource(R.string.passbook_savings_goal_contribution_amount_invalid)
+
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SHEET),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_savings_goal_contribution_sheet_title, progress.goal.name),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !isWithdrawal,
+                    onClick = { isWithdrawal = false },
+                    label = { Text(stringResource(R.string.passbook_savings_goal_contribution_mode_add)) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_ADD),
+                )
+                FilterChip(
+                    selected = isWithdrawal,
+                    onClick = { isWithdrawal = true },
+                    label = { Text(stringResource(R.string.passbook_savings_goal_contribution_mode_withdraw)) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_WITHDRAW),
+                )
+            }
+
+            PassbookPrivacyAmountField(
+                state = amountState,
+                label = stringResource(R.string.passbook_savings_goal_contribution_amount_label),
+                placeholder = stringResource(R.string.passbook_savings_goal_contribution_amount_placeholder),
+                privacyHint = stringResource(R.string.passbook_savings_goal_contribution_privacy_hint),
+                revealContentDescription = stringResource(R.string.passbook_savings_goal_target_reveal_cd),
+                hideContentDescription = stringResource(R.string.passbook_savings_goal_target_hide_cd),
+                onUserValueChange = { validationError = null },
+                inputTestTag = PassbookSavingsGoalsTestTags.CONTRIBUTION_AMOUNT_INPUT,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            PrivateSmsLabeledTextField(
+                value = note,
+                onValueChange = { note = it },
+                label = stringResource(R.string.passbook_savings_goal_contribution_note_label),
+                placeholder = stringResource(R.string.passbook_savings_goal_contribution_note_placeholder),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_NOTE_INPUT),
+            )
+
+            validationError?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR),
+                )
+            }
+
+            Button(
+                onClick = {
+                    val amountPaise = amountState.resolveRequiredPaise()
+                    if (amountPaise == null || amountPaise <= 0L) {
+                        validationError = invalidAmountError
+                        return@Button
+                    }
+                    val signedAmount = if (isWithdrawal) -amountPaise else amountPaise
+                    onLogContribution(progress.goal.goalId, signedAmount, note.trim().ifEmpty { null })
+                    onDismiss()
+                },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_savings_goal_contribution_log_cta))
+            }
+
+            HorizontalDivider()
+
+            Text(
+                text = stringResource(R.string.passbook_savings_goal_contribution_history_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+
+            if (progress.contributions.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.passbook_savings_goal_contribution_history_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                progress.contributions.take(MAX_RECENT_CONTRIBUTIONS_DISPLAYED).forEach { entry ->
+                    val entryDate =
+                        Instant
+                            .ofEpochMilli(entry.occurredAtEpochMillis)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate()
+                            .format(DISPLAY_DATE_FORMATTER)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            PassbookMaskedAmountText(
+                                paise = kotlin.math.abs(entry.amountPaise),
+                                hideBalances = hideBalances,
+                                showNegativeSign = entry.amountPaise < 0L,
+                                currencyCode = progress.goal.currencyCode,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color =
+                                    if (entry.amountPaise < 0L) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                            )
+                            Text(
+                                text = listOfNotNull(entryDate, entry.note).joinToString(" • "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDeleteContribution(entry.contributionId) },
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(PassbookSavingsGoalsTestTags.deleteContributionButton(entry.contributionId)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = stringResource(R.string.passbook_savings_goal_contribution_delete_cd),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun parseIsoDateEndOfDayMillis(raw: String): Long? =
+    try {
+        val date = LocalDate.parse(raw, ISO_LOCAL_DATE_FORMATTER)
+        date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    } catch (_: DateTimeParseException) {
+        null
+    }
+
+private const val MAX_RECENT_CONTRIBUTIONS_DISPLAYED = 15
