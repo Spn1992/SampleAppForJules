@@ -55,9 +55,14 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
 import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.transport.DefaultMmsTransferLifecycleHooks
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsCompletedEvent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -72,6 +77,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -419,6 +427,187 @@ class WaveAt1CoreTelephonyFixesTest {
 
             assertEquals(1, trackerStore.loadSendCalls)
             assertEquals(1, trackerStore.loadDeliveryCalls)
+        }
+
+    @Test
+    fun `OutboundSmsCustodyHandler runs cold restore once under concurrent suspend and non-suspend calls`() =
+        runBlocking {
+            val loadStarted = CountDownLatch(1)
+            val allowFinish = CountDownLatch(1)
+            val loadSendCalls = AtomicInteger(0)
+            val loadDeliveryCalls = AtomicInteger(0)
+            val smsUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, 88L)
+            val trackerStore =
+                object : OutboundSmsTrackerStore {
+                    override fun loadAllSendTrackers(): Map<String, PersistedSendTrackerState> {
+                        loadSendCalls.incrementAndGet()
+                        loadStarted.countDown()
+                        assertTrue("Timed out waiting to release cold restore gate", allowFinish.await(5, TimeUnit.SECONDS))
+                        return mapOf(
+                            smsUri.toString() to
+                                PersistedSendTrackerState(
+                                    totalParts = 2,
+                                    succeededParts = setOf(0),
+                                ),
+                        )
+                    }
+
+                    override fun saveSendTracker(
+                        trackerKey: String,
+                        state: PersistedSendTrackerState,
+                    ) = Unit
+
+                    override fun removeSendTracker(trackerKey: String) = Unit
+
+                    override fun loadAllDeliveryTrackers(): Map<String, PersistedDeliveryTrackerState> {
+                        loadDeliveryCalls.incrementAndGet()
+                        return emptyMap()
+                    }
+
+                    override fun saveDeliveryTracker(
+                        trackerKey: String,
+                        state: PersistedDeliveryTrackerState,
+                    ) = Unit
+
+                    override fun removeDeliveryTracker(trackerKey: String) = Unit
+                }
+
+            val handler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = WaveAt1NoOpTransportGateway(),
+                    notificationDispatcher = WaveAt1RecordingDispatcher(),
+                    providerStore = TelephonySmsProviderStore(context, WaveAt1NoOpInboxSorter()),
+                    trackerStore = trackerStore,
+                )
+
+            assertEquals(0, loadSendCalls.get())
+            assertEquals(0, loadDeliveryCalls.get())
+
+            withContext(Dispatchers.IO) {
+                val firstSuspend =
+                    async {
+                        handler.onSendStatusResultSuspend(
+                            smsUri = smsUri,
+                            recipient = "+919800008888",
+                            partIndex = 1,
+                            totalParts = 2,
+                            resultCode = Activity.RESULT_OK,
+                        )
+                    }
+                assertTrue("Timed out waiting for cold restore to start", loadStarted.await(5, TimeUnit.SECONDS))
+
+                val concurrentSuspend =
+                    (0 until 4).map { idx ->
+                        async {
+                            handler.onDeliveryStatusResultSuspend(
+                                smsUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, 200L + idx),
+                                partIndex = 0,
+                                totalParts = 1,
+                                providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE,
+                            )
+                        }
+                    }
+                val concurrentNonSuspend =
+                    (0 until 2).map { idx ->
+                        async {
+                            handler.onDeliveryStatusResult(
+                                smsUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, 300L + idx),
+                                partIndex = 0,
+                                totalParts = 1,
+                                providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE,
+                            )
+                        }
+                    }
+
+                allowFinish.countDown()
+                (listOf(firstSuspend) + concurrentSuspend + concurrentNonSuspend).awaitAll()
+            }
+
+            assertEquals(1, loadSendCalls.get())
+            assertEquals(1, loadDeliveryCalls.get())
+        }
+
+    @Test
+    fun `OutboundSmsCustodyHandler resets single-flight restore claim when initial disk load throws`() =
+        runTest {
+            val loadSendCalls = AtomicInteger(0)
+            val loadDeliveryCalls = AtomicInteger(0)
+            val removedSendKeys = mutableListOf<String>()
+            val smsUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, 99L)
+            val trackerStore =
+                object : OutboundSmsTrackerStore {
+                    override fun loadAllSendTrackers(): Map<String, PersistedSendTrackerState> {
+                        val attempt = loadSendCalls.incrementAndGet()
+                        if (attempt == 1) {
+                            throw IllegalStateException("Simulated SharedPreferences read error")
+                        }
+                        return mapOf(
+                            smsUri.toString() to
+                                PersistedSendTrackerState(
+                                    totalParts = 2,
+                                    succeededParts = setOf(0),
+                                ),
+                        )
+                    }
+
+                    override fun saveSendTracker(
+                        trackerKey: String,
+                        state: PersistedSendTrackerState,
+                    ) = Unit
+
+                    override fun removeSendTracker(trackerKey: String) {
+                        removedSendKeys += trackerKey
+                    }
+
+                    override fun loadAllDeliveryTrackers(): Map<String, PersistedDeliveryTrackerState> {
+                        loadDeliveryCalls.incrementAndGet()
+                        return emptyMap()
+                    }
+
+                    override fun saveDeliveryTracker(
+                        trackerKey: String,
+                        state: PersistedDeliveryTrackerState,
+                    ) = Unit
+
+                    override fun removeDeliveryTracker(trackerKey: String) = Unit
+                }
+
+            val handler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = WaveAt1NoOpTransportGateway(),
+                    notificationDispatcher = WaveAt1RecordingDispatcher(),
+                    providerStore = TelephonySmsProviderStore(context, WaveAt1NoOpInboxSorter()),
+                    trackerStore = trackerStore,
+                )
+
+            val firstFailure =
+                runCatching {
+                    handler.onSendStatusResultSuspend(
+                        smsUri = smsUri,
+                        recipient = "+919800009999",
+                        partIndex = 1,
+                        totalParts = 2,
+                        resultCode = Activity.RESULT_OK,
+                    )
+                }.exceptionOrNull()
+            assertTrue(firstFailure is IllegalStateException)
+            assertEquals(1, loadSendCalls.get())
+            assertEquals(0, loadDeliveryCalls.get())
+
+            // Second call must retry restoration, observe restored part 0, and finalize the 2-part tracker
+            handler.onSendStatusResultSuspend(
+                smsUri = smsUri,
+                recipient = "+919800009999",
+                partIndex = 1,
+                totalParts = 2,
+                resultCode = Activity.RESULT_OK,
+            )
+
+            assertEquals(2, loadSendCalls.get())
+            assertEquals(1, loadDeliveryCalls.get())
+            assertEquals(listOf(smsUri.toString()), removedSendKeys)
         }
 
     private fun buildSmsHandler(

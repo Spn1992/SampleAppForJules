@@ -79,6 +79,7 @@ import com.mysmsapp.privatesms.intelligence.scam.ScamEvaluationInput
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -86,7 +87,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -1109,51 +1112,109 @@ class OutboundSmsCustodyHandler(
         fun isComplete(): Boolean = (deliveredParts.size + failedParts.size) >= totalParts
     }
 
+    private class RestoreAttempt {
+        val deferred = CompletableDeferred<Unit>()
+        val latch = CountDownLatch(1)
+
+        @Volatile
+        var failure: Throwable? = null
+    }
+
     private val partTrackers = ConcurrentHashMap<String, OutboundPartTracker>()
     private val deliveryTrackers = ConcurrentHashMap<String, OutboundDeliveryTracker>()
     private val trackersRestored = AtomicBoolean(false)
-    private val trackerRestoreLock = Any()
+    private val inFlightRestore = AtomicReference<RestoreAttempt?>(null)
 
-    private fun ensureTrackersRestored() {
-        if (trackersRestored.get()) return
-        synchronized(trackerRestoreLock) {
-            if (trackersRestored.get()) return
-            for ((key, state) in trackerStore.loadAllSendTrackers()) {
-                partTrackers.putIfAbsent(
-                    key,
-                    OutboundPartTracker(
-                        totalParts = state.totalParts.coerceAtLeast(1),
-                        succeededParts = state.succeededParts.toMutableSet(),
-                        failedParts = state.failedParts.toMutableSet(),
-                        hasFailed = state.hasFailed,
-                        notifiedFailure = state.notifiedFailure,
-                        lastErrorCode = state.lastErrorCode,
-                        carrierErrorCode = state.carrierErrorCode,
-                        failureReason = state.failureReason,
-                    ),
-                )
+    private fun claimOrJoinRestore(): Pair<RestoreAttempt, Boolean>? {
+        while (true) {
+            if (trackersRestored.get()) return null
+            val existing = inFlightRestore.get()
+            if (existing != null) {
+                return existing to false
             }
-            for ((key, state) in trackerStore.loadAllDeliveryTrackers()) {
-                deliveryTrackers.putIfAbsent(
-                    key,
-                    OutboundDeliveryTracker(
-                        totalParts = state.totalParts.coerceAtLeast(1),
-                        deliveredParts = state.deliveredParts.toMutableSet(),
-                        failedParts = state.failedParts.toMutableSet(),
-                        hasFailed = state.hasFailed,
-                    ),
-                )
+            val candidate = RestoreAttempt()
+            if (inFlightRestore.compareAndSet(null, candidate)) {
+                return candidate to true
             }
-            trackersRestored.set(true)
         }
     }
 
-    private fun clearTrackers(trackerKey: String) {
-        ensureTrackersRestored()
+    @Suppress("TooGenericExceptionCaught")
+    private fun performTrackerRestore(attempt: RestoreAttempt) {
+        try {
+            loadAndMergePersistedTrackers()
+            trackersRestored.set(true)
+            attempt.deferred.complete(Unit)
+        } catch (throwable: Throwable) {
+            attempt.failure = throwable
+            inFlightRestore.compareAndSet(attempt, null)
+            attempt.deferred.completeExceptionally(throwable)
+            throw throwable
+        } finally {
+            attempt.latch.countDown()
+        }
+    }
+
+    private fun loadAndMergePersistedTrackers() {
+        for ((key, state) in trackerStore.loadAllSendTrackers()) {
+            partTrackers.putIfAbsent(
+                key,
+                OutboundPartTracker(
+                    totalParts = state.totalParts.coerceAtLeast(1),
+                    succeededParts = state.succeededParts.toMutableSet(),
+                    failedParts = state.failedParts.toMutableSet(),
+                    hasFailed = state.hasFailed,
+                    notifiedFailure = state.notifiedFailure,
+                    lastErrorCode = state.lastErrorCode,
+                    carrierErrorCode = state.carrierErrorCode,
+                    failureReason = state.failureReason,
+                ),
+            )
+        }
+        for ((key, state) in trackerStore.loadAllDeliveryTrackers()) {
+            deliveryTrackers.putIfAbsent(
+                key,
+                OutboundDeliveryTracker(
+                    totalParts = state.totalParts.coerceAtLeast(1),
+                    deliveredParts = state.deliveredParts.toMutableSet(),
+                    failedParts = state.failedParts.toMutableSet(),
+                    hasFailed = state.hasFailed,
+                ),
+            )
+        }
+    }
+
+    private suspend fun ensureTrackersRestoredSuspend() {
+        if (trackersRestored.get()) return
+        val (attempt, isOwner) = claimOrJoinRestore() ?: return
+        if (isOwner) {
+            performTrackerRestore(attempt)
+        } else {
+            attempt.deferred.await()
+        }
+    }
+
+    private fun ensureTrackersRestored() {
+        if (trackersRestored.get()) return
+        val (attempt, isOwner) = claimOrJoinRestore() ?: return
+        if (isOwner) {
+            performTrackerRestore(attempt)
+        } else {
+            try {
+                attempt.latch.await()
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw interrupted
+            }
+            attempt.failure?.let { throw it }
+        }
+    }
+
+    private suspend fun clearTrackers(trackerKey: String) {
+        ensureTrackersRestoredSuspend()
         partTrackers.remove(trackerKey)
         deliveryTrackers.remove(trackerKey)
-        trackerStore.removeSendTracker(trackerKey)
-        trackerStore.removeDeliveryTracker(trackerKey)
+        trackerStore.clearTracker(trackerKey)
         trackerStore.removeSendFailure(trackerKey)
     }
 
@@ -1549,7 +1610,7 @@ class OutboundSmsCustodyHandler(
     }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList", "NestedBlockDepth")
-    private fun processSendStatusOutcome(
+    private suspend fun processSendStatusOutcome(
         smsUri: Uri?,
         recipient: String,
         partIndex: Int,
@@ -1558,7 +1619,7 @@ class OutboundSmsCustodyHandler(
         timestampEpochMs: Long,
         carrierErrorCode: Int = 0,
     ): String? {
-        ensureTrackersRestored()
+        ensureTrackersRestoredSuspend()
         val effectiveTotalParts = totalParts.coerceAtLeast(1)
         val effectivePartIndex = partIndex.coerceIn(0, effectiveTotalParts - 1)
         val trackerKey = smsUri?.toString()
@@ -1578,8 +1639,6 @@ class OutboundSmsCustodyHandler(
                     carrierErrorCode = carrierErrorCode,
                 )
             var shouldNotify = false
-            var finalized = false
-            var persistedSnapshot: PersistedSendTrackerState? = null
             synchronized(tracker) {
                 tracker.hasFailed = true
                 tracker.lastErrorCode = failureDetails.resultCode
@@ -1591,18 +1650,15 @@ class OutboundSmsCustodyHandler(
                     tracker.notifiedFailure = true
                     shouldNotify = true
                 }
-                finalized = tracker.isComplete()
-                if (!finalized && trackerKey != null) {
-                    persistedSnapshot = tracker.toPersistedState()
-                }
-            }
-            if (trackerKey != null) {
-                trackerStore.saveSendFailure(trackerKey, failureDetails)
-                if (finalized) {
-                    partTrackers.remove(trackerKey)
-                    trackerStore.removeSendTracker(trackerKey)
-                } else {
-                    persistedSnapshot?.let { trackerStore.saveSendTracker(trackerKey, it) }
+                val finalized = tracker.isComplete()
+                if (trackerKey != null) {
+                    trackerStore.saveSendFailure(trackerKey, failureDetails)
+                    if (finalized) {
+                        partTrackers.remove(trackerKey, tracker)
+                        trackerStore.removeSendTracker(trackerKey)
+                    } else {
+                        trackerStore.saveSendTracker(trackerKey, tracker.toPersistedState())
+                    }
                 }
             }
             if (smsUri != null) {
@@ -1632,30 +1688,27 @@ class OutboundSmsCustodyHandler(
         }
 
         var allPartsSucceeded = false
-        var finalized = false
-        var persistedSnapshot: PersistedSendTrackerState? = null
         synchronized(tracker) {
+            val finalized: Boolean
             if (!tracker.hasFailed) {
                 tracker.succeededParts.add(effectivePartIndex)
                 if (tracker.succeededParts.size >= tracker.totalParts) {
                     allPartsSucceeded = true
                     finalized = true
+                } else {
+                    finalized = false
                 }
             } else {
                 tracker.succeededParts.add(effectivePartIndex)
                 finalized = tracker.isComplete()
             }
-            if (!finalized && trackerKey != null) {
-                persistedSnapshot = tracker.toPersistedState()
-            }
-        }
-
-        if (trackerKey != null) {
-            if (finalized) {
-                partTrackers.remove(trackerKey)
-                trackerStore.removeSendTracker(trackerKey)
-            } else {
-                persistedSnapshot?.let { trackerStore.saveSendTracker(trackerKey, it) }
+            if (trackerKey != null) {
+                if (finalized) {
+                    partTrackers.remove(trackerKey, tracker)
+                    trackerStore.removeSendTracker(trackerKey)
+                } else {
+                    trackerStore.saveSendTracker(trackerKey, tracker.toPersistedState())
+                }
             }
         }
 
@@ -1674,7 +1727,22 @@ class OutboundSmsCustodyHandler(
         return null
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod")
+    internal suspend fun onDeliveryStatusResultSuspend(
+        smsUri: Uri?,
+        partIndex: Int,
+        totalParts: Int,
+        providerDeliveryStatus: Int,
+    ) {
+        if (smsUri == null) return
+        ensureTrackersRestoredSuspend()
+        processDeliveryStatusOutcome(
+            smsUri = smsUri,
+            partIndex = partIndex,
+            totalParts = totalParts,
+            providerDeliveryStatus = providerDeliveryStatus,
+        )
+    }
+
     internal fun onDeliveryStatusResult(
         smsUri: Uri?,
         partIndex: Int,
@@ -1683,6 +1751,21 @@ class OutboundSmsCustodyHandler(
     ) {
         if (smsUri == null) return
         ensureTrackersRestored()
+        processDeliveryStatusOutcome(
+            smsUri = smsUri,
+            partIndex = partIndex,
+            totalParts = totalParts,
+            providerDeliveryStatus = providerDeliveryStatus,
+        )
+    }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
+    private fun processDeliveryStatusOutcome(
+        smsUri: Uri,
+        partIndex: Int,
+        totalParts: Int,
+        providerDeliveryStatus: Int,
+    ) {
         val effectiveTotalParts = totalParts.coerceAtLeast(1)
         val effectivePartIndex = partIndex.coerceIn(0, effectiveTotalParts - 1)
         val trackerKey = smsUri.toString()
@@ -1693,22 +1776,16 @@ class OutboundSmsCustodyHandler(
 
         when {
             providerDeliveryStatus >= Telephony.Sms.STATUS_FAILED -> {
-                var finalized = false
-                var persistedSnapshot: PersistedDeliveryTrackerState? = null
                 synchronized(tracker) {
                     tracker.hasFailed = true
                     tracker.deliveredParts.remove(effectivePartIndex)
                     tracker.failedParts.add(effectivePartIndex)
-                    finalized = tracker.isComplete()
-                    if (!finalized) {
-                        persistedSnapshot = tracker.toPersistedState()
+                    if (tracker.isComplete()) {
+                        deliveryTrackers.remove(trackerKey, tracker)
+                        trackerStore.removeDeliveryTracker(trackerKey)
+                    } else {
+                        trackerStore.saveDeliveryTracker(trackerKey, tracker.toPersistedState())
                     }
-                }
-                if (finalized) {
-                    deliveryTrackers.remove(trackerKey)
-                    trackerStore.removeDeliveryTracker(trackerKey)
-                } else {
-                    persistedSnapshot?.let { trackerStore.saveDeliveryTracker(trackerKey, it) }
                 }
                 providerStore.markRowDeliveryStatus(
                     smsUri = smsUri,
@@ -1717,13 +1794,15 @@ class OutboundSmsCustodyHandler(
                 providerStore.refreshInboxIfAuthorized()
             }
             providerDeliveryStatus == Telephony.Sms.STATUS_PENDING -> {
-                val (shouldMarkPending, snapshot) =
+                val shouldMarkPending =
                     synchronized(tracker) {
-                        val pending = !tracker.hasFailed
-                        pending to if (pending) tracker.toPersistedState() else null
+                        val pending = !tracker.hasFailed && !tracker.isComplete()
+                        if (pending) {
+                            trackerStore.saveDeliveryTracker(trackerKey, tracker.toPersistedState())
+                        }
+                        pending
                     }
                 if (shouldMarkPending) {
-                    snapshot?.let { trackerStore.saveDeliveryTracker(trackerKey, it) }
                     providerStore.markRowDeliveryStatus(
                         smsUri = smsUri,
                         deliveryStatus = Telephony.Sms.STATUS_PENDING,
@@ -1733,24 +1812,21 @@ class OutboundSmsCustodyHandler(
             }
             providerDeliveryStatus == Telephony.Sms.STATUS_COMPLETE -> {
                 var allPartsDelivered = false
-                var finalized = false
-                var persistedSnapshot: PersistedDeliveryTrackerState? = null
                 synchronized(tracker) {
                     tracker.deliveredParts.add(effectivePartIndex)
-                    if (!tracker.hasFailed && tracker.deliveredParts.size >= tracker.totalParts) {
-                        allPartsDelivered = true
-                        finalized = true
-                    } else if (tracker.hasFailed && tracker.isComplete()) {
-                        finalized = true
+                    val finalized =
+                        if (!tracker.hasFailed && tracker.deliveredParts.size >= tracker.totalParts) {
+                            allPartsDelivered = true
+                            true
+                        } else {
+                            tracker.hasFailed && tracker.isComplete()
+                        }
+                    if (finalized) {
+                        deliveryTrackers.remove(trackerKey, tracker)
+                        trackerStore.removeDeliveryTracker(trackerKey)
                     } else {
-                        persistedSnapshot = tracker.toPersistedState()
+                        trackerStore.saveDeliveryTracker(trackerKey, tracker.toPersistedState())
                     }
-                }
-                if (finalized) {
-                    deliveryTrackers.remove(trackerKey)
-                    trackerStore.removeDeliveryTracker(trackerKey)
-                } else {
-                    persistedSnapshot?.let { trackerStore.saveDeliveryTracker(trackerKey, it) }
                 }
                 if (allPartsDelivered) {
                     providerStore.markRowDeliveryStatus(

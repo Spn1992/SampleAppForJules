@@ -778,7 +778,7 @@ class SmsDeliveryStatusReceiver(
                     if (!guard.canAcceptInboundCustody()) return@launch
 
                     val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
-                    handler.onDeliveryStatusResult(
+                    handler.onDeliveryStatusResultSuspend(
                         smsUri = smsUri,
                         partIndex = partIndex,
                         totalParts = totalParts,

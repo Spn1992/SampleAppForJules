@@ -36,6 +36,7 @@ data class PersistedDeliveryTrackerState(
  * Durable store for in-flight multipart outbound SMS send and delivery callback trackers so
  * remaining carrier callbacks complete cleanly after background process death.
  */
+@Suppress("TooManyFunctions")
 interface OutboundSmsTrackerStore {
     fun loadAllSendTrackers(): Map<String, PersistedSendTrackerState>
 
@@ -55,6 +56,11 @@ interface OutboundSmsTrackerStore {
 
     fun removeDeliveryTracker(trackerKey: String)
 
+    fun clearTracker(trackerKey: String) {
+        removeSendTracker(trackerKey)
+        removeDeliveryTracker(trackerKey)
+    }
+
     fun saveSendFailure(
         trackerKey: String,
         details: SmsSendFailureDetails,
@@ -69,9 +75,12 @@ interface OutboundSmsTrackerStore {
 
 /**
  * `SharedPreferences`-backed [OutboundSmsTrackerStore] storing strictly PII-free part indices and
- * flags keyed by local `content://sms/...` URI, using synchronous `commit()` so partial progress
- * survives immediate process death after `BroadcastReceiver.PendingResult.finish()`.
+ * flags keyed by local `content://sms/...` URI. Uses asynchronous `apply()` (`edit(commit = false)`)
+ * so in-memory `SharedPreferences` state updates immediately without stalling `Dispatchers.IO` on
+ * per-part synchronous XML rewrites or `fsync`, while disk persistence flushes asynchronously via
+ * Android `QueuedWork` (including across component lifecycle boundaries).
  */
+@Suppress("TooManyFunctions")
 class SharedPreferencesOutboundSmsTrackerStore(
     context: Context,
 ) : OutboundSmsTrackerStore {
@@ -106,7 +115,7 @@ class SharedPreferencesOutboundSmsTrackerStore(
     ) {
         if (trackerKey.isBlank()) return
         runCatching {
-            prefs?.edit(commit = true) {
+            prefs?.edit(commit = false) {
                 putString("$SEND_KEY_PREFIX$trackerKey", encodeSendState(state))
             }
         }
@@ -115,7 +124,7 @@ class SharedPreferencesOutboundSmsTrackerStore(
     override fun removeSendTracker(trackerKey: String) {
         if (trackerKey.isBlank()) return
         runCatching {
-            prefs?.edit(commit = true) {
+            prefs?.edit(commit = false) {
                 remove("$SEND_KEY_PREFIX$trackerKey")
             }
         }
@@ -139,7 +148,7 @@ class SharedPreferencesOutboundSmsTrackerStore(
     ) {
         if (trackerKey.isBlank()) return
         runCatching {
-            prefs?.edit(commit = true) {
+            prefs?.edit(commit = false) {
                 putString("$DELIVERY_KEY_PREFIX$trackerKey", encodeDeliveryState(state))
             }
         }
@@ -148,7 +157,17 @@ class SharedPreferencesOutboundSmsTrackerStore(
     override fun removeDeliveryTracker(trackerKey: String) {
         if (trackerKey.isBlank()) return
         runCatching {
-            prefs?.edit(commit = true) {
+            prefs?.edit(commit = false) {
+                remove("$DELIVERY_KEY_PREFIX$trackerKey")
+            }
+        }
+    }
+
+    override fun clearTracker(trackerKey: String) {
+        if (trackerKey.isBlank()) return
+        runCatching {
+            prefs?.edit(commit = false) {
+                remove("$SEND_KEY_PREFIX$trackerKey")
                 remove("$DELIVERY_KEY_PREFIX$trackerKey")
             }
         }
@@ -160,7 +179,7 @@ class SharedPreferencesOutboundSmsTrackerStore(
     ) {
         if (trackerKey.isBlank()) return
         runCatching {
-            failurePrefs?.edit(commit = true) {
+            failurePrefs?.edit(commit = false) {
                 putString("$FAILURE_KEY_PREFIX$trackerKey", encodeFailureDetails(details))
             }
         }
@@ -175,7 +194,7 @@ class SharedPreferencesOutboundSmsTrackerStore(
     override fun removeSendFailure(trackerKey: String) {
         if (trackerKey.isBlank()) return
         runCatching {
-            failurePrefs?.edit(commit = true) {
+            failurePrefs?.edit(commit = false) {
                 remove("$FAILURE_KEY_PREFIX$trackerKey")
             }
         }
@@ -183,10 +202,10 @@ class SharedPreferencesOutboundSmsTrackerStore(
 
     override fun clearAll() {
         runCatching {
-            prefs?.edit(commit = true) { clear() }
+            prefs?.edit(commit = false) { clear() }
         }
         runCatching {
-            failurePrefs?.edit(commit = true) { clear() }
+            failurePrefs?.edit(commit = false) { clear() }
         }
     }
 
