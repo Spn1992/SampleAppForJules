@@ -350,18 +350,6 @@ object SmsDateFormatter {
     private val D_SPACE_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
     private val YYYY_MM_DD_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ENGLISH)
 
-    fun formatAsPerLastSms(
-        epochMillis: Long,
-        compactPrefix: Boolean = false,
-    ): String {
-        val dateText = formatDayMonth(epochMillis)
-        return if (compactPrefix) {
-            "as per SMS on $dateText"
-        } else {
-            "as per last SMS on $dateText"
-        }
-    }
-
     fun formatDayMonth(epochMillis: Long): String =
         Instant
             .ofEpochMilli(epochMillis)

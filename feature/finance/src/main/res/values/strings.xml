@@ -351,7 +351,6 @@
     <string name="passbook_recurring_sheet_reset_confirm_action">Reset</string>
     <string name="passbook_recurring_sheet_cancel">Cancel</string>
     <string name="passbook_as_per_last_sms">as per last SMS on %1$s</string>
-    <string name="passbook_as_per_sms_compact">as per SMS on %1$s</string>
     <string name="passbook_subtitle_upi_ref_unknown_last4">%1$s · UPI Ref %2$s</string>
     <string name="passbook_unknown_merchant">Unknown</string>
     <string name="passbook_bucket_autopay_settled">AutoPay Settled</string>
