@@ -134,9 +134,10 @@ fun Modifier.decorativeSemantics(): Modifier = clearAndSetSemantics { hideFromAc
 /**
  * Shared purely decorative circular initials avatar satisfying WCAG 2.2 SC 1.1.1 (Situation F).
  *
- * Applies [Modifier.decorativeSemantics] to the circle container so assistive technologies ignore
- * raw initials text by default. Interactive containers wrapping this composable must own
- * `clickable` or `toggleable`, [Role], and a localized `contentDescription`.
+ * Applies [Modifier.decorativeSemantics] to both the outer [Surface] and the inner [Text] so
+ * assistive technologies ignore raw initials text and initials do not appear in the unmerged
+ * semantics tree. Interactive containers wrapping this composable must own `clickable` or
+ * `toggleable`, [Role], and a localized `contentDescription`.
  */
 @Suppress("LongParameterList")
 @Composable

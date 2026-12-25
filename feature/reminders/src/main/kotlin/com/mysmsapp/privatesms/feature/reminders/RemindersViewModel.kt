@@ -73,6 +73,38 @@ sealed interface RemindersUiEvent {
     data class ClearCompletedFailed(
         @StringRes val messageRes: Int,
     ) : RemindersUiEvent
+
+    data class ReminderDismissed(
+        val reminderId: String,
+        val title: String,
+    ) : RemindersUiEvent
+
+    data class ReminderReopened(
+        val reminderId: String,
+        val title: String,
+    ) : RemindersUiEvent
+
+    data class ReminderDeleted(
+        val reminderId: String,
+        val title: String,
+    ) : RemindersUiEvent
+
+    data class ReminderCompleted(
+        val reminderId: String,
+        val title: String,
+        val reminderType: ReminderType,
+    ) : RemindersUiEvent
+
+    data class ReminderSnoozed(
+        val reminderId: String,
+        val title: String,
+        val snoozeLabel: String,
+    ) : RemindersUiEvent
+
+    data class ReminderMutationFailed(
+        @StringRes val messageRes: Int,
+        val canRetry: Boolean = true,
+    ) : RemindersUiEvent
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -466,11 +498,33 @@ class RemindersViewModel(
         }
     }
 
-    fun onMarkReminderCompleted(reminderId: String) {
+    fun onMarkReminderCompleted(
+        reminderId: String,
+        title: String? = null,
+        reminderType: ReminderType? = null,
+    ) {
         pendingCompletionIdsFlow.update { it - reminderId }
         pendingSnoozeFlow.update { it - reminderId }
-        runMutation(R.string.reminders_error_complete) {
+        runMutationWithResult(
+            failureMessageRes = R.string.reminders_error_complete,
+            onFailure = {
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_complete),
+                )
+            },
+            onSuccess = { (resolvedTitle, resolvedType) ->
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderCompleted(
+                        reminderId = reminderId,
+                        title = resolvedTitle,
+                        reminderType = resolvedType,
+                    ),
+                )
+            },
+        ) {
+            val metadata = resolveReminderMetadata(reminderId, title, reminderType)
             coordinator.markReminderCompleted(reminderId)
+            metadata
         }
     }
 
@@ -509,7 +563,15 @@ class RemindersViewModel(
     }
 
     private fun commitReminderCompletions(reminderIds: Set<String>) {
-        runMutation(R.string.reminders_error_complete) {
+        runMutation(
+            failureMessageRes = R.string.reminders_error_complete,
+            onFailure = {
+                pendingCompletionIdsFlow.update { current -> current - reminderIds }
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_complete),
+                )
+            },
+        ) {
             reminderIds.forEach { id ->
                 coordinator.markReminderCompleted(id)
             }
@@ -560,7 +622,16 @@ class RemindersViewModel(
     }
 
     private fun commitStagedSnoozes(stagedSnoozes: Collection<StagedSnooze>) {
-        runMutation(R.string.reminders_error_snooze) {
+        val failedIds = stagedSnoozes.mapTo(mutableSetOf()) { it.reminderId }
+        runMutation(
+            failureMessageRes = R.string.reminders_error_snooze,
+            onFailure = {
+                pendingSnoozeFlow.update { current -> current - failedIds }
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_snooze),
+                )
+            },
+        ) {
             stagedSnoozes.forEach { staged ->
                 coordinator.snoozeReminder(staged.reminderId, staged.snoozeDurationMillis)
             }
@@ -591,25 +662,72 @@ class RemindersViewModel(
         }
     }
 
-    fun onDismissReminder(reminderId: String) {
+    fun onDismissReminder(
+        reminderId: String,
+        title: String? = null,
+    ) {
         pendingSnoozeFlow.update { it - reminderId }
-        runMutation(R.string.reminders_error_dismiss) {
+        runMutationWithResult(
+            failureMessageRes = R.string.reminders_error_dismiss,
+            onFailure = {
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_dismiss),
+                )
+            },
+            onSuccess = { resolvedTitle ->
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderDismissed(
+                        reminderId = reminderId,
+                        title = resolvedTitle,
+                    ),
+                )
+            },
+        ) {
+            val resolvedTitle = resolveReminderTitle(reminderId, title)
             coordinator.dismissReminder(reminderId)
+            resolvedTitle
         }
     }
 
-    fun onReopenReminder(reminderId: String) {
-        runMutation(R.string.reminders_error_reopen) {
+    fun onReopenReminder(
+        reminderId: String,
+        title: String? = null,
+    ) {
+        runMutationWithResult(
+            failureMessageRes = R.string.reminders_error_reopen,
+            onFailure = {
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_reopen),
+                )
+            },
+            onSuccess = { resolvedTitle ->
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderReopened(
+                        reminderId = reminderId,
+                        title = resolvedTitle,
+                    ),
+                )
+            },
+        ) {
+            val resolvedTitle = resolveReminderTitle(reminderId, title)
             val now = currentTimeMillisProvider()
             coordinator.reopenReminder(
                 reminderId = reminderId,
                 nowEpochMillis = now,
             )
+            resolvedTitle
         }
     }
 
     fun onRestoreSuggestedReminder(reminderId: String) {
-        runMutation(R.string.reminders_error_restore_suggested) {
+        runMutation(
+            failureMessageRes = R.string.reminders_error_restore_suggested,
+            onFailure = {
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_restore_suggested),
+                )
+            },
+        ) {
             val now = System.currentTimeMillis()
             withContext(dispatcherProvider.io) {
                 reminderDao.updateReminderStatus(
@@ -626,13 +744,33 @@ class RemindersViewModel(
         searchQueryFlow.value = query
     }
 
-    fun onDeleteReminder(reminderId: String) {
+    fun onDeleteReminder(
+        reminderId: String,
+        title: String? = null,
+    ) {
         pendingSnoozeFlow.update { it - reminderId }
-        runMutation(R.string.reminders_error_delete) {
+        runMutationWithResult(
+            failureMessageRes = R.string.reminders_error_delete,
+            onFailure = {
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_delete),
+                )
+            },
+            onSuccess = { resolvedTitle ->
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderDeleted(
+                        reminderId = reminderId,
+                        title = resolvedTitle,
+                    ),
+                )
+            },
+        ) {
+            val resolvedTitle = resolveReminderTitle(reminderId, title)
             coordinator.dismissReminder(reminderId)
             withContext(dispatcherProvider.io) {
                 reminderDao.deleteSchedulesForReminder(reminderId)
             }
+            resolvedTitle
         }
     }
 
@@ -679,10 +817,31 @@ class RemindersViewModel(
     fun onSnoozeReminder(
         reminderId: String,
         snoozeDurationMillis: Long = DEFAULT_SNOOZE_DURATION_MILLIS,
+        title: String? = null,
+        snoozeLabel: String? = null,
     ) {
         pendingSnoozeFlow.update { it - reminderId }
-        runMutation(R.string.reminders_error_snooze) {
+        val resolvedLabel = snoozeLabel?.takeIf { it.isNotBlank() } ?: formatFallbackSnoozeLabel(snoozeDurationMillis)
+        runMutationWithResult(
+            failureMessageRes = R.string.reminders_error_snooze,
+            onFailure = {
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_snooze),
+                )
+            },
+            onSuccess = { resolvedTitle ->
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderSnoozed(
+                        reminderId = reminderId,
+                        title = resolvedTitle,
+                        snoozeLabel = resolvedLabel,
+                    ),
+                )
+            },
+        ) {
+            val resolvedTitle = resolveReminderTitle(reminderId, title)
             coordinator.snoozeReminder(reminderId, snoozeDurationMillis)
+            resolvedTitle
         }
     }
 
@@ -849,21 +1008,83 @@ class RemindersViewModel(
         onFailure: (() -> Unit)? = null,
         action: suspend () -> Unit,
     ) {
+        runMutationWithResult(
+            failureMessageRes = failureMessageRes,
+            onFailure = onFailure,
+            action = action,
+        )
+    }
+
+    private fun <T> runMutationWithResult(
+        @StringRes failureMessageRes: Int,
+        onFailure: (() -> Unit)? = null,
+        onSuccess: ((T) -> Unit)? = null,
+        action: suspend () -> T,
+    ) {
+        val retryableAction: suspend () -> Unit = {
+            val result = action()
+            errorFlow.value = null
+            onSuccess?.invoke(result)
+        }
         viewModelScope.launch {
             runCatching {
                 action()
-            }.onSuccess {
+            }.onSuccess { result ->
                 errorFlow.value = null
+                onSuccess?.invoke(result)
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
-                onFailure?.invoke()
                 errorFlow.value =
                     RemindersErrorState(
                         messageRes = failureMessageRes,
-                        retryAction = action,
+                        retryAction = retryableAction,
                         onFailure = onFailure,
                     )
+                onFailure?.invoke()
             }
+        }
+    }
+
+    private suspend fun resolveReminderTitle(
+        reminderId: String,
+        titleOverride: String? = null,
+    ): String {
+        if (titleOverride != null) return titleOverride
+        return withContext(dispatcherProvider.io) {
+            reminderDao
+                .getReminderWithSchedules(reminderId)
+                ?.reminder
+                ?.title
+                .orEmpty()
+        }
+    }
+
+    private suspend fun resolveReminderMetadata(
+        reminderId: String,
+        titleOverride: String? = null,
+        reminderTypeOverride: ReminderType? = null,
+    ): Pair<String, ReminderType> {
+        if (titleOverride != null && reminderTypeOverride != null) {
+            return titleOverride to reminderTypeOverride
+        }
+        val existing =
+            withContext(dispatcherProvider.io) {
+                reminderDao.getReminderWithSchedules(reminderId)?.reminder
+            }
+        val resolvedTitle = titleOverride ?: existing?.title.orEmpty()
+        val resolvedType =
+            reminderTypeOverride
+                ?: existing?.let(ReminderCategoryAssistSupport::resolveEffectiveReminderType)
+                ?: ReminderType.CUSTOM
+        return resolvedTitle to resolvedType
+    }
+
+    private fun formatFallbackSnoozeLabel(durationMillis: Long): String {
+        val minutes = (durationMillis / MIN_SNOOZE_DURATION_MILLIS).coerceAtLeast(1L)
+        return if (minutes % MINUTES_PER_HOUR == 0L) {
+            "${minutes / MINUTES_PER_HOUR}h"
+        } else {
+            "${minutes}m"
         }
     }
 
@@ -872,6 +1093,7 @@ class RemindersViewModel(
     companion object {
         const val DEFAULT_SNOOZE_DURATION_MILLIS = 3_600_000L
         const val MIN_SNOOZE_DURATION_MILLIS = 60_000L
+        private const val MINUTES_PER_HOUR = 60L
         private val ATTENTION_MESSAGE_STATES =
             listOf(
                 ScheduledMessageState.NEEDS_ATTENTION.name,
