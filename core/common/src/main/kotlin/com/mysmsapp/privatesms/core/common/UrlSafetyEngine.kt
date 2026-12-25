@@ -39,7 +39,7 @@ data class ParsedUrlComponents(
 ) {
     fun decodeDisplayUrl(): String =
         runCatching {
-            URLDecoder.decode(normalizedUrl, "UTF-8")
+            URLDecoder.decode(normalizedUrl, Charsets.UTF_8.name())
         }.getOrDefault(normalizedUrl)
 }
 

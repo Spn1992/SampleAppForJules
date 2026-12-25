@@ -149,4 +149,33 @@ class UrlSafetyEngineTest {
         assertEquals(UrlRiskLevel.HIGH, UrlSafetyEngine.classifyRiskLevel(listOf(UrlRiskSignal.PUNYCODE_HOST)))
         assertEquals(UrlRiskLevel.HIGH, UrlSafetyEngine.classifyRiskLevel(listOf(UrlRiskSignal.HOMOGLYPH_HOST)))
     }
+
+    @Test
+    fun `decodeDisplayUrl decodes valid percent-encoded UTF-8 URLs`() {
+        val asciiEncoded =
+            requireNotNull(UrlSafetyEngine.parseStrictHttpUrl("https://example.com/hello%20world?next=%2Faccount%2Fverify"))
+        assertEquals(
+            "https://example.com/hello world?next=/account/verify",
+            asciiEncoded.decodeDisplayUrl(),
+        )
+
+        val utf8Encoded =
+            requireNotNull(UrlSafetyEngine.parseStrictHttpUrl("https://example.com/pay?note=caf%C3%A9%20%E2%82%B9500"))
+        assertEquals(
+            "https://example.com/pay?note=caf\u00E9 \u20B9500",
+            utf8Encoded.decodeDisplayUrl(),
+        )
+    }
+
+    @Test
+    fun `decodeDisplayUrl falls back to normalizedUrl on malformed percent-encoding`() {
+        val invalidHex = UrlSafetyEngine.parseWithFallback("https://deals.example.com/100%off")
+        assertEquals("https://deals.example.com/100%off", invalidHex.decodeDisplayUrl())
+
+        val trailingPercent = UrlSafetyEngine.parseWithFallback("https://deals.example.com/sale%")
+        assertEquals("https://deals.example.com/sale%", trailingPercent.decodeDisplayUrl())
+
+        val truncatedEscape = UrlSafetyEngine.parseWithFallback("https://deals.example.com/item%2")
+        assertEquals("https://deals.example.com/item%2", truncatedEscape.decodeDisplayUrl())
+    }
 }

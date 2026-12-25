@@ -13,7 +13,6 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
-import java.nio.charset.StandardCharsets
 
 /**
  * Pure Kotlin source scanner enforcing WCAG 2.2 SC 2.2.1 (Timing Adjustable) across production
@@ -36,7 +35,7 @@ object AccessibleActionSnackbarScanner {
             .sortedBy { it.invariantSeparatorsPath }
             .flatMap { file ->
                 val relativePath = file.relativeTo(rootDir).invariantSeparatorsPath
-                scanSource(relativePath = relativePath, content = file.readText(StandardCharsets.UTF_8))
+                scanSource(relativePath = relativePath, content = file.readText())
             }
 
     fun scanSource(
@@ -195,7 +194,6 @@ abstract class VerifyAccessibleActionSnackbarTask : DefaultTask() {
         outFile.parentFile.mkdirs()
         outFile.writeText(
             "Verified ${kotlinFiles.size} main Kotlin source files with 0 direct actionable showSnackbar violations.\n",
-            StandardCharsets.UTF_8,
         )
     }
 }

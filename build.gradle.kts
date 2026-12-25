@@ -25,7 +25,6 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Properties
@@ -543,7 +542,7 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
                     violations += "${apkFile.name}: Central Directory entry $idx name exceeds buffer"
                     break
                 }
-                val entryName = String(cdBytes, nameStart, nameLen, StandardCharsets.UTF_8)
+                val entryName = String(cdBytes, nameStart, nameLen, Charsets.UTF_8)
                 cursor = nameStart + nameLen + extraLen + commentLen
 
                 if (!entryName.startsWith("lib/") || !entryName.endsWith(".so")) {
@@ -826,7 +825,6 @@ abstract class VerifyLoggingGuardrailsTask : DefaultTask() {
         outFile.parentFile.mkdirs()
         outFile.writeText(
             "Verified $checkedCount production Kotlin/Java source files with 0 logging/PII violations.\n",
-            StandardCharsets.UTF_8,
         )
     }
 }
@@ -1105,7 +1103,7 @@ abstract class GenerateReleaseCycloneDxSbomTask : DefaultTask() {
                         append(comp["hashes"] ?: "")
                     }
                 }
-            val serialNumber = "urn:uuid:${UUID.nameUUIDFromBytes(serialSeed.toByteArray(StandardCharsets.UTF_8))}"
+            val serialNumber = "urn:uuid:${UUID.nameUUIDFromBytes(serialSeed.toByteArray(Charsets.UTF_8))}"
 
             val metadata =
                 linkedMapOf<String, Any>(
@@ -1340,7 +1338,6 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
         outFile.parentFile.mkdirs()
         outFile.writeText(
             "Verified $checkedFiles Kotlin/Java source files and Room schemas 1.json..$expectedVersion.json with 0 architecture boundary violations.\n",
-            StandardCharsets.UTF_8,
         )
     }
 }
@@ -1395,7 +1392,7 @@ abstract class InstallGitHooksTask : DefaultTask() {
                 standardOutput = outputStream
                 errorOutput = outputStream
             }
-        val output = outputStream.toString(StandardCharsets.UTF_8).trim()
+        val output = outputStream.toString(Charsets.UTF_8).trim()
         if (execResult.exitValue != 0) {
             throw GradleException(
                 "Failed to configure git core.hooksPath to .githooks (exit ${execResult.exitValue})" +
