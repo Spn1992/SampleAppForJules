@@ -108,7 +108,7 @@ class KeystoreLauncherAliasPreferencesStore private constructor(
     }
 
     override fun clear() {
-        encryptedStore.clear(deleteKeyset = false)
+        encryptedStore.clear(deleteKeyset = true)
     }
 
     companion object {

@@ -196,6 +196,92 @@ class EncryptedJsonFileStoreConcurrencyTest {
         assertTrue(p95Millis < 50.0, "Expected warm parallel read p95 < 50ms, was ${p95Millis}ms")
     }
 
+    @Test
+    fun `external keyset deletion regenerates keyset before write and reloads cleanly on cold start`() {
+        val key = testWrappingKey()
+        val store = newStore(keyProvider = { key }, recoverOnCorruption = true)
+        val keysetFile = File(tempDir, "test_keyset.enc")
+        val stateFile = File(tempDir, "test_state.enc")
+
+        store.write(TestPayload(label = "before-erase", counter = 1))
+        assertEquals(TestPayload(label = "before-erase", counter = 1), store.read())
+
+        assertTrue(stateFile.delete())
+        assertTrue(keysetFile.delete())
+
+        store.write(TestPayload(label = "after-erase", counter = 2))
+        assertTrue(keysetFile.exists() && keysetFile.length() > 0L)
+        assertTrue(stateFile.exists() && stateFile.length() > 0L)
+
+        val coldStartStore = newStore(keyProvider = { key }, recoverOnCorruption = true)
+        assertEquals(TestPayload(label = "after-erase", counter = 2), coldStartStore.read())
+        assertFalse(coldStartStore.consumeRecoverySignal())
+    }
+
+    @Test
+    fun `external keyset replacement invalidates cached AEAD for reads and subsequent writes`() {
+        val key = testWrappingKey()
+        val liveStore = newStore(keyProvider = { key }, recoverOnCorruption = true)
+        val replacementStore = newStore(keyProvider = { key }, recoverOnCorruption = true)
+
+        liveStore.write(TestPayload(label = "v1", counter = 1))
+        assertEquals(TestPayload(label = "v1", counter = 1), liveStore.read())
+
+        replacementStore.clear(deleteKeyset = true)
+        replacementStore.write(TestPayload(label = "v2-replaced", counter = 2))
+
+        assertEquals(TestPayload(label = "v2-replaced", counter = 2), liveStore.read())
+        assertFalse(liveStore.consumeRecoverySignal())
+
+        liveStore.write(TestPayload(label = "v3-after-replace", counter = 3))
+        val coldStartStore = newStore(keyProvider = { key }, recoverOnCorruption = true)
+        assertEquals(TestPayload(label = "v3-after-replace", counter = 3), coldStartStore.read())
+        assertFalse(coldStartStore.consumeRecoverySignal())
+    }
+
+    @Test
+    fun `throwaway instance clear with deleteKeyset invalidates live store AEAD cache`() {
+        val key = testWrappingKey()
+        val liveStore = newStore(keyProvider = { key }, recoverOnCorruption = true)
+        val throwawayStore = newStore(keyProvider = { key }, recoverOnCorruption = true)
+        val keysetFile = File(tempDir, "test_keyset.enc")
+        val stateFile = File(tempDir, "test_state.enc")
+
+        liveStore.write(TestPayload(label = "live-v1", counter = 10))
+        assertEquals(TestPayload(label = "live-v1", counter = 10), liveStore.read())
+
+        throwawayStore.clear(deleteKeyset = true)
+        assertFalse(keysetFile.exists())
+        assertFalse(stateFile.exists())
+        assertEquals(TestPayload(), liveStore.read())
+
+        liveStore.write(TestPayload(label = "live-v2", counter = 20))
+        val coldStartStore = newStore(keyProvider = { key }, recoverOnCorruption = true)
+        assertEquals(TestPayload(label = "live-v2", counter = 20), coldStartStore.read())
+        assertFalse(coldStartStore.consumeRecoverySignal())
+    }
+
+    @Test
+    fun `zero byte truncated keyset file triggers recovery instead of serving stale AEAD`() {
+        val key = testWrappingKey()
+        val store = newStore(keyProvider = { key }, recoverOnCorruption = true)
+        val keysetFile = File(tempDir, "test_keyset.enc")
+
+        store.write(TestPayload(label = "initial", counter = 1))
+        assertEquals(TestPayload(label = "initial", counter = 1), store.read())
+
+        keysetFile.writeBytes(ByteArray(0))
+        assertEquals(0L, keysetFile.length())
+
+        store.write(TestPayload(label = "recovered", counter = 2))
+        assertTrue(store.consumeRecoverySignal())
+        assertTrue(keysetFile.exists() && keysetFile.length() > 0L)
+
+        val coldStartStore = newStore(keyProvider = { key }, recoverOnCorruption = true)
+        assertEquals(TestPayload(label = "recovered", counter = 2), coldStartStore.read())
+        assertFalse(coldStartStore.consumeRecoverySignal())
+    }
+
     companion object {
         private val TEST_AAD = "privatesms_encrypted_json_store_test_v1".toByteArray(Charsets.UTF_8)
     }
