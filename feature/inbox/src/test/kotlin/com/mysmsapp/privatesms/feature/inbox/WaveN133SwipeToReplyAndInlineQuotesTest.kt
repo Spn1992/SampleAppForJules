@@ -975,11 +975,8 @@ private fun createTestScheduledDispatcher(
         }
     val notificationHelper =
         ScheduleNotificationHelper::class.java.constructors
-            .first {
-                it.parameterCount == 3 &&
-                    it.parameterTypes[1].name.endsWith("VaultAuthSessionManager") &&
-                    it.parameterTypes[2].name.endsWith("NotificationPreviewPreferencesStore")
-            }.newInstance(context, null, null) as ScheduleNotificationHelper
+            .first { it.parameterCount == 3 && it.parameterTypes[1].name.endsWith("VaultAuthSessionManager") }
+            .newInstance(context, null, null) as ScheduleNotificationHelper
     val smsRoleController = createHeldSmsRoleController(context)
     val smsRadioTransport =
         object : SmsRadioTransport {
