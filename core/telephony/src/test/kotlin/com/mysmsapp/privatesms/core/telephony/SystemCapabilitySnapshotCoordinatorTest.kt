@@ -74,10 +74,7 @@ class SystemCapabilitySnapshotCoordinatorTest {
                 val first = async(Dispatchers.Default) { coordinator.refresh() }
                 assertTrue(enteredLatch.await(5, TimeUnit.SECONDS))
                 val second =
-                    async(
-                        context = Dispatchers.Default,
-                        start = CoroutineStart.UNDISPATCHED,
-                    ) {
+                    async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
                         coordinator.refresh()
                     }
                 releaseLatch.countDown()
