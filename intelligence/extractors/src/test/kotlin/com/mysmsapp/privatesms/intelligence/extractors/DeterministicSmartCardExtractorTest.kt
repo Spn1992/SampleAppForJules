@@ -1071,3 +1071,242 @@ class CancelledBookingSmartCardExtractorTest {
         }
     }
 }
+
+class CueOrderingAndRegressionSmartCardExtractorTest {
+    private val extractor = DeterministicSmartCardExtractor()
+    private val istZone = ZoneId.of("Asia/Kolkata")
+    private val anchorMillis: Long =
+        LocalDate
+            .of(2026, 12, 10)
+            .atTime(10, 0)
+            .atZone(istZone)
+            .toInstant()
+            .toEpochMilli()
+
+    @Test
+    fun `suppresses paid-receipt edge cases across trigger words`() {
+        val suppressedReceipts =
+            listOf(
+                "AX-HDFCBK-S" to "Thank you for paying your HDFC Credit Card XX4821 bill of Rs 12,000 on 15-Dec-2026.",
+                "JD-LICIND-S" to "Your LIC Insurance Policy 887766554 has been renewed on 20-Dec-2026.",
+                "AX-SBICRD-S" to "Rs 9,500 credited to your SBI credit card XX4821 on 18-Dec-2026.",
+                "AD-BESCOM-G" to "BESCOM Electricity Bill for CA 123456789 payment successful on 15-Dec-2026.",
+                "VM-BAJAJF-S" to "Bajaj Finserv Loan EMI Rs 12,500 payment received on 17-Dec-2026.",
+            )
+        suppressedReceipts.forEachIndexed { idx, (sender, body) ->
+            val card =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:edge-paid-$idx",
+                        sender = sender,
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNull(card, "Expected paid receipt to be suppressed: $body")
+        }
+    }
+
+    @Test
+    fun `preserves bills with conditional paid disclaimers`() {
+        val allowedDisclaimers =
+            listOf(
+                Triple(
+                    "AD-BESCOM-G",
+                    "BESCOM Electricity Bill for CA 123456789 of Rs. 1,840 is due by 15-Dec-2026. " +
+                        "Kindly disregard this reminder if payment is already made.",
+                    SmartCardCategory.UTILITY_BILL,
+                ),
+                Triple(
+                    "AX-HDFCBK-S",
+                    "HDFC Bank Credit Card XX4821 bill of Rs 18,450 due by 22-Dec-2026. " +
+                        "If you have already paid, please ignore.",
+                    SmartCardCategory.CREDIT_CARD_BILL,
+                ),
+                Triple(
+                    "JD-LICIND-S",
+                    "LIC Insurance Policy 887766554 renewal premium Rs 15,000 due by 28-Dec-2026. " +
+                        "Ignore if premium paid.",
+                    SmartCardCategory.INSURANCE_RENEWAL,
+                ),
+            )
+        allowedDisclaimers.forEachIndexed { idx, (sender, body, expectedCategory) ->
+            val card =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:edge-disclaimer-$idx",
+                        sender = sender,
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull(card, "Expected disclaimer bill to extract: $body")
+            assertEquals(expectedCategory, card!!.category)
+        }
+    }
+
+    @Test
+    fun `extracts flight-code-only messages without generic flight or boarding keywords`() {
+        val codeWithAirline =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:flt-code-only-1",
+                    sender = "VM-INDIGO-S",
+                    body = "Your 6E-204 BLR to DEL on 18 Dec 2026 at 07:15 AM is confirmed. PNR AB12CD.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(codeWithAirline)
+        assertEquals(SmartCardCategory.FLIGHT, codeWithAirline!!.category)
+        assertEquals(ExtractionConfidence.HIGH, codeWithAirline.confidence)
+        assertEquals("IndiGo", codeWithAirline.providerName)
+        assertTrue(codeWithAirline.title.contains("6E-204"))
+
+        val codeWithoutMatchedAirline =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:flt-code-only-2",
+                    sender = "AX-TRAVEL-S",
+                    body = "Itinerary update: 6E204 BOM to DEL on 19 Dec 2026 at 08:30 AM confirmed.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(codeWithoutMatchedAirline)
+        assertEquals(SmartCardCategory.FLIGHT, codeWithoutMatchedAirline!!.category)
+        assertEquals("Airline", codeWithoutMatchedAirline.providerName)
+        assertTrue(codeWithoutMatchedAirline.title.contains("6E204"))
+    }
+
+    @Test
+    fun `extracts bus operator messages without generic bus keywords and generic bus keyword messages`() {
+        val operatorOnly =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:bus-op-only",
+                    sender = "AX-KSRTCB-S",
+                    body = "KSRTC confirmed! Booking ID KS99887 from Bengaluru to Mysuru on 16-Dec-2026 07:30.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(operatorOnly)
+        assertEquals(SmartCardCategory.BUS, operatorOnly!!.category)
+        assertEquals("KSRTC", operatorOnly.providerName)
+        assertEquals(ExtractionConfidence.HIGH, operatorOnly.confidence)
+
+        val keywordWithOperator =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:bus-kw-op",
+                    sender = "AX-REDBUS-S",
+                    body = "redBus bus ticket confirmed for 17-Dec-2026 21:00 from Pune to Mumbai. Booking RB12345.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(keywordWithOperator)
+        assertEquals(SmartCardCategory.BUS, keywordWithOperator!!.category)
+        assertEquals("redBus", keywordWithOperator.providerName)
+
+        val keywordOnly =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:bus-kw-only",
+                    sender = "AX-TRAVEL-S",
+                    body = "Your bus ticket from Chennai to Bengaluru is confirmed for 18-Dec-2026 20:00.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(keywordOnly)
+        assertEquals(SmartCardCategory.BUS, keywordOnly!!.category)
+        assertEquals("Bus Operator", keywordOnly.providerName)
+    }
+
+    @Test
+    fun `rejects provider-only utility and movie messages lacking required due or ticket cues`() {
+        val utilityWithoutDueCue =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:util-no-due",
+                    sender = "AD-BESCOM-G",
+                    body = "BESCOM scheduled maintenance notice for your area on 15-Dec-2026 from 10:00 to 14:00.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNull(utilityWithoutDueCue)
+
+        val movieWithoutTicketCue =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:movie-no-ticket",
+                    sender = "JD-BMSHOW-S",
+                    body = "BookMyShow weekend newsletter for 15-Dec-2026: check out new events in your city.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNull(movieWithoutTicketCue)
+
+        val movieWithProviderAndSeat =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:movie-seat",
+                    sender = "JD-BMSHOW-S",
+                    body = "BookMyShow: PVR Orion on 14-Dec-2026 07:30 PM. Seat F12 confirmed. Booking BMS77889.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(movieWithProviderAndSeat)
+        assertEquals(SmartCardCategory.MOVIE, movieWithProviderAndSeat!!.category)
+        assertEquals("BookMyShow", movieWithProviderAndSeat.providerName)
+    }
+
+    @Test
+    fun `rejects 10000 non-matching commercial SMS messages cleanly and within latency budget`() {
+        val templates =
+            listOf(
+                "AX-HDFCBK-T" to "Rs 450.00 debited from A/c XX4821 on 10-Dec-26 to VPA coffee@upi Ref 123456789012.",
+                "VM-ICICIB-T" to "Your ICICI Bank A/c XX9012 available balance is INR 54,320.15 as of 10-Dec-2026.",
+                "AD-SBIINB-S" to "Dear Customer, your net banking login from Chrome on Linux was successful.",
+                "JD-ZOMATO-S" to "Your Zomato order #ZM992211 has been picked up by the delivery partner.",
+                "AX-SWIGGY-S" to "Thanks for rating your Swiggy Instamart order! We value your feedback.",
+                "VM-PAYTMB-T" to "Received Rs 1,200.00 in your Paytm Payments Bank account from friend@upi.",
+                "AD-AIRTEL-S" to "You have used 50% of your daily 2GB high-speed data quota on Airtel.",
+                "AX-MYNTRA-S" to "Your Myntra return request #MYN442211 has been approved for pickup.",
+            )
+        val batch =
+            List(10_000) { idx ->
+                val (sender, body) = templates[idx % templates.size]
+                SmartCardInput(
+                    smsId = "sms:nonmatch-$idx",
+                    sender = sender,
+                    body = body,
+                    timestampEpochMillis = anchorMillis,
+                    parsedHeader = TraiHeaderParser.parse(sender),
+                    zoneId = istZone,
+                )
+            }
+
+        // Warmup JIT before timing
+        for (i in 0 until 500) {
+            assertNull(extractor.extract(batch[i]))
+        }
+
+        val startNanos = System.nanoTime()
+        var matched = 0
+        for (item in batch) {
+            if (extractor.extract(item) != null) matched++
+        }
+        val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000.0
+
+        assertEquals(0, matched)
+        assertTrue(elapsedMs < 5_000.0, "Expected 10,000 non-matching SMS < 5000 ms, actual ${"%.2f".format(elapsedMs)} ms")
+    }
+}

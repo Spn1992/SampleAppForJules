@@ -7,6 +7,7 @@ internal object BillAndFinanceSmartCardRules {
     private val DEFAULT_BILL_TIME: LocalTime = LocalTime.of(9, 0)
 
     fun extract(ctx: ExtractionContext): ExtractedSmartCard? {
+        if (BILL_OR_FINANCE_CUES.none { ctx.lower.contains(it) }) return null
         if (isAlreadyPaidReceipt(ctx.lower)) return null
         return extractCreditCardBill(ctx)
             ?: extractLoanEmi(ctx)
@@ -15,11 +16,18 @@ internal object BillAndFinanceSmartCardRules {
     }
 
     private fun isAlreadyPaidReceipt(lower: String): Boolean {
+        if (ALREADY_PAID_TRIGGER_WORDS.none { lower.contains(it) }) return false
         if (FUTURE_DEBIT_PHRASES.any { lower.contains(it) }) return false
-        var sanitized = CONDITIONAL_PAID_DISCLAIMER_REGEX.replace(lower, " ")
+        var sanitized =
+            if (lower.contains("if")) {
+                CONDITIONAL_PAID_DISCLAIMER_REGEX.replace(lower, " ")
+            } else {
+                lower
+            }
         if (SmartCardParsingSupport.DUE_DATE_CUE_REGEX.containsMatchIn(sanitized)) {
             sanitized = HISTORICAL_PAYMENT_REGEX.replace(sanitized, " ")
         }
+        if (ALREADY_PAID_TRIGGER_WORDS.none { sanitized.contains(it) }) return false
         return ALREADY_PAID_PHRASES.any { sanitized.contains(it) } ||
             ALREADY_PAID_REGEXES.any { it.containsMatchIn(sanitized) }
     }
@@ -137,10 +145,9 @@ internal object BillAndFinanceSmartCardRules {
     }
 
     private fun extractUtilityBill(ctx: ExtractionContext): ExtractedSmartCard? {
+        if (UTILITY_DUE_WORDS.none { ctx.lower.contains(it) }) return null
         val detected = SmartCardParsingSupport.matchProvider(UTILITY_BILLER_MATCHERS, ctx.lower, ctx.entityCode)
-        val hasUtilitySignal = detected != null || UTILITY_KEYWORDS.any { ctx.lower.contains(it) }
-        val hasActionableCue = UTILITY_DUE_WORDS.any { ctx.lower.contains(it) }
-        if (!hasUtilitySignal || !hasActionableCue) return null
+        if (detected == null && UTILITY_KEYWORDS.none { ctx.lower.contains(it) }) return null
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
         val eventMillis =
@@ -183,6 +190,8 @@ internal object BillAndFinanceSmartCardRules {
     private val EMI_WORD_REGEX = Regex("\\bemi\\b")
     private val LAST4_REGEX = Regex("(?i)\\b(?:xx|x{2,4}|ending(?:\\s+in)?)\\s*(\\d{4})\\b")
 
+    private val BILL_OR_FINANCE_CUES = listOf("due", "bill", "statement", "recharge", "emi", "premium", "renewal")
+    private val ALREADY_PAID_TRIGGER_WORDS = listOf("paid", "payment", "paying", "credited", "renewed")
     private val CARD_CUES = listOf("credit card", "card xx", "card ending")
     private val BILL_CUES = listOf("due", "statement", "bill")
     private val EMI_CUES = listOf("due", "payable", "loan")
