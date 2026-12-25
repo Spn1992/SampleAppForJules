@@ -2373,23 +2373,6 @@ class SettingsViewModel private constructor(
         }
     }
 
-    fun onRefreshNotificationChannels(channels: List<NotificationChannelStatus>) {
-        _uiState.update { it.copy(notificationChannels = channels) }
-        if (_uiState.value.perSimNotificationChannelsEnabled) {
-            viewModelScope.launch(ioDispatcher) {
-                val sims = loadCurrentActiveSims()
-                val simChannels = ensureAndReadSimSlotChannels(sims)
-                _uiState.update { current ->
-                    current.copy(
-                        activeSims = sims,
-                        simNotificationChannels =
-                            if (current.perSimNotificationChannelsEnabled) simChannels else emptyList(),
-                    )
-                }
-            }
-        }
-    }
-
     fun onSelectDefaultInboxTab(tab: InboxFilterTab) {
         _uiState.update {
             it.copy(
