@@ -22,7 +22,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -208,13 +208,13 @@ internal fun PassbookIouLedgerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = selectedFilter == PassbookIouFilter.OPEN,
                         onClick = { selectedFilter = PassbookIouFilter.OPEN },
                         label = { Text(stringResource(R.string.passbook_iou_filter_open, summary.openCounterpartyCount)) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.FILTER_OPEN),
                     )
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = selectedFilter == PassbookIouFilter.SETTLED,
                         onClick = { selectedFilter = PassbookIouFilter.SETTLED },
                         label = {
@@ -222,7 +222,7 @@ internal fun PassbookIouLedgerCard(
                         },
                         modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.FILTER_SETTLED),
                     )
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = selectedFilter == PassbookIouFilter.ALL,
                         onClick = { selectedFilter = PassbookIouFilter.ALL },
                         label = { Text(stringResource(R.string.passbook_iou_filter_all, summary.counterparties.size)) },
@@ -660,13 +660,13 @@ internal fun PassbookIouEditorDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = direction == PassbookIouDirection.LENT,
                         onClick = { direction = PassbookIouDirection.LENT },
                         label = { Text(stringResource(R.string.passbook_iou_direction_lent)) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.EDITOR_DIRECTION_LENT),
                     )
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = direction == PassbookIouDirection.BORROWED,
                         onClick = { direction = PassbookIouDirection.BORROWED },
                         label = { Text(stringResource(R.string.passbook_iou_direction_borrowed)) },
@@ -917,7 +917,7 @@ internal fun PassbookIouSettlementSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                FilterChip(
+                PrivateSmsFilterChip(
                     selected = !linkTransactionMode,
                     onClick = {
                         linkTransactionMode = false
@@ -927,7 +927,7 @@ internal fun PassbookIouSettlementSheet(
                     label = { Text(stringResource(R.string.passbook_iou_settlement_mode_cash)) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.SETTLEMENT_MODE_CASH),
                 )
-                FilterChip(
+                PrivateSmsFilterChip(
                     selected = linkTransactionMode,
                     onClick = {
                         linkTransactionMode = true
