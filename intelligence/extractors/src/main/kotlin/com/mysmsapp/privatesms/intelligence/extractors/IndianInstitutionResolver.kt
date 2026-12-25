@@ -30,7 +30,7 @@ internal object IndianInstitutionResolver {
                 val code = header.principalCode
                 val resolvedBank =
                     if (code.isNotBlank()) {
-                        EXACT_BANK_PRINCIPAL_CODES[code] ?: matchFirstToken(code, BANK_PRINCIPAL_PREFIXES)
+                        EXACT_BANK_PRINCIPAL_CODES[code] ?: BANK_PRINCIPAL_PREFIX_AUTOMATON.findFirstMatch(code)
                     } else {
                         null
                     } ?: resolveBankByText(lower)
@@ -45,13 +45,13 @@ internal object IndianInstitutionResolver {
         val code = header.principalCode
         if (code.isNotBlank()) {
             EXACT_CARD_ISSUER_CODES[code]?.let { return it }
-            matchFirstToken(code, CARD_ISSUER_PRINCIPAL_PREFIXES)?.let { return it }
+            CARD_ISSUER_PRINCIPAL_PREFIX_AUTOMATON.findFirstMatch(code)?.let { return it }
         }
         return resolveCardIssuerByText(lower)
     }
 
     fun resolveCounterpartyCardIssuer(lower: String): String? {
-        matchFirstToken(lower, CARD_ISSUER_VPA_TOKENS)?.let { return it }
+        CARD_ISSUER_VPA_AUTOMATON.findFirstMatch(lower)?.let { return it }
         if (lower.contains("card")) {
             CARD_TARGET_ISSUER_REGEX.find(lower)?.groupValues?.getOrNull(1)?.let { phrase ->
                 resolveCardIssuerByText(phrase)?.let { return it }
@@ -84,91 +84,14 @@ internal object IndianInstitutionResolver {
         header: TraiSenderHeader?,
         lower: String,
     ): String? {
-        matchFirstToken(lower, WALLET_TEXT_TOKENS)?.let { return it }
+        WALLET_TEXT_AUTOMATON.findFirstMatch(lower)?.let { return it }
         val principalCode = header?.principalCode.orEmpty()
-        return if (principalCode.isNotBlank()) matchFirstToken(principalCode, WALLET_PRINCIPAL_TOKENS) else null
+        return if (principalCode.isNotBlank()) WALLET_PRINCIPAL_AUTOMATON.findFirstMatch(principalCode) else null
     }
 
-    private fun matchFirstToken(
-        haystack: String,
-        tokens: List<Pair<String, String>>,
-    ): String? {
-        for ((token, value) in tokens) {
-            if (haystack.contains(token)) return value
-        }
-        return null
-    }
+    private fun resolveBankByText(lower: String): String? = BANK_TEXT_AUTOMATON.findFirstMatch(lower)
 
-    @Suppress("CyclomaticComplexMethod")
-    private fun resolveBankByText(lower: String): String? =
-        when {
-            lower.contains("hdfc") -> "HDFC Bank"
-            lower.contains("icici") -> "ICICI Bank"
-            lower.contains("kotak") -> "Kotak Bank"
-            lower.contains("axis") && !lower.contains("cred.club@axis") -> "Axis Bank"
-            lower.contains("state bank") ||
-                (lower.contains("sbi") && !lower.contains("sbicard@") && !lower.contains("sbi card")) -> "SBI Bank"
-            lower.contains("punjab national") || (lower.contains("pnb") && PNB_WORD_REGEX.containsMatchIn(lower)) -> "PNB Bank"
-            lower.contains("bank of baroda") || (lower.contains("bob") && BOB_WORD_REGEX.containsMatchIn(lower)) -> "Bank of Baroda"
-            lower.contains("canara") -> "Canara Bank"
-            lower.contains("union bank") -> "Union Bank of India"
-            lower.contains("bank of india") -> "Bank of India"
-            lower.contains("indian bank") -> "Indian Bank"
-            lower.contains("central bank") -> "Central Bank of India"
-            lower.contains("indian overseas") || (lower.contains("iob") && IOB_WORD_REGEX.containsMatchIn(lower)) -> "Indian Overseas Bank"
-            lower.contains("uco bank") -> "UCO Bank"
-            lower.contains("bank of maharashtra") -> "Bank of Maharashtra"
-            lower.contains("indusind") -> "IndusInd Bank"
-            lower.contains("yes bank") -> "Yes Bank"
-            lower.contains("idfc") -> "IDFC First Bank"
-            lower.contains("federal bank") -> "Federal Bank"
-            lower.contains("rbl bank") -> "RBL Bank"
-            lower.contains("bandhan") -> "Bandhan Bank"
-            lower.contains("south indian bank") -> "South Indian Bank"
-            lower.contains("karnataka bank") -> "Karnataka Bank"
-            lower.contains("karur vysya") || (lower.contains("kvb") && KVB_WORD_REGEX.containsMatchIn(lower)) -> "Karur Vysya Bank"
-            lower.contains("city union bank") -> "City Union Bank"
-            lower.contains("idbi") -> "IDBI Bank"
-            lower.contains("au small finance") || lower.contains("au bank") -> "AU Small Finance Bank"
-            lower.contains("equitas") -> "Equitas Small Finance Bank"
-            lower.contains("ujjivan") -> "Ujjivan Small Finance Bank"
-            lower.contains("standard chartered") || lower.contains("stanchart") -> "Standard Chartered"
-            lower.contains("hsbc") -> "HSBC"
-            lower.contains("citibank") || lower.contains("citi bank") -> "Citibank"
-            lower.contains("dbs bank") || lower.contains("digibank") -> "DBS Bank"
-            lower.contains("airtel payments bank") -> "Airtel Payments Bank"
-            lower.contains("jio payments bank") -> "Jio Payments Bank"
-            lower.contains("paytm payments bank") -> "Paytm Payments Bank"
-            lower.contains("india post payments") || lower.contains("ippb") -> "India Post Payments Bank"
-            else -> null
-        }
-
-    @Suppress("CyclomaticComplexMethod")
-    private fun resolveCardIssuerByText(lower: String): String? =
-        when {
-            lower.contains("sbi") || lower.contains("state bank") -> "SBI"
-            lower.contains("hdfc") -> "HDFC"
-            lower.contains("icici") -> "ICICI"
-            lower.contains("axis") && !lower.contains("cred.club@axis") -> "Axis"
-            lower.contains("kotak") -> "Kotak"
-            lower.contains("amex") || lower.contains("american express") -> "Amex"
-            lower.contains("idfc") -> "IDFC First"
-            lower.contains("indusind") -> "IndusInd"
-            lower.contains("yes bank") -> "Yes Bank"
-            lower.contains("rbl") -> "RBL"
-            lower.contains("federal") -> "Federal Bank"
-            lower.contains("pnb") || lower.contains("punjab national") -> "PNB"
-            lower.contains("bank of baroda") || (lower.contains("bob") && BOB_WORD_REGEX.containsMatchIn(lower)) -> "Bank of Baroda"
-            lower.contains("canara") -> "Canara Bank"
-            lower.contains("union bank") -> "Union Bank"
-            lower.contains("au bank") || lower.contains("au small finance") -> "AU Bank"
-            lower.contains("standard chartered") || lower.contains("stanchart") -> "Standard Chartered"
-            lower.contains("hsbc") -> "HSBC"
-            lower.contains("citibank") || lower.contains("citi ") -> "Citibank"
-            lower.contains("onecard") || lower.contains("one card") -> "OneCard"
-            lower.contains("bajaj finserv") -> "Bajaj Finserv"
-            else -> null
-        }
+    private fun resolveCardIssuerByText(lower: String): String? = CARD_ISSUER_TEXT_AUTOMATON.findFirstMatch(lower)
 
     private fun formatSenderFallback(
         header: TraiSenderHeader,
@@ -181,8 +104,90 @@ internal object IndianInstitutionResolver {
         return if (suffix != null) "${header.principalCode} $suffix" else header.principalCode
     }
 
-    private val WALLET_TEXT_TOKENS =
-        listOf(
+    private val BANK_TEXT_AUTOMATON: AsciiAhoCorasickMatcher =
+        AsciiAhoCorasickMatcher
+            .Builder()
+            .apply {
+                addPatterns("HDFC Bank", "hdfc")
+                addPatterns("ICICI Bank", "icici")
+                addPatterns("Kotak Bank", "kotak")
+                addGuardedPattern("Axis Bank", "axis", "cred.club@axis")
+                val sbi = addValue("SBI Bank")
+                addPattern(sbi, "state bank")
+                addGuardedPattern(sbi, "sbi", "sbicard@", "sbi card")
+                val pnb = addValue("PNB Bank")
+                addPattern(pnb, "punjab national")
+                addPattern(pnb, "pnb", requireWordBoundary = true)
+                val bob = addValue("Bank of Baroda")
+                addPattern(bob, "bank of baroda")
+                addPattern(bob, "bob", requireWordBoundary = true)
+                addPatterns("Canara Bank", "canara")
+                addPatterns("Union Bank of India", "union bank")
+                addPatterns("Bank of India", "bank of india")
+                addPatterns("Indian Bank", "indian bank")
+                addPatterns("Central Bank of India", "central bank")
+                val iob = addValue("Indian Overseas Bank")
+                addPattern(iob, "indian overseas")
+                addPattern(iob, "iob", requireWordBoundary = true)
+                addPatterns("UCO Bank", "uco bank")
+                addPatterns("Bank of Maharashtra", "bank of maharashtra")
+                addPatterns("IndusInd Bank", "indusind")
+                addPatterns("Yes Bank", "yes bank")
+                addPatterns("IDFC First Bank", "idfc")
+                addPatterns("Federal Bank", "federal bank")
+                addPatterns("RBL Bank", "rbl bank")
+                addPatterns("Bandhan Bank", "bandhan")
+                addPatterns("South Indian Bank", "south indian bank")
+                addPatterns("Karnataka Bank", "karnataka bank")
+                val kvb = addValue("Karur Vysya Bank")
+                addPattern(kvb, "karur vysya")
+                addPattern(kvb, "kvb", requireWordBoundary = true)
+                addPatterns("City Union Bank", "city union bank")
+                addPatterns("IDBI Bank", "idbi")
+                addPatterns("AU Small Finance Bank", "au small finance", "au bank")
+                addPatterns("Equitas Small Finance Bank", "equitas")
+                addPatterns("Ujjivan Small Finance Bank", "ujjivan")
+                addPatterns("Standard Chartered", "standard chartered", "stanchart")
+                addPatterns("HSBC", "hsbc")
+                addPatterns("Citibank", "citibank", "citi bank")
+                addPatterns("DBS Bank", "dbs bank", "digibank")
+                addPatterns("Airtel Payments Bank", "airtel payments bank")
+                addPatterns("Jio Payments Bank", "jio payments bank")
+                addPatterns("Paytm Payments Bank", "paytm payments bank")
+                addPatterns("India Post Payments Bank", "india post payments", "ippb")
+            }.build()
+
+    private val CARD_ISSUER_TEXT_AUTOMATON: AsciiAhoCorasickMatcher =
+        AsciiAhoCorasickMatcher
+            .Builder()
+            .apply {
+                addPatterns("SBI", "sbi", "state bank")
+                addPatterns("HDFC", "hdfc")
+                addPatterns("ICICI", "icici")
+                addGuardedPattern("Axis", "axis", "cred.club@axis")
+                addPatterns("Kotak", "kotak")
+                addPatterns("Amex", "amex", "american express")
+                addPatterns("IDFC First", "idfc")
+                addPatterns("IndusInd", "indusind")
+                addPatterns("Yes Bank", "yes bank")
+                addPatterns("RBL", "rbl")
+                addPatterns("Federal Bank", "federal")
+                addPatterns("PNB", "pnb", "punjab national")
+                val bob = addValue("Bank of Baroda")
+                addPattern(bob, "bank of baroda")
+                addPattern(bob, "bob", requireWordBoundary = true)
+                addPatterns("Canara Bank", "canara")
+                addPatterns("Union Bank", "union bank")
+                addPatterns("AU Bank", "au bank", "au small finance")
+                addPatterns("Standard Chartered", "standard chartered", "stanchart")
+                addPatterns("HSBC", "hsbc")
+                addPatterns("Citibank", "citibank", "citi ")
+                addPatterns("OneCard", "onecard", "one card")
+                addPatterns("Bajaj Finserv", "bajaj finserv")
+            }.build()
+
+    private val WALLET_TEXT_AUTOMATON: AsciiAhoCorasickMatcher =
+        AsciiAhoCorasickMatcher.fromTokenPairs(
             "amazon" to "Amazon Pay Wallet",
             "phonepe" to "PhonePe Wallet",
             "paytm" to "Paytm Wallet",
@@ -195,8 +200,8 @@ internal object IndianInstitutionResolver {
             "olamoney" to "Ola Money Wallet",
         )
 
-    private val WALLET_PRINCIPAL_TOKENS =
-        listOf(
+    private val WALLET_PRINCIPAL_AUTOMATON: AsciiAhoCorasickMatcher =
+        AsciiAhoCorasickMatcher.fromTokenPairs(
             "AMZPAY" to "Amazon Pay Wallet",
             "AMAZON" to "Amazon Pay Wallet",
             "PHONPE" to "PhonePe Wallet",
@@ -275,8 +280,8 @@ internal object IndianInstitutionResolver {
             "IPPB" to "India Post Payments Bank",
         )
 
-    private val BANK_PRINCIPAL_PREFIXES =
-        listOf(
+    private val BANK_PRINCIPAL_PREFIX_AUTOMATON: AsciiAhoCorasickMatcher =
+        AsciiAhoCorasickMatcher.fromTokenPairs(
             "HDFC" to "HDFC Bank",
             "ICICI" to "ICICI Bank",
             "KOTAK" to "Kotak Bank",
@@ -324,8 +329,8 @@ internal object IndianInstitutionResolver {
             "BAJAJF" to "Bajaj Finserv",
         )
 
-    private val CARD_ISSUER_PRINCIPAL_PREFIXES =
-        listOf(
+    private val CARD_ISSUER_PRINCIPAL_PREFIX_AUTOMATON: AsciiAhoCorasickMatcher =
+        AsciiAhoCorasickMatcher.fromTokenPairs(
             "SBI" to "SBI",
             "HDFC" to "HDFC",
             "ICICI" to "ICICI",
@@ -343,8 +348,8 @@ internal object IndianInstitutionResolver {
             "CITI" to "Citibank",
         )
 
-    private val CARD_ISSUER_VPA_TOKENS =
-        listOf(
+    private val CARD_ISSUER_VPA_AUTOMATON: AsciiAhoCorasickMatcher =
+        AsciiAhoCorasickMatcher.fromTokenPairs(
             "sbicard@" to "SBI",
             "hdfccard@" to "HDFC",
             "icicicard@" to "ICICI",
@@ -359,11 +364,6 @@ internal object IndianInstitutionResolver {
             "bobcard@" to "Bank of Baroda",
             "pnbcard@" to "PNB",
         )
-
-    private val PNB_WORD_REGEX = Regex("\\bpnb\\b")
-    private val BOB_WORD_REGEX = Regex("\\bbob\\b")
-    private val IOB_WORD_REGEX = Regex("\\biob\\b")
-    private val KVB_WORD_REGEX = Regex("\\bkvb\\b")
 
     private val CARD_TARGET_ISSUER_REGEX =
         Regex("(?:towards|for|to)\\s+(?:your\\s+)?([a-z0-9 ]{2,30}?)\\s*(?:rupay\\s+)?(?:credit\\s+)?card\\b")
