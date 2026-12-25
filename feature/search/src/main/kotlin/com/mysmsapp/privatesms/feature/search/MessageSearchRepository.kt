@@ -100,6 +100,29 @@ data class SearchFilterCriteria(
     val hasCustomDateRange: Boolean
         get() = customStartMillis != null || customEndMillis != null
 
+    val normalizedCustomFolderName: String?
+        get() = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Enforces mutual exclusion between built-in [category] and [customFolderName].
+     * When a non-blank [customFolderName] is present, any conflicting [category] is cleared
+     * because custom folder messages are classified under [SmsCategory.CUSTOM_FOLDER].
+     */
+    fun normalizedDestination(): SearchFilterCriteria {
+        val folder = normalizedCustomFolderName
+        return if (folder != null) {
+            if (category != null || customFolderName != folder) {
+                copy(category = null, customFolderName = folder)
+            } else {
+                this
+            }
+        } else if (customFolderName != null) {
+            copy(customFolderName = null)
+        } else {
+            this
+        }
+    }
+
     val hasActiveFilters: Boolean
         get() = activeFilterCount > 0
 
@@ -107,13 +130,12 @@ data class SearchFilterCriteria(
     val activeFilterCount: Int
         get() {
             var count = 0
-            if (category != null) count++
+            if (category != null || !customFolderName.isNullOrBlank()) count++
             if (dateRange != SearchDateRange.ANY || hasCustomDateRange) count++
             if (simFilter != SearchSimFilter.ANY) count++
             if (mediaFilter != SearchMediaFilter.ANY || attachmentsOnly) count++
             if (senderTypeFilter != SearchSenderTypeFilter.ANY) count++
             if (directionFilter != SearchDirectionFilter.ANY) count++
-            if (!customFolderName.isNullOrBlank()) count++
             if (contactFilter.isNotBlank()) count++
             if (starredOnly) count++
             if (unreadOnly) count++
@@ -568,8 +590,9 @@ class MessageSearchRepository private constructor(
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         maxScannedPages: Int = MAX_SCANNED_PAGES_PER_SEARCH,
     ): SearchQueryResults {
+        val normalizedFilters = filters.normalizedDestination()
         val trimmed = rawQuery.trim()
-        if (!canExecuteSearch(trimmed, filters)) {
+        if (!canExecuteSearch(trimmed, normalizedFilters)) {
             return SearchQueryResults(emptyList())
         }
 
@@ -577,7 +600,7 @@ class MessageSearchRepository private constructor(
         if (trimmed.isNotEmpty() && ftsMatchExpression == null) {
             return SearchQueryResults(emptyList())
         }
-        val draftThreadIndex = resolveDraftThreadIndexOrNull(filters.draftsOnly) ?: return SearchQueryResults(emptyList())
+        val draftThreadIndex = resolveDraftThreadIndexOrNull(normalizedFilters.draftsOnly) ?: return SearchQueryResults(emptyList())
 
         val effectivePageSize = pageSize.coerceAtLeast(1)
         val effectiveMaxScannedPages = maxScannedPages.coerceAtLeast(1)
@@ -585,14 +608,14 @@ class MessageSearchRepository private constructor(
             activeSimProvider
                 .getActiveSims()
                 .associate { it.subscriptionId to it.slotNumber }
-        val (minTimestampMillis, maxTimestampMillis) = resolveDateWindow(filters, nowMillis)
+        val (minTimestampMillis, maxTimestampMillis) = resolveDateWindow(normalizedFilters, nowMillis)
 
         val boundedDao = boundedQueryDao
         return when {
-            boundedDao != null && ftsMatchExpression == null && filters.starredOnly ->
+            boundedDao != null && ftsMatchExpression == null && normalizedFilters.starredOnly ->
                 executeBoundedStarredSearch(
                     boundedDao = boundedDao,
-                    filters = filters,
+                    filters = normalizedFilters,
                     minTimestampMillis = minTimestampMillis,
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
@@ -605,7 +628,7 @@ class MessageSearchRepository private constructor(
                 executeBoundedSearch(
                     boundedDao = boundedDao,
                     ftsMatchExpression = ftsMatchExpression,
-                    filters = filters,
+                    filters = normalizedFilters,
                     minTimestampMillis = minTimestampMillis,
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
@@ -618,7 +641,7 @@ class MessageSearchRepository private constructor(
             else ->
                 executeUnboundedSearch(
                     ftsMatchExpression = ftsMatchExpression,
-                    filters = filters,
+                    filters = normalizedFilters,
                     minTimestampMillis = minTimestampMillis,
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
@@ -839,6 +862,7 @@ class MessageSearchRepository private constructor(
             } else {
                 null
             }
+        val normalizedFilters = filters.normalizedDestination()
         return BoundedSqlFilterParams(
             minTimestampMillis = minTimestampMillis,
             maxTimestampMillis = maxTimestampMillis,
@@ -846,23 +870,23 @@ class MessageSearchRepository private constructor(
             hasFallbackSubIds = hasFallbackSubIds,
             fallbackSubIds = if (hasFallbackSubIds) matchingFallbackSubIds else BoundedMessageQueryDao.EMPTY_SUB_ID_SENTINEL,
             attachmentsOnly =
-                filters.attachmentsOnly ||
-                    filters.mediaFilter == SearchMediaFilter.ATTACHMENTS ||
-                    filters.mediaFilter == SearchMediaFilter.VIDEOS,
-            imagesOnly = filters.mediaFilter == SearchMediaFilter.IMAGES,
-            unreadOnly = filters.unreadOnly,
+                normalizedFilters.attachmentsOnly ||
+                    normalizedFilters.mediaFilter == SearchMediaFilter.ATTACHMENTS ||
+                    normalizedFilters.mediaFilter == SearchMediaFilter.VIDEOS,
+            imagesOnly = normalizedFilters.mediaFilter == SearchMediaFilter.IMAGES,
+            unreadOnly = normalizedFilters.unreadOnly,
             contactFilterPattern = sqlContactPattern,
             isOutbound =
-                when (filters.directionFilter) {
+                when (normalizedFilters.directionFilter) {
                     SearchDirectionFilter.ANY -> null
                     SearchDirectionFilter.SENT -> true
                     SearchDirectionFilter.RECEIVED -> false
                 },
-            amountOnly = filters.amountOnly,
-            linksOnly = filters.linksOnly,
-            category = filters.category?.name,
-            customFolderName = filters.customFolderName?.trim()?.takeIf { it.isNotEmpty() },
-            starredOnly = filters.starredOnly,
+            amountOnly = normalizedFilters.amountOnly,
+            linksOnly = normalizedFilters.linksOnly,
+            category = normalizedFilters.category?.name,
+            customFolderName = normalizedFilters.normalizedCustomFolderName,
+            starredOnly = normalizedFilters.starredOnly,
         )
     }
 
@@ -1498,23 +1522,24 @@ class MessageSearchRepository private constructor(
         savedStatusByAddress: Map<String, Boolean> = emptyMap(),
         draftThreadIndex: DraftThreadIndex = DraftThreadIndex.Empty,
     ): Boolean {
+        val normalizedFilters = filters.normalizedDestination()
         if (record.storageState != MessageStorageState.PROVIDER_BACKED) return false
-        if (filters.attachmentsOnly && !hasAttachment(record)) return false
-        if (filters.category != null && !matchesCategory(record, filters.category, categoriesByMetaId)) {
+        if (normalizedFilters.attachmentsOnly && !hasAttachment(record)) return false
+        if (normalizedFilters.category != null && !matchesCategory(record, normalizedFilters.category, categoriesByMetaId)) {
             return false
         }
-        val targetCustomFolder = filters.customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+        val targetCustomFolder = normalizedFilters.normalizedCustomFolderName
         if (targetCustomFolder != null && !matchesCustomFolder(record, targetCustomFolder, customFoldersByMetaId)) {
             return false
         }
-        if (filters.starredOnly) {
+        if (normalizedFilters.starredOnly) {
             val canonicalId = record.canonicalMessageId()
             if (canonicalId == null || canonicalId !in starredMessageIds) return false
         }
         return matchesPostFilters(
             record = record,
             candidateBody = candidateBody,
-            filters = filters,
+            filters = normalizedFilters,
             minTimestampMillis = minTimestampMillis,
             maxTimestampMillis = maxTimestampMillis,
             slotBySubId = slotBySubId,

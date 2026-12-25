@@ -1,8 +1,6 @@
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 class AndroidRoomConventionPluginTest {
@@ -13,25 +11,41 @@ class AndroidRoomConventionPluginTest {
     }
 
     @Test
-    fun `RoomSchemaArgProvider emits room schemaLocation argument and is not an inner class`(
-        @TempDir tempDir: File,
-    ) {
-        val schemasDir = File(tempDir, "schemas").apply { mkdirs() }
-        val provider = AndroidRoomConventionPlugin.RoomSchemaArgProvider(schemasDir)
-
-        assertEquals(listOf("room.schemaLocation=${schemasDir.path}"), provider.asArguments().toList())
-        assertFalse(AndroidRoomConventionPlugin.RoomSchemaArgProvider::class.isInner)
-    }
-
-    @Test
-    fun `AndroidRoomConventionPlugin omits obsolete KSP args and empty KTX redirects while keeping schema provider`() {
+    fun `AndroidRoomConventionPlugin applies androidx room plugin and configures RoomExtension schema directory`() {
         val pluginSource =
             File(repoRoot, "build-logic/convention/src/main/kotlin/AndroidRoomConventionPlugin.kt").readText()
 
         assertTrue(
-            pluginSource.contains("arg(RoomSchemaArgProvider(schemasDir))"),
-            "AndroidRoomConventionPlugin must keep RoomSchemaArgProvider configured in KspExtension",
+            pluginSource.contains("apply(\"androidx.room\")"),
+            "AndroidRoomConventionPlugin must apply the official androidx.room Gradle plugin",
         )
+        assertTrue(
+            pluginSource.contains("apply(\"com.google.devtools.ksp\")"),
+            "AndroidRoomConventionPlugin must apply KSP for Room annotation processing",
+        )
+        assertTrue(
+            pluginSource.contains("extensions.configure<RoomExtension>"),
+            "AndroidRoomConventionPlugin must configure RoomExtension",
+        )
+        assertTrue(
+            pluginSource.contains("schemaDirectory(\"\$projectDir/schemas\")"),
+            "AndroidRoomConventionPlugin must configure RoomExtension schemaDirectory to schemas",
+        )
+        assertFalse(
+            pluginSource.contains("RoomSchemaArgProvider"),
+            "AndroidRoomConventionPlugin must not retain manual RoomSchemaArgProvider",
+        )
+        assertFalse(
+            pluginSource.contains("room.schemaLocation"),
+            "AndroidRoomConventionPlugin must not manually wire room.schemaLocation KSP argument",
+        )
+    }
+
+    @Test
+    fun `AndroidRoomConventionPlugin omits obsolete KSP args and empty KTX redirects while keeping Room dependencies`() {
+        val pluginSource =
+            File(repoRoot, "build-logic/convention/src/main/kotlin/AndroidRoomConventionPlugin.kt").readText()
+
         assertTrue(
             pluginSource.contains("libs.findLibrary(\"androidx-room-runtime\")"),
             "AndroidRoomConventionPlugin must keep androidx-room-runtime dependency",
@@ -41,8 +55,16 @@ class AndroidRoomConventionPluginTest {
             "AndroidRoomConventionPlugin must use base androidx-sqlite dependency",
         )
         assertTrue(
+            pluginSource.contains("libs.findLibrary(\"sqlcipher-android\")"),
+            "AndroidRoomConventionPlugin must keep sqlcipher-android dependency",
+        )
+        assertTrue(
             pluginSource.contains("libs.findLibrary(\"androidx-room-compiler\")"),
             "AndroidRoomConventionPlugin must keep androidx-room-compiler KSP dependency",
+        )
+        assertTrue(
+            pluginSource.contains("libs.findLibrary(\"androidx-room-testing\")"),
+            "AndroidRoomConventionPlugin must keep androidx-room-testing dependency",
         )
         assertFalse(
             pluginSource.contains("room.incremental"),

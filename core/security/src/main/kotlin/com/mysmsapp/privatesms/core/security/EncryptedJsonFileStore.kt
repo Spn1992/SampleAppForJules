@@ -109,7 +109,7 @@ internal class EncryptedJsonFileStore<T>(
         if (cached != null && cached.matches(currentStateStamp, currentKeysetStamp)) {
             return cached.value
         }
-        if (cached != null && cached.keysetStamp != currentKeysetStamp) {
+        if (currentKeysetStamp == null || (cached != null && cached.keysetStamp != currentKeysetStamp)) {
             keysetStore.invalidateCache()
         }
         val versionBefore = writeVersion.get()
@@ -191,7 +191,7 @@ internal class EncryptedJsonFileStore<T>(
         val stateStamp = readFileStamp(stateFile)
         val keysetStamp = readFileStamp(keysetFile)
         cachedSnapshot =
-            if (stateStamp != null) {
+            if (stateStamp != null && keysetStamp != null) {
                 CachedSnapshot(stateStamp = stateStamp, keysetStamp = keysetStamp, value = value)
             } else {
                 null
@@ -221,7 +221,7 @@ internal class EncryptedJsonFileStore<T>(
     }
 }
 
-private data class FileStamp(
+internal data class FileStamp(
     val absolutePath: String,
     val length: Long,
     val lastModifiedMillis: Long,
@@ -293,7 +293,7 @@ private fun <T> decryptAndDecodeJson(
     }
 }
 
-private fun readFileStamp(file: File): FileStamp? {
+internal fun readFileStamp(file: File): FileStamp? {
     if (!file.exists()) {
         return null
     }

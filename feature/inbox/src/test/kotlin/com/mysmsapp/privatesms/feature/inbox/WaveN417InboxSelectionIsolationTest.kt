@@ -185,7 +185,7 @@ class WaveN417InboxSelectionIsolationTest {
         composeRule.waitForIdle()
 
         // Enter selection mode
-        composeRule.onNodeWithTag("spam_cleanup_select_btn").performClick()
+        composeRule.onNodeWithTag("all_messages_select_btn").performClick()
         composeRule.waitForIdle()
 
         // Select sms-1

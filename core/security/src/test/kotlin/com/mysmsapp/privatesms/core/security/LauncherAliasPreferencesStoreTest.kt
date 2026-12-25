@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.security
 
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,5 +53,56 @@ class LauncherAliasPreferencesStoreTest {
 
         val reloaded = KeystoreLauncherAliasPreferencesStore(noBackupDir = dir, wrappingKeyProvider = { key })
         assertEquals(LauncherIconPreset.DEFAULT, reloaded.readSelectedPreset())
+    }
+
+    @Test
+    fun keystoreStore_clearDeletesKeysetAndSubsequentWriteReloadsCleanly() {
+        val dir = tempFolder.newFolder("launcher_prefs_clear_keyset")
+        val key = ephemeralAesKey()
+        val store = KeystoreLauncherAliasPreferencesStore(noBackupDir = dir, wrappingKeyProvider = { key })
+        val stateFile = File(dir, KeystoreLauncherAliasPreferencesStore.ENCRYPTED_STATE_FILE_NAME)
+        val keysetFile = File(dir, KeystoreLauncherAliasPreferencesStore.WRAPPED_KEYSET_FILE_NAME)
+
+        store.writeSelectedPreset(LauncherIconPreset.NOTES)
+        assertTrue(stateFile.exists())
+        assertTrue(keysetFile.exists())
+
+        store.clear()
+        assertFalse(stateFile.exists())
+        assertFalse(keysetFile.exists())
+
+        store.writeSelectedPreset(LauncherIconPreset.CALCULATOR)
+        assertTrue(keysetFile.exists())
+
+        val coldStartStore = KeystoreLauncherAliasPreferencesStore(noBackupDir = dir, wrappingKeyProvider = { key })
+        assertEquals(LauncherIconPreset.CALCULATOR, coldStartStore.readSelectedPreset())
+        assertTrue(dir.listFiles().orEmpty().none { it.name.contains(".corrupt.") })
+    }
+
+    @Test
+    fun keystoreStore_postErasureWriteAfterExternalKeysetDeletionReloadsCleanlyOnColdStart() {
+        val dir = tempFolder.newFolder("launcher_prefs_post_erasure")
+        val key = ephemeralAesKey()
+        val store = KeystoreLauncherAliasPreferencesStore(noBackupDir = dir, wrappingKeyProvider = { key })
+        val stateFile = File(dir, KeystoreLauncherAliasPreferencesStore.ENCRYPTED_STATE_FILE_NAME)
+        val keysetFile = File(dir, KeystoreLauncherAliasPreferencesStore.WRAPPED_KEYSET_FILE_NAME)
+
+        // Warm AEAD and snapshot caches just like startup reconciliation.
+        store.writeSelectedPreset(LauncherIconPreset.CALCULATOR)
+        assertEquals(LauncherIconPreset.CALCULATOR, store.readSelectedPreset())
+
+        // Simulate AppDataErasureCleaner deleting files directly on disk before clear().
+        assertTrue(stateFile.delete())
+        assertTrue(keysetFile.delete())
+        store.clear()
+
+        // Reconfigure preset on the same live singleton, then cold-start reload.
+        store.writeSelectedPreset(LauncherIconPreset.WEATHER)
+        assertTrue(stateFile.exists())
+        assertTrue(keysetFile.exists())
+
+        val coldStartStore = KeystoreLauncherAliasPreferencesStore(noBackupDir = dir, wrappingKeyProvider = { key })
+        assertEquals(LauncherIconPreset.WEATHER, coldStartStore.readSelectedPreset())
+        assertTrue(dir.listFiles().orEmpty().none { it.name.contains(".corrupt.") })
     }
 }
