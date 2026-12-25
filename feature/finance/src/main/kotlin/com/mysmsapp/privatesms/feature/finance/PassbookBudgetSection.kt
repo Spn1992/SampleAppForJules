@@ -697,6 +697,14 @@ internal fun PassbookCategoryBudgetsCard(
     }
 }
 
+private sealed interface BudgetEditorPendingDiscardAction {
+    data object Dismiss : BudgetEditorPendingDiscardAction
+
+    data class SwitchCategory(
+        val targetCategoryKey: PassbookCategoryKey?,
+    ) : BudgetEditorPendingDiscardAction
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
 @Composable
@@ -767,16 +775,13 @@ internal fun PassbookBudgetEditorDialog(
         !notificationPermissionGuard.canPostNotifications &&
             (alertsEnabled || permissionDeniedInSession)
     var showClearConfirm by remember { mutableStateOf(false) }
-    var showDiscardConfirm by remember { mutableStateOf(false) }
+    var pendingDiscardAction by remember { mutableStateOf<BudgetEditorPendingDiscardAction?>(null) }
 
-    val hasUnsavedChanges =
-        selectedCategoryKey != initialCategoryKey ||
-            monthOnly != initialMonthOnly ||
-            amountState.isDirty
+    val hasUnsavedChanges = monthOnly != initialMonthOnly || amountState.isDirty
 
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
-            showDiscardConfirm = true
+            pendingDiscardAction = BudgetEditorPendingDiscardAction.Dismiss
         } else {
             onDismiss()
         }
@@ -818,7 +823,15 @@ internal fun PassbookBudgetEditorDialog(
                 sectionTitle = stringResource(R.string.passbook_budget_dialog_scope_label),
                 nullOptionLabel = stringResource(R.string.passbook_budget_dialog_scope_overall),
                 selectedCategoryKey = selectedCategoryKey,
-                onSelectCategoryKey = { selectedCategoryKey = it },
+                onSelectCategoryKey = { targetCategoryKey ->
+                    if (targetCategoryKey != selectedCategoryKey) {
+                        if (hasUnsavedChanges) {
+                            pendingDiscardAction = BudgetEditorPendingDiscardAction.SwitchCategory(targetCategoryKey)
+                        } else {
+                            selectedCategoryKey = targetCategoryKey
+                        }
+                    }
+                },
                 customCategories = customCategories,
                 nullOptionTestTag = PassbookBudgetTestTags.scopeChip(null),
                 builtInCategoryTestTag = PassbookBudgetTestTags::scopeChip,
@@ -984,12 +997,17 @@ internal fun PassbookBudgetEditorDialog(
         )
     }
 
-    if (showDiscardConfirm) {
+    pendingDiscardAction?.let { action ->
         PassbookDiscardChangesDialog(
-            onKeepEditing = { showDiscardConfirm = false },
+            onKeepEditing = { pendingDiscardAction = null },
             onDiscard = {
-                showDiscardConfirm = false
-                onDismiss()
+                pendingDiscardAction = null
+                when (action) {
+                    BudgetEditorPendingDiscardAction.Dismiss -> onDismiss()
+                    is BudgetEditorPendingDiscardAction.SwitchCategory -> {
+                        selectedCategoryKey = action.targetCategoryKey
+                    }
+                }
             },
         )
     }

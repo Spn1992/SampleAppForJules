@@ -363,18 +363,28 @@ class WaveU6FinanceGuardsTest {
                 limitPaise = 500_000L,
             )
 
+        var existingBudgets by mutableStateOf(listOf(existingBudget))
+
         composeRule.setContent {
             MySmsTheme {
                 PassbookBudgetEditorDialog(
                     initialCategory = null,
                     monthLabel = "Dec 2026",
                     activeYearMonth = "2026-12",
-                    existingBudgets = listOf(existingBudget),
+                    existingBudgets = existingBudgets,
                     hideBalances = true,
                     onDismiss = { dismissedCount++ },
-                    onSave = { _, limitPaise, monthOnly ->
+                    onSave = { category, limitPaise, monthOnly ->
                         savedLimitPaise = limitPaise
                         savedMonthOnly = monthOnly
+                        val scopeKey =
+                            category?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.name) }
+                                ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+                        val yearMonth =
+                            if (monthOnly) "2026-12" else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+                        existingBudgets =
+                            existingBudgets.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth } +
+                            PassbookBudgetConfig(scopeKey = scopeKey, yearMonth = yearMonth, limitPaise = limitPaise)
                     },
                     onClear = { _, _ -> },
                 )
@@ -435,5 +445,118 @@ class WaveU6FinanceGuardsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_REVEAL_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_PRIVACY_HINT).assertDoesNotExist()
+    }
+
+    @Test
+    fun `PassbookBudgetEditorDialog allows clean cancel after read-only category browsing`() {
+        var dismissedCount = 0
+        val overallBudget =
+            PassbookBudgetConfig(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                limitPaise = 500_000L,
+            )
+        val foodMonthOverride =
+            PassbookBudgetConfig(
+                scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.FOOD_AND_DINING.name),
+                yearMonth = "2026-12",
+                limitPaise = 200_000L,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetEditorDialog(
+                    initialCategory = null,
+                    monthLabel = "Dec 2026",
+                    activeYearMonth = "2026-12",
+                    existingBudgets = listOf(overallBudget, foodMonthOverride),
+                    hideBalances = false,
+                    onDismiss = { dismissedCount++ },
+                    onSave = { _, _, _ -> },
+                    onClear = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Browse to a category with a month-only override -> Cancel closes cleanly without discard dialog
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.scopeChip(PassbookExpenseCategory.FOOD_AND_DINING))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("2000", substring = true)
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissedCount)
+    }
+
+    @Test
+    fun `PassbookBudgetEditorDialog guards dirty category switch and ignores active chip taps`() {
+        var dismissedCount = 0
+        val budgets =
+            listOf(
+                PassbookBudgetConfig(
+                    scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                    yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                    limitPaise = 500_000L,
+                ),
+                PassbookBudgetConfig(
+                    scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.FOOD_AND_DINING.name),
+                    yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                    limitPaise = 200_000L,
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetEditorDialog(
+                    initialCategory = null,
+                    monthLabel = "Dec 2026",
+                    activeYearMonth = "2026-12",
+                    existingBudgets = budgets,
+                    hideBalances = false,
+                    onDismiss = { dismissedCount++ },
+                    onSave = { _, _, _ -> },
+                    onClear = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Dirty amount edit on Overall; tapping active Overall chip is a no-op
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).performScrollTo().performTextReplacement("7500")
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.scopeChip(null)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("7500", substring = true)
+
+        // Tapping another chip opens discard dialog; Keep editing preserves edits
+        val foodChipTag = PassbookBudgetTestTags.scopeChip(PassbookExpenseCategory.FOOD_AND_DINING)
+        composeRule.onNodeWithTag(foodChipTag).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("7500", substring = true)
+        assertEquals(0, dismissedCount)
+
+        // Confirming Discard switches to Food & Dining without dismissing editor; subsequent Cancel exits cleanly
+        composeRule.onNodeWithTag(foodChipTag).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("2000", substring = true)
+        assertEquals(0, dismissedCount)
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissedCount)
     }
 }
