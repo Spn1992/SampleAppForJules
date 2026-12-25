@@ -2,10 +2,11 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,9 +16,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
@@ -42,19 +40,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectFlowGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectFlowGroupScope
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderAccentOption
 import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderIconOption
 import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderPalette
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
 internal fun CreateCustomFolderDialog(
@@ -306,30 +311,48 @@ internal fun CustomFolderAppearancePicker(
 ) {
     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val activeAccent = CustomFolderPalette.resolveAccentColor(selectedAccentColorKey)
+    val iconSectionLabel = stringResource(R.string.settings_custom_folder_icon_section_label)
+    val colorSectionLabel = stringResource(R.string.settings_custom_folder_color_section_label)
     val noIconLabel = stringResource(R.string.settings_custom_folder_icon_none)
     val defaultColorLabel = stringResource(R.string.settings_custom_folder_color_default)
+    val selectedStateLabel = stringResource(R.string.settings_custom_folder_option_selected_state)
+    val notSelectedStateLabel = stringResource(R.string.settings_custom_folder_option_not_selected_state)
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = stringResource(R.string.settings_custom_folder_icon_section_label),
+        SectionHeader(
+            title = iconSectionLabel,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
+        PrivateSmsSingleSelectFlowGroup(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                    .testTag(SettingsTestTags.SETTINGS_CUSTOM_FOLDER_ICON_GROUP)
+                    .semantics {
+                        contentDescription = iconSectionLabel
+                        collectionInfo =
+                            CollectionInfo(
+                                rowCount = 1,
+                                columnCount = 1 + CustomFolderPalette.iconOptions.size,
+                            )
+                    },
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             FolderIconOptionButton(
                 option = null,
-                contentLabel = noIconLabel,
+                contentLabel =
+                    stringResource(
+                        R.string.settings_custom_folder_icon_option_cd_format,
+                        iconSectionLabel,
+                        noIconLabel,
+                    ),
+                selectionStateLabel = if (selectedIconKey == null) selectedStateLabel else notSelectedStateLabel,
                 isSelected = selectedIconKey == null,
                 activeAccent = activeAccent,
                 isDarkTheme = isDarkTheme,
@@ -337,10 +360,17 @@ internal fun CustomFolderAppearancePicker(
                 modifier = Modifier.testTag(SettingsTestTags.folderIconOption(null)),
             )
             CustomFolderPalette.iconOptions.forEach { option ->
+                val isSelected = selectedIconKey == option.key
                 FolderIconOptionButton(
                     option = option,
-                    contentLabel = option.label,
-                    isSelected = selectedIconKey == option.key,
+                    contentLabel =
+                        stringResource(
+                            R.string.settings_custom_folder_icon_option_cd_format,
+                            iconSectionLabel,
+                            option.label,
+                        ),
+                    selectionStateLabel = if (isSelected) selectedStateLabel else notSelectedStateLabel,
+                    isSelected = isSelected,
                     activeAccent = activeAccent,
                     isDarkTheme = isDarkTheme,
                     onClick = { onSelectIconKey(option.key) },
@@ -349,33 +379,55 @@ internal fun CustomFolderAppearancePicker(
             }
         }
 
-        Text(
-            text = stringResource(R.string.settings_custom_folder_color_section_label),
+        SectionHeader(
+            title = colorSectionLabel,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
+        PrivateSmsSingleSelectFlowGroup(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                    .testTag(SettingsTestTags.SETTINGS_CUSTOM_FOLDER_COLOR_GROUP)
+                    .semantics {
+                        contentDescription = colorSectionLabel
+                        collectionInfo =
+                            CollectionInfo(
+                                rowCount = 1,
+                                columnCount = 1 + CustomFolderPalette.accentOptions.size,
+                            )
+                    },
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             FolderAccentSwatchButton(
                 option = null,
-                contentLabel = defaultColorLabel,
+                contentLabel =
+                    stringResource(
+                        R.string.settings_custom_folder_color_option_cd_format,
+                        colorSectionLabel,
+                        defaultColorLabel,
+                    ),
+                selectionStateLabel =
+                    if (selectedAccentColorKey == null) selectedStateLabel else notSelectedStateLabel,
                 isSelected = selectedAccentColorKey == null,
                 isDarkTheme = isDarkTheme,
                 onClick = { onSelectAccentColorKey(null) },
                 modifier = Modifier.testTag(SettingsTestTags.folderAccentOption(null)),
             )
             CustomFolderPalette.accentOptions.forEach { option ->
+                val isSelected = selectedAccentColorKey == option.key
                 FolderAccentSwatchButton(
                     option = option,
-                    contentLabel = option.label,
-                    isSelected = selectedAccentColorKey == option.key,
+                    contentLabel =
+                        stringResource(
+                            R.string.settings_custom_folder_color_option_cd_format,
+                            colorSectionLabel,
+                            option.label,
+                        ),
+                    selectionStateLabel = if (isSelected) selectedStateLabel else notSelectedStateLabel,
+                    isSelected = isSelected,
                     isDarkTheme = isDarkTheme,
                     onClick = { onSelectAccentColorKey(option.key) },
                     modifier = Modifier.testTag(SettingsTestTags.folderAccentOption(option.key)),
@@ -401,7 +453,7 @@ private fun resolveFolderIconButtonColors(
         return FolderIconButtonColors(
             container = MaterialTheme.colorScheme.surface,
             content = MaterialTheme.colorScheme.onSurfaceVariant,
-            border = MaterialTheme.colorScheme.outline,
+            border = LocalPrivateSmsExtendedColors.current.controlBorder,
         )
     }
     return FolderIconButtonColors(
@@ -411,10 +463,12 @@ private fun resolveFolderIconButtonColors(
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
-private fun FolderIconOptionButton(
+private fun SingleSelectFlowGroupScope.FolderIconOptionButton(
     option: CustomFolderIconOption?,
     contentLabel: String,
+    selectionStateLabel: String,
     isSelected: Boolean,
     activeAccent: CustomFolderAccentOption?,
     isDarkTheme: Boolean,
@@ -427,12 +481,13 @@ private fun FolderIconOptionButton(
             modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(CircleShape)
-                .semantics { contentDescription = contentLabel }
-                .selectable(
+                .selectableRadioOption(
                     selected = isSelected,
-                    role = Role.RadioButton,
                     onClick = onClick,
-                ),
+                    contentDescription = contentLabel,
+                ).semantics {
+                    stateDescription = selectionStateLabel
+                },
         shape = CircleShape,
         color = colors.container,
         border = BorderStroke(if (isSelected) 2.dp else 1.dp, colors.border),
@@ -448,6 +503,7 @@ private fun FolderIconOptionButton(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun SettingsCustomFolderRow(
     folder: CustomFolderSummary,
@@ -458,136 +514,231 @@ internal fun SettingsCustomFolderRow(
     onMoveDown: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val resolvedIcon = CustomFolderPalette.resolveIcon(folder.iconKey)
     val resolvedAccent = CustomFolderPalette.resolveAccentColor(folder.accentColorKey)
     val iconTint = resolvedAccent?.indicator(isDarkTheme) ?: MaterialTheme.colorScheme.primary
-    Row(
+    val fontScale = LocalDensity.current.fontScale
+
+    BoxWithConstraints(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+                .testTag(SettingsTestTags.customFolderRow(folder.folderId)),
     ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (resolvedIcon != null) {
-                Icon(
-                    imageVector = resolvedIcon.imageVector,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp),
-                )
-            } else if (resolvedAccent != null) {
-                Box(
+        val stackControls =
+            shouldReflowAdaptiveLayout(
+                maxWidth = maxWidth,
+                fontScale = fontScale,
+            )
+        if (stackControls) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                CustomFolderLabelContent(
+                    folder = folder,
+                    resolvedIcon = resolvedIcon,
+                    resolvedAccent = resolvedAccent,
+                    iconTint = iconTint,
+                    isDarkTheme = isDarkTheme,
                     modifier =
                         Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(resolvedAccent.indicator(isDarkTheme)),
+                            .fillMaxWidth()
+                            .heightIn(min = 32.dp),
                 )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CustomFolderRowActions(
+                        folder = folder,
+                        canMoveUp = canMoveUp,
+                        canMoveDown = canMoveDown,
+                        onMoveUp = onMoveUp,
+                        onMoveDown = onMoveDown,
+                        onEdit = onEdit,
+                        onDelete = onDelete,
+                    )
+                }
             }
-            Text(
-                text = folder.displayName,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = onMoveUp,
-                enabled = canMoveUp,
+        } else {
+            Row(
                 modifier =
                     Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(SettingsTestTags.moveFolderUpButton(folder.folderId)),
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowUp,
-                    contentDescription =
-                        stringResource(
-                            R.string.settings_custom_folder_move_up_cd,
-                            folder.displayName,
-                        ),
-                    tint =
-                        if (canMoveUp) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        },
+                CustomFolderLabelContent(
+                    folder = folder,
+                    resolvedIcon = resolvedIcon,
+                    resolvedAccent = resolvedAccent,
+                    iconTint = iconTint,
+                    isDarkTheme = isDarkTheme,
+                    modifier = Modifier.weight(1f),
                 )
-            }
-            IconButton(
-                onClick = onMoveDown,
-                enabled = canMoveDown,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(SettingsTestTags.moveFolderDownButton(folder.folderId)),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription =
-                        stringResource(
-                            R.string.settings_custom_folder_move_down_cd,
-                            folder.displayName,
-                        ),
-                    tint =
-                        if (canMoveDown) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        },
-                )
-            }
-            IconButton(
-                onClick = onEdit,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(SettingsTestTags.renameFolderButton(folder.folderId)),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Edit,
-                    contentDescription =
-                        stringResource(
-                            R.string.settings_smart_sorting_rename_folder_cd,
-                            folder.displayName,
-                        ),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(SettingsTestTags.deleteFolderButton(folder.folderId)),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription =
-                        stringResource(
-                            R.string.settings_smart_sorting_delete_folder_cd,
-                            folder.displayName,
-                        ),
-                    tint = MaterialTheme.colorScheme.error,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CustomFolderRowActions(
+                        folder = folder,
+                        canMoveUp = canMoveUp,
+                        canMoveDown = canMoveDown,
+                        onMoveUp = onMoveUp,
+                        onMoveDown = onMoveDown,
+                        onEdit = onEdit,
+                        onDelete = onDelete,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun FolderAccentSwatchButton(
+private fun CustomFolderLabelContent(
+    folder: CustomFolderSummary,
+    resolvedIcon: CustomFolderIconOption?,
+    resolvedAccent: CustomFolderAccentOption?,
+    iconTint: Color,
+    isDarkTheme: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (resolvedIcon != null) {
+            Icon(
+                imageVector = resolvedIcon.imageVector,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp),
+            )
+        } else if (resolvedAccent != null) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(resolvedAccent.indicator(isDarkTheme)),
+            )
+        }
+        Text(
+            text = folder.displayName,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag(SettingsTestTags.customFolderLabel(folder.folderId)),
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun CustomFolderRowActions(
+    folder: CustomFolderSummary,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    IconButton(
+        onClick = onMoveUp,
+        enabled = canMoveUp,
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag(SettingsTestTags.moveFolderUpButton(folder.folderId)),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.KeyboardArrowUp,
+            contentDescription =
+                stringResource(
+                    R.string.settings_custom_folder_move_up_cd,
+                    folder.displayName,
+                ),
+            tint =
+                if (canMoveUp) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                },
+        )
+    }
+    IconButton(
+        onClick = onMoveDown,
+        enabled = canMoveDown,
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag(SettingsTestTags.moveFolderDownButton(folder.folderId)),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.KeyboardArrowDown,
+            contentDescription =
+                stringResource(
+                    R.string.settings_custom_folder_move_down_cd,
+                    folder.displayName,
+                ),
+            tint =
+                if (canMoveDown) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                },
+        )
+    }
+    IconButton(
+        onClick = onEdit,
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag(SettingsTestTags.renameFolderButton(folder.folderId)),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Edit,
+            contentDescription =
+                stringResource(
+                    R.string.settings_smart_sorting_rename_folder_cd,
+                    folder.displayName,
+                ),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+    }
+    IconButton(
+        onClick = onDelete,
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag(SettingsTestTags.deleteFolderButton(folder.folderId)),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Delete,
+            contentDescription =
+                stringResource(
+                    R.string.settings_smart_sorting_delete_folder_cd,
+                    folder.displayName,
+                ),
+            tint = MaterialTheme.colorScheme.error,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun SingleSelectFlowGroupScope.FolderAccentSwatchButton(
     option: CustomFolderAccentOption?,
     contentLabel: String,
+    selectionStateLabel: String,
     isSelected: Boolean,
     isDarkTheme: Boolean,
     onClick: () -> Unit,
@@ -602,18 +753,23 @@ private fun FolderAccentSwatchButton(
             MaterialTheme.colorScheme.onSurface
         }
     val ringColor: Color =
-        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            LocalPrivateSmsExtendedColors.current.controlBorder
+        }
     Surface(
         modifier =
             modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(CircleShape)
-                .semantics { contentDescription = contentLabel }
-                .selectable(
+                .selectableRadioOption(
                     selected = isSelected,
-                    role = Role.RadioButton,
                     onClick = onClick,
-                ),
+                    contentDescription = contentLabel,
+                ).semantics {
+                    stateDescription = selectionStateLabel
+                },
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(if (isSelected) 2.dp else 1.dp, ringColor),

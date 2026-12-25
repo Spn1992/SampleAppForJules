@@ -294,6 +294,13 @@ object SettingsTestTags {
 
     fun moveFolderDownButton(folderId: String): String = "settings_move_folder_down_$folderId"
 
+    const val SETTINGS_CUSTOM_FOLDER_ICON_GROUP = "settings_custom_folder_icon_group"
+    const val SETTINGS_CUSTOM_FOLDER_COLOR_GROUP = "settings_custom_folder_color_group"
+
+    fun customFolderRow(folderId: String): String = "settings_custom_folder_row_$folderId"
+
+    fun customFolderLabel(folderId: String): String = "settings_custom_folder_label_$folderId"
+
     fun folderIconOption(iconKey: String?): String = "settings_folder_icon_${iconKey ?: "none"}"
 
     fun folderAccentOption(accentColorKey: String?): String = "settings_folder_accent_${accentColorKey ?: "default"}"
