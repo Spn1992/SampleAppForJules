@@ -2796,6 +2796,31 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v47 -> v48: Non-destructive additive migration adding nullable `dismissed_year_month` (`TEXT`)
+     * to `passbook_monthly_budgets` so recurring budget alert dismissals (`year_month = ""`) are
+     * scoped to the active billing month instead of silencing all future months.
+     */
+    val MIGRATION_47_48: Migration =
+        object : Migration(47, 48) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`passbook_monthly_budgets`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("dismissed_year_month" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `passbook_monthly_budgets` ADD COLUMN `dismissed_year_month` TEXT",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2844,6 +2869,7 @@ object DatabaseMigrations {
             MIGRATION_44_45,
             MIGRATION_45_46,
             MIGRATION_46_47,
+            MIGRATION_47_48,
         )
 }
 
@@ -2888,7 +2914,7 @@ object DatabaseMigrations {
         PinnedMessageEntity::class,
         ThreadAutoDeleteEntity::class,
     ],
-    version = 47,
+    version = 48,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

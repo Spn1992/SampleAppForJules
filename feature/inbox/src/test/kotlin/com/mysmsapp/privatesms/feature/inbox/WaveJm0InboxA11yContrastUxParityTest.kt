@@ -154,7 +154,7 @@ class WaveJm0InboxA11yContrastUxParityTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("spam_cleanup_select_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("all_messages_select_btn").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         composeRule
