@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
@@ -57,7 +58,12 @@ data class BlockRuleItem(
     val pattern: String,
     val createdAtEpochMillis: Long,
     val kind: BlockingRuleKind = BlockingRuleKind.fromBlockRuleType(type),
+    val isEnabled: Boolean = true,
 )
+
+class DuplicateBlockRuleException(
+    message: String = "A block rule with this type and pattern already exists.",
+) : IllegalArgumentException(message)
 
 sealed interface QuarantineReason {
     data object Spam : QuarantineReason
@@ -700,6 +706,7 @@ class BlockingRepository internal constructor(
                 normalizedPattern = normalized,
                 createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
                 updatedAtEpochMillis = nowEpochMillis,
+                isEnabled = existing?.isEnabled ?: true,
             )
         blockRuleDao.upsertRule(entity)
         return BlockRuleItem(
@@ -708,6 +715,63 @@ class BlockingRepository internal constructor(
             pattern = entity.pattern,
             createdAtEpochMillis = entity.createdAtEpochMillis,
             kind = kind,
+            isEnabled = entity.isEnabled,
+        )
+    }
+
+    suspend fun setRuleEnabled(
+        ruleId: String,
+        enabled: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val updatedRows =
+            blockRuleDao.updateRuleEnabled(
+                ruleId = ruleId,
+                isEnabled = enabled,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        if (updatedRows > 0) {
+            latestPreviewSnapshot = null
+        }
+        return updatedRows > 0
+    }
+
+    suspend fun updateRule(
+        ruleId: String,
+        kind: BlockingRuleKind,
+        rawPattern: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): BlockRuleItem {
+        val (displayPattern, normalized) = normalizeRuleForStorage(kind, rawPattern)
+        val existing =
+            blockRuleDao.getRuleById(ruleId)
+                ?: throw IllegalArgumentException("Block rule not found: $ruleId")
+        val duplicate =
+            blockRuleDao
+                .getRulesByType(kind.storageType)
+                .firstOrNull { it.normalizedPattern == normalized && it.ruleId != ruleId }
+        if (duplicate != null) {
+            throw DuplicateBlockRuleException()
+        }
+        try {
+            blockRuleDao.updateRulePattern(
+                ruleId = ruleId,
+                ruleType = kind.storageType,
+                pattern = displayPattern,
+                normalizedPattern = normalized,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        } catch (constraintException: SQLiteConstraintException) {
+            throw DuplicateBlockRuleException().apply { initCause(constraintException) }
+        }
+        latestPreviewSnapshot = null
+        return BlockRuleItem(
+            ruleId = existing.ruleId,
+            type = kind.legacyType,
+            pattern = displayPattern,
+            createdAtEpochMillis = existing.createdAtEpochMillis,
+            kind = kind,
+            isEnabled = existing.isEnabled,
         )
     }
 
@@ -907,6 +971,7 @@ private fun BlockRuleEntity.toDomainOrNull(): BlockRuleItem? {
         pattern = pattern,
         createdAtEpochMillis = createdAtEpochMillis,
         kind = parsedKind,
+        isEnabled = isEnabled,
     )
 }
 

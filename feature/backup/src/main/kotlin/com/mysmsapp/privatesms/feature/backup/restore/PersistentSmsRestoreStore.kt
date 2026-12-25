@@ -589,6 +589,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         normalizedPattern = record.normalizedPattern,
                         createdAtEpochMillis = record.createdAtEpochMillis,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
+                        isEnabled = record.isEnabled,
                     )
                 }
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {

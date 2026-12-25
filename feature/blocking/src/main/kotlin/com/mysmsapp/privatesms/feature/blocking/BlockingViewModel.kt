@@ -127,7 +127,11 @@ sealed interface BlockingOverlayState {
         val previewState: DraftRulePreviewState = DraftRulePreviewState.Idle,
         val initialKind: BlockingRuleKind = draftRuleKind,
         val initialPattern: String = draftPattern,
+        val editingRuleId: String? = null,
     ) : BlockingOverlayState {
+        val isEditing: Boolean
+            get() = editingRuleId != null
+
         val hasUnsavedChanges: Boolean
             get() = draftRuleKind != initialKind || draftPattern != initialPattern
     }
@@ -1436,6 +1440,26 @@ class BlockingViewModel(
         refreshDraftRulePreview(initialKind, initialPattern, debounce = false)
     }
 
+    fun openEditRuleDialog(rule: BlockRuleItem) {
+        invalidateDraftPreviewSnapshot()
+        _uiState.update {
+            it.copy(
+                activeOverlay =
+                    BlockingOverlayState.AddRule(
+                        draftRuleType = rule.kind.legacyType,
+                        draftPattern = rule.pattern,
+                        draftError = null,
+                        draftErrorRes = null,
+                        draftRuleKind = rule.kind,
+                        initialKind = rule.kind,
+                        initialPattern = rule.pattern,
+                        editingRuleId = rule.ruleId,
+                    ),
+            )
+        }
+        refreshDraftRulePreview(rule.kind, rule.pattern, debounce = false)
+    }
+
     fun dismissAddRuleOverlay() {
         previewJob?.cancel()
         previewJob = null
@@ -1598,29 +1622,96 @@ class BlockingViewModel(
         val addRule = _uiState.value.activeOverlay as? BlockingOverlayState.AddRule ?: return
         val draftKind = addRule.draftRuleKind
         val patternToSave = validateDraftRuleOrReportError(draftKind, addRule.draftPattern) ?: return
+        val editingRuleId = addRule.editingRuleId
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
-                    repository.addRule(kind = draftKind, rawPattern = patternToSave)
+                    if (editingRuleId != null) {
+                        repository.updateRule(
+                            ruleId = editingRuleId,
+                            kind = draftKind,
+                            rawPattern = patternToSave,
+                        )
+                    } else {
+                        repository.addRule(kind = draftKind, rawPattern = patternToSave)
+                    }
                 }
             }.onSuccess {
                 previewJob?.cancel()
                 previewJob = null
                 invalidateDraftPreviewSnapshot()
+                val statusMessage =
+                    if (editingRuleId != null) {
+                        "Rule updated on this device."
+                    } else {
+                        "Rule saved on this device."
+                    }
+                val statusRes =
+                    if (editingRuleId != null) {
+                        BlockingTextResource.Plain(R.string.blocking_status_rule_updated)
+                    } else {
+                        BlockingTextResource.Plain(R.string.blocking_status_rule_saved)
+                    }
                 _uiState.update {
                     it.copy(
                         activeOverlay = BlockingOverlayState.None,
-                        statusBannerMessage = "Rule saved on this device.",
-                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_rule_saved),
+                        statusBannerMessage = statusMessage,
+                        statusBannerRes = statusRes,
                         statusBannerIsError = false,
                     )
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                setDraftRuleError(
-                    message = "Could not save rule. Please try again.",
-                    res = BlockingTextResource.Plain(R.string.blocking_error_save_rule),
-                )
+                if (error is DuplicateBlockRuleException) {
+                    setDraftRuleError(
+                        message = "A block rule with this type and pattern already exists.",
+                        res = BlockingTextResource.Plain(R.string.blocking_error_duplicate_rule),
+                    )
+                } else {
+                    setDraftRuleError(
+                        message = "Could not save rule. Please try again.",
+                        res = BlockingTextResource.Plain(R.string.blocking_error_save_rule),
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleRuleEnabled(
+        ruleId: String,
+        enabled: Boolean,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.setRuleEnabled(ruleId = ruleId, enabled = enabled)
+                }
+            }.onSuccess { updated ->
+                if (updated) {
+                    _uiState.update {
+                        it.copy(
+                            statusBannerMessage = if (enabled) "Block rule resumed." else "Block rule paused.",
+                            statusBannerRes =
+                                BlockingTextResource.Plain(
+                                    if (enabled) {
+                                        R.string.blocking_status_rule_resumed
+                                    } else {
+                                        R.string.blocking_status_rule_paused
+                                    },
+                                ),
+                            statusBannerIsError = false,
+                        )
+                    }
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Could not update rule status. Please try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_toggle_rule),
+                        statusBannerIsError = true,
+                    )
+                }
             }
         }
     }

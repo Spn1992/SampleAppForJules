@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Report
@@ -97,6 +99,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
@@ -167,6 +170,8 @@ fun BlockingRoute(
         onDraftPatternChanged = viewModel::onDraftPatternChanged,
         onRetryDraftPreview = viewModel::retryDraftRulePreview,
         onSaveDraftRule = viewModel::saveDraftRule,
+        onToggleRuleEnabled = viewModel::toggleRuleEnabled,
+        onEditRule = viewModel::openEditRuleDialog,
         onRequestRemoveRule = viewModel::requestDeleteRule,
         onDismissRemoveRule = viewModel::dismissDeleteRuleConfirmation,
         onRemoveRule = viewModel::removeRule,
@@ -301,6 +306,8 @@ fun BlockingScreen(
     onRequestPermanentDeleteQuarantinedMessage: () -> Unit = {},
     onConfirmPermanentDeleteQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
     onSelectUnknownSenderQuarantineMode: ((UnknownSenderQuarantineMode) -> Unit)? = null,
+    onToggleRuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onEditRule: (BlockRuleItem) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -528,6 +535,8 @@ fun BlockingScreen(
                             state = state,
                             onSelectRuleKindFilter = handleSelectRuleKindFilter,
                             onOpenAddRule = onOpenAddRule,
+                            onToggleRuleEnabled = onToggleRuleEnabled,
+                            onEditRule = onEditRule,
                             onRemoveRule = onRequestRemoveRule,
                             onRetryLoad = onRetryLoad,
                             onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
@@ -610,8 +619,9 @@ private fun BlockingOverlays(
             AddBlockRuleOverlay(
                 selectedKind = activeOverlay.draftRuleKind,
                 pattern = activeOverlay.draftPattern,
+                isEditing = activeOverlay.isEditing,
                 hasUnsavedChanges = activeOverlay.hasUnsavedChanges,
-                baselineKey = activeOverlay.initialKind to activeOverlay.initialPattern,
+                baselineKey = Triple(activeOverlay.editingRuleId, activeOverlay.initialKind, activeOverlay.initialPattern),
                 errorText = activeOverlay.draftErrorRes?.resolve() ?: activeOverlay.draftError,
                 previewState = activeOverlay.previewState,
                 onSelectKind = onDraftRuleKindSelected,
@@ -1203,6 +1213,8 @@ private fun BlockRulesTabContent(
     onOpenAddRule: () -> Unit,
     onRemoveRule: (BlockRuleItem) -> Unit,
     onRetryLoad: () -> Unit,
+    onToggleRuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onEditRule: (BlockRuleItem) -> Unit = {},
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit = {},
     onSelectUnknownSenderQuarantineMode: ((UnknownSenderQuarantineMode) -> Unit)? = null,
     onRequestContactsPermission: () -> Unit = {},
@@ -1356,6 +1368,8 @@ private fun BlockRulesTabContent(
                         BlockRuleCard(
                             rule = rule,
                             hitCount = state.effectiveSpamStats.ruleHitCounts[rule.ruleId] ?: 0,
+                            onToggleEnabled = { enabled -> onToggleRuleEnabled(rule.ruleId, enabled) },
+                            onEditClick = { onEditRule(rule) },
                             onRemoveClick = { onRemoveRule(rule) },
                         )
                     }
@@ -1379,11 +1393,19 @@ private fun BlockRulesTabContent(
 private fun BlockRuleCard(
     rule: BlockRuleItem,
     hitCount: Int,
+    onToggleEnabled: (Boolean) -> Unit,
+    onEditClick: () -> Unit,
     onRemoveClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     val displayPattern = formatRulePatternDisplay(rule.kind, rule.pattern)
+    val toggleContentDescription =
+        if (rule.isEnabled) {
+            stringResource(R.string.blocking_toggle_rule_pause_cd_format, displayPattern)
+        } else {
+            stringResource(R.string.blocking_toggle_rule_resume_cd_format, displayPattern)
+        }
     Surface(
         color = colors.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
@@ -1393,19 +1415,20 @@ private fun BlockRuleCard(
                 .fillMaxWidth()
                 .testTag("block_rule_item_${rule.ruleId}"),
     ) {
-        Row(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 FlowRow(
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1445,25 +1468,76 @@ private fun BlockRuleCard(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
+                    if (!rule.isEnabled) {
+                        Surface(
+                            color = colors.surfaceContainerHighest,
+                            shape = CircleShape,
+                            modifier =
+                                Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("block_rule_paused_badge_${rule.ruleId}"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.blocking_rule_paused_badge),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
+                PrivateSmsSwitch(
+                    checked = rule.isEnabled,
+                    onCheckedChange = onToggleEnabled,
+                    contentDescription = toggleContentDescription,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("toggle_block_rule_${rule.ruleId}"),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = displayPattern,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    color = colors.onSurface,
+                    color = if (rule.isEnabled) colors.onSurface else colors.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
-            }
-            IconButton(
-                onClick = onRemoveClick,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("remove_block_rule_${rule.ruleId}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Delete,
-                    contentDescription = stringResource(R.string.blocking_remove_rule_cd_format, displayPattern),
-                    tint = colors.error,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onEditClick,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("edit_block_rule_${rule.ruleId}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = stringResource(R.string.blocking_edit_rule_cd_format, displayPattern),
+                            tint = colors.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = onRemoveClick,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("remove_block_rule_${rule.ruleId}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.blocking_remove_rule_cd_format, displayPattern),
+                            tint = colors.error,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1475,6 +1549,7 @@ private fun BlockRuleCard(
 private fun AddBlockRuleOverlay(
     selectedKind: BlockingRuleKind,
     pattern: String,
+    isEditing: Boolean = false,
     hasUnsavedChanges: Boolean,
     baselineKey: Any,
     errorText: String?,
@@ -1518,7 +1593,10 @@ private fun AddBlockRuleOverlay(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = stringResource(R.string.blocking_add_rule_title),
+                text =
+                    stringResource(
+                        if (isEditing) R.string.blocking_edit_rule_title else R.string.blocking_add_rule_title,
+                    ),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurface,
                 modifier = Modifier.semantics { heading() },
@@ -1621,7 +1699,11 @@ private fun AddBlockRuleOverlay(
                             .heightIn(min = 48.dp)
                             .testTag("add_block_rule_save"),
                 ) {
-                    Text(stringResource(R.string.blocking_save_rule))
+                    Text(
+                        stringResource(
+                            if (isEditing) R.string.blocking_save_changes else R.string.blocking_save_rule,
+                        ),
+                    )
                 }
             }
         }

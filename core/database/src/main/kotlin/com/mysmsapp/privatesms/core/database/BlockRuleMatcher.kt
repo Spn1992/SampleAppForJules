@@ -726,6 +726,7 @@ class BlockRuleMatcher private constructor(
             if (rules.isEmpty()) return CompiledBlockRuleSet.EMPTY
             val builder = CompiledBlockRuleSetBuilder(rules.size)
             for (rule in rules) {
+                if (!rule.isEnabled) continue
                 val entry = compileSingleRule(rule, defaultLocalCallingCode) ?: continue
                 builder.add(entry)
             }

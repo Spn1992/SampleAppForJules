@@ -304,6 +304,7 @@ data class BlockRuleBackupRecord(
     val normalizedPattern: String,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    val isEnabled: Boolean = true,
 )
 
 @Serializable
