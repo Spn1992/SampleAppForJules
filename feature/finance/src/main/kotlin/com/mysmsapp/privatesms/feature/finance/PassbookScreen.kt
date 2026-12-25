@@ -382,7 +382,12 @@ fun PassbookScreen(
                         alertLevel = level,
                     )
             } else {
-                PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(scopeKey, yearMonth, level)
+                PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(
+                    scopeKey = scopeKey,
+                    yearMonth = yearMonth,
+                    level = level,
+                    dismissedYearMonth = activeYearMonth,
+                )
             }
         }
     val effectiveOnSetBudgetAlertNotificationsEnabled: (Boolean) -> Unit =

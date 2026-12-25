@@ -282,11 +282,13 @@ class WaveN60BudgetAlertIngestorAndNavigationTest {
                 value = "true",
                 nowMillis = currentTimeMillis,
             )
+            val activeMonth = PassbookBudgetAlertEvaluationSupport.yearMonthOf(currentTimeMillis)
             database.passbookMonthlyBudgetDao().updateDismissedAlertLevel(
                 scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.FOOD_AND_DINING.name),
                 yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
                 dismissedAlertLevel = BudgetAlertLevel.EXCEEDED_100.name,
                 updatedAtEpochMillis = currentTimeMillis,
+                dismissedYearMonth = activeMonth.toString(),
             )
             currentTimeMillis += 60_000L
             ingestAndFinalize(
@@ -295,6 +297,18 @@ class WaveN60BudgetAlertIngestorAndNavigationTest {
                 timestampMs = currentTimeMillis,
             )
             assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+
+            // Advancing into next month reactivates the recurring FOOD_AND_DINING alert notification
+            val nextMonthBounds = PassbookBudgetAlertEvaluationSupport.monthEpochBounds(activeMonth.plusMonths(1))
+            val nextMonthTs = nextMonthBounds.first + 3_600_000L
+            currentTimeMillis = nextMonthTs
+            ingestAndFinalize(
+                smsId = "sms:3006",
+                body = "Rs.1300.00 debited from A/c XX1234 via UPI to Zomato. Avl Bal Rs.52000.00 Ref 633333333336",
+                timestampMs = nextMonthTs,
+            )
+            assertEquals(1, shadowOf(notificationManager).allNotifications.size)
+            notificationManager.cancelAll()
 
             // VAULT_OWNED suppressed SMS is excluded from Passbook spend and triggers 0 notifications
             database.passbookMonthlyBudgetDao().upsert(
