@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import android.content.res.Resources
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,9 +46,11 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.LauncherIconPreview
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.launcherIconPresetLabel
+import com.mysmsapp.privatesms.core.designsystem.component.resolveLauncherIconPresetLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -84,12 +85,14 @@ fun AppIconDisguiseRoute(
     onBackClick: () -> Unit,
     onSelectPreset: suspend (LauncherIconPreset) -> LauncherIconSwitchResult,
     modifier: Modifier = Modifier,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
 ) {
     AppIconDisguiseScreen(
         selectedPreset = selectedPreset,
         onBackClick = onBackClick,
         onSelectPreset = onSelectPreset,
         modifier = modifier,
+        appName = appName,
     )
 }
 
@@ -99,6 +102,7 @@ fun AppIconDisguiseScreen(
     onBackClick: () -> Unit,
     onSelectPreset: suspend (LauncherIconPreset) -> LauncherIconSwitchResult,
     modifier: Modifier = Modifier,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     val resources = LocalResources.current
@@ -123,7 +127,7 @@ fun AppIconDisguiseScreen(
                 }
             when (result) {
                 is LauncherIconSwitchResult.Success -> {
-                    val presetLabel = resolveLauncherIconPresetLabel(resources, result.preset)
+                    val presetLabel = resolveLauncherIconPresetLabel(resources, result.preset, appName = appName)
                     snackbarHostState.currentSnackbarData?.dismiss()
                     snackbarHostState.showSnackbar(
                         message =
@@ -136,7 +140,7 @@ fun AppIconDisguiseScreen(
                 }
 
                 is LauncherIconSwitchResult.Failure -> {
-                    val presetLabel = resolveLauncherIconPresetLabel(resources, result.preset)
+                    val presetLabel = resolveLauncherIconPresetLabel(resources, result.preset, appName = appName)
                     failedPreset = result.preset
                     errorMessage =
                         resources.getString(
@@ -218,7 +222,10 @@ fun AppIconDisguiseScreen(
             }
 
             item(key = "app_icon_disguise_current") {
-                CurrentLauncherIconCard(selectedPreset = selectedPreset)
+                CurrentLauncherIconCard(
+                    selectedPreset = selectedPreset,
+                    appName = appName,
+                )
             }
 
             item(key = "app_icon_disguise_selector") {
@@ -234,6 +241,7 @@ fun AppIconDisguiseScreen(
                     AppIconDisguiseSelectorSection(
                         selectedPreset = selectedPreset,
                         enabled = !isApplying,
+                        appName = appName,
                         onRequestSelectPreset = { candidate ->
                             if (!isApplying && candidate != selectedPreset) {
                                 pendingPreset = candidate
@@ -250,6 +258,7 @@ fun AppIconDisguiseScreen(
     if (confirmTarget != null) {
         AppIconDisguiseConfirmDialog(
             targetPreset = confirmTarget,
+            appName = appName,
             onDismiss = { pendingPreset = null },
             onConfirm = {
                 pendingPreset = null
@@ -301,9 +310,12 @@ private fun AppIconDisguiseTopBar(onBackClick: () -> Unit) {
 }
 
 @Composable
-private fun CurrentLauncherIconCard(selectedPreset: LauncherIconPreset) {
+private fun CurrentLauncherIconCard(
+    selectedPreset: LauncherIconPreset,
+    appName: String,
+) {
     val extended = LocalPrivateSmsExtendedColors.current
-    val activeLabel = launcherIconPresetLabel(selectedPreset)
+    val activeLabel = launcherIconPresetLabel(selectedPreset, appName = appName)
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = extended.surfaceLowest,
@@ -335,93 +347,6 @@ private fun CurrentLauncherIconCard(selectedPreset: LauncherIconPreset) {
                     text = activeLabel,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-    }
-}
-
-internal fun resolveLauncherIconPresetLabel(
-    resources: Resources,
-    preset: LauncherIconPreset,
-): String =
-    when (preset) {
-        LauncherIconPreset.DEFAULT -> resources.getString(R.string.vault_icon_disguise_preset_default)
-        LauncherIconPreset.CALCULATOR -> resources.getString(R.string.vault_icon_disguise_preset_calculator)
-        LauncherIconPreset.NOTES -> resources.getString(R.string.vault_icon_disguise_preset_notes)
-        LauncherIconPreset.WEATHER -> resources.getString(R.string.vault_icon_disguise_preset_weather)
-    }
-
-@Suppress("LongParameterList")
-internal fun buildLauncherIconPresetSelectionCallback(
-    scope: CoroutineScope,
-    resources: Resources,
-    feedback: VaultRouteFeedbackCoordinator,
-    retryLabel: String,
-    onUserInteraction: () -> Unit,
-    onSelectLauncherIconPreset: (LauncherIconPreset) -> Unit,
-    onSelectLauncherIconPresetResult: (suspend (LauncherIconPreset) -> LauncherIconSwitchResult)?,
-): (LauncherIconPreset) -> Unit =
-    { preset ->
-        onUserInteraction()
-        if (onSelectLauncherIconPresetResult != null) {
-            launchLauncherIconPresetSwitch(
-                target = preset,
-                scope = scope,
-                resources = resources,
-                feedback = feedback,
-                retryLabel = retryLabel,
-                onUserInteraction = onUserInteraction,
-                onSelectLauncherIconPresetResult = onSelectLauncherIconPresetResult,
-            )
-        } else {
-            onSelectLauncherIconPreset(preset)
-        }
-    }
-
-@Suppress("LongParameterList")
-private fun launchLauncherIconPresetSwitch(
-    target: LauncherIconPreset,
-    scope: CoroutineScope,
-    resources: Resources,
-    feedback: VaultRouteFeedbackCoordinator,
-    retryLabel: String,
-    onUserInteraction: () -> Unit,
-    onSelectLauncherIconPresetResult: suspend (LauncherIconPreset) -> LauncherIconSwitchResult,
-) {
-    scope.launch {
-        when (val result = onSelectLauncherIconPresetResult(target)) {
-            is LauncherIconSwitchResult.Success -> {
-                val label = resolveLauncherIconPresetLabel(resources, result.preset)
-                feedback.showTransientFeedback(
-                    resources.getString(
-                        R.string.app_icon_disguise_status_switched_format,
-                        label,
-                    ),
-                )
-            }
-
-            is LauncherIconSwitchResult.Failure -> {
-                val label = resolveLauncherIconPresetLabel(resources, result.preset)
-                feedback.showErrorFeedback(
-                    message =
-                        resources.getString(
-                            R.string.app_icon_disguise_error_switch_failed_format,
-                            label,
-                        ),
-                    retryLabel = retryLabel,
-                    onRetry = {
-                        onUserInteraction()
-                        launchLauncherIconPresetSwitch(
-                            target = result.preset,
-                            scope = scope,
-                            resources = resources,
-                            feedback = feedback,
-                            retryLabel = retryLabel,
-                            onUserInteraction = onUserInteraction,
-                            onSelectLauncherIconPresetResult = onSelectLauncherIconPresetResult,
-                        )
-                    },
                 )
             }
         }

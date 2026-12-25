@@ -2604,6 +2604,7 @@ class MainActivity : FragmentActivity() {
                                                 launchSingleTop = true
                                             }
                                         },
+                                        appName = BuildConfig.BRAND_APP_NAME,
                                     )
                                 }
 
@@ -2621,6 +2622,7 @@ class MainActivity : FragmentActivity() {
                                                 target = preset,
                                             )
                                         },
+                                        appName = BuildConfig.BRAND_APP_NAME,
                                     )
                                 }
 
@@ -2718,12 +2720,12 @@ class MainActivity : FragmentActivity() {
                                             }
                                         },
                                         selectedLauncherIconPreset = selectedLauncherIconPreset,
-                                        onSelectLauncherIconPresetResult = { preset ->
-                                            switchLauncherIconPreset(
-                                                aliasManager = aliasManager,
-                                                target = preset,
-                                            )
+                                        onOpenAppIconDisguiseClick = {
+                                            navController.navigate(AppRoutes.AppIconDisguise) {
+                                                launchSingleTop = true
+                                            }
                                         },
+                                        appName = BuildConfig.BRAND_APP_NAME,
                                     )
                                 }
 

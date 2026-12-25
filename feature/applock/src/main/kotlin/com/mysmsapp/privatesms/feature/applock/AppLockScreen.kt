@@ -80,7 +80,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinModalSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
+import com.mysmsapp.privatesms.core.designsystem.component.launcherIconPresetLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -611,6 +613,7 @@ fun AppLockRoute(
     modifier: Modifier = Modifier,
     selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
     onOpenAppIconDisguiseClick: (() -> Unit)? = null,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
 ) {
     val orchestrator =
         rememberVaultAuthOrchestrator(
@@ -666,6 +669,7 @@ fun AppLockRoute(
             },
             selectedLauncherIconPreset = selectedLauncherIconPreset,
             onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
+            appName = appName,
         )
 
         val purpose = controller.activePinPurpose
@@ -809,6 +813,7 @@ fun AppLockScreen(
     modifier: Modifier = Modifier,
     selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
     onOpenAppIconDisguiseClick: (() -> Unit)? = null,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
 ) {
     FlagSecureScreenEffect(enabled = true)
     Scaffold(
@@ -960,6 +965,7 @@ fun AppLockScreen(
             if (onOpenAppIconDisguiseClick != null) {
                 AppIconDisguiseShortcutRow(
                     selectedPreset = selectedLauncherIconPreset,
+                    appName = appName,
                     onClick = onOpenAppIconDisguiseClick,
                 )
             }
@@ -976,15 +982,10 @@ fun AppLockScreen(
 @Composable
 private fun AppIconDisguiseShortcutRow(
     selectedPreset: LauncherIconPreset,
+    appName: String,
     onClick: () -> Unit,
 ) {
-    val presetLabel =
-        when (selectedPreset) {
-            LauncherIconPreset.DEFAULT -> stringResource(R.string.applock_icon_disguise_preset_default)
-            LauncherIconPreset.CALCULATOR -> stringResource(R.string.applock_icon_disguise_preset_calculator)
-            LauncherIconPreset.NOTES -> stringResource(R.string.applock_icon_disguise_preset_notes)
-            LauncherIconPreset.WEATHER -> stringResource(R.string.applock_icon_disguise_preset_weather)
-        }
+    val presetLabel = launcherIconPresetLabel(selectedPreset, appName = appName)
     val rowContentDescription = stringResource(R.string.applock_icon_disguise_row_cd_format, presetLabel)
     PrivateSmsInteractiveRowSurface(
         onClick = onClick,

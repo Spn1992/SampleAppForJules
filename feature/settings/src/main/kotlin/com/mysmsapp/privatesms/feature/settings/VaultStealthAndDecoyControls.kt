@@ -10,18 +10,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -30,7 +29,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -38,12 +36,15 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.LauncherIconPreview
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectFlowGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
+import com.mysmsapp.privatesms.core.designsystem.component.launcherIconPresetLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 
 object VaultStealthTestTags {
@@ -53,6 +54,7 @@ object VaultStealthTestTags {
     const val DECOY_PIN_REMOVE_BUTTON = "vault_decoy_pin_remove_button"
     const val DECOY_PIN_SHEET = "vault_decoy_pin_sheet"
     const val ICON_DISGUISE_SECTION = "vault_icon_disguise_section"
+    const val ICON_DISGUISE_NAV_ROW = "vault_icon_disguise_nav_row"
     const val ICON_DISGUISE_CONFIRM_DIALOG = "vault_icon_disguise_confirm_dialog"
     const val ICON_DISGUISE_CONFIRM_BUTTON = "vault_icon_disguise_confirm_button"
     const val ICON_DISGUISE_CANCEL_BUTTON = "vault_icon_disguise_cancel_button"
@@ -60,6 +62,7 @@ object VaultStealthTestTags {
     fun iconDisguiseOption(preset: LauncherIconPreset): String = "vault_icon_disguise_option_${preset.storageKey}"
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun VaultStealthAndDecoyControlsCard(
     hideVaultEntryPoints: Boolean,
@@ -70,10 +73,10 @@ internal fun VaultStealthAndDecoyControlsCard(
     onRemoveDecoyPinClick: () -> Unit,
     modifier: Modifier = Modifier,
     selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
-    onSelectLauncherIconPreset: (LauncherIconPreset) -> Unit = {},
+    onOpenAppIconDisguiseClick: () -> Unit = {},
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
-    var pendingIconPreset by remember { mutableStateOf<LauncherIconPreset?>(null) }
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -163,27 +166,78 @@ internal fun VaultStealthAndDecoyControlsCard(
                 }
             }
             HorizontalDivider(color = extended.cardBorder)
-            AppIconDisguiseSelectorSection(
+            VaultAppIconDisguiseNavigationSection(
                 selectedPreset = selectedLauncherIconPreset,
-                onRequestSelectPreset = { candidate ->
-                    if (candidate != selectedLauncherIconPreset) {
-                        pendingIconPreset = candidate
-                    }
-                },
+                appName = appName,
+                onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
             )
         }
     }
+}
 
-    val confirmTarget = pendingIconPreset
-    if (confirmTarget != null) {
-        AppIconDisguiseConfirmDialog(
-            targetPreset = confirmTarget,
-            onDismiss = { pendingIconPreset = null },
-            onConfirm = {
-                pendingIconPreset = null
-                onSelectLauncherIconPreset(confirmTarget)
-            },
+@Composable
+private fun VaultAppIconDisguiseNavigationSection(
+    selectedPreset: LauncherIconPreset,
+    appName: String,
+    onOpenAppIconDisguiseClick: () -> Unit,
+) {
+    val activeLabel = launcherIconPresetLabel(selectedPreset, appName = appName)
+    val rowContentDescription = stringResource(R.string.vault_icon_disguise_nav_cd_format, activeLabel)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(VaultStealthTestTags.ICON_DISGUISE_SECTION),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.vault_icon_disguise_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
         )
+        PrivateSmsInteractiveRowSurface(
+            onClick = onOpenAppIconDisguiseClick,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = rowContentDescription
+                    }.testTag(VaultStealthTestTags.ICON_DISGUISE_NAV_ROW),
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LauncherIconPreview(
+                    preset = selectedPreset,
+                    size = 40.dp,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.vault_icon_disguise_nav_subtitle_format, activeLabel),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_app_icon_disguise_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -193,6 +247,7 @@ internal fun AppIconDisguiseSelectorSection(
     onRequestSelectPreset: (LauncherIconPreset) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     Column(
@@ -218,7 +273,7 @@ internal fun AppIconDisguiseSelectorSection(
         ) {
             LauncherIconPreset.entries.forEach { preset ->
                 val isSelected = preset == selectedPreset
-                val label = launcherIconPresetLabel(preset)
+                val label = launcherIconPresetLabel(preset, appName = appName)
                 val optionContentDescription =
                     if (isSelected) {
                         stringResource(R.string.vault_icon_disguise_option_selected_cd_format, label)
@@ -285,8 +340,9 @@ internal fun AppIconDisguiseConfirmDialog(
     targetPreset: LauncherIconPreset,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
 ) {
-    val presetLabel = launcherIconPresetLabel(targetPreset)
+    val presetLabel = launcherIconPresetLabel(targetPreset, appName = appName)
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.vault_icon_disguise_confirm_title_format, presetLabel),
@@ -317,15 +373,6 @@ internal fun AppIconDisguiseConfirmDialog(
         },
     )
 }
-
-@Composable
-internal fun launcherIconPresetLabel(preset: LauncherIconPreset): String =
-    when (preset) {
-        LauncherIconPreset.DEFAULT -> stringResource(R.string.vault_icon_disguise_preset_default)
-        LauncherIconPreset.CALCULATOR -> stringResource(R.string.vault_icon_disguise_preset_calculator)
-        LauncherIconPreset.NOTES -> stringResource(R.string.vault_icon_disguise_preset_notes)
-        LauncherIconPreset.WEATHER -> stringResource(R.string.vault_icon_disguise_preset_weather)
-    }
 
 @Composable
 internal fun VaultDecoyPinSheet(

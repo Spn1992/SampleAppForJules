@@ -289,4 +289,10 @@
         <item quantity="other">%1$d messages match</item>
     </plurals>
     <string name="export_match_count_zero_notice">No messages match this date range. Choose a wider range to export.</string>
+
+    <!-- LauncherIconPreview / App Icon Disguise preset labels -->
+    <string name="launcher_icon_preset_default_format">Default (%1$s)</string>
+    <string name="launcher_icon_preset_calculator">Calculator</string>
+    <string name="launcher_icon_preset_notes">Notes</string>
+    <string name="launcher_icon_preset_weather">Weather</string>
 </resources>

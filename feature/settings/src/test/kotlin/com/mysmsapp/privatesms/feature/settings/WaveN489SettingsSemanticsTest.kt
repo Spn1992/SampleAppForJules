@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.text.AnnotatedString
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.component.assertClickableNodesHaveRole
@@ -51,15 +52,10 @@ class WaveN489SettingsSemanticsTest {
     fun launcherIconDisguiseSection_exposesHeadingAndSelectableRadioGroup() {
         composeRule.setContent {
             MySmsTheme {
-                VaultStealthAndDecoyControlsCard(
-                    hideVaultEntryPoints = false,
-                    isPinConfigured = true,
-                    isDecoyPinConfigured = false,
-                    onToggleHideVaultEntryPoints = {},
-                    onConfigureDecoyPinClick = {},
-                    onRemoveDecoyPinClick = {},
-                    selectedLauncherIconPreset = LauncherIconPreset.DEFAULT,
-                    onSelectLauncherIconPreset = {},
+                AppIconDisguiseScreen(
+                    selectedPreset = LauncherIconPreset.DEFAULT,
+                    onBackClick = {},
+                    onSelectPreset = { LauncherIconSwitchResult.Success(it) },
                 )
             }
         }
@@ -68,9 +64,18 @@ class WaveN489SettingsSemanticsTest {
         val titleText = context.getString(R.string.vault_icon_disguise_title)
 
         composeRule
-            .onNodeWithText(titleText)
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            .onAllNodes(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.Text,
+                    listOf(AnnotatedString(titleText)),
+                ),
+            ).fetchSemanticsNodes()
+            .let { nodes ->
+                assertTrue(
+                    "Expected heading semantics on App Icon Disguise title",
+                    nodes.any { SemanticsProperties.Heading in it.config },
+                )
+            }
 
         val groupNodes =
             composeRule
@@ -103,7 +108,7 @@ class WaveN489SettingsSemanticsTest {
                     onConfigureDecoyPinClick = {},
                     onRemoveDecoyPinClick = {},
                     selectedLauncherIconPreset = LauncherIconPreset.DEFAULT,
-                    onSelectLauncherIconPreset = {},
+                    onOpenAppIconDisguiseClick = {},
                 )
             }
         }
@@ -115,6 +120,13 @@ class WaveN489SettingsSemanticsTest {
             .onNodeWithText(decoyTitleText)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule
+            .onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_NAV_ROW)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+
+        composeRule.onRoot().fetchSemanticsNode().assertClickableNodesHaveRole()
     }
 
     @Test
