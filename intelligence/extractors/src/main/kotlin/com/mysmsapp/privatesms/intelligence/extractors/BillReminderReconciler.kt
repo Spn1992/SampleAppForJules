@@ -45,7 +45,8 @@ data class BillReminderReconciliationMatch(
 /**
  * Deterministic, strictly offline bill reminder reconciler matching open [ReminderType.BILL]
  * reminders (`ACTIVE` and `SUGGESTED`) against settled Passbook payments ([FinancialTransactionState.POSTED_EXPENSE]
- * debits and [FinancialTransactionState.INTERNAL_TRANSFER] credit card bill settlements).
+ * debits, [FinancialTransactionState.CREDIT_CARD_UPI_SPEND] debits, and
+ * [FinancialTransactionState.INTERNAL_TRANSFER] credit card bill settlements).
  *
  * Guardrails:
  * - Excludes `VAULT_OWNED` and `TRASH_OWNED` candidates.
@@ -151,13 +152,14 @@ class BillReminderReconciler(
     private fun isEligibleSettledPayment(transaction: FinancialTransaction): Boolean {
         if (transaction.amountPaise <= 0L) return false
         return when (transaction.state) {
-            FinancialTransactionState.POSTED_EXPENSE -> transaction.direction == TransactionDirection.DEBIT
+            FinancialTransactionState.POSTED_EXPENSE,
+            FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+            -> transaction.direction == TransactionDirection.DEBIT
             FinancialTransactionState.INTERNAL_TRANSFER ->
                 transaction.paymentRail != PaymentRail.WALLET &&
                     transaction.accountKind != AccountKind.WALLET
             FinancialTransactionState.UPCOMING_MANDATE,
             FinancialTransactionState.MANDATE_REGISTRATION,
-            FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
             -> false
         }
     }
@@ -242,7 +244,10 @@ class BillReminderReconciler(
             cardLast4Computed = true
             validatedCounterpartyLast4 = payment.counterpartyLast4?.let(::safeValidateLast4)
             validatedCreditCardAccountLast4 =
-                if (payment.accountKind.isCreditCard) {
+                if (
+                    payment.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                    payment.accountKind.isCreditCard
+                ) {
                     safeValidateLast4(payment.last4)
                 } else {
                     null
