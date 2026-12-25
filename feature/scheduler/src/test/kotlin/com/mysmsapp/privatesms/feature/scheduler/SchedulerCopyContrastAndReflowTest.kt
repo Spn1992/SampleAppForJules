@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.scheduler
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ColorScheme
@@ -17,10 +18,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.PrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -75,7 +79,7 @@ class SchedulerCopyContrastAndReflowTest {
             dismissBounds.right <= bannerBounds.right,
         )
         composeRule.onNodeWithTag("scheduler_status_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Scheduled SMS cancelled.").assertIsDisplayed()
+        composeRule.onNodeWithText("Scheduled message cancelled.").assertIsDisplayed()
     }
 
     @Test
@@ -98,6 +102,46 @@ class SchedulerCopyContrastAndReflowTest {
                 ratio >= 3.0,
             )
         }
+    }
+
+    @Test
+    fun schedulerStrings_useChannelNeutralPlainLanguageAndPreserveChannelBadges() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val channelNeutralCopy =
+            listOf(
+                context.getString(R.string.scheduler_fab_label),
+                context.getString(R.string.scheduler_empty_body),
+                context.getString(R.string.scheduler_attention_default_recipient),
+                context.getString(R.string.scheduler_attention_sheet_body),
+                context.getString(R.string.scheduler_edit_body_locked_note),
+                context.getString(R.string.scheduler_cancel_route_title),
+                context.getString(R.string.scheduler_cancel_route_body),
+                context.getString(R.string.scheduler_error_retry_parts),
+                context.getString(R.string.scheduler_error_cancel),
+                context.getString(R.string.scheduler_error_update),
+                context.getString(R.string.scheduler_status_cancelled),
+                context.getString(R.string.scheduler_status_retrying_failed_parts),
+                context.getString(R.string.scheduler_status_updated_format, "Tomorrow, 8:30 AM"),
+                context.getString(R.string.scheduler_sheet_pause_subtitle),
+                context.getString(R.string.scheduler_sheet_resume_subtitle),
+            )
+        val forbiddenTerms = listOf("sms", "alarm trigger", "clear alarms", "re-arm alarm", "segment")
+        for (copy in channelNeutralCopy) {
+            val lower = copy.lowercase()
+            for (term in forbiddenTerms) {
+                assertFalse("Expected channel-neutral plain language without '$term' in: $copy", lower.contains(term))
+            }
+        }
+        assertEquals("Schedule message", context.getString(R.string.scheduler_fab_label))
+        assertEquals("Cancel scheduled message?", context.getString(R.string.scheduler_cancel_route_title))
+        assertEquals("MMS", context.getString(R.string.scheduler_mms_badge))
+        assertEquals("Group MMS · 3 recipients", context.getString(R.string.scheduler_group_mms_badge_format, 3))
+        assertEquals("Subject: Trip", context.getString(R.string.scheduler_mms_subject_format, "Trip"))
+        assertEquals("Today · Sent (MMS)", context.getString(R.string.scheduler_sent_mms_format, "Today"))
+        assertEquals(
+            "Today · Sent (2 SMS parts)",
+            context.resources.getQuantityString(R.plurals.scheduler_sent_sms_parts, 2, "Today", 2),
+        )
     }
 
     private fun contrastRatio(
