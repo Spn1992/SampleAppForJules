@@ -260,11 +260,8 @@ class RemindMeSourceMessageIdLeakRegressionTest {
         val coordinatorCtor = DirectBootScheduleCoordinator::class.java.constructors.first { it.parameterCount == 11 }
         val notificationHelper =
             ScheduleNotificationHelper::class.java.constructors
-                .first {
-                    it.parameterCount == 3 &&
-                        it.parameterTypes[1].name.endsWith("VaultAuthSessionManager") &&
-                        it.parameterTypes[2].name.endsWith("NotificationPreviewPreferencesStore")
-                }.newInstance(app, null, null) as ScheduleNotificationHelper
+                .first { it.parameterCount == 3 && it.parameterTypes[1].name.endsWith("VaultAuthSessionManager") }
+                .newInstance(app, null, null) as ScheduleNotificationHelper
         val exactAlarmCapability =
             object : ExactAlarmCapability {
                 override fun canScheduleExactAlarms(): Boolean = true
