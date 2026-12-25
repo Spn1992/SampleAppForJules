@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
+import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 
 /**
  * Deterministic conversation-key and display-label normalizer shared across `.psmsbak` Pass 1/2
@@ -132,6 +133,93 @@ internal object RestoreConversationKeyNormalizer {
         val collapsed = raw.trim().replace(whitespaceRegex, " ")
         if (collapsed.length <= maxLength) return collapsed
         return collapsed.take((maxLength - 1).coerceAtLeast(1)).trimEnd() + "…"
+    }
+}
+
+/**
+ * Resolves canonical conversation keys for thread-scoped and scheduled-message backup metadata
+ * records so selective restore filtering matches the exact keys produced by
+ * [RestoreConversationKeyNormalizer].
+ */
+internal object RestoreMetadataKeyNormalizer {
+    private val addressNormalizer = SenderAddressNormalizer()
+
+    private const val THREAD_KEY_PREFIX: String = "thread:"
+    private const val ADDR_KEY_PREFIX: String = "addr:"
+    private const val INSERT_ADDRESS_TOKEN: String = "insert-address-token"
+
+    /**
+     * Normalizes a single address or comma-separated group MMS address key into the same
+     * canonical conversation key format produced by [RestoreConversationKeyNormalizer.smsKey]
+     * and [RestoreConversationKeyNormalizer.mmsKey].
+     *
+     * Returns `null` when the input is blank, placeholder-only, or unresolvable (fail-closed).
+     */
+    fun normalizeAddressOrGroupKeyOrNull(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() ||
+            trimmed.equals(RestoreConversationKeyNormalizer.UNKNOWN_CONVERSATION_KEY, ignoreCase = true) ||
+            trimmed.equals(INSERT_ADDRESS_TOKEN, ignoreCase = true)
+        ) {
+            return null
+        }
+        if (trimmed.contains(',')) {
+            val participants =
+                trimmed
+                    .split(',')
+                    .mapNotNull { token ->
+                        val cleaned = token.trim()
+                        if (cleaned.isEmpty() || cleaned.equals(INSERT_ADDRESS_TOKEN, ignoreCase = true)) {
+                            null
+                        } else {
+                            addressNormalizer.normalize(cleaned).takeIf { it.isNotEmpty() }
+                        }
+                    }.distinct()
+                    .sorted()
+            return participants.takeIf { it.isNotEmpty() }?.joinToString(",")
+        }
+        val normalized = addressNormalizer.normalize(trimmed)
+        return normalized.ifEmpty { trimmed }
+    }
+
+    /**
+     * Resolves the canonical conversation key for thread-scoped backup metadata records
+     * (`ThreadTriageState`, `ConversationNotificationPreference`, `ThreadCustomization`,
+     * `ThreadAutoDeleteTimer`).
+     *
+     * - `addr:<address>` keys normalize the address payload after `addr:`.
+     * - `thread:<id>` keys require a resolvable [normalizedAddressKey].
+     * - Unresolvable or unknown key formats return `null` so selective restores fail closed.
+     */
+    fun threadRecordKeyOrNull(
+        threadKey: String,
+        normalizedAddressKey: String?,
+    ): String? {
+        val trimmedKey = threadKey.trim()
+        if (trimmedKey.isEmpty()) return null
+        return when {
+            trimmedKey.startsWith(ADDR_KEY_PREFIX, ignoreCase = true) ->
+                normalizeAddressOrGroupKeyOrNull(trimmedKey.substring(ADDR_KEY_PREFIX.length))
+            trimmedKey.startsWith(THREAD_KEY_PREFIX, ignoreCase = true) ->
+                normalizeAddressOrGroupKeyOrNull(normalizedAddressKey)
+            else -> null
+        }
+    }
+
+    /**
+     * Resolves the canonical conversation key for a [PendingScheduledSmsBackupRecord],
+     * matching 1:1 SMS/MMS keys and sorted comma-joined group MMS keys.
+     *
+     * Returns `null` when no recipient address can be resolved (fail-closed).
+     */
+    fun pendingScheduledSmsKeyOrNull(record: PendingScheduledSmsBackupRecord): String? {
+        val groupRecipients = record.groupRecipients.map { it.trim() }.filter { it.isNotEmpty() }
+        if (groupRecipients.size > 1) {
+            return normalizeAddressOrGroupKeyOrNull(groupRecipients.joinToString(","))
+        }
+        return normalizeAddressOrGroupKeyOrNull(record.normalizedRecipientAddress)
+            ?: normalizeAddressOrGroupKeyOrNull(record.recipientAddress)
+            ?: normalizeAddressOrGroupKeyOrNull(groupRecipients.firstOrNull())
     }
 }
 
