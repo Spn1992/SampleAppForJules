@@ -604,7 +604,7 @@ class ConversationMoveRuleScreenTest {
             .onNodeWithTag("conversation_top_bar_avatar")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
-        composeRule.onNodeWithText("AS", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("AS").assertDoesNotExist()
         assertEquals("AS", extractSenderInitials("Aarav Sharma"))
         composeRule.onNodeWithText("On my way!").assertIsDisplayed()
         composeRule.onNodeWithText("10:13 AM · SIM 1 · Sent").assertIsDisplayed()
@@ -814,7 +814,7 @@ class ConversationMoveRuleScreenTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assertContentDescriptionEquals("Ananya Sharma")
-        composeRule.onNodeWithText("AS", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("AS").assertDoesNotExist()
         assertEquals("AS", extractSenderInitials("Ananya Sharma"))
     }
 

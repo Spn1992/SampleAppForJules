@@ -155,6 +155,7 @@ class WaveN60BudgetAlertsFinanceTest {
                     limitPaise = 300_000L,
                     dismissedAlertLevel = BudgetAlertLevel.WARNING_80.name,
                     updatedAtEpochMillis = nowMs,
+                    dismissedYearMonth = ym.toString(),
                 ),
             )
 
@@ -208,8 +209,36 @@ class WaveN60BudgetAlertsFinanceTest {
             val petAlert = summary.activeAlerts.firstOrNull { it.categoryKey == petKey }
             assertEquals(BudgetAlertLevel.EXCEEDED_100, petAlert?.alertLevel)
             assertEquals("Pet Care", petAlert?.categoryLabel)
-            // Travel (override): 250_000 / 300_000 = 83% -> WARNING_80 dismissed -> NOT in activeAlerts
+            // Travel (override): 250_000 / 300_000 = 83% -> WARNING_80 dismissed in 2026-12 -> NOT in activeAlerts
             assertTrue(summary.activeAlerts.none { it.category == PassbookExpenseCategory.TRAVEL })
+
+            // Rollover into next month (2027-01): recurring Travel alert reactivates
+            val nextYm = ym.plusMonths(1)
+            val nextBounds = PassbookBudgetAlertEvaluationSupport.monthEpochBounds(nextYm, zone)
+            val nextSummary =
+                PassbookBudgetAlertEvaluationSupport.evaluateCurrentMonthSummary(
+                    yearMonth = nextYm,
+                    monthTransactions =
+                        listOf(
+                            sampleDebitTxn(
+                                id = "txn_override_travel",
+                                merchant = "Local Vendor",
+                                amountPaise = 250_000L,
+                                occurredAtMs = nextBounds.first + 3_600_000L,
+                            ),
+                        ),
+                    daos =
+                        PassbookBudgetEvaluationDaos(
+                            budgetDao = database.passbookMonthlyBudgetDao(),
+                            categoryOverrideDao = database.passbookCategoryOverrideDao(),
+                            appMetadataDao = database.appMetadataDao(),
+                        ),
+                    monthBounds = nextBounds,
+                )
+            assertEquals(
+                BudgetAlertLevel.WARNING_80,
+                nextSummary.activeAlerts.firstOrNull { it.category == PassbookExpenseCategory.TRAVEL }?.alertLevel,
+            )
         }
 
     @Test

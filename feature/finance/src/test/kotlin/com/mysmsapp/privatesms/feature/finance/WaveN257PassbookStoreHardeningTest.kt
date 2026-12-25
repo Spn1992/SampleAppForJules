@@ -562,6 +562,7 @@ private class ControlledFakeMonthlyBudgetDao(
         yearMonth: String,
         dismissedAlertLevel: String?,
         updatedAtEpochMillis: Long,
+        dismissedYearMonth: String?,
     ) {
         val snapshot =
             synchronized(lock) {
@@ -571,6 +572,7 @@ private class ControlledFakeMonthlyBudgetDao(
                     rows[key] =
                         existing.copy(
                             dismissedAlertLevel = dismissedAlertLevel,
+                            dismissedYearMonth = dismissedYearMonth,
                             updatedAtEpochMillis = updatedAtEpochMillis,
                         )
                 }

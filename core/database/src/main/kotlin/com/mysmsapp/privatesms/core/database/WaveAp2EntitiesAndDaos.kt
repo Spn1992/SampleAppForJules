@@ -128,6 +128,8 @@ data class PassbookMonthlyBudgetEntity(
     val dismissedAlertLevel: String? = null,
     @ColumnInfo(name = "updated_at_epoch_millis")
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(name = "dismissed_year_month")
+    val dismissedYearMonth: String? = null,
 ) {
     companion object {
         const val SCOPE_OVERALL: String = "OVERALL"
@@ -170,7 +172,9 @@ interface PassbookMonthlyBudgetDao {
 
     @Query(
         "UPDATE passbook_monthly_budgets " +
-            "SET dismissed_alert_level = :dismissedAlertLevel, updated_at_epoch_millis = :updatedAtEpochMillis " +
+            "SET dismissed_alert_level = :dismissedAlertLevel, " +
+            "dismissed_year_month = :dismissedYearMonth, " +
+            "updated_at_epoch_millis = :updatedAtEpochMillis " +
             "WHERE scope_key = :scopeKey AND year_month = :yearMonth",
     )
     suspend fun updateDismissedAlertLevel(
@@ -178,6 +182,7 @@ interface PassbookMonthlyBudgetDao {
         yearMonth: String,
         dismissedAlertLevel: String?,
         updatedAtEpochMillis: Long,
+        dismissedYearMonth: String? = null,
     )
 
     @Query("DELETE FROM passbook_monthly_budgets")

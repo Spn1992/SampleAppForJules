@@ -4,6 +4,8 @@
     <string name="onboarding_role_body">Android requires your default SMS app to receive, send, and organize messages on this device before any SMS permissions are used.</string>
     <string name="onboarding_promise_offline_title">100% On-device &amp; Offline</string>
     <string name="onboarding_promise_offline_body">Zero cloud servers, zero ads, and zero network permissions. OTPs, bank alerts, and personal chats stay on your phone.</string>
+    <string name="onboarding_promise_standard_title">On-device &amp; Private</string>
+    <string name="onboarding_promise_standard_body">Messages and sorting stay on your phone with no ads. Network access is used only for optional encrypted Google Drive backup.</string>
     <string name="onboarding_promise_untouched_title">Existing messages stay untouched</string>
     <string name="onboarding_promise_untouched_body">Your Android SMS history is never read, modified, or deleted during setup. Organization runs locally after setup completes.</string>
     <string name="onboarding_promise_extra_unlock_title">Extra unlock step needed (%1$s)</string>
@@ -51,6 +53,7 @@
     <string name="onboarding_status_setup_complete">Setup complete. Organizing your inbox offline.</string>
     <string name="onboarding_quick_setup_headline">Quick setup</string>
     <string name="onboarding_quick_setup_body">Pick your everyday defaults now, or skip and change them anytime in Settings. Everything stays 100% offline on your device.</string>
+    <string name="onboarding_quick_setup_body_standard">Pick your everyday defaults now, or skip and change them anytime in Settings. Your defaults and message sorting stay on your device.</string>
     <string name="onboarding_quick_setup_finish_cta">Finish setup</string>
     <string name="onboarding_quick_setup_save_and_finish_cta">Save and finish</string>
     <string name="onboarding_quick_setup_skip_cta">Skip for now</string>

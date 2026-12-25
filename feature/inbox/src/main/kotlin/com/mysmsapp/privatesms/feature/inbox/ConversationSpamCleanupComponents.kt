@@ -91,12 +91,9 @@ internal fun EmptySpamConfirmationDialog(
 @Composable
 internal fun SpamCleanupBanner(
     spamCount: Int,
-    isSelectionMode: Boolean,
-    selectedCount: Int,
-    onToggleSelectionMode: () -> Unit,
-    onBulkDeleteSelected: () -> Unit,
     onRequestEmptySpam: () -> Unit,
     modifier: Modifier = Modifier,
+    isBusy: Boolean = false,
 ) {
     val summaryText =
         pluralStringResource(
@@ -112,6 +109,7 @@ internal fun SpamCleanupBanner(
         actionsContent = {
             TextButton(
                 onClick = onRequestEmptySpam,
+                enabled = !isBusy,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -121,38 +119,6 @@ internal fun SpamCleanupBanner(
                     text = stringResource(R.string.inbox_banner_empty_spam),
                     color = MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.SemiBold,
-                )
-            }
-            if (isSelectionMode && selectedCount > 0) {
-                TextButton(
-                    onClick = onBulkDeleteSelected,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("spam_cleanup_bulk_delete_btn"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.inbox_spam_cleanup_delete_selected_cta, selectedCount),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            TextButton(
-                onClick = onToggleSelectionMode,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("spam_cleanup_select_btn"),
-            ) {
-                Text(
-                    text =
-                        stringResource(
-                            if (isSelectionMode) {
-                                R.string.inbox_all_messages_select_cancel_cta
-                            } else {
-                                R.string.inbox_spam_cleanup_select_cta
-                            },
-                        ),
                 )
             }
         },

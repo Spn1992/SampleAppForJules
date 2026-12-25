@@ -320,22 +320,24 @@ class WaveN543DirectionAndCustomFolderSearchTest {
             }
         }
 
-        // Open sheet with no custom folders: Direction section visible, Custom folder section hidden
+        // Open sheet with no custom folders: Direction section visible, unified destination shows Any & built-in categories only
         composeRule.onNodeWithTag("search_filters_trigger").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_destination_group").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_destination_any").assertIsSelected()
+        composeRule.onNodeWithTag("search_filter_custom_folder_work").assertDoesNotExist()
         composeRule.onNodeWithTag("search_filter_direction_group").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_direction_any").assertIsSelected()
-        composeRule.onNodeWithTag("search_filter_custom_folder_section").assertDoesNotExist()
 
         // Select Sent direction
         composeRule.onNodeWithTag("search_filter_direction_sent").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(SearchDirectionFilter.SENT, filters.directionFilter)
 
-        // Add custom folders dynamically: Custom folder section appears
+        // Add custom folders dynamically: Custom folder chips appear inside the unified destination section
         folders = listOf("Bills", "Work")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("search_filter_custom_folder_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_destination_section").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_custom_folder_work").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("Work", filters.customFolderName)
