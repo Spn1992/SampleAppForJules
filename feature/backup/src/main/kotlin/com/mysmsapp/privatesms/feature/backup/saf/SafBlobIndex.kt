@@ -9,7 +9,6 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
@@ -213,15 +212,19 @@ internal class AndroidSafBlobIndex(
             val current = snapshotRef.get()
             val previous = current.blobsBySha[sha]
             if (uri != null) {
-                val updated = LinkedHashMap<String, Uri>(current.blobsBySha.size + 1)
-                updated.putAll(current.blobsBySha)
-                updated[sha] = uri
-                snapshotRef.set(current.copy(blobsBySha = Collections.unmodifiableMap(updated)))
+                val updated =
+                    buildMap(current.blobsBySha.size + 1) {
+                        putAll(current.blobsBySha)
+                        put(sha, uri)
+                    }
+                snapshotRef.set(current.copy(blobsBySha = updated))
             } else if (previous != null) {
-                val updated = LinkedHashMap<String, Uri>(current.blobsBySha.size)
-                updated.putAll(current.blobsBySha)
-                updated.remove(sha)
-                snapshotRef.set(current.copy(blobsBySha = Collections.unmodifiableMap(updated)))
+                val updated =
+                    buildMap(current.blobsBySha.size) {
+                        putAll(current.blobsBySha)
+                        remove(sha)
+                    }
+                snapshotRef.set(current.copy(blobsBySha = updated))
             }
             if (inFlightRefresh != null) {
                 pendingMutations[sha] = uri
@@ -253,19 +256,16 @@ internal class AndroidSafBlobIndex(
         try {
             val (scannedDirUri, scannedBlobs) = scanSafBlobsDirectory(context, treeUri)
             synchronized(stateLock) {
-                val merged = LinkedHashMap<String, Uri>(scannedBlobs.size + pendingMutations.size)
-                merged.putAll(scannedBlobs)
-                for ((sha, uri) in pendingMutations) {
-                    if (uri != null) {
-                        merged[sha] = uri
-                    } else {
-                        merged.remove(sha)
-                    }
-                }
                 val resolvedDirUri = pendingDirUri ?: scannedDirUri
                 snapshotRef.set(
                     SafSnapshot(
-                        blobsBySha = Collections.unmodifiableMap(merged),
+                        blobsBySha =
+                            buildMap(scannedBlobs.size + pendingMutations.size) {
+                                putAll(scannedBlobs)
+                                for ((sha, uri) in pendingMutations) {
+                                    if (uri != null) put(sha, uri) else remove(sha)
+                                }
+                            },
                         blobsDirUri = resolvedDirUri,
                     ),
                 )

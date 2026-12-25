@@ -154,9 +154,9 @@ import kotlinx.coroutines.yield
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -534,7 +534,7 @@ class LiveConversationViewModel(
     private var initialFirstUnreadMessageId: String? = null
     private var initialUnreadMessageCount: Int = 0
     private var deepLinkHighlightedMessageId: String? = null
-    private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
+    private val overriddenPerSimSignatureIds: MutableSet<Int> = ConcurrentHashMap.newKeySet<Int>()
     private var hasUserToggledSignature: Boolean = false
     private var hasUserToggledSimpleCharacters: Boolean = false
     private var hasUserAdjustedChatFontScale: Boolean = false
