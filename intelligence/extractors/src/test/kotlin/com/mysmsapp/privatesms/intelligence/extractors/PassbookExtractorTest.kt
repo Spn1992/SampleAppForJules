@@ -17,6 +17,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@Suppress("LargeClass")
 class PassbookExtractorTest {
     private val scorer = JointSmsScorer()
     private val engine = PassbookLedgerEngine(scorer = scorer)
@@ -573,5 +574,94 @@ class PassbookExtractorTest {
                 timestampEpochMillis = 1_764_981_120_000L,
             )
         assertNull(directExtractor.extract(failedRefund))
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `rejects bank and 3DS OTP challenges with debit or credit verbs while preserving alerts with OTP disclaimers`() {
+        val directExtractor = IndianFinancialSmsExtractor()
+        val otpChallengesWithLedgerVerbs =
+            listOf(
+                "otp-debited-from" to
+                    "492817 is your OTP for Rs. 5,000.00 debited from HDFC Bank A/c XX1234. Valid for 5 mins.",
+                "otp-3ds-card-used-for" to
+                    "849201 is your OTP for HDFC Bank Credit Card XX4821 used for INR 3,400.00 at AMAZON. " +
+                    "Do not share OTP.",
+                "otp-security-code-purchase" to
+                    "Use security code 738291 to authorize purchase of Rs. 1,250.00 on your Axis Card XX4821.",
+                "otp-auth-code-spent" to
+                    "Auth code 559201 for INR 2,000.00 spent on Credit Card XX4821 at FLIPKART.",
+                "otp-authentication-code-credited" to
+                    "Authentication code 612345 for Rs. 1,500.00 credited to beneficiary A/c XX9912.",
+                "otp-one-time-password-withdrawn" to
+                    "One-time password 318294 to confirm INR 4,000.00 withdrawn from A/c XX7712.",
+            )
+
+        for ((id, body) in otpChallengesWithLedgerVerbs) {
+            val record =
+                PassbookSmsRecord(
+                    smsId = id,
+                    senderAddress = "AX-HDFCBK-T",
+                    body = body,
+                    timestampEpochMillis = 1_764_982_000_000L,
+                )
+            assertNull("Expected direct extractor to reject OTP challenge $id", directExtractor.extract(record))
+
+            val sms =
+                IncomingSms(
+                    messageId = id,
+                    sender = "AX-HDFCBK-T",
+                    body = body,
+                    timestampEpochMs = 1_764_982_000_000L,
+                )
+            val decision = scorer.classify(sms, includeTemplateHash = false)
+            assertFalse("Expected passbookEligible=false for OTP challenge $id", decision.passbookEligible)
+            assertNull(
+                "Expected PassbookLedgerEngine to reject OTP challenge $id",
+                extractSingleClassified(sms, decision),
+            )
+        }
+
+        val completedAlertsWithDisclaimer =
+            listOf(
+                Triple(
+                    "disclaimer-debit-complete",
+                    "Rs. 5,000.00 debited from HDFC Bank A/c XX1234 to Swiggy via UPI Ref 634011223344. " +
+                        "Never share OTP with anyone.",
+                    TransactionDirection.DEBIT,
+                ),
+                Triple(
+                    "disclaimer-credit-complete",
+                    "INR 1,500.00 credited to HDFC Bank A/c XX9912 via IMPS Ref 634011223345. " +
+                        "Never share OTP with anyone.",
+                    TransactionDirection.CREDIT,
+                ),
+            )
+
+        for ((id, body, expectedDirection) in completedAlertsWithDisclaimer) {
+            val record =
+                PassbookSmsRecord(
+                    smsId = id,
+                    senderAddress = "AX-HDFCBK-T",
+                    body = body,
+                    timestampEpochMillis = 1_764_982_060_000L,
+                )
+            val directTxn = directExtractor.extract(record)
+            assertNotNull("Expected direct extractor to keep completed alert $id", directTxn)
+            assertEquals("Wrong direction for $id", expectedDirection, directTxn!!.direction)
+
+            val sms =
+                IncomingSms(
+                    messageId = id,
+                    sender = "AX-HDFCBK-T",
+                    body = body,
+                    timestampEpochMs = 1_764_982_060_000L,
+                )
+            val decision = scorer.classify(sms, includeTemplateHash = false)
+            assertTrue("Expected passbookEligible=true for $id", decision.passbookEligible)
+            val gatedTxn = extractSingleClassified(sms, decision)
+            assertNotNull("Expected PassbookLedgerEngine to keep completed alert $id", gatedTxn)
+            assertEquals("Wrong gated direction for $id", expectedDirection, gatedTxn!!.direction)
+        }
     }
 }
