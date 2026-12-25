@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
 import android.database.Cursor
-import android.util.Base64
 import androidx.core.content.edit
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -22,6 +21,7 @@ import kotlinx.coroutines.withContext
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.io.File
 import java.security.KeyStore
+import java.util.Base64
 import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -100,23 +100,25 @@ class SqlCipherLegacyDatabaseOpener(
         return factory.create(config)
     }
 
-    private fun unwrapRupeeVaultLegacyKey(): ByteArray? {
+    internal fun unwrapRupeeVaultLegacyKey(secretKeyProvider: () -> SecretKey? = ::loadLegacySecretKey): ByteArray? {
         val prefs = context.getSharedPreferences(LEGACY_RUPEEVAULT_PREFS, Context.MODE_PRIVATE)
         val ciphertextB64 = prefs.getString(LEGACY_WRAPPED_SECRET_KEY, null) ?: return null
         val ivB64 = prefs.getString(LEGACY_WRAPPED_IV_KEY, null) ?: return null
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val secretKey =
-            (keyStore.getEntry(LEGACY_RUPEEVAULT_KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)
-                ?.secretKey
-                ?: (keyStore.getKey(LEGACY_RUPEEVAULT_KEYSTORE_ALIAS, null) as? SecretKey)
-                ?: return null
+        val secretKey = secretKeyProvider() ?: return null
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(
             Cipher.DECRYPT_MODE,
             secretKey,
-            GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP)),
+            GCMParameterSpec(128, decodeLegacyBase64(ivB64)),
         )
-        return cipher.doFinal(Base64.decode(ciphertextB64, Base64.NO_WRAP))
+        return cipher.doFinal(decodeLegacyBase64(ciphertextB64))
+    }
+
+    private fun loadLegacySecretKey(): SecretKey? {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return (keyStore.getEntry(LEGACY_RUPEEVAULT_KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)
+            ?.secretKey
+            ?: (keyStore.getKey(LEGACY_RUPEEVAULT_KEYSTORE_ALIAS, null) as? SecretKey)
     }
 
     private class ReadOnlyPassthroughCallback : SupportSQLiteOpenHelper.Callback(1) {
@@ -141,6 +143,10 @@ class SqlCipherLegacyDatabaseOpener(
         const val LEGACY_RUPEEVAULT_PREFS = "rupeevault_key_envelope"
         const val LEGACY_WRAPPED_SECRET_KEY = "wrapped_db_secret"
         const val LEGACY_WRAPPED_IV_KEY = "wrapped_db_iv"
+        private const val BASE64_WHITESPACE = " \n\r\t"
+
+        internal fun decodeLegacyBase64(encoded: String): ByteArray =
+            Base64.getDecoder().decode(encoded.filterNot { it in BASE64_WHITESPACE })
     }
 }
 
