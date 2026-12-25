@@ -4853,7 +4853,7 @@ fun InboxHomeScreen(
                                 }
                             }
                         RecentOtpsSection(
-                            threads = threads,
+                            threads = visibleThreads,
                             expiryMinutes = otpExpiryMinutes,
                             onSelectExpiryMinutes = onOtpExpiryMinutesChange,
                             nowEpochMsProvider = nowEpochMsProvider,
