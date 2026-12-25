@@ -137,23 +137,18 @@ internal fun OfflineSearchFiltersBottomSheet(
                 onClearFilters = callbacks.onClearFilters,
             )
 
-            CategoryFilterSection(
+            DestinationFilterSection(
                 selectedCategory = filters.category,
+                selectedCustomFolderName = filters.customFolderName,
+                availableCustomFolders = availableCustomFolders,
                 onToggleCategoryFilter = callbacks.onToggleCategoryFilter,
+                onSetCustomFolderFilter = callbacks.onSetCustomFolderFilter,
             )
 
             DirectionFilterSection(
                 selectedDirection = filters.directionFilter,
                 onSetDirectionFilter = callbacks.onSetDirectionFilter,
             )
-
-            if (availableCustomFolders.isNotEmpty()) {
-                CustomFolderFilterSection(
-                    selectedCustomFolderName = filters.customFolderName,
-                    availableCustomFolders = availableCustomFolders,
-                    onSetCustomFolderFilter = callbacks.onSetCustomFolderFilter,
-                )
-            }
 
             MediaFilterSection(
                 selectedMedia = filters.mediaFilter,
@@ -253,38 +248,108 @@ private fun FilterSectionTitle(title: String) {
     )
 }
 
+private data class BuiltInCategoryOption(
+    val category: SmsCategory,
+    val labelRes: Int,
+    val testTag: String,
+)
+
+private val BUILT_IN_CATEGORY_OPTIONS =
+    listOf(
+        BuiltInCategoryOption(
+            category = SmsCategory.TRANSACTIONS,
+            labelRes = R.string.offline_search_filter_transactions,
+            testTag = "search_filter_transactions",
+        ),
+        BuiltInCategoryOption(
+            category = SmsCategory.PROMOTIONS,
+            labelRes = R.string.offline_search_filter_promotions,
+            testTag = "search_filter_promotions",
+        ),
+        BuiltInCategoryOption(
+            category = SmsCategory.PERSONAL,
+            labelRes = R.string.offline_search_filter_personal,
+            testTag = "search_filter_personal",
+        ),
+    )
+
 @Composable
-private fun CategoryFilterSection(
+private fun DestinationFilterSection(
     selectedCategory: SmsCategory?,
+    selectedCustomFolderName: String?,
+    availableCustomFolders: List<String>,
     onToggleCategoryFilter: ((SmsCategory) -> Unit)?,
+    onSetCustomFolderFilter: ((String?) -> Unit)?,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterSectionTitle(stringResource(R.string.offline_search_filters_section_category))
+    val normalizedFolders =
+        remember(availableCustomFolders) {
+            availableCustomFolders
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase(Locale.ROOT) }
+        }
+    val trimmedSelectedFolder = selectedCustomFolderName?.trim()?.takeIf { it.isNotEmpty() }
+    val effectiveCategory = if (trimmedSelectedFolder != null) null else selectedCategory
+    val isAnySelected = effectiveCategory == null && trimmedSelectedFolder == null
+    val sectionTitleRes =
+        if (normalizedFolders.isNotEmpty()) {
+            R.string.offline_search_filters_section_destination
+        } else {
+            R.string.offline_search_filters_section_category
+        }
+
+    Column(
+        modifier = Modifier.testTag("search_filter_destination_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterSectionTitle(stringResource(sectionTitleRes))
         FlowRow(
+            modifier =
+                Modifier
+                    .selectableGroup()
+                    .testTag("search_filter_destination_group"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PrivateSmsFilterChip(
-                selected = selectedCategory == SmsCategory.TRANSACTIONS,
-                onClick = { onToggleCategoryFilter?.invoke(SmsCategory.TRANSACTIONS) },
-                enabled = onToggleCategoryFilter != null,
-                label = { Text(stringResource(R.string.offline_search_filter_transactions)) },
-                modifier = Modifier.testTag("search_filter_transactions"),
+                selected = isAnySelected,
+                onClick = {
+                    if (selectedCategory != null) {
+                        onToggleCategoryFilter?.invoke(selectedCategory)
+                    }
+                    if (trimmedSelectedFolder != null) {
+                        onSetCustomFolderFilter?.invoke(null)
+                    }
+                },
+                enabled = onToggleCategoryFilter != null || onSetCustomFolderFilter != null,
+                role = Role.RadioButton,
+                label = { Text(stringResource(R.string.offline_search_filter_destination_any)) },
+                modifier = Modifier.testTag("search_filter_destination_any"),
             )
-            PrivateSmsFilterChip(
-                selected = selectedCategory == SmsCategory.PROMOTIONS,
-                onClick = { onToggleCategoryFilter?.invoke(SmsCategory.PROMOTIONS) },
-                enabled = onToggleCategoryFilter != null,
-                label = { Text(stringResource(R.string.offline_search_filter_promotions)) },
-                modifier = Modifier.testTag("search_filter_promotions"),
-            )
-            PrivateSmsFilterChip(
-                selected = selectedCategory == SmsCategory.PERSONAL,
-                onClick = { onToggleCategoryFilter?.invoke(SmsCategory.PERSONAL) },
-                enabled = onToggleCategoryFilter != null,
-                label = { Text(stringResource(R.string.offline_search_filter_personal)) },
-                modifier = Modifier.testTag("search_filter_personal"),
-            )
+            for (option in BUILT_IN_CATEGORY_OPTIONS) {
+                PrivateSmsFilterChip(
+                    selected = effectiveCategory == option.category,
+                    onClick = { onToggleCategoryFilter?.invoke(option.category) },
+                    enabled = onToggleCategoryFilter != null,
+                    role = Role.RadioButton,
+                    label = { Text(stringResource(option.labelRes)) },
+                    modifier = Modifier.testTag(option.testTag),
+                )
+            }
+            for (folderName in normalizedFolders) {
+                val isSelected =
+                    trimmedSelectedFolder != null && trimmedSelectedFolder.equals(folderName, ignoreCase = true)
+                PrivateSmsFilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        onSetCustomFolderFilter?.invoke(if (isSelected) null else folderName)
+                    },
+                    enabled = onSetCustomFolderFilter != null,
+                    role = Role.RadioButton,
+                    label = { Text(folderName) },
+                    modifier = Modifier.testTag("search_filter_custom_folder_${folderName.lowercase(Locale.ROOT)}"),
+                )
+            }
         }
     }
 }
@@ -312,51 +377,6 @@ private fun DirectionFilterSection(
                     role = Role.RadioButton,
                     label = { Text(stringResource(option.labelRes)) },
                     modifier = Modifier.testTag(option.testTag),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CustomFolderFilterSection(
-    selectedCustomFolderName: String?,
-    availableCustomFolders: List<String>,
-    onSetCustomFolderFilter: ((String?) -> Unit)?,
-) {
-    val trimmedSelected = selectedCustomFolderName?.trim()?.takeIf { it.isNotEmpty() }
-    Column(
-        modifier = Modifier.testTag("search_filter_custom_folder_section"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FilterSectionTitle(stringResource(R.string.offline_search_filters_section_custom_folder))
-        FlowRow(
-            modifier =
-                Modifier
-                    .selectableGroup()
-                    .testTag("search_filter_custom_folder_group"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PrivateSmsFilterChip(
-                selected = trimmedSelected == null,
-                onClick = { onSetCustomFolderFilter?.invoke(null) },
-                enabled = onSetCustomFolderFilter != null,
-                role = Role.RadioButton,
-                label = { Text(stringResource(R.string.offline_search_filter_custom_folder_any)) },
-                modifier = Modifier.testTag("search_filter_custom_folder_any"),
-            )
-            for (folderName in availableCustomFolders) {
-                val isSelected = trimmedSelected != null && trimmedSelected.equals(folderName, ignoreCase = true)
-                PrivateSmsFilterChip(
-                    selected = isSelected,
-                    onClick = {
-                        onSetCustomFolderFilter?.invoke(if (isSelected) null else folderName)
-                    },
-                    enabled = onSetCustomFolderFilter != null,
-                    role = Role.RadioButton,
-                    label = { Text(folderName) },
-                    modifier = Modifier.testTag("search_filter_custom_folder_${folderName.lowercase(Locale.ROOT)}"),
                 )
             }
         }
