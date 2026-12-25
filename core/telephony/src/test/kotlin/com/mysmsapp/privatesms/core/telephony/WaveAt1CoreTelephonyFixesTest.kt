@@ -830,14 +830,6 @@ private class CountingVaultTrashDao(
         delegate.deleteMessageMetasAndFtsByIds(ids)
     }
 
-    override suspend fun existsMessageInThreadWithState(
-        threadId: Long,
-        state: MessageStorageState,
-    ): Boolean {
-        if (state == MessageStorageState.VAULT_OWNED) existsVaultCalls += 1
-        return delegate.existsMessageInThreadWithState(threadId, state)
-    }
-
     override suspend fun findThreadIdsWithMessageState(
         threadIds: Collection<Long>,
         state: MessageStorageState,

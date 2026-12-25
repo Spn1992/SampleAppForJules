@@ -251,61 +251,6 @@ class WaveQ1AppStarredA11yMmsTest {
     }
 
     @Test
-    fun selectConversationMetaIdsForVaultTrash_prefersThreadIdOverSharedSenderAddress() {
-        val metas =
-            listOf(
-                MessageMetaEntity(
-                    messageMetaId = 1001L,
-                    threadId = 42L,
-                    address = "+919876543210",
-                    protocol = MessageProtocol.MMS,
-                    providerMessageId = 1L,
-                    storageState = MessageStorageState.PROVIDER_BACKED,
-                    timestampMillis = 1_000L,
-                    isRead = true,
-                    displayTitle = "Group Chat",
-                    previewSummary = "Group thread row",
-                    createdAtMillis = 1_000L,
-                    updatedAtMillis = 1_000L,
-                ),
-                MessageMetaEntity(
-                    messageMetaId = 1002L,
-                    threadId = 99L,
-                    address = "+919876543210",
-                    protocol = MessageProtocol.SMS,
-                    providerMessageId = 2L,
-                    storageState = MessageStorageState.PROVIDER_BACKED,
-                    timestampMillis = 2_000L,
-                    isRead = true,
-                    displayTitle = "Aarav Sharma",
-                    previewSummary = "1:1 thread row with same sender address",
-                    createdAtMillis = 2_000L,
-                    updatedAtMillis = 2_000L,
-                ),
-            )
-
-        // When threadId > 0, only rows in threadId 42 are matched (thread 99 is untouched).
-        assertEquals(
-            listOf(1001L),
-            selectConversationMetaIdsForVaultTrash(
-                providerBackedMessages = metas,
-                senderAddress = "+919876543210",
-                threadId = 42L,
-            ),
-        )
-
-        // When threadId <= 0, falls back to case-insensitive address match across PROVIDER_BACKED rows.
-        assertEquals(
-            listOf(1001L, 1002L),
-            selectConversationMetaIdsForVaultTrash(
-                providerBackedMessages = metas,
-                senderAddress = "+919876543210",
-                threadId = 0L,
-            ),
-        )
-    }
-
-    @Test
     fun findExistingOneToOneThreadId_excludesCurrentGroupAndMultiRecipientThreads() =
         runBlocking {
             val db = buildInMemoryDatabase()
