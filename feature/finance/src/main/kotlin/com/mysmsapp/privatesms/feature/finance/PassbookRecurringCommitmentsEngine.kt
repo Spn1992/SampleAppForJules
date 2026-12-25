@@ -244,7 +244,7 @@ object PassbookRecurringCommitmentsEngine {
         val intervals = ArrayList<Long>(sortedEpochMillis.size - 1)
         var prevEpochDay = Long.MIN_VALUE
         for (i in sortedEpochMillis.indices) {
-            val epochDay = Math.floorDiv(sortedEpochMillis[i], MILLIS_PER_DAY)
+            val epochDay = sortedEpochMillis[i].floorDiv(MILLIS_PER_DAY)
             if (prevEpochDay != Long.MIN_VALUE && epochDay > prevEpochDay) {
                 intervals.add(epochDay - prevEpochDay)
             }
@@ -263,7 +263,7 @@ object PassbookRecurringCommitmentsEngine {
         val intervals = ArrayList<Long>(sortedDebits.size - 1)
         var prevEpochDay = Long.MIN_VALUE
         for (i in sortedDebits.indices) {
-            val epochDay = Math.floorDiv(sortedDebits[i].txn.occurredAtEpochMillis, MILLIS_PER_DAY)
+            val epochDay = sortedDebits[i].txn.occurredAtEpochMillis.floorDiv(MILLIS_PER_DAY)
             if (prevEpochDay != Long.MIN_VALUE && epochDay > prevEpochDay) {
                 intervals.add(epochDay - prevEpochDay)
             }

@@ -31,8 +31,8 @@ object XmlExportSupport {
         var index = 0
         while (index < input.length) {
             val ch = input[index]
-            if (Character.isHighSurrogate(ch)) {
-                if (index + 1 < input.length && Character.isLowSurrogate(input[index + 1])) {
+            if (ch.isHighSurrogate()) {
+                if (index + 1 < input.length && input[index + 1].isLowSurrogate()) {
                     sb.append(ch)
                     sb.append(input[index + 1])
                     index += 2
@@ -41,7 +41,7 @@ object XmlExportSupport {
                 }
                 continue
             }
-            if (Character.isLowSurrogate(ch)) {
+            if (ch.isLowSurrogate()) {
                 index += 1
                 continue
             }

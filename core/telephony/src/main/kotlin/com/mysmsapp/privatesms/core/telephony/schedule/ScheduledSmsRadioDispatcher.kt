@@ -179,8 +179,8 @@ object SmsSegmentSplitter {
             var nextEnd = (index + multiLimit).coerceAtMost(text.length)
             // Never split a UTF-16 surrogate pair across SMS segments
             if (nextEnd < text.length &&
-                Character.isHighSurrogate(text[nextEnd - 1]) &&
-                Character.isLowSurrogate(text[nextEnd])
+                text[nextEnd - 1].isHighSurrogate() &&
+                text[nextEnd].isLowSurrogate()
             ) {
                 nextEnd -= 1
             }

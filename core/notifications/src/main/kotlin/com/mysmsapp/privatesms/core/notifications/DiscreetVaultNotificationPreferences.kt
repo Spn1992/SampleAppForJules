@@ -35,8 +35,8 @@ object DiscreetVaultNotificationLabelSanitizer {
                 for (ch in raw) {
                     when {
                         ch == '\n' || ch == '\r' || ch == '\t' -> append(' ')
-                        Character.isISOControl(ch) -> Unit
-                        Character.getType(ch) == Character.FORMAT.toInt() -> Unit
+                        ch.isISOControl() -> Unit
+                        ch.category == CharCategory.FORMAT -> Unit
                         else -> append(ch)
                     }
                 }
