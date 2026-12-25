@@ -233,8 +233,6 @@
     <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun queryMmsPartsPreview(mmsId: Long): MmsPartsPreview</ID>
     <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun queryPresentRowIdsForUri( uri: Uri, idColumn: String, ids: List&lt;Long&gt;, ): Set&lt;Long&gt;?</ID>
     <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun querySmsPageSafely( lastSeenId: Long, pageSize: Int, ): CursorPageResult</ID>
-    <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private suspend fun streamMmsPages( startAfterId: Long, pageSize: Int, onPage: suspend (page: List&lt;RawProviderMessage&gt;, observedTotal: Int) -&gt; Unit, ): Boolean</ID>
-    <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private suspend fun streamSmsPages( startAfterId: Long, pageSize: Int, onPage: suspend (page: List&lt;RawProviderMessage&gt;, observedTotal: Int) -&gt; Unit, ): Boolean</ID>
     <ID>NestedBlockDepth:BackupKeyDerivation.kt$BackupKeyDerivation$fun deriveSlot1KekFromHeader( passphrase: CharArray, salt: ByteArray, spec: Slot1KdfSpec, ): ByteArray</ID>
     <ID>NestedBlockDepth:MmsTransportAndProviderRobolectricTest.kt$MmsTransportAndProviderRobolectricTest.InMemoryTelephonyMmsProvider$override fun update( uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array&lt;out String&gt;?, ): Int</ID>
     <ID>NestedBlockDepth:PrivacySearchNotificationAndArchitectureTest.kt$PrivacySearchNotificationAndArchitectureTest$@Test fun architectureGuardrails_zeroNetworkCallsOutsideFeatureBackupAndStrictPermissions()</ID>

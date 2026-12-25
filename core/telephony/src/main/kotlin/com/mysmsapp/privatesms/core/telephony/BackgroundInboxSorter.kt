@@ -758,65 +758,54 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             var passbookFinalizeRequired = false
             val passResolvedContacts = HashMap<String, ContactSummary?>()
 
+            suspend fun handleReadOnlyPage(
+                page: List<RawProviderMessage>,
+                observedTotal: Int,
+                updateWatermark: (Long) -> Unit,
+            ) {
+                if (observedTotal > estimatedTotal) {
+                    estimatedTotal = observedTotal
+                }
+                val pageOutcome =
+                    processPage(
+                        page = page,
+                        ingestIntoStore = true,
+                        evaluateWithPersistedRules = false,
+                        nowMs = nowMs,
+                        dirtyThreadKeys = dirtyThreadKeys,
+                        passResolvedContacts = passResolvedContacts,
+                    )
+                ingestedOrModifiedCount += pageOutcome.ingestedCount
+                if (pageOutcome.passbookEligibleOrUnknown) {
+                    passbookFinalizeRequired = true
+                }
+                val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
+                if (maxRowId > 0L) {
+                    updateWatermark(maxRowId)
+                }
+                processed += page.size
+                onBatchProgress(processed, maxOf(estimatedTotal, processed))
+            }
+
             val smsCompleted =
-                streamSmsPages(
+                streamCursorPages(
                     startAfterId = watermarkStore.getLastSmsId(),
                     pageSize = effectivePageSize,
+                    queryPage = ::querySmsPageSafely,
                 ) { page, observedTotal ->
-                    if (observedTotal > estimatedTotal) {
-                        estimatedTotal = observedTotal
-                    }
-                    val pageOutcome =
-                        processPage(
-                            page = page,
-                            ingestIntoStore = true,
-                            evaluateWithPersistedRules = false,
-                            nowMs = nowMs,
-                            dirtyThreadKeys = dirtyThreadKeys,
-                            passResolvedContacts = passResolvedContacts,
-                        )
-                    ingestedOrModifiedCount += pageOutcome.ingestedCount
-                    if (pageOutcome.passbookEligibleOrUnknown) {
-                        passbookFinalizeRequired = true
-                    }
-                    val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
-                    if (maxRowId > 0L) {
-                        watermarkStore.setLastSmsId(maxRowId)
-                    }
-                    processed += page.size
-                    onBatchProgress(processed, maxOf(estimatedTotal, processed))
+                    handleReadOnlyPage(page, observedTotal, watermarkStore::setLastSmsId)
                 }
             if (!smsCompleted || !accessGuard.canReadHistoricalTelephony()) {
                 return@withContext emptyList()
             }
 
             val mmsCompleted =
-                streamMmsPages(
+                streamCursorPages(
                     startAfterId = watermarkStore.getLastMmsId(),
                     pageSize = effectivePageSize,
+                    queryPage = ::queryMmsPageSafely,
                 ) { page, observedTotal ->
-                    if (observedTotal > estimatedTotal) {
-                        estimatedTotal = observedTotal
-                    }
-                    val pageOutcome =
-                        processPage(
-                            page = page,
-                            ingestIntoStore = true,
-                            evaluateWithPersistedRules = false,
-                            nowMs = nowMs,
-                            dirtyThreadKeys = dirtyThreadKeys,
-                            passResolvedContacts = passResolvedContacts,
-                        )
-                    ingestedOrModifiedCount += pageOutcome.ingestedCount
-                    if (pageOutcome.passbookEligibleOrUnknown) {
-                        passbookFinalizeRequired = true
-                    }
-                    val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
-                    if (maxRowId > 0L) {
-                        watermarkStore.setLastMmsId(maxRowId)
-                    }
-                    processed += page.size
-                    onBatchProgress(processed, maxOf(estimatedTotal, processed))
+                    handleReadOnlyPage(page, observedTotal, watermarkStore::setLastMmsId)
                 }
             if (!mmsCompleted || !accessGuard.canReadHistoricalTelephony()) {
                 return@withContext emptyList()
@@ -1637,24 +1626,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             cachedSnapshotMeta = null
             accumulatorVersion += 1L
         }
-        val smsOk =
-            streamSmsPages(
-                startAfterId = 0L,
-                pageSize = pageSize,
-            ) { page, _ ->
-                processPage(
-                    page = page,
-                    ingestIntoStore = false,
-                    evaluateWithPersistedRules = true,
-                    nowMs = nowMs,
-                    passResolvedContacts = passResolvedContacts,
-                )
-            }
-        if (!smsOk) return
-        streamMmsPages(
-            startAfterId = 0L,
-            pageSize = pageSize,
-        ) { page, _ ->
+        val ingestPage: suspend (List<RawProviderMessage>, Int) -> Unit = { page, _ ->
             processPage(
                 page = page,
                 ingestIntoStore = false,
@@ -1663,6 +1635,20 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 passResolvedContacts = passResolvedContacts,
             )
         }
+        val smsOk =
+            streamCursorPages(
+                startAfterId = 0L,
+                pageSize = pageSize,
+                queryPage = ::querySmsPageSafely,
+                onPage = ingestPage,
+            )
+        if (!smsOk) return
+        streamCursorPages(
+            startAfterId = 0L,
+            pageSize = pageSize,
+            queryPage = ::queryMmsPageSafely,
+            onPage = ingestPage,
+        )
     }
 
     @Suppress("ComplexCondition", "CyclomaticComplexMethod")
@@ -2561,9 +2547,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         )
     }
 
-    private suspend fun streamSmsPages(
+    private suspend fun streamCursorPages(
         startAfterId: Long,
         pageSize: Int,
+        queryPage: (lastSeenId: Long, pageSize: Int) -> CursorPageResult,
         onPage: suspend (page: List<RawProviderMessage>, observedTotal: Int) -> Unit,
     ): Boolean {
         var lastSeenId = startAfterId.coerceAtLeast(0L)
@@ -2571,7 +2558,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             if (!accessGuard.canReadHistoricalTelephony()) {
                 return false
             }
-            val pageResult = querySmsPageSafely(lastSeenId = lastSeenId, pageSize = pageSize)
+            val pageResult = queryPage(lastSeenId, pageSize)
             if (pageResult.failed) {
                 return false
             }
@@ -2582,48 +2569,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 if (!accessGuard.canReadHistoricalTelephony()) {
                     return false
                 }
-                if (chunk.isNotEmpty()) {
-                    onPage(chunk, pageResult.observedTotal)
-                    val maxId = chunk.maxOf { it.rowId }
-                    if (maxId > lastSeenId) {
-                        lastSeenId = maxId
-                    }
-                }
-            }
-            if (!pageResult.hasMorePages) {
-                return true
-            }
-        }
-    }
-
-    private suspend fun streamMmsPages(
-        startAfterId: Long,
-        pageSize: Int,
-        onPage: suspend (page: List<RawProviderMessage>, observedTotal: Int) -> Unit,
-    ): Boolean {
-        var lastSeenId = startAfterId.coerceAtLeast(0L)
-        while (true) {
-            if (!accessGuard.canReadHistoricalTelephony()) {
-                return false
-            }
-            val pageResult = queryMmsPageSafely(lastSeenId = lastSeenId, pageSize = pageSize)
-            if (pageResult.failed) {
-                return false
-            }
-            if (pageResult.chunks.isEmpty()) {
-                return true
-            }
-            for (chunk in pageResult.chunks) {
-                if (!accessGuard.canReadHistoricalTelephony()) {
-                    return false
-                }
-                if (chunk.isNotEmpty()) {
-                    onPage(chunk, pageResult.observedTotal)
-                    val maxId = chunk.maxOf { it.rowId }
-                    if (maxId > lastSeenId) {
-                        lastSeenId = maxId
-                    }
-                }
+                if (chunk.isEmpty()) continue
+                onPage(chunk, pageResult.observedTotal)
+                lastSeenId = maxOf(lastSeenId, chunk.maxOf { it.rowId })
             }
             if (!pageResult.hasMorePages) {
                 return true
@@ -2638,82 +2586,124 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val failed: Boolean = false,
     )
 
-    private fun querySmsPageSafely(
+    private class CursorPageSpec<T>(
+        val uri: Uri,
+        val projection: Array<String>,
+        val idColumn: String,
+        val readRow: (cursor: Cursor, lastSeenId: Long) -> T?,
+        val mapBatch: (List<T>) -> List<RawProviderMessage>,
+    )
+
+    private fun <T> queryCursorPageSafely(
+        spec: CursorPageSpec<T>,
         lastSeenId: Long,
         pageSize: Int,
-    ): CursorPageResult {
+    ): CursorPageResult =
         try {
             val cursor =
                 context.contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    SMS_PROJECTION,
-                    "${Telephony.Sms._ID} > ?",
+                    spec.uri,
+                    spec.projection,
+                    "${spec.idColumn} > ?",
                     arrayOf(lastSeenId.toString()),
-                    "${Telephony.Sms._ID} ASC LIMIT $pageSize",
-                ) ?: return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
-
-            cursor.use { c ->
-                val cursorCount = c.count
-                val providerIgnoredLimit = cursorCount > pageSize
-                val chunks = ArrayList<List<RawProviderMessage>>()
-                var currentBatch = ArrayList<RawProviderMessage>(pageSize.coerceAtMost(cursorCount.coerceAtLeast(1)))
-                var matchedRows = 0
-
-                while (c.moveToNext()) {
-                    val rowId = c.getLongOrDefault(Telephony.Sms._ID, 0L)
-                    if (rowId <= lastSeenId) continue
-                    val threadId = c.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
-                    val address = c.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
-                    val body = c.getStringOrEmpty(Telephony.Sms.BODY)
-                    val timestamps = c.readSmsTimestamps()
-                    val effectiveDate =
-                        if (timestamps.date.value > 0L) {
-                            timestamps.date.value
-                        } else {
-                            timestamps.dateSent.value
-                        }
-                    val smsType = c.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
-                    val isDraft = smsType == Telephony.Sms.MESSAGE_TYPE_DRAFT
-                    val isOutbound = isOutboundSmsType(smsType)
-                    val readFlag = if (isDraft) true else c.getIntOrDefault(Telephony.Sms.READ, 1) != 0
-                    val subId = c.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
-                    currentBatch +=
-                        RawProviderMessage(
-                            rowId = rowId,
-                            threadId = threadId,
-                            sender = address,
-                            snippet = body,
-                            timestampEpochMs = effectiveDate,
-                            isRead = readFlag,
-                            subId = subId,
-                            isMms = false,
-                            mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
-                            isDraft = isDraft,
-                            isOutbound = isOutbound,
-                        )
-                    matchedRows += 1
-                    if (currentBatch.size >= pageSize) {
-                        chunks += currentBatch
-                        currentBatch = ArrayList(pageSize)
-                    }
-                }
-                if (currentBatch.isNotEmpty()) {
-                    chunks += currentBatch
-                }
-                val hasMorePages = !providerIgnoredLimit && matchedRows >= pageSize
-                return CursorPageResult(
-                    chunks = chunks,
-                    hasMorePages = hasMorePages,
-                    observedTotal = if (providerIgnoredLimit) matchedRows else 0,
+                    "${spec.idColumn} ASC LIMIT $pageSize",
                 )
+            if (cursor == null) {
+                CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
+            } else {
+                cursor.use { c -> collectCursorPages(c, spec, lastSeenId, pageSize) }
             }
         } catch (_: SecurityException) {
             // Role revoked concurrently; return safe empty page.
-            return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
+            CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
         } catch (_: IllegalArgumentException) {
             // Provider column mismatch on custom test stub; fall back safely.
-            return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
+            CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
         }
+
+    private fun <T> collectCursorPages(
+        cursor: Cursor,
+        spec: CursorPageSpec<T>,
+        lastSeenId: Long,
+        pageSize: Int,
+    ): CursorPageResult {
+        val cursorCount = cursor.count
+        val providerIgnoredLimit = cursorCount > pageSize
+        val chunks = ArrayList<List<RawProviderMessage>>()
+        var currentBatch = ArrayList<T>(pageSize.coerceAtMost(cursorCount.coerceAtLeast(1)))
+        var matchedRows = 0
+
+        while (cursor.moveToNext()) {
+            val row = spec.readRow(cursor, lastSeenId) ?: continue
+            currentBatch += row
+            matchedRows += 1
+            if (currentBatch.size >= pageSize) {
+                chunks += spec.mapBatch(currentBatch)
+                currentBatch = ArrayList(pageSize)
+            }
+        }
+        if (currentBatch.isNotEmpty()) {
+            chunks += spec.mapBatch(currentBatch)
+        }
+        val hasMorePages = !providerIgnoredLimit && matchedRows >= pageSize
+        return CursorPageResult(
+            chunks = chunks,
+            hasMorePages = hasMorePages,
+            observedTotal = if (providerIgnoredLimit) matchedRows else 0,
+        )
+    }
+
+    private fun querySmsPageSafely(
+        lastSeenId: Long,
+        pageSize: Int,
+    ): CursorPageResult =
+        queryCursorPageSafely(
+            spec =
+                CursorPageSpec(
+                    uri = Telephony.Sms.CONTENT_URI,
+                    projection = SMS_PROJECTION,
+                    idColumn = Telephony.Sms._ID,
+                    readRow = ::readSmsCursorRow,
+                    mapBatch = { it },
+                ),
+            lastSeenId = lastSeenId,
+            pageSize = pageSize,
+        )
+
+    private fun readSmsCursorRow(
+        cursor: Cursor,
+        lastSeenId: Long,
+    ): RawProviderMessage? {
+        val rowId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
+        if (rowId <= lastSeenId) return null
+        val threadId = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
+        val address = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+        val body = cursor.getStringOrEmpty(Telephony.Sms.BODY)
+        val timestamps = cursor.readSmsTimestamps()
+        val effectiveDate =
+            if (timestamps.date.value > 0L) {
+                timestamps.date.value
+            } else {
+                timestamps.dateSent.value
+            }
+        val smsType = cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+        val isDraft = smsType == Telephony.Sms.MESSAGE_TYPE_DRAFT
+        val isOutbound = isOutboundSmsType(smsType)
+        val readFlag = if (isDraft) true else cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0
+        val subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
+        return RawProviderMessage(
+            rowId = rowId,
+            threadId = threadId,
+            sender = address,
+            snippet = body,
+            timestampEpochMs = effectiveDate,
+            isRead = readFlag,
+            subId = subId,
+            isMms = false,
+            mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
+            isDraft = isDraft,
+            isOutbound = isOutbound,
+        )
     }
 
     private data class RawMmsHeader(
@@ -2732,80 +2722,54 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun queryMmsPageSafely(
         lastSeenId: Long,
         pageSize: Int,
-    ): CursorPageResult {
-        try {
-            val cursor =
-                context.contentResolver.query(
-                    Telephony.Mms.CONTENT_URI,
-                    MMS_PROJECTION,
-                    "${BaseColumns._ID} > ?",
-                    arrayOf(lastSeenId.toString()),
-                    "${BaseColumns._ID} ASC LIMIT $pageSize",
-                ) ?: return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
+    ): CursorPageResult =
+        queryCursorPageSafely(
+            spec =
+                CursorPageSpec(
+                    uri = Telephony.Mms.CONTENT_URI,
+                    projection = MMS_PROJECTION,
+                    idColumn = BaseColumns._ID,
+                    readRow = ::readMmsCursorRow,
+                    mapBatch = ::hydrateMmsHeadersBatch,
+                ),
+            lastSeenId = lastSeenId,
+            pageSize = pageSize,
+        )
 
-            cursor.use { c ->
-                val cursorCount = c.count
-                val providerIgnoredLimit = cursorCount > pageSize
-                val chunks = ArrayList<List<RawProviderMessage>>()
-                var currentHeaders = ArrayList<RawMmsHeader>(pageSize.coerceAtMost(cursorCount.coerceAtLeast(1)))
-                var matchedRows = 0
-
-                while (c.moveToNext()) {
-                    val mmsId = c.getLongOrDefault(BaseColumns._ID, 0L)
-                    if (mmsId <= 0L || mmsId <= lastSeenId) continue
-                    val threadId = c.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
-                    val timestamps = c.readMmsTimestamps()
-                    val effectiveDate =
-                        if (timestamps.date.value > 0L) {
-                            timestamps.date.value
-                        } else {
-                            timestamps.dateSent.value
-                        }
-                    val readFlag = c.getIntOrDefault(Telephony.Mms.READ, 1) != 0
-                    val subId = c.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1)
-                    val subject = c.getStringOrEmpty(Telephony.Mms.SUBJECT).trim()
-                    val messageSize = c.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L)
-                    val mmsType = c.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
-                    val status = c.getIntOrDefault(Telephony.Mms.STATUS, 0)
-                    val msgBox = c.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
-                    val isOutbound = isOutboundMmsBox(msgBox)
-
-                    currentHeaders +=
-                        RawMmsHeader(
-                            mmsId = mmsId,
-                            threadId = threadId,
-                            effectiveDate = effectiveDate,
-                            readFlag = readFlag,
-                            subId = subId,
-                            subject = subject,
-                            messageSize = messageSize,
-                            mmsType = mmsType,
-                            status = status,
-                            isOutbound = isOutbound,
-                        )
-                    matchedRows += 1
-                    if (currentHeaders.size >= pageSize) {
-                        chunks += hydrateMmsHeadersBatch(currentHeaders)
-                        currentHeaders = ArrayList(pageSize)
-                    }
-                }
-                if (currentHeaders.isNotEmpty()) {
-                    chunks += hydrateMmsHeadersBatch(currentHeaders)
-                }
-                val hasMorePages = !providerIgnoredLimit && matchedRows >= pageSize
-                return CursorPageResult(
-                    chunks = chunks,
-                    hasMorePages = hasMorePages,
-                    observedTotal = if (providerIgnoredLimit) matchedRows else 0,
-                )
+    private fun readMmsCursorRow(
+        cursor: Cursor,
+        lastSeenId: Long,
+    ): RawMmsHeader? {
+        val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
+        if (mmsId <= 0L || mmsId <= lastSeenId) return null
+        val threadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
+        val timestamps = cursor.readMmsTimestamps()
+        val effectiveDate =
+            if (timestamps.date.value > 0L) {
+                timestamps.date.value
+            } else {
+                timestamps.dateSent.value
             }
-        } catch (_: SecurityException) {
-            // Role revoked concurrently.
-            return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
-        } catch (_: IllegalArgumentException) {
-            // Provider column mismatch on custom test stub.
-            return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
-        }
+        val readFlag = cursor.getIntOrDefault(Telephony.Mms.READ, 1) != 0
+        val subId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1)
+        val subject = cursor.getStringOrEmpty(Telephony.Mms.SUBJECT).trim()
+        val messageSize = cursor.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L)
+        val mmsType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
+        val status = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
+        val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
+        val isOutbound = isOutboundMmsBox(msgBox)
+        return RawMmsHeader(
+            mmsId = mmsId,
+            threadId = threadId,
+            effectiveDate = effectiveDate,
+            readFlag = readFlag,
+            subId = subId,
+            subject = subject,
+            messageSize = messageSize,
+            mmsType = mmsType,
+            status = status,
+            isOutbound = isOutbound,
+        )
     }
 
     private data class CachedMmsLookup(
