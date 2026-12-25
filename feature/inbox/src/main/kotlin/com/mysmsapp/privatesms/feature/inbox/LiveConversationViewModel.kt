@@ -146,12 +146,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
@@ -410,6 +412,7 @@ class LiveConversationViewModel(
     private var isLoadingOlderMessages: Boolean = false
     private var pendingJumpTarget: PendingJumpTarget? = null
     private var lastThreadSignature: ThreadChangeSignature? = null
+    private val markReadMutationsInFlight = AtomicInteger(0)
     private val evaluationMutex = Mutex()
     private val bindGeneration = AtomicLong(0L)
     private val evaluatedCacheByMessageId =
@@ -828,7 +831,7 @@ class LiveConversationViewModel(
         if (targetThreadId <= 0L && targetSender.isBlank()) return
         val generation = bindGeneration.get()
         viewModelScope.launch {
-            markThreadAsReadAndRefreshIfChanged(
+            markThreadAsReadSuppressingSelfObserver(
                 normalized = targetSender,
                 resolvedThreadId = targetThreadId,
                 generation = generation,
@@ -994,11 +997,16 @@ class LiveConversationViewModel(
         initialBindCompleted = true
         val shouldMarkReadNow = allowMarkAsReadForBind
         if (shouldMarkReadNow) {
-            withContext(ioDispatcher) {
-                telephonyThreadRepository.markThreadAsRead(
-                    threadId = resolvedThreadId,
-                    fallbackAddress = normalized,
-                )
+            markReadMutationsInFlight.incrementAndGet()
+            try {
+                withContext(ioDispatcher) {
+                    telephonyThreadRepository.markThreadAsRead(
+                        threadId = resolvedThreadId,
+                        fallbackAddress = normalized,
+                    )
+                }
+            } finally {
+                markReadMutationsInFlight.decrementAndGet()
             }
             if (bindGeneration.get() != generation) return
         }
@@ -1081,26 +1089,27 @@ class LiveConversationViewModel(
         }
     }
 
-    private suspend fun markThreadAsReadAndRefreshIfChanged(
+    private suspend fun markThreadAsReadSuppressingSelfObserver(
         normalized: String,
         resolvedThreadId: Long,
         generation: Long,
     ) {
         if (bindGeneration.get() != generation) return
-        val preMarkSignature = lastThreadSignature
-        withContext(ioDispatcher) {
-            telephonyThreadRepository.markThreadAsRead(
-                threadId = resolvedThreadId,
-                fallbackAddress = normalized,
-            )
+        markReadMutationsInFlight.incrementAndGet()
+        try {
+            val updatedCount =
+                withContext(ioDispatcher) {
+                    telephonyThreadRepository.markThreadAsRead(
+                        threadId = resolvedThreadId,
+                        fallbackAddress = normalized,
+                    )
+                }
+            if (updatedCount > 0) {
+                yield()
+            }
+        } finally {
+            markReadMutationsInFlight.decrementAndGet()
         }
-        if (bindGeneration.get() != generation) return
-        refreshIfThreadSignatureChanged(
-            normalized = normalized,
-            resolvedThreadId = resolvedThreadId,
-            previousSignature = preMarkSignature,
-            generation = generation,
-        )
     }
 
     private suspend fun refreshIfThreadSignatureChanged(
@@ -1377,6 +1386,7 @@ class LiveConversationViewModel(
             viewModelScope.launch {
                 telephonyThreadRepository.observeSmsChanges().conflate().collect {
                     if (bindGeneration.get() != expectedGeneration) return@collect
+                    if (markReadMutationsInFlight.get() > 0) return@collect
                     val sender = boundSenderAddress.orEmpty()
                     val tid = boundThreadId
                     val nextSignature =

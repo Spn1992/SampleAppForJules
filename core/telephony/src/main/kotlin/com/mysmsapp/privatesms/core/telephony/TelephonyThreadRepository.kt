@@ -17,6 +17,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDeliveryStatus
 import com.mysmsapp.privatesms.core.telephony.mms.codec.Wap209Headers
 import dagger.Lazy
@@ -485,9 +486,12 @@ class AndroidTelephonyThreadRepository(
 
     internal var clockMs: () -> Long = System::currentTimeMillis
     internal var draftSuppressionWindowMs: Long = DEFAULT_DRAFT_SUPPRESSION_WINDOW_MS
+    internal var readSuppressionWindowMs: Long = DEFAULT_READ_SUPPRESSION_WINDOW_MS
 
     private val draftMutationsInFlight = AtomicInteger(0)
     private val suppressSelfSmsUntilMs = AtomicLong(0L)
+    private val readMutationsInFlight = AtomicInteger(0)
+    private val suppressSelfReadUntilMs = AtomicLong(0L)
 
     private val mmsBatcher =
         TelephonyThreadMmsBatcher(
@@ -1207,17 +1211,31 @@ class AndroidTelephonyThreadRepository(
                 return@withContext null
             }
 
-            val (smsStats, mmsStats) =
-                queryConcurrently(
-                    smsQuery = { readSmsSignatureStats(effectiveThreadId) },
-                    mmsQuery = { readMmsSignatureStats(effectiveThreadId) },
-                )
+            val (smsStats, mmsStats, threadMessageCount) =
+                coroutineScope {
+                    val smsDeferred = async(ioDispatcher) { readSmsSignatureStats(effectiveThreadId) }
+                    val mmsDeferred = async(ioDispatcher) { readMmsSignatureStats(effectiveThreadId) }
+                    val countDeferred = async(ioDispatcher) { readThreadMessageCount(effectiveThreadId) }
+                    Triple(smsDeferred.await(), mmsDeferred.await(), countDeferred.await())
+                }
+            val effectiveSmsCount =
+                if (threadMessageCount != null && threadMessageCount >= mmsStats.count) {
+                    threadMessageCount - mmsStats.count
+                } else {
+                    smsStats.count
+                }
+            val effectiveSmsStatusHash =
+                if (threadMessageCount != null) {
+                    smsStats.statusHash + mixSignatureBits(THREAD_COUNT_HASH_SALT, threadMessageCount)
+                } else {
+                    smsStats.statusHash
+                }
             ThreadChangeSignature(
-                smsCount = smsStats.count,
+                smsCount = effectiveSmsCount,
                 maxSmsId = smsStats.maxId,
                 mmsCount = mmsStats.count,
                 maxMmsId = mmsStats.maxId,
-                latestSmsStatusHash = smsStats.statusHash,
+                latestSmsStatusHash = effectiveSmsStatusHash,
                 latestMmsStatusHash = mmsStats.statusHash,
             )
         }
@@ -1225,17 +1243,19 @@ class AndroidTelephonyThreadRepository(
     private fun readSmsSignatureStats(effectiveThreadId: Long): SignatureStats {
         var count = 0
         var maxId = 0L
+        var minId = Long.MAX_VALUE
         var statusHash = 0
+        val seenIds = HashSet<Long>(SIGNATURE_RECENT_WINDOW_LIMIT)
         runCatching {
             context.contentResolver
                 .query(
                     Telephony.Sms.CONTENT_URI,
-                    arrayOf(Telephony.Sms._ID, Telephony.Sms.THREAD_ID, Telephony.Sms.TYPE, Telephony.Sms.STATUS),
-                    "${Telephony.Sms.THREAD_ID} = ?",
-                    arrayOf(effectiveThreadId.toString()),
-                    null,
+                    SMS_SIGNATURE_PROJECTION,
+                    "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.TYPE} != ?",
+                    arrayOf(effectiveThreadId.toString(), Telephony.Sms.MESSAGE_TYPE_DRAFT.toString()),
+                    "${Telephony.Sms._ID} DESC LIMIT $SIGNATURE_RECENT_WINDOW_LIMIT",
                 )?.use { cursor ->
-                    while (cursor.moveToNext()) {
+                    while (cursor.moveToNext() && count < SIGNATURE_RECENT_WINDOW_LIMIT) {
                         val rowTid = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, -1L)
                         val type = cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
                         if (rowTid != effectiveThreadId || type == Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
@@ -1243,35 +1263,77 @@ class AndroidTelephonyThreadRepository(
                         val status = cursor.getIntOrDefault(Telephony.Sms.STATUS, Telephony.Sms.STATUS_NONE)
                         count += 1
                         if (id > maxId) maxId = id
+                        if (id < minId) minId = id
+                        seenIds += id
                         statusHash += mixSignatureBits(id, (type shl 8) xor (status and STATUS_HASH_BYTE_MASK))
                     }
                 }
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable
         }
+        if (count >= SIGNATURE_RECENT_WINDOW_LIMIT && minId != Long.MAX_VALUE) {
+            statusHash += readOlderInFlightSmsSignatureHash(effectiveThreadId, minId, seenIds)
+        }
         return SignatureStats(count = count, maxId = maxId, statusHash = statusHash)
+    }
+
+    private fun readOlderInFlightSmsSignatureHash(
+        effectiveThreadId: Long,
+        minRecentId: Long,
+        seenIds: Set<Long>,
+    ): Int {
+        var inFlightHash = 0
+        var scanned = 0
+        runCatching {
+            context.contentResolver
+                .query(
+                    Telephony.Sms.CONTENT_URI,
+                    SMS_SIGNATURE_PROJECTION,
+                    SMS_IN_FLIGHT_SELECTION,
+                    arrayOf(
+                        effectiveThreadId.toString(),
+                        minRecentId.toString(),
+                        Telephony.Sms.MESSAGE_TYPE_OUTBOX.toString(),
+                        Telephony.Sms.MESSAGE_TYPE_QUEUED.toString(),
+                        Telephony.Sms.MESSAGE_TYPE_FAILED.toString(),
+                        Telephony.Sms.STATUS_PENDING.toString(),
+                    ),
+                    "${Telephony.Sms._ID} DESC LIMIT $SIGNATURE_IN_FLIGHT_LIMIT",
+                )?.use { cursor ->
+                    while (cursor.moveToNext() && scanned < SIGNATURE_IN_FLIGHT_LIMIT) {
+                        val rowTid = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, -1L)
+                        val type = cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+                        val status = cursor.getIntOrDefault(Telephony.Sms.STATUS, Telephony.Sms.STATUS_NONE)
+                        val id = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
+                        if (rowTid != effectiveThreadId || id in seenIds || !isSmsInFlightForSignature(type, status)) {
+                            continue
+                        }
+                        scanned += 1
+                        inFlightHash += mixSignatureBits(id, (type shl 8) xor (status and STATUS_HASH_BYTE_MASK))
+                    }
+                }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }
+        return inFlightHash
     }
 
     private fun readMmsSignatureStats(effectiveThreadId: Long): SignatureStats {
         var count = 0
         var maxId = 0L
+        var minId = Long.MAX_VALUE
         var statusHash = 0
+        val seenIds = HashSet<Long>(SIGNATURE_RECENT_WINDOW_LIMIT)
         runCatching {
             context.contentResolver
                 .query(
                     Telephony.Mms.CONTENT_URI,
-                    arrayOf(
-                        BaseColumns._ID,
-                        Telephony.Mms.THREAD_ID,
-                        Telephony.Mms.MESSAGE_BOX,
-                        Telephony.Mms.MESSAGE_TYPE,
-                        Telephony.Mms.STATUS,
-                    ),
+                    MMS_SIGNATURE_PROJECTION,
                     "${Telephony.Mms.THREAD_ID} = ?",
                     arrayOf(effectiveThreadId.toString()),
-                    null,
+                    "${BaseColumns._ID} DESC LIMIT $SIGNATURE_RECENT_WINDOW_LIMIT",
                 )?.use { cursor ->
-                    while (cursor.moveToNext()) {
+                    while (cursor.moveToNext() && count < SIGNATURE_RECENT_WINDOW_LIMIT) {
                         val rowTid = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, -1L)
                         val id = cursor.getLongOrDefault(BaseColumns._ID, 0L)
                         if (rowTid != effectiveThreadId || id <= 0L) continue
@@ -1280,14 +1342,88 @@ class AndroidTelephonyThreadRepository(
                         val st = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
                         count += 1
                         if (id > maxId) maxId = id
+                        if (id < minId) minId = id
+                        seenIds += id
                         statusHash += mixSignatureBits(id, (box shl 16) xor (mType shl 8) xor st)
                     }
                 }
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable
         }
+        if (count >= SIGNATURE_RECENT_WINDOW_LIMIT && minId != Long.MAX_VALUE) {
+            statusHash += readOlderInFlightMmsSignatureHash(effectiveThreadId, minId, seenIds)
+        }
         return SignatureStats(count = count, maxId = maxId, statusHash = statusHash)
     }
+
+    private fun readOlderInFlightMmsSignatureHash(
+        effectiveThreadId: Long,
+        minRecentId: Long,
+        seenIds: Set<Long>,
+    ): Int {
+        var inFlightHash = 0
+        var scanned = 0
+        runCatching {
+            context.contentResolver
+                .query(
+                    Telephony.Mms.CONTENT_URI,
+                    MMS_SIGNATURE_PROJECTION,
+                    MMS_IN_FLIGHT_SELECTION,
+                    arrayOf(
+                        effectiveThreadId.toString(),
+                        minRecentId.toString(),
+                        Telephony.Mms.MESSAGE_BOX_OUTBOX.toString(),
+                        Telephony.Mms.MESSAGE_BOX_FAILED.toString(),
+                        TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND.toString(),
+                        Wap209Headers.BOOL_YES.toString(),
+                        MmsDeliveryStatus.DEFERRED.wireOctet.toString(),
+                        MmsDeliveryStatus.INDETERMINATE.wireOctet.toString(),
+                    ),
+                    "${BaseColumns._ID} DESC LIMIT $SIGNATURE_IN_FLIGHT_LIMIT",
+                )?.use { cursor ->
+                    while (cursor.moveToNext() && scanned < SIGNATURE_IN_FLIGHT_LIMIT) {
+                        val rowTid = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, -1L)
+                        val id = cursor.getLongOrDefault(BaseColumns._ID, 0L)
+                        if (rowTid != effectiveThreadId || id <= 0L || id in seenIds) continue
+                        val box = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
+                        val mType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
+                        val st = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
+                        val dr = cursor.getIntOrDefault(Telephony.Mms.DELIVERY_REPORT, 0)
+                        if (!isMmsInFlightForSignature(box, mType, st, dr)) continue
+                        scanned += 1
+                        inFlightHash += mixSignatureBits(id, (box shl 16) xor (mType shl 8) xor st)
+                    }
+                }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }
+        return inFlightHash
+    }
+
+    private fun readThreadMessageCount(effectiveThreadId: Long): Int? =
+        runCatching {
+            context.contentResolver
+                .query(
+                    MmsUris.simpleConversationsUri(),
+                    arrayOf(BaseColumns._ID, Telephony.ThreadsColumns.MESSAGE_COUNT),
+                    "${BaseColumns._ID} = ?",
+                    arrayOf(effectiveThreadId.toString()),
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val rowTid = cursor.getLongOrDefault(BaseColumns._ID, -1L)
+                        if (rowTid != effectiveThreadId) continue
+                        val countIdx = cursor.getColumnIndex(Telephony.ThreadsColumns.MESSAGE_COUNT)
+                        if (countIdx >= 0 && !cursor.isNull(countIdx)) {
+                            val totalCount = cursor.getInt(countIdx)
+                            if (totalCount >= 0) return@use totalCount
+                        }
+                    }
+                    null
+                }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }.getOrNull()
 
     private fun mixSignatureBits(
         id: Long,
@@ -1411,18 +1547,20 @@ class AndroidTelephonyThreadRepository(
                     Telephony.Sms.SEEN to 1,
                 )
 
-            val updatedSms =
-                runCatching {
-                    context.contentResolver.update(
-                        Telephony.Sms.CONTENT_URI,
-                        smsValues,
-                        smsSelection,
-                        smsSelectionArgs,
-                    )
-                }.getOrDefault(0)
-
-            val updatedMms = markMmsThreadAsRead(threadId, normalizedFallback)
-            val totalUpdated = updatedSms + updatedMms
+            val totalUpdated =
+                withReadWriteSuppression {
+                    val updatedSms =
+                        runCatching {
+                            context.contentResolver.update(
+                                Telephony.Sms.CONTENT_URI,
+                                smsValues,
+                                smsSelection,
+                                smsSelectionArgs,
+                            )
+                        }.getOrDefault(0)
+                    val updatedMms = markMmsThreadAsRead(threadId, normalizedFallback)
+                    updatedSms + updatedMms
+                }
 
             if (totalUpdated > 0) {
                 syncThreadsMarkedReadInMessageMeta(
@@ -1461,17 +1599,21 @@ class AndroidTelephonyThreadRepository(
                     Telephony.Mms.SEEN to 1,
                 )
 
-            var totalUpdated = 0
-            for (chunk in partitioned.positiveThreadIds.chunked(BULK_PROVIDER_IN_CHUNK_SIZE)) {
-                totalUpdated += updateSmsReadForThreadChunk(chunk, smsValues)
-                totalUpdated += updateMmsReadForThreadChunk(chunk, mmsValues)
-            }
-            for (chunk in partitioned.fallbackAddresses.chunked(BULK_PROVIDER_IN_CHUNK_SIZE)) {
-                totalUpdated += updateSmsReadForAddressChunk(chunk, smsValues)
-            }
-            for (address in partitioned.fallbackAddresses) {
-                totalUpdated += markMmsThreadAsRead(threadId = -1L, normalizedFallback = address)
-            }
+            val totalUpdated =
+                withReadWriteSuppression {
+                    var updated = 0
+                    for (chunk in partitioned.positiveThreadIds.chunked(BULK_PROVIDER_IN_CHUNK_SIZE)) {
+                        updated += updateSmsReadForThreadChunk(chunk, smsValues)
+                        updated += updateMmsReadForThreadChunk(chunk, mmsValues)
+                    }
+                    for (chunk in partitioned.fallbackAddresses.chunked(BULK_PROVIDER_IN_CHUNK_SIZE)) {
+                        updated += updateSmsReadForAddressChunk(chunk, smsValues)
+                    }
+                    for (address in partitioned.fallbackAddresses) {
+                        updated += markMmsThreadAsRead(threadId = -1L, normalizedFallback = address)
+                    }
+                    updated
+                }
 
             if (totalUpdated > 0) {
                 syncThreadsMarkedReadInMessageMeta(
@@ -2246,16 +2388,34 @@ class AndroidTelephonyThreadRepository(
         }
     }
 
+    private inline fun withReadWriteSuppression(block: () -> Int): Int {
+        readMutationsInFlight.incrementAndGet()
+        var updated = 0
+        return try {
+            updated = block()
+            updated
+        } finally {
+            if (updated > 0) {
+                val windowEnd = clockMs() + readSuppressionWindowMs.coerceAtLeast(0L)
+                suppressSelfReadUntilMs.updateAndGet { prev -> maxOf(prev, windowEnd) }
+            }
+            readMutationsInFlight.decrementAndGet()
+        }
+    }
+
     private fun shouldIgnoreObserverChange(uri: Uri?): Boolean {
         if (uri != null && isDraftContentUri(uri)) {
             return true
         }
+        val nowMs = clockMs()
         val isWithinSelfDraftSuppression =
-            draftMutationsInFlight.get() > 0 || clockMs() < suppressSelfSmsUntilMs.get()
-        if (!isWithinSelfDraftSuppression) {
-            return false
+            draftMutationsInFlight.get() > 0 || nowMs < suppressSelfSmsUntilMs.get()
+        if (isWithinSelfDraftSuppression && (uri == null || isSmsContentUri(uri))) {
+            return true
         }
-        return uri == null || isSmsContentUri(uri)
+        val isWithinSelfReadSuppression =
+            readMutationsInFlight.get() > 0 || nowMs < suppressSelfReadUntilMs.get()
+        return isWithinSelfReadSuppression && (uri == null || isSmsContentUri(uri) || isMmsContentUri(uri))
     }
 
     override suspend fun loadThreadParticipants(threadId: Long): List<String> =
@@ -2657,15 +2817,54 @@ class AndroidTelephonyThreadRepository(
             return value == SMS_URI_PREFIX || value.startsWith("$SMS_URI_PREFIX/")
         }
 
+        internal fun isMmsContentUri(uri: Uri): Boolean {
+            val value = uri.toString()
+            return value == MMS_URI_PREFIX || value.startsWith("$MMS_URI_PREFIX/")
+        }
+
         private fun isDeviceUserUnlocked(context: Context): Boolean {
             val userManager = context.getSystemService(UserManager::class.java)
             return userManager?.isUserUnlocked != false
         }
 
+        const val DEFAULT_READ_SUPPRESSION_WINDOW_MS = DEFAULT_DRAFT_SUPPRESSION_WINDOW_MS
+        internal const val SIGNATURE_RECENT_WINDOW_LIMIT = 64
+        internal const val SIGNATURE_IN_FLIGHT_LIMIT = 64
+        private val MMS_URI_PREFIX: String = Telephony.Mms.CONTENT_URI.toString()
+        private const val THREAD_COUNT_HASH_SALT = -1L
         private const val SIGNATURE_HASH_GOLDEN_RATIO = -0x61c88647 // 0x9E3779B9
         private const val SIGNATURE_HASH_MIX_A = -0x7a143595 // 0x85EBCA6B
         private const val SIGNATURE_HASH_MIX_B = -0x3d4d51cb // 0xC2B2AE35
         private const val STATUS_HASH_BYTE_MASK = 0xFF
+
+        private val SMS_SIGNATURE_PROJECTION =
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.THREAD_ID,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.STATUS,
+            )
+
+        private val MMS_SIGNATURE_PROJECTION =
+            arrayOf(
+                BaseColumns._ID,
+                Telephony.Mms.THREAD_ID,
+                Telephony.Mms.MESSAGE_BOX,
+                Telephony.Mms.MESSAGE_TYPE,
+                Telephony.Mms.STATUS,
+                Telephony.Mms.DELIVERY_REPORT,
+            )
+
+        private val SMS_IN_FLIGHT_SELECTION =
+            "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms._ID} < ? AND (" +
+                "${Telephony.Sms.TYPE} IN (?, ?, ?) OR ${Telephony.Sms.STATUS} = ?)"
+
+        private val MMS_IN_FLIGHT_SELECTION =
+            "${Telephony.Mms.THREAD_ID} = ? AND ${BaseColumns._ID} < ? AND (" +
+                "${Telephony.Mms.MESSAGE_BOX} IN (?, ?) OR " +
+                "${Telephony.Mms.MESSAGE_TYPE} = ? OR " +
+                "(${Telephony.Mms.DELIVERY_REPORT} = ? AND (${Telephony.Mms.STATUS} IS NULL OR ${Telephony.Mms.STATUS} = 0)) OR " +
+                "${Telephony.Mms.STATUS} IN (?, ?))"
 
         private val THREAD_ASC_COMPARATOR =
             compareBy<ThreadSmsRecord> { it.timestampEpochMs }
@@ -2748,3 +2947,25 @@ class AndroidTelephonyThreadRepository(
         private val WHITESPACE_SPLIT_REGEX = Regex("\\s+")
     }
 }
+
+private fun isSmsInFlightForSignature(
+    type: Int,
+    status: Int,
+): Boolean =
+    type == Telephony.Sms.MESSAGE_TYPE_OUTBOX ||
+        type == Telephony.Sms.MESSAGE_TYPE_QUEUED ||
+        type == Telephony.Sms.MESSAGE_TYPE_FAILED ||
+        (type != Telephony.Sms.MESSAGE_TYPE_DRAFT && status == Telephony.Sms.STATUS_PENDING)
+
+private fun isMmsInFlightForSignature(
+    box: Int,
+    messageType: Int,
+    status: Int,
+    deliveryReport: Int,
+): Boolean =
+    box == Telephony.Mms.MESSAGE_BOX_OUTBOX ||
+        box == Telephony.Mms.MESSAGE_BOX_FAILED ||
+        messageType == TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND ||
+        (deliveryReport == Wap209Headers.BOOL_YES && status == 0) ||
+        status == MmsDeliveryStatus.DEFERRED.wireOctet ||
+        status == MmsDeliveryStatus.INDETERMINATE.wireOctet
