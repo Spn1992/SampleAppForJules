@@ -1170,7 +1170,8 @@ class BackupRestoreManager(
                     blobTable = scan.blobTable,
                     blobSource = effectiveMmsBlobSource,
                     streamingMms = streamingMms,
-                    filterTombstonesToIncludedMetaIds = contentSelection.hasMessageFilter,
+                    filterTombstonesToIncludedMetaIds =
+                        contentSelection.hasMessageFilter || !contentSelection.includeProtectedVault,
                     flushPendingMms = { flushPendingMmsBatch(acc, scan.blobTable, effectiveMmsBlobSource, streamingMms) },
                 )
             }
@@ -1811,10 +1812,26 @@ private fun matchesMmsSelection(
             timestampEpochMs = record.timestampEpochMs,
         )
 
+private fun isBlockedByProtectedVaultGate(
+    record: NdjsonArchiveRecord,
+    contentSelection: RestoreContentSelection,
+): Boolean {
+    if (contentSelection.includeProtectedVault) return false
+    return when (record) {
+        is NdjsonArchiveRecord.VaultTrashSms ->
+            isProtectedVaultRecord(record.record.storageState, record.record.originBeforeTrash)
+        is NdjsonArchiveRecord.VaultTrashMms ->
+            isProtectedVaultRecord(record.record.storageState, record.record.originBeforeTrash)
+        is NdjsonArchiveRecord.VaultedThread -> true
+        else -> false
+    }
+}
+
 private fun matchesVaultRecordSelection(
     record: NdjsonArchiveRecord,
     contentSelection: RestoreContentSelection,
 ): Boolean {
+    if (isBlockedByProtectedVaultGate(record, contentSelection)) return false
     if (!contentSelection.hasMessageFilter) return true
     return when (record) {
         is NdjsonArchiveRecord.VaultTrashSms ->

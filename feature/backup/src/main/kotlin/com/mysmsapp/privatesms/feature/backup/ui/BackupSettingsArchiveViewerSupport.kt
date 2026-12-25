@@ -103,21 +103,20 @@ internal fun buildSingleConversationRestorePreview(
     includeProtectedVault: Boolean = false,
 ): PendingRestorePreview {
     val gatedPreview = template.preview.withProtectedVaultGating(includeProtected = includeProtectedVault)
-    val allowedConversationKeys =
-        if (includeProtectedVault || gatedPreview.conversations.any { it.conversationKey == conversationKey }) {
-            setOf(conversationKey)
-        } else {
-            emptySet()
-        }
+    val isConversationAllowed =
+        includeProtectedVault || gatedPreview.conversations.any { it.conversationKey == conversationKey }
+    val allowedConversationKeys = if (isConversationAllowed) setOf(conversationKey) else emptySet()
+    val includeMessages = isConversationAllowed && gatedPreview.totalMessageCount > 0
     val selection =
         RestoreContentSelection(
-            includeSms = gatedPreview.totalMessageCount > 0,
-            includeMmsAttachments = gatedPreview.attachmentCount > 0 && gatedPreview.totalMessageCount > 0,
+            includeSms = includeMessages,
+            includeMmsAttachments = includeMessages && gatedPreview.attachmentCount > 0,
             includeRules = false,
             includeReminders = false,
             includeFinance = false,
             includeSettings = false,
             selectedConversationKeys = allowedConversationKeys,
+            includeProtectedVault = includeProtectedVault,
         )
     return template.copy(preview = gatedPreview, selection = selection)
 }
