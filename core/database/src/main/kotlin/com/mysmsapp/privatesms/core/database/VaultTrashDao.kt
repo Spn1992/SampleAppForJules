@@ -340,21 +340,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
 
     @Query(
         """
-        SELECT EXISTS(
-            SELECT 1 FROM message_meta
-            WHERE thread_id = :threadId
-              AND storage_state = :state
-            LIMIT 1
-        )
-        """,
-    )
-    suspend fun existsMessageInThreadWithState(
-        threadId: Long,
-        state: MessageStorageState,
-    ): Boolean
-
-    @Query(
-        """
         SELECT DISTINCT thread_id FROM message_meta
         WHERE thread_id IN (:threadIds)
           AND storage_state = :state

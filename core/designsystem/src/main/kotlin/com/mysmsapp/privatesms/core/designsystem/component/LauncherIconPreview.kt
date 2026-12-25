@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import android.content.res.Resources
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -11,10 +12,62 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
+
+/**
+ * Resolves the user-facing label for [preset], formatting the default launcher option with
+ * [appName] (falling back to [AppBrandConfig.DEFAULT_APP_NAME] when blank).
+ */
+@Composable
+fun launcherIconPresetLabel(
+    preset: LauncherIconPreset,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
+): String {
+    val resolvedAppName = appName.ifBlank { AppBrandConfig.DEFAULT_APP_NAME }
+    return when (preset) {
+        LauncherIconPreset.DEFAULT ->
+            stringResource(R.string.launcher_icon_preset_default_format, resolvedAppName)
+
+        LauncherIconPreset.CALCULATOR ->
+            stringResource(R.string.launcher_icon_preset_calculator)
+
+        LauncherIconPreset.NOTES ->
+            stringResource(R.string.launcher_icon_preset_notes)
+
+        LauncherIconPreset.WEATHER ->
+            stringResource(R.string.launcher_icon_preset_weather)
+    }
+}
+
+/**
+ * Non-composable counterpart to [launcherIconPresetLabel] for resolving preset labels from
+ * [Resources] inside coroutines or callbacks.
+ */
+fun resolveLauncherIconPresetLabel(
+    resources: Resources,
+    preset: LauncherIconPreset,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
+): String {
+    val resolvedAppName = appName.ifBlank { AppBrandConfig.DEFAULT_APP_NAME }
+    return when (preset) {
+        LauncherIconPreset.DEFAULT ->
+            resources.getString(R.string.launcher_icon_preset_default_format, resolvedAppName)
+
+        LauncherIconPreset.CALCULATOR ->
+            resources.getString(R.string.launcher_icon_preset_calculator)
+
+        LauncherIconPreset.NOTES ->
+            resources.getString(R.string.launcher_icon_preset_notes)
+
+        LauncherIconPreset.WEATHER ->
+            resources.getString(R.string.launcher_icon_preset_weather)
+    }
+}
 
 /**
  * Renders an original adaptive vector icon preview for [preset] by layering its background and

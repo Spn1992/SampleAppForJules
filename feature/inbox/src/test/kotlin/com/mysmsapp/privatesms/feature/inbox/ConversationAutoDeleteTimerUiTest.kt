@@ -1,7 +1,11 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.os.Build
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -303,19 +307,41 @@ class ConversationAutoDeleteTimerUiTest {
         composeRule.onNodeWithTag("auto_delete_option_days_7").performClick()
         assertNull("Expected onSelectWindow not to run before confirmation", selectedWindow)
         assertFalse("Expected sheet to stay open until confirmed", dismissed)
-        composeRule.onNodeWithTag("auto_delete_retroactive_warning").assertIsDisplayed()
-        composeRule
-            .onNodeWithText(
-                "2 existing messages are older than 7 days and will move to the 14-day Recycle Bin during daily cleanup.",
-            ).assertIsDisplayed()
-
-        composeRule
-            .onNodeWithTag("auto_delete_confirm_apply_button")
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
+        assertRetroactiveWarningLiveRegionSemantics(
+            "2 existing messages are older than 7 days and will move to the 14-day Recycle Bin during daily cleanup.",
+        )
+        composeRule.onNodeWithTag("auto_delete_confirm_apply_button").performClick()
         assertEquals(ThreadAutoDeleteWindow.DAYS_7, selectedWindow)
         assertTrue("Expected sheet to dismiss after confirmation", dismissed)
+    }
+
+    private fun assertRetroactiveWarningLiveRegionSemantics(expectedWarningMessage: String) {
+        val warningBannerNode =
+            composeRule
+                .onNodeWithTag("auto_delete_retroactive_warning")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertNull(
+            "Outer AutoDeleteRetroactiveWarningBanner Surface must not carry LiveRegion when actions exist",
+            warningBannerNode.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        composeRule
+            .onNodeWithText(expectedWarningMessage)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        for (buttonTag in listOf("auto_delete_cancel_pending_button", "auto_delete_confirm_apply_button")) {
+            val buttonNode =
+                composeRule
+                    .onNodeWithTag(buttonTag)
+                    .assertIsDisplayed()
+                    .assertHeightIsAtLeast(48.dp)
+                    .fetchSemanticsNode()
+            assertNull(
+                "Button $buttonTag must stay outside LiveRegion",
+                buttonNode.config.getOrNull(SemanticsProperties.LiveRegion),
+            )
+        }
     }
 
     @Test

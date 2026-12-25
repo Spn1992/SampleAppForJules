@@ -10,7 +10,6 @@ import com.google.crypto.tink.streamingaead.StreamingAeadConfig
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import java.io.File
 import java.io.FileDescriptor
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -90,7 +89,7 @@ class TinkStreamingAttachmentCrypto(
                 val serialized = TinkProtoKeysetFormat.serializeKeyset(generated, InsecureSecretKeyAccess.get())
                 val wrapped = keyWrapper.wrap(serialized, keysetAssociatedData)
                 val tmpKeyset = File(appFilesDir, "$KEYSET_FILE_NAME.tmp")
-                FileOutputStream(tmpKeyset).use { fos ->
+                tmpKeyset.outputStream().use { fos ->
                     fos.write(wrapped)
                     fos.flush()
                     fos.fd.sync()
@@ -198,7 +197,7 @@ class TinkStreamingAttachmentCrypto(
         var totalWritten = 0L
 
         try {
-            FileInputStream(ciphertextFile).use { fis ->
+            ciphertextFile.inputStream().use { fis ->
                 streamingAead.newDecryptingStream(fis, aadBytes).use { decryptingIn ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE_BYTES)
                     while (true) {
@@ -240,7 +239,7 @@ class TinkStreamingAttachmentCrypto(
         val aadBytes = metadata.associatedData.encodeToByteArray()
         val fis =
             try {
-                FileInputStream(ciphertextFile)
+                ciphertextFile.inputStream()
             } catch (e: IOException) {
                 throw AttachmentCryptoException("Unable to open encrypted attachment: ${metadata.relativeFilePath}", e)
             }
@@ -281,7 +280,7 @@ class TinkStreamingAttachmentCrypto(
 
     private fun sha256OfFile(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { fis ->
+        file.inputStream().use { fis ->
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE_BYTES)
             while (true) {
                 val read = fis.read(buffer)
@@ -319,7 +318,7 @@ private fun writeEncryptedStagingFile(
 ): Pair<Long, String> {
     val plaintextDigest = MessageDigest.getInstance("SHA-256")
     var totalPlaintextBytes = 0L
-    FileOutputStream(stagingFile).use { rawFos ->
+    stagingFile.outputStream().use { rawFos ->
         val nonClosingOut = nonClosingOutputStream(rawFos)
         streamingAead.newEncryptingStream(nonClosingOut, aadBytes).use { encryptingOut ->
             totalPlaintextBytes = copyAndDigestStream(plaintextSource, encryptingOut, plaintextDigest)
@@ -386,7 +385,7 @@ private fun verifyDecryptedPlaintext(
 ) {
     val verifyDigest = MessageDigest.getInstance("SHA-256")
     val verifiedBytes =
-        FileInputStream(finalFile).use { fis ->
+        finalFile.inputStream().use { fis ->
             streamingAead.newDecryptingStream(fis, aadBytes).use { decryptingIn ->
                 copyAndDigestStream(decryptingIn, destination = null, digest = verifyDigest)
             }

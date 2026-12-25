@@ -68,7 +68,7 @@ class BackupPreEstimateComposeTest {
         composeRule.onNodeWithTag(BackupScopeTestTags.ESTIMATE_SECTION).assertIsDisplayed()
         composeRule.onNodeWithText("420 SMS · 15 MMS · 18 attachments (12.0 MB)", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Estimated archive size: 13.0 MB", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithTag(BackupScopeTestTags.ESTIMATE_SCOPE_NOTE).assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupScopeTestTags.ESTIMATE_SCOPE_NOTE, useUnmergedTree = true).assertIsDisplayed()
         composeRule
             .onNodeWithText(
                 "Date and conversation filters also apply to finance, reminders, and message metadata.",

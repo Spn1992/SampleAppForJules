@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -24,7 +25,9 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -32,8 +35,10 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -359,6 +364,15 @@ class ConversationWallpaperTest {
                 MySmsTheme(themePreference = preference) {
                     val colors = androidx.compose.material3.MaterialTheme.colorScheme
                     ratios += "date_pill_$preference" to contrastRatio(colors.onSurface, colors.surfaceContainerHigh)
+                    ratios += "sender_label_pill_$preference" to contrastRatio(colors.primary, colors.surfaceContainerHigh)
+                    ratios += "empty_state_title_$preference" to contrastRatio(colors.onSurface, colors.surfaceContainerHigh)
+                    ratios += "empty_state_body_$preference" to contrastRatio(colors.onSurfaceVariant, colors.surfaceContainerHigh)
+                    ratios +=
+                        "scheduled_card_subtitle_$preference" to
+                        contrastRatio(colors.onSecondaryContainer, colors.secondaryContainer)
+                    ratios += "scheduled_card_icon_$preference" to contrastRatio(colors.primary, colors.secondaryContainer)
+                    ratios += "scheduled_card_body_$preference" to contrastRatio(colors.onSurface, colors.secondaryContainer)
+                    ratios += "scheduled_card_cancel_$preference" to contrastRatio(colors.error, colors.secondaryContainer)
                     ChatThemeColor.entries.forEach { themeColor ->
                         val palette = resolveChatBubblePalette(themeColor)
                         ratios += "outbound_${preference}_${themeColor.name}" to
@@ -374,6 +388,118 @@ class ConversationWallpaperTest {
         ratios.forEach { (label, ratio) ->
             assertTrue("Expected >= 4.5:1 contrast for $label, got $ratio", ratio >= 4.5)
         }
+    }
+
+    @Test
+    fun `ConversationEmptyState renders opaque card over active photo wallpaper`() {
+        val photoConfig = installTestPhotoWallpaper("wp_empty_state_photo.jpg")
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+14155550101"),
+                dateLabel = "Today",
+                messages = emptyList(),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isInitialLoading = false,
+                chatWallpaper = photoConfig,
+            )
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                ConversationMoveRuleScreen(state = state)
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("conversation_wallpaper_photo").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("conversation_wallpaper_layer").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_wallpaper_photo").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("conversation_empty_state")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_conversation_empty_title), useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_conversation_empty_body), useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun `sender attribution pill and inline scheduled card render cleanly over active photo wallpaper`() {
+        val photoConfig = installTestPhotoWallpaper("wp_thread_contrast_photo.jpg")
+        val longSenderName = "Alexandria Montgomery-Smythe (Principal Systems Architect)"
+        val messageId = "mms:photo-1"
+        val scheduledUuid = "sched-photo-1"
+        val messages =
+            runBlocking {
+                ScopedInboxRepository(db, ioDispatcher = Dispatchers.Unconfined).evaluateAndPersistBatch(
+                    listOf(
+                        IncomingSms(
+                            messageId = messageId,
+                            sender = "+14155550101",
+                            body = "Confirming arrival over bright photo wallpaper.",
+                            timestampEpochMs = 1_730_000_100_000L,
+                            formattedTime = "6:45 PM",
+                        ),
+                    ),
+                )
+            }
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+14155550101"),
+                dateLabel = "Today",
+                messages = messages,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isGroupMmsThread = true,
+                groupParticipants =
+                    listOf(
+                        GroupParticipantUiModel(address = "+14155550101", displayName = longSenderName),
+                        GroupParticipantUiModel(address = "+14155550102", displayName = "Maya Patel"),
+                    ),
+                senderDisplayNamesByAddress = mapOf("+14155550101" to longSenderName),
+                pendingScheduledMessages =
+                    listOf(
+                        InlineScheduledMessageUiModel(
+                            scheduleUuid = scheduledUuid,
+                            bodyText = "Scheduled follow-up over photo wallpaper",
+                            scheduledForEpochMillis = System.currentTimeMillis() + 3_600_000L,
+                            simLabel = "SIM 1",
+                        ),
+                    ),
+                chatWallpaper = photoConfig,
+            )
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.DARK) {
+                ConversationMoveRuleScreen(state = state)
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("conversation_wallpaper_photo").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("conversation_wallpaper_layer").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_wallpaper_photo").assertIsDisplayed()
+        composeRule.onNodeWithTag("incoming_sender_label_$messageId").assertIsDisplayed()
+        composeRule.onNodeWithText(longSenderName, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_scheduled_message_$scheduledUuid").assertIsDisplayed()
+        composeRule.onNodeWithText("Scheduled follow-up over photo wallpaper").assertIsDisplayed()
+    }
+
+    private fun installTestPhotoWallpaper(fileName: String): ChatWallpaperConfig {
+        val dir = ConversationWallpaperStorage.wallpaperDirectory(context).apply { mkdirs() }
+        val file = File(dir, fileName)
+        val bitmap = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(AndroidColor.WHITE)
+        FileOutputStream(file).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        }
+        bitmap.recycle()
+        return ChatWallpaperConfig.photo(fileName = fileName, dimInDarkTheme = false, dimAmount = 0f)
     }
 
     private fun createViewModel(threadRecords: List<ThreadSmsRecord>): LiveConversationViewModel {

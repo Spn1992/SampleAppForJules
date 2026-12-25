@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import android.content.Context
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPartRecord
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
@@ -11,25 +12,48 @@ import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummary
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
+import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestorePreview
 import com.mysmsapp.privatesms.feature.backup.ui.RestoreArchiveSource
 import com.mysmsapp.privatesms.feature.backup.ui.buildSingleConversationRestorePreview
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.viewer.BackupArchiveViewerIndexer
+import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -509,3 +533,484 @@ private fun vaultSmsRecord(
         updatedAtMillis = timestampMillis,
         body = body,
     )
+
+private fun tombstoneRecord(
+    metaId: Long,
+    ownershipState: String,
+): SuppressionTombstoneRecord =
+    SuppressionTombstoneRecord(
+        originalMessageMetaId = metaId,
+        protocol = "SMS",
+        suppressedProviderId = metaId + 1_000L,
+        suppressedProviderUri = "content://sms/${metaId + 1_000L}",
+        envelopeFingerprint = "fp-$metaId",
+        ownershipState = ownershipState,
+        createdAtMillis = 1_765_000_050_000L,
+    )
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class WaveN630VaultRestoreGatingRegressionTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private val fastArgon2 =
+        Argon2idConfig(
+            memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+            iterations = Argon2idConfig.MIN_ITERATIONS,
+            parallelism = 1,
+        )
+
+    @Test
+    fun vaultLockDuringSingleVaultThreadPreview_blocksRestoreInsteadOfWideningToFullArchive() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val recoveryKey = RecoveryKey.generate()
+                val archiveFile = buildPublicAndVaultArchive(recoveryKey)
+                val store = InMemorySmsRestoreStore()
+                val vaultAuth = createUnlockedVaultAuth()
+                val viewModel = createTestViewModel(dispatcher, store, archiveFile, vaultAuth)
+                advanceUntilIdle()
+
+                openUnlockedRestorePreview(viewModel, recoveryKey)
+                advanceUntilIdle()
+
+                val pending = viewModel.uiState.value.pendingRestorePreview
+                assertNotNull(pending)
+                viewModel.onUpdateRestorePreviewSelection(
+                    RestoreContentSelection(
+                        includeSms = true,
+                        includeMmsAttachments = true,
+                        includeRules = false,
+                        includeReminders = false,
+                        includeFinance = false,
+                        includeSettings = false,
+                        selectedConversationKeys = setOf("+15550009999"),
+                        includeProtectedVault = true,
+                    ),
+                )
+
+                vaultAuth.lockVaultSession()
+                viewModel.onVaultAccessStateChanged()
+
+                val sanitized =
+                    viewModel.uiState.value.pendingRestorePreview
+                        ?.selection
+                assertNotNull(sanitized)
+                assertTrue(sanitized!!.selectedConversationKeys.isEmpty())
+                assertFalse(sanitized.includeSms)
+                assertFalse(sanitized.includeMmsAttachments)
+                assertFalse(sanitized.includeProtectedVault)
+                assertFalse(sanitized.hasAnySelection)
+
+                viewModel.onConfirmRestorePreview()
+                advanceUntilIdle()
+
+                assertFalse(viewModel.uiState.value.isRestoring)
+                assertTrue(store.currentMessages().isEmpty())
+                assertTrue(store.restoredVaultTrashSms().isEmpty())
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun onConfirmRestorePreview_rechecksVaultAccessAndBlocksRaceBeforeStateCallback() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val recoveryKey = RecoveryKey.generate()
+                val archiveFile = buildPublicAndVaultArchive(recoveryKey)
+                val store = InMemorySmsRestoreStore()
+                val vaultAuth = createUnlockedVaultAuth()
+                val viewModel = createTestViewModel(dispatcher, store, archiveFile, vaultAuth)
+                advanceUntilIdle()
+
+                openUnlockedRestorePreview(viewModel, recoveryKey)
+                advanceUntilIdle()
+
+                viewModel.onUpdateRestorePreviewSelection(
+                    RestoreContentSelection(
+                        includeSms = true,
+                        includeMmsAttachments = true,
+                        includeRules = false,
+                        includeReminders = false,
+                        includeFinance = false,
+                        includeSettings = false,
+                        selectedConversationKeys = setOf("+15550009999"),
+                        includeProtectedVault = true,
+                    ),
+                )
+
+                // Lock without calling onVaultAccessStateChanged() first to verify confirm-time re-check.
+                vaultAuth.lockVaultSession()
+                viewModel.onConfirmRestorePreview()
+                advanceUntilIdle()
+
+                val sanitized =
+                    viewModel.uiState.value.pendingRestorePreview
+                        ?.selection
+                assertNotNull(sanitized)
+                assertFalse(sanitized!!.includeSms)
+                assertFalse(sanitized.includeMmsAttachments)
+                assertFalse(sanitized.includeProtectedVault)
+                assertFalse(sanitized.hasAnySelection)
+                assertFalse(viewModel.uiState.value.isRestoring)
+                assertTrue(store.currentMessages().isEmpty())
+                assertTrue(store.restoredVaultTrashSms().isEmpty())
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun mixedVaultAndPublicSelection_whenVaultLocks_keepsPublicThreadAndExcludesProtectedVault() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val recoveryKey = RecoveryKey.generate()
+                val archiveFile = buildPublicAndVaultArchive(recoveryKey)
+                val store = InMemorySmsRestoreStore()
+                val vaultAuth = createUnlockedVaultAuth()
+                val viewModel = createTestViewModel(dispatcher, store, archiveFile, vaultAuth)
+                advanceUntilIdle()
+
+                openUnlockedRestorePreview(viewModel, recoveryKey)
+                advanceUntilIdle()
+
+                viewModel.onUpdateRestorePreviewSelection(
+                    RestoreContentSelection(
+                        includeSms = true,
+                        includeMmsAttachments = false,
+                        includeRules = false,
+                        includeReminders = false,
+                        includeFinance = false,
+                        includeSettings = false,
+                        selectedConversationKeys = setOf("+15550001111", "+15550009999"),
+                        includeProtectedVault = true,
+                    ),
+                )
+
+                vaultAuth.lockVaultSession()
+                viewModel.onVaultAccessStateChanged()
+
+                val sanitized =
+                    viewModel.uiState.value.pendingRestorePreview
+                        ?.selection
+                assertNotNull(sanitized)
+                assertEquals(setOf("+15550001111"), sanitized!!.selectedConversationKeys)
+                assertTrue(sanitized.includeSms)
+                assertFalse(sanitized.includeProtectedVault)
+
+                viewModel.onConfirmRestorePreview()
+                advanceUntilIdle()
+
+                assertNull(viewModel.uiState.value.pendingRestorePreview)
+                assertEquals(listOf("+15550001111"), store.currentMessages().map { it.address })
+                assertTrue(store.restoredVaultTrashSms().isEmpty())
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun lockedArchiveViewerHandoff_disablesSmsForHiddenVaultThreadAndAllowsPublicThread() {
+        val template =
+            PendingRestorePreview(
+                archiveSource = RestoreArchiveSource.InMemoryBytes(ByteArray(0)),
+                displayName = "archive.psmsbak",
+                verifiedPayloadSha256 = "abc",
+                preview =
+                    RestoreArchivePreview(
+                        smsCount = 1,
+                        attachmentCount = 1,
+                        vaultAndTrashCount = 1,
+                        protectedVaultCount = 1,
+                        includesProtectedVault = true,
+                        conversations =
+                            listOf(
+                                RestoreConversationSummary("+15550007777", "Public", 1, 1_000L, 1_000L, "Public msg", false),
+                                RestoreConversationSummary("+15550008888", "VaultContact", 1, 2_000L, 2_000L, "SECRET", true),
+                            ),
+                    ),
+            )
+
+        val hiddenVaultHandoff =
+            buildSingleConversationRestorePreview(
+                template = template,
+                conversationKey = "+15550008888",
+                includeProtectedVault = false,
+            )
+        assertTrue(hiddenVaultHandoff.selection.selectedConversationKeys.isEmpty())
+        assertFalse(hiddenVaultHandoff.selection.includeSms)
+        assertFalse(hiddenVaultHandoff.selection.includeMmsAttachments)
+        assertFalse(hiddenVaultHandoff.selection.includeProtectedVault)
+        assertFalse(hiddenVaultHandoff.selection.hasAnySelection)
+
+        val publicHandoff =
+            buildSingleConversationRestorePreview(
+                template = template,
+                conversationKey = "+15550007777",
+                includeProtectedVault = false,
+            )
+        assertEquals(setOf("+15550007777"), publicHandoff.selection.selectedConversationKeys)
+        assertTrue(publicHandoff.selection.includeSms)
+        assertTrue(publicHandoff.selection.includeMmsAttachments)
+        assertFalse(publicHandoff.selection.includeProtectedVault)
+        assertTrue(publicHandoff.selection.hasAnySelection)
+    }
+
+    @Test
+    fun backupRestoreManager_filtersProtectedVaultAndTombstonesWhenIncludeProtectedVaultIsFalse() =
+        runBlocking {
+            val recoveryKey = RecoveryKey.generate()
+            val archiveFile = buildFullVaultAndTrashArchive(recoveryKey)
+
+            val lockedDelegate = InMemorySmsRestoreStore()
+            val lockedStore = RecordingVaultRestoreStore(lockedDelegate)
+            val lockedOutcome =
+                BackupRestoreManager(lockedStore, PrivacySafeLogger()).restoreFromArchiveStream(
+                    openArchiveStream = { FileInputStream(archiveFile) },
+                    credential = BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode),
+                    conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                    stagingDirectory = tempFolder.newFolder("staging_locked_${UUID.randomUUID()}"),
+                    contentSelection = RestoreContentSelection(includeProtectedVault = false),
+                ) as RestoreOutcome.Completed
+
+            assertEquals(listOf("+15550001111"), lockedDelegate.currentMessages().map { it.address })
+            assertEquals(listOf(100L), lockedDelegate.restoredVaultTrashSms().map { it.originalMessageMetaId })
+            assertTrue(lockedDelegate.restoredVaultTrashMms().isEmpty())
+            assertTrue(lockedStore.vaultedThreads.isEmpty())
+            assertEquals(listOf(100L), lockedStore.tombstones.map { it.originalMessageMetaId })
+            assertEquals(0, lockedOutcome.summary.vaultItemsRestored)
+            assertEquals(1, lockedOutcome.summary.trashItemsRestored)
+            assertEquals(0, lockedOutcome.summary.vaultedThreadsRestored)
+            assertEquals(1, lockedOutcome.summary.tombstonesRestored)
+
+            val unlockedDelegate = InMemorySmsRestoreStore()
+            val unlockedStore = RecordingVaultRestoreStore(unlockedDelegate)
+            val unlockedOutcome =
+                BackupRestoreManager(unlockedStore, PrivacySafeLogger()).restoreFromArchiveStream(
+                    openArchiveStream = { FileInputStream(archiveFile) },
+                    credential = BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode),
+                    conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                    stagingDirectory = tempFolder.newFolder("staging_unlocked_${UUID.randomUUID()}"),
+                    contentSelection = RestoreContentSelection(),
+                ) as RestoreOutcome.Completed
+
+            assertEquals(listOf(100L, 101L, 102L), unlockedDelegate.restoredVaultTrashSms().map { it.originalMessageMetaId })
+            assertEquals(listOf(42L), unlockedDelegate.restoredVaultTrashMms().map { it.originalMessageMetaId })
+            assertEquals(1, unlockedStore.vaultedThreads.size)
+            assertEquals(setOf(100L, 101L, 102L, 42L), unlockedStore.tombstones.map { it.originalMessageMetaId }.toSet())
+            assertEquals(4, unlockedOutcome.summary.tombstonesRestored)
+        }
+
+    private fun createUnlockedVaultAuth(): VaultAuthSessionManager =
+        VaultAuthSessionManager(
+            pinStore = InMemoryVaultPinStore(),
+            pbkdf2Iterations = 1_000,
+        ).apply {
+            configureVaultPin("123456".toCharArray(), hasExistingProtectedVaultItems = false)
+            lockVaultSession()
+            assertTrue(unlockVaultWithPin("123456".toCharArray()))
+        }
+
+    private fun createTestViewModel(
+        dispatcher: CoroutineDispatcher,
+        store: InMemorySmsRestoreStore,
+        archiveFile: File,
+        vaultAuth: VaultAuthSessionManager,
+    ): BackupSettingsViewModel {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dispatchers =
+            object : DispatcherProvider {
+                override val main: CoroutineDispatcher = dispatcher
+                override val io: CoroutineDispatcher = dispatcher
+                override val default: CoroutineDispatcher = dispatcher
+            }
+        val prefs = context.getSharedPreferences("wave_n630_${UUID.randomUUID()}", Context.MODE_PRIVATE)
+        val configRepo = SharedPrefsBackupConfigRepository(context = context, prefs = prefs, registerErasureHook = false)
+        val safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), PrivacySafeLogger())
+        return BackupSettingsViewModel(
+            configRepository = configRepo,
+            orchestrator =
+                BackupOrchestrator(
+                    configRepository = configRepo,
+                    safStorage = safStorage,
+                    driveSyncClient = NoOpDriveSyncClient,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = dispatchers,
+                ),
+            restoreManager =
+                BackupRestoreManager(
+                    store = store,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = dispatchers,
+                ),
+            archiveStreamOpener = BackupArchiveStreamOpener { FileInputStream(archiveFile) },
+            dispatcherProvider = dispatchers,
+            options =
+                BackupSettingsViewModelOptions(
+                    ioDispatcher = dispatcher,
+                    estimateDebounceMs = 0L,
+                    requireRestorePreview = true,
+                ),
+            vaultAuthSessionManager = vaultAuth,
+        )
+    }
+
+    private fun openUnlockedRestorePreview(
+        viewModel: BackupSettingsViewModel,
+        recoveryKey: RecoveryKey,
+    ) {
+        viewModel.onRestoreArchiveUriSelected(
+            uriString = "content://docs/vault-lock-test.psmsbak",
+            displayName = "vault-lock-test.psmsbak",
+        )
+        viewModel.onUnlockAndRestore(BackupUnlockCredential.RecoveryKey(recoveryKey.printableCode))
+    }
+
+    private fun buildPublicAndVaultArchive(recoveryKey: RecoveryKey): File =
+        buildEncryptedArchive(recoveryKey) { writeRecord ->
+            writeRecord(NdjsonArchiveRecord.Sms(publicSms("+15550001111", "Public hello", 1_765_000_001_000L)))
+            writeRecord(
+                NdjsonArchiveRecord.VaultTrashSms(
+                    vaultSmsRecord(
+                        id = 10L,
+                        address = "+15550009999",
+                        displayTitle = "VaultContact",
+                        body = "VAULT_SECRET",
+                        storageState = "VAULT_OWNED",
+                        timestampMillis = 1_765_000_002_000L,
+                    ),
+                ),
+            )
+        }
+
+    private fun buildFullVaultAndTrashArchive(recoveryKey: RecoveryKey): File =
+        buildEncryptedArchive(recoveryKey) { writeRecord ->
+            writeRecord(NdjsonArchiveRecord.Sms(publicSms("+15550001111", "Public hello", 1_765_000_001_000L)))
+            writeRecord(
+                NdjsonArchiveRecord.VaultTrashSms(
+                    vaultSmsRecord(
+                        100L,
+                        "+15550002222",
+                        "RegularTrash",
+                        "Regular trash SMS",
+                        "TRASH_OWNED",
+                        1_765_000_002_000L,
+                        "PROVIDER_BACKED",
+                    ),
+                ),
+            )
+            writeRecord(NdjsonArchiveRecord.SuppressionTombstone(tombstoneRecord(100L, "TRASH_OWNED")))
+            writeRecord(
+                NdjsonArchiveRecord.VaultTrashSms(
+                    vaultSmsRecord(101L, "+15550009999", "VaultSms", "Vault SMS secret", "VAULT_OWNED", 1_765_000_003_000L),
+                ),
+            )
+            writeRecord(NdjsonArchiveRecord.SuppressionTombstone(tombstoneRecord(101L, "VAULT_OWNED")))
+            writeRecord(
+                NdjsonArchiveRecord.VaultTrashSms(
+                    vaultSmsRecord(
+                        102L,
+                        "+15550003333",
+                        "TrashedVault",
+                        "Trashed Vault SMS",
+                        "TRASH_OWNED",
+                        1_765_000_004_000L,
+                        "VAULT_OWNED",
+                    ),
+                ),
+            )
+            writeRecord(NdjsonArchiveRecord.SuppressionTombstone(tombstoneRecord(102L, "TRASH_OWNED")))
+            writeRecord(NdjsonArchiveRecord.VaultTrashMms(vaultMmsWithAttachmentRecord()))
+            writeRecord(NdjsonArchiveRecord.SuppressionTombstone(tombstoneRecord(42L, "VAULT_OWNED")))
+            writeRecord(
+                NdjsonArchiveRecord.VaultedThread(
+                    VaultedThreadRecord(threadId = 99L, normalizedAddressKey = "+15550009999", lockedAtMillis = 1_765_000_005_000L),
+                ),
+            )
+        }
+
+    private fun buildEncryptedArchive(
+        recoveryKey: RecoveryKey,
+        writeRecords: ((NdjsonArchiveRecord) -> Unit) -> Unit,
+    ): File {
+        val archiveFile = tempFolder.newFile("wave_n630_${UUID.randomUUID()}.psmsbak")
+        val backupId = UUID.randomUUID()
+        val store =
+            object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream(): OutputStream = FileOutputStream(archiveFile)
+
+                override fun openInputStream(): InputStream = FileInputStream(archiveFile)
+            }
+        StreamingBackupEngine().createAndVerifyBackup(
+            destinationStore = store,
+            passphrase = "wave-n630-test-passphrase".toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = fastArgon2,
+            backupId = backupId,
+            createdAtEpochMillis = 1_765_000_000_000L,
+        ) { sink ->
+            val writer = BackupArchiveNdjsonCodec.openWriter(sink)
+            writer.writeRecord(
+                NdjsonArchiveRecord.Header(
+                    schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+                    createdAtEpochMs = 1_765_000_000_000L,
+                    backupId = backupId.toString(),
+                    appVersion = "1.0.0",
+                ),
+            )
+            writeRecords(writer::writeRecord)
+            writer.flush()
+        }
+        return archiveFile
+    }
+}
+
+private class RecordingVaultRestoreStore(
+    private val delegate: InMemorySmsRestoreStore,
+) : SmsRestoreStore by delegate {
+    val vaultedThreads = mutableListOf<VaultedThreadRecord>()
+    val tombstones = mutableListOf<SuppressionTombstoneRecord>()
+
+    override suspend fun restoreVaultedThread(
+        record: VaultedThreadRecord,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Boolean {
+        vaultedThreads.add(record)
+        return delegate.restoreVaultedThread(record, resolveThreadIdByNormalizedAddress)
+    }
+
+    override suspend fun restoreSuppressionTombstone(
+        record: SuppressionTombstoneRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Boolean {
+        tombstones.add(record)
+        return delegate.restoreSuppressionTombstone(record, resolveSmsProviderId)
+    }
+
+    override suspend fun restoreVaultedThreadsAndTombstonesBatch(
+        vaultedThreads: List<VaultedThreadRecord>,
+        tombstones: List<SuppressionTombstoneRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Pair<Int, Int> {
+        this.vaultedThreads.addAll(vaultedThreads)
+        this.tombstones.addAll(tombstones)
+        return delegate.restoreVaultedThreadsAndTombstonesBatch(
+            vaultedThreads = vaultedThreads,
+            tombstones = tombstones,
+            resolveSmsProviderId = resolveSmsProviderId,
+            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+        )
+    }
+}

@@ -38,6 +38,7 @@ data class RestoreContentSelection(
     val selectedConversationKeys: Set<String> = emptySet(),
     val dateRangeStartEpochMs: Long? = null,
     val dateRangeEndEpochMs: Long? = null,
+    val includeProtectedVault: Boolean = true,
 ) {
     val hasAnySelection: Boolean
         get() =

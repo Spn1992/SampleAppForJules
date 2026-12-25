@@ -3368,6 +3368,7 @@ private fun ConversationMessageTimelineViewport(
                 state.messages.isEmpty() &&
                 reversedPendingScheduledMessages.isEmpty() -> {
                 ConversationEmptyState(
+                    hasWallpaper = hasActiveWallpaper,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -4791,16 +4792,47 @@ private fun ConversationLoadingSkeleton(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ConversationEmptyState(modifier: Modifier = Modifier) {
-    AccessibleStatePlaceholder(
-        kind = AccessibleStatePlaceholderKind.Empty,
-        title = stringResource(R.string.inbox_conversation_empty_title),
-        message = stringResource(R.string.inbox_conversation_empty_body),
-        icon = Icons.Outlined.ChatBubbleOutline,
-        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-        titleIsHeading = true,
-        modifier = modifier.testTag("conversation_empty_state"),
-    )
+private fun ConversationEmptyState(
+    hasWallpaper: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    if (!hasWallpaper) {
+        AccessibleStatePlaceholder(
+            kind = AccessibleStatePlaceholderKind.Empty,
+            title = stringResource(R.string.inbox_conversation_empty_title),
+            message = stringResource(R.string.inbox_conversation_empty_body),
+            icon = Icons.Outlined.ChatBubbleOutline,
+            iconTint = colors.onSurfaceVariant,
+            titleIsHeading = true,
+            modifier = modifier.testTag("conversation_empty_state"),
+        )
+        return
+    }
+    val extended = LocalPrivateSmsExtendedColors.current
+    Box(
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = colors.surfaceContainerHigh,
+            contentColor = colors.onSurface,
+            border = BorderStroke(1.dp, extended.controlBorder),
+            shadowElevation = 1.dp,
+            modifier = Modifier.widthIn(max = 320.dp),
+        ) {
+            AccessibleStatePlaceholder(
+                kind = AccessibleStatePlaceholderKind.Empty,
+                title = stringResource(R.string.inbox_conversation_empty_title),
+                message = stringResource(R.string.inbox_conversation_empty_body),
+                icon = Icons.Outlined.ChatBubbleOutline,
+                iconTint = colors.onSurfaceVariant,
+                titleIsHeading = true,
+                modifier = Modifier.testTag("conversation_empty_state"),
+            )
+        }
+    }
 }
 
 @Composable
@@ -5540,15 +5572,26 @@ private fun IncomingSenderAttributionLabel(
     messageId: String,
 ) {
     if (label.isNullOrBlank()) return
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.primary,
+    val colors = MaterialTheme.colorScheme
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    Surface(
+        color = colors.surfaceContainerHigh,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, controlBorder),
         modifier =
             Modifier
                 .padding(start = 4.dp, bottom = 4.dp)
                 .testTag("incoming_sender_label_$messageId"),
-    )
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+        )
+    }
 }
 
 private fun MmsMessageMeta?.isPendingOrFailedDownload(): Boolean =

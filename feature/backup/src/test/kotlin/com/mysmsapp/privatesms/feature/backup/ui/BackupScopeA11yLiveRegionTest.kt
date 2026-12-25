@@ -52,8 +52,9 @@ class BackupScopeA11yLiveRegionTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun preBackupEstimateSection_calculatingWithoutEstimate_announcesOnceViaAccessibleProgressIndicator() {
+    fun preBackupEstimateSection_calculatingWithoutEstimate_announcesOnceViaMergedPoliteLiveRegion() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        val titleLabel = app.getString(R.string.backup_estimate_section_title)
         val calculatingLabel = app.getString(R.string.backup_estimate_calculating)
 
         composeRule.setContent {
@@ -68,20 +69,128 @@ class BackupScopeA11yLiveRegionTest {
         composeRule.waitForIdle()
 
         composeRule
-            .onNodeWithTag(BackupScopeTestTags.ESTIMATE_LOADING)
+            .onNodeWithText(titleLabel)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals(calculatingLabel)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 
-        val calculatingTextNode =
+        val loadingNode =
             composeRule
-                .onNodeWithText(calculatingLabel)
+                .onNodeWithTag(BackupScopeTestTags.ESTIMATE_LOADING)
                 .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
                 .fetchSemanticsNode()
-        assertNull(
-            "Calculating fallback text must not duplicate LiveRegion alongside AccessibleProgressIndicator",
-            calculatingTextNode.config.getOrNull(SemanticsProperties.LiveRegion),
+
+        val mergedTexts =
+            loadingNode.config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .map { it.text }
+        assertEquals(listOf(calculatingLabel), mergedTexts)
+        val mergedDescriptions =
+            loadingNode
+                .collectDescendants()
+                .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription) }
+                .flatten()
+        assertTrue(
+            "Inline spinner inside merged calculating Row must remain decorative, got: $mergedDescriptions",
+            mergedDescriptions.isEmpty(),
         )
+        loadingNode.collectDescendants().forEach { descendant ->
+            assertNull(
+                "Merged calculating Row must not contain nested LiveRegion descendants",
+                descendant.config.getOrNull(SemanticsProperties.LiveRegion),
+            )
+        }
+    }
+
+    @Test
+    fun preBackupEstimateSection_loadedEstimateAndLowStorageBanner_useSeparateMergedPoliteLiveRegions() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val titleLabel = app.getString(R.string.backup_estimate_section_title)
+        val lowStorageTitle = app.getString(R.string.backup_estimate_low_storage_title)
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.LIGHT, dynamicColor = false) {
+                PreBackupEstimateSection(
+                    estimate =
+                        BackupPreEstimate(
+                            smsCount = 420,
+                            mmsCount = 15,
+                            mmsAttachmentCount = 18,
+                            estimatedAttachmentBytes = 12L * 1024L * 1024L,
+                            estimatedTotalArchiveBytes = 13L * 1024L * 1024L,
+                            availableStorageBytes = 8L * 1024L * 1024L,
+                            lowStorageThresholdBytes = 23L * 1024L * 1024L,
+                            isLowStorageWarning = true,
+                            isScopeFiltered = true,
+                        ),
+                    isCalculating = false,
+                    hasError = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText(titleLabel)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        val mergedEstimateNode =
+            composeRule
+                .onNodeWithText("420 SMS", substring = true)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        val estimateTexts =
+            mergedEstimateNode.config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .map { it.text }
+        assertTrue("Expected counts line in merged estimate node: $estimateTexts", estimateTexts.any { it.contains("420 SMS") })
+        assertTrue(
+            "Expected total size line in merged estimate node: $estimateTexts",
+            estimateTexts.any { it.contains("Estimated archive size:") },
+        )
+        assertTrue(
+            "Expected scope note in merged estimate node: $estimateTexts",
+            estimateTexts.any { it.contains("Date and conversation filters") },
+        )
+        assertTrue(
+            "Expected available space line in merged estimate node: $estimateTexts",
+            estimateTexts.any { it.contains("Available device space:") },
+        )
+        assertTrue(
+            "LowStorageWarningBanner must stay outside merged estimate Column",
+            estimateTexts.none { it.contains(lowStorageTitle) },
+        )
+
+        assertMergedLowStorageBanner(lowStorageTitle)
+    }
+
+    private fun assertMergedLowStorageBanner(lowStorageTitle: String) {
+        val lowStorageNode =
+            composeRule
+                .onNodeWithTag(BackupScopeTestTags.ESTIMATE_LOW_STORAGE_WARNING)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        val lowStorageTexts =
+            lowStorageNode.config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .map { it.text }
+        assertTrue("Expected low-storage title merged: $lowStorageTexts", lowStorageTexts.contains(lowStorageTitle))
+        assertTrue(
+            "Expected low-storage body merged: $lowStorageTexts",
+            lowStorageTexts.any { it.contains("13.0 MB") && it.contains("8.0 MB") },
+        )
+        lowStorageNode.collectDescendants().forEach { descendant ->
+            assertNull(
+                "LowStorageWarningBanner must not contain nested LiveRegion descendants",
+                descendant.config.getOrNull(SemanticsProperties.LiveRegion),
+            )
+        }
     }
 
     @Test

@@ -1,8 +1,6 @@
 package com.mysmsapp.privatesms.core.common
 
-import java.io.BufferedWriter
 import java.io.OutputStream
-import java.io.OutputStreamWriter
 
 /**
  * Single message entry streamed to [HtmlTranscriptWriter].
@@ -32,7 +30,7 @@ class HtmlTranscriptWriter(
     outputStream: OutputStream,
     bufferSizeBytes: Int = DEFAULT_BUFFER_BYTES,
 ) {
-    private val writer = BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8), bufferSizeBytes)
+    private val writer = outputStream.writer(Charsets.UTF_8).buffered(bufferSizeBytes)
     private var headerWritten = false
     private var footerWritten = false
 

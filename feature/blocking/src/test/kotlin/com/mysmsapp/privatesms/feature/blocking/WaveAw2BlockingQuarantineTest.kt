@@ -47,6 +47,51 @@ class WaveAw2BlockingQuarantineTest {
 
         override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> = rules.value.filter { it.ruleType == ruleType }
 
+        override suspend fun getRuleById(ruleId: String): BlockRuleEntity? = rules.value.firstOrNull { it.ruleId == ruleId }
+
+        override suspend fun updateRuleEnabled(
+            ruleId: String,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            var updated = 0
+            rules.value =
+                rules.value.map { rule ->
+                    if (rule.ruleId == ruleId) {
+                        updated += 1
+                        rule.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
+                    } else {
+                        rule
+                    }
+                }
+            return updated
+        }
+
+        override suspend fun updateRulePattern(
+            ruleId: String,
+            ruleType: String,
+            pattern: String,
+            normalizedPattern: String,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            var updated = 0
+            rules.value =
+                rules.value.map { rule ->
+                    if (rule.ruleId == ruleId) {
+                        updated += 1
+                        rule.copy(
+                            ruleType = ruleType,
+                            pattern = pattern,
+                            normalizedPattern = normalizedPattern,
+                            updatedAtEpochMillis = updatedAtEpochMillis,
+                        )
+                    } else {
+                        rule
+                    }
+                }
+            return updated
+        }
+
         override suspend fun upsertRule(entity: BlockRuleEntity) {
             rules.value = rules.value.filterNot { it.ruleId == entity.ruleId } + entity
         }

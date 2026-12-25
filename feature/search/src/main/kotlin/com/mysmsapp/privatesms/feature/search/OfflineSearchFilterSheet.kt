@@ -5,7 +5,6 @@ package com.mysmsapp.privatesms.feature.search
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -27,7 +26,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,13 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialog
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogCopy
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogTags
@@ -464,55 +462,32 @@ internal fun ContactsPermissionGuidanceNote(
     onRequestContactsPermission: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.surfaceContainerLow,
-        shape = MaterialTheme.shapes.medium,
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .semantics {
-                    liveRegion = LiveRegionMode.Polite
-                }.testTag("search_sender_type_permission_guidance"),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.offline_search_sender_type_contacts_guidance),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-            if (onRequestContactsPermission != null) {
-                PrivateSmsOutlinedButton(
-                    onClick = onRequestContactsPermission,
-                    modifier = Modifier.testTag("search_sender_type_grant_contacts_button"),
-                ) {
-                    Text(
-                        text =
-                            if (isContactsPermissionPermanentlyDenied) {
-                                stringResource(R.string.offline_search_sender_type_open_settings_cta)
-                            } else {
-                                stringResource(R.string.offline_search_sender_type_grant_contacts_cta)
-                            },
-                    )
+    AccessibleStatusBanner(
+        message = stringResource(R.string.offline_search_sender_type_contacts_guidance),
+        severity = AccessibleStatusBannerSeverity.Info,
+        leadingIcon = Icons.Outlined.Info,
+        leadingIconContentDescription = null,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.testTag("search_sender_type_permission_guidance"),
+        actionsContent =
+            onRequestContactsPermission?.let { onRequest ->
+                {
+                    PrivateSmsOutlinedButton(
+                        onClick = onRequest,
+                        modifier = Modifier.testTag("search_sender_type_grant_contacts_button"),
+                    ) {
+                        Text(
+                            text =
+                                if (isContactsPermissionPermanentlyDenied) {
+                                    stringResource(R.string.offline_search_sender_type_open_settings_cta)
+                                } else {
+                                    stringResource(R.string.offline_search_sender_type_grant_contacts_cta)
+                                },
+                        )
+                    }
                 }
-            }
-        }
-    }
+            },
+    )
 }
 
 @Composable

@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -98,8 +99,8 @@ fun VaultAndRecycleBinStatefulRoute(
     discreetVaultNotificationStore: DiscreetVaultNotificationPreferencesStore? = null,
     onClearDiscreetVaultNotification: (() -> Unit)? = null,
     selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
-    onSelectLauncherIconPreset: (LauncherIconPreset) -> Unit = {},
-    onSelectLauncherIconPresetResult: (suspend (LauncherIconPreset) -> LauncherIconSwitchResult)? = null,
+    onOpenAppIconDisguiseClick: () -> Unit = {},
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     retentionPreferencesStore: RetentionPreferencesStore? = null,
 ) {
     val context = LocalContext.current
@@ -307,16 +308,11 @@ fun VaultAndRecycleBinStatefulRoute(
         onConfigureDecoyPin = authCoordinator::configureDecoyPin,
         onRemoveDecoyPin = authCoordinator::requestRemoveDecoyPin,
         selectedLauncherIconPreset = selectedLauncherIconPreset,
-        onSelectLauncherIconPreset =
-            buildLauncherIconPresetSelectionCallback(
-                scope = scope,
-                resources = resources,
-                feedback = feedback,
-                retryLabel = strings.retryActionLabel,
-                onUserInteraction = authSessionManager::onVaultUserInteraction,
-                onSelectLauncherIconPreset = onSelectLauncherIconPreset,
-                onSelectLauncherIconPresetResult = onSelectLauncherIconPresetResult,
-            ),
+        onOpenAppIconDisguiseClick = {
+            authSessionManager.onVaultUserInteraction()
+            onOpenAppIconDisguiseClick()
+        },
+        appName = appName,
         onLaunchSystemDefaultSmsPicker = onLaunchSystemDefaultSmsPicker,
         onRequestEncryptedSafBackup = onRequestEncryptedSafBackup,
         discreetPreferences = discreetPreferences,
@@ -640,7 +636,8 @@ private fun VaultDestinationContent(
     onConfigureDecoyPin: (CharArray) -> Unit = {},
     onRemoveDecoyPin: () -> Unit = {},
     selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
-    onSelectLauncherIconPreset: (LauncherIconPreset) -> Unit = {},
+    onOpenAppIconDisguiseClick: () -> Unit = {},
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     onLaunchSystemDefaultSmsPicker: () -> Boolean,
     onRequestEncryptedSafBackup: () -> Unit,
     discreetPreferences: DiscreetVaultNotificationPreferences = DiscreetVaultNotificationPreferences(),
@@ -897,7 +894,8 @@ private fun VaultDestinationContent(
                 onToggleDiscreetVaultNotifications = onToggleDiscreetVaultNotifications,
                 onSaveDiscreetVaultNotificationLabel = onSaveDiscreetVaultNotificationLabel,
                 selectedLauncherIconPreset = selectedLauncherIconPreset,
-                onSelectLauncherIconPreset = onSelectLauncherIconPreset,
+                onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
+                appName = appName,
                 snackbarHostState = feedback.snackbarHostState,
                 modifier = modifier,
             )

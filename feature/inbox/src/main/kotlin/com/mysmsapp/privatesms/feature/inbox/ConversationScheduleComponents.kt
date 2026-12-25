@@ -190,7 +190,7 @@ internal fun InlineScheduledMessageCard(
 
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = colors.secondaryContainer.copy(alpha = 0.55f),
+        color = colors.secondaryContainer,
         border = BorderStroke(1.dp, controlBorder),
         modifier =
             modifier

@@ -43,7 +43,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.max
@@ -466,7 +465,7 @@ object ConversationWallpaperStorage {
         val tempFile = File(dir, "$fileName.tmp")
         val targetFile = File(dir, fileName)
         return try {
-            FileOutputStream(tempFile).use { output ->
+            tempFile.outputStream().use { output ->
                 val compressed = decoded.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)
                 output.flush()
                 if (!compressed) {

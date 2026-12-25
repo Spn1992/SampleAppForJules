@@ -41,6 +41,8 @@ data class BlockRuleEntity(
     val createdAtEpochMillis: Long,
     @ColumnInfo(name = "updated_at_epoch_millis")
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(name = "is_enabled", defaultValue = "1")
+    val isEnabled: Boolean = true,
 )
 
 @Entity(
@@ -91,6 +93,32 @@ interface BlockRuleDao {
 
     @Query("SELECT * FROM block_rules WHERE rule_type = :ruleType ORDER BY created_at_epoch_millis DESC")
     suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity>
+
+    @Query("SELECT * FROM block_rules WHERE rule_id = :ruleId LIMIT 1")
+    suspend fun getRuleById(ruleId: String): BlockRuleEntity?
+
+    @Query(
+        "UPDATE block_rules SET is_enabled = :isEnabled, updated_at_epoch_millis = :updatedAtEpochMillis " +
+            "WHERE rule_id = :ruleId",
+    )
+    suspend fun updateRuleEnabled(
+        ruleId: String,
+        isEnabled: Boolean,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    @Query(
+        "UPDATE block_rules SET rule_type = :ruleType, pattern = :pattern, " +
+            "normalized_pattern = :normalizedPattern, updated_at_epoch_millis = :updatedAtEpochMillis " +
+            "WHERE rule_id = :ruleId",
+    )
+    suspend fun updateRulePattern(
+        ruleId: String,
+        ruleType: String,
+        pattern: String,
+        normalizedPattern: String,
+        updatedAtEpochMillis: Long,
+    ): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRule(entity: BlockRuleEntity)

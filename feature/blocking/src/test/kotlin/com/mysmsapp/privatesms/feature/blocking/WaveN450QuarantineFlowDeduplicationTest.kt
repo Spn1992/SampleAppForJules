@@ -393,6 +393,22 @@ class WaveN450QuarantineFlowDeduplicationTest {
 
         override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> = currentRules.filter { it.ruleType == ruleType }
 
+        override suspend fun getRuleById(ruleId: String): BlockRuleEntity? = getAllRules().firstOrNull { it.ruleId == ruleId }
+
+        override suspend fun updateRuleEnabled(
+            ruleId: String,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int = 0
+
+        override suspend fun updateRulePattern(
+            ruleId: String,
+            ruleType: String,
+            pattern: String,
+            normalizedPattern: String,
+            updatedAtEpochMillis: Long,
+        ): Int = 0
+
         override suspend fun upsertRule(entity: BlockRuleEntity) {
             emitRules(currentRules.filterNot { it.ruleId == entity.ruleId } + entity)
         }

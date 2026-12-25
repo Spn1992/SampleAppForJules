@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -41,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,15 +52,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
@@ -647,65 +644,38 @@ private fun AutoDeleteRetroactiveWarningBanner(
             )
         }
 
-    Surface(
-        color = colors.errorContainer,
-        shape = RoundedCornerShape(12.dp),
+    AccessibleStatusBanner(
+        message = warningMessage,
+        severity = AccessibleStatusBannerSeverity.Warning,
+        leadingIcon = Icons.Outlined.WarningAmber,
+        leadingIconContentDescription = null,
         border = BorderStroke(1.dp, colors.error),
+        actionsHorizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         modifier =
             Modifier
-                .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp)
-                .testTag("auto_delete_retroactive_warning")
-                .semantics { liveRegion = LiveRegionMode.Polite },
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top,
+                .testTag("auto_delete_retroactive_warning"),
+        actionsContent = {
+            TextButton(
+                onClick = onCancel,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("auto_delete_cancel_pending_button"),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.WarningAmber,
-                    contentDescription = null,
-                    tint = colors.error,
-                    modifier =
-                        Modifier
-                            .size(20.dp)
-                            .padding(top = 2.dp),
-                )
-                Text(
-                    text = warningMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onErrorContainer,
-                )
+                Text(text = stringResource(R.string.inbox_auto_delete_cancel_cta))
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            Button(
+                onClick = onConfirmApply,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("auto_delete_confirm_apply_button"),
             ) {
-                TextButton(
-                    onClick = onCancel,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("auto_delete_cancel_pending_button"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_auto_delete_cancel_cta))
-                }
-                Button(
-                    onClick = onConfirmApply,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("auto_delete_confirm_apply_button"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_auto_delete_apply_cta))
-                }
+                Text(text = stringResource(R.string.inbox_auto_delete_apply_cta))
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable

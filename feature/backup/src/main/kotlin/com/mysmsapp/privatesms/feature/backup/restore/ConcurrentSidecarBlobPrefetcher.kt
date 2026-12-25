@@ -10,8 +10,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.util.Locale
@@ -45,7 +43,7 @@ internal class PrefetchedSidecarBlobSource(
         val normalized = sha256Hex.trim().lowercase(Locale.ROOT)
         val cached = filesBySha[normalized]
         if (cached != null && cached.isFile) {
-            return FileInputStream(cached)
+            return cached.inputStream()
         }
         return delegate.openBlobInputStream(normalized)
     }
@@ -54,7 +52,7 @@ internal class PrefetchedSidecarBlobSource(
         val normalized = sha256Hex.trim().lowercase(Locale.ROOT)
         val cached = filesBySha[normalized]
         if (cached != null && cached.isFile) {
-            return FileInputStream(cached)
+            return cached.inputStream()
         }
         return delegate.openBlobInputStreamSuspend(normalized)
     }
@@ -115,7 +113,7 @@ internal suspend fun prefetchSidecarBlobs(
                             semaphore.withPermit {
                                 val targetFile = File(tempDir, "$blobId.psmsblob")
                                 blobSource.openBlobInputStreamSuspend(blobId).use { remoteIn ->
-                                    FileOutputStream(targetFile).use { localOut ->
+                                    targetFile.outputStream().use { localOut ->
                                         remoteIn.copyTo(localOut)
                                     }
                                 }

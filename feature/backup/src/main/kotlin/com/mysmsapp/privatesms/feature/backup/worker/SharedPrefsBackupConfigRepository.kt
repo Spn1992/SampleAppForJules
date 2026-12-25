@@ -252,8 +252,6 @@ class SharedPrefsBackupConfigRepository(
 
     override fun consumePendingDriveOAuthRedirectUri(): String? = DriveOAuthRedirectBridge.consumePendingRedirect(context)
 
-    override fun hasPendingDriveOAuthRedirectUri(): Boolean = DriveOAuthRedirectBridge.hasPendingRedirect(context)
-
     override fun consumeCredentialRecoveryNotice(): Boolean = credentialStore.consumeCredentialRecoverySignal()
 
     private fun migrateLegacySecretsIfNeeded() {

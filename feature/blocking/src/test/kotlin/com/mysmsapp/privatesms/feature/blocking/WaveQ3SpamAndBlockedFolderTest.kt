@@ -11,7 +11,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -400,7 +399,12 @@ class WaveQ3SpamAndBlockedFolderTest {
     private fun assertBannerAndTabs(onCheckSelectedTab: () -> Unit) {
         composeRule
             .onNodeWithTag("blocking_status_banner")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+            .assertIsDisplayed()
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("blocking_status_banner")) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive),
+            ).assertIsDisplayed()
         composeRule.onNodeWithText("Quarantined (1)").assertIsDisplayed()
         composeRule.onNodeWithTag("blocking_tab_rules").performClick()
         onCheckSelectedTab()

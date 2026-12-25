@@ -34,14 +34,16 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -262,9 +264,19 @@ class BackupPrefsIoOffloadTest {
         val recordingContext = ThreadRecordingPrefsContext(app, REDIRECT_PREFS_NAME, backingPrefs)
         val uri1 = "com.mysmsapp.privatesms:/oauth2redirect?code=c1&state=s1"
 
-        runOnMainBlocking {
-            DriveOAuthRedirectBridge.deliverRedirect(uri1, recordingContext, NOW_MS, ioDispatcher = ioDispatcher)
-            assertTrue(DriveOAuthRedirectBridge.hasPendingRedirect(recordingContext))
+        val emittedRedirects = CopyOnWriteArrayList<String>()
+        val collectJob =
+            CoroutineScope(Dispatchers.Unconfined).launch {
+                DriveOAuthRedirectBridge.redirectUris.collect { emittedRedirects.add(it) }
+            }
+
+        try {
+            runOnMainBlocking {
+                DriveOAuthRedirectBridge.deliverRedirect(uri1, recordingContext, NOW_MS, ioDispatcher = ioDispatcher)
+                assertEquals(listOf(uri1), emittedRedirects)
+            }
+        } finally {
+            collectJob.cancel()
         }
         assertTrue(
             "Zero SharedPreferences calls may execute on main thread: ${recordingContext.recordedThreads}",
@@ -289,7 +301,7 @@ class BackupPrefsIoOffloadTest {
         queuedTasks.forEach { it.run() }
         queuedTasks.clear()
         DriveOAuthRedirectBridge.clearInMemoryForTest(awaitPendingPersistence = false)
-        assertFalse("Stale write must not re-persist consumed redirect", DriveOAuthRedirectBridge.hasPendingRedirect(recordingContext))
+        assertNull("Stale write must not re-persist consumed redirect", DriveOAuthRedirectBridge.consumePendingRedirect(recordingContext))
 
         val uri3 = "com.mysmsapp.privatesms:/oauth2redirect?code=c3&state=s3"
         runOnMainBlocking {
@@ -298,7 +310,7 @@ class BackupPrefsIoOffloadTest {
         DriveOAuthRedirectBridge.clearPendingRedirect(recordingContext)
         queuedTasks.forEach { it.run() }
         DriveOAuthRedirectBridge.clearInMemoryForTest(awaitPendingPersistence = false)
-        assertFalse("Stale write must not re-persist cleared redirect", DriveOAuthRedirectBridge.hasPendingRedirect(recordingContext))
+        assertNull("Stale write must not re-persist cleared redirect", DriveOAuthRedirectBridge.consumePendingRedirect(recordingContext))
     }
 
     private fun createViewModel(

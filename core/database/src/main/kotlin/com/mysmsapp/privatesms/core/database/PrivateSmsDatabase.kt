@@ -2821,6 +2821,30 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v48 -> v49: Non-destructive additive migration adding `is_enabled` (`INTEGER NOT NULL DEFAULT 1`)
+     * to `block_rules` so users can pause and resume block rules without deleting them.
+     */
+    val MIGRATION_48_49: Migration =
+        object : Migration(48, 49) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`block_rules`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("is_enabled" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `block_rules` ADD COLUMN `is_enabled` INTEGER NOT NULL DEFAULT 1",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2870,6 +2894,7 @@ object DatabaseMigrations {
             MIGRATION_45_46,
             MIGRATION_46_47,
             MIGRATION_47_48,
+            MIGRATION_48_49,
         )
 }
 
@@ -2914,7 +2939,7 @@ object DatabaseMigrations {
         PinnedMessageEntity::class,
         ThreadAutoDeleteEntity::class,
     ],
-    version = 48,
+    version = 49,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

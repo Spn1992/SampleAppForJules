@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -178,7 +180,11 @@ class AllMessagesDeleteAndSelectionTest {
         composeRule
             .onNodeWithTag("all_messages_persistence_notice")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("all_messages_persistence_notice")) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
         composeRule
             .onNodeWithTag("all_messages_delete_retry_btn")
             .assertIsDisplayed()
@@ -221,7 +227,11 @@ class AllMessagesDeleteAndSelectionTest {
         composeRule
             .onNodeWithTag("all_messages_persistence_notice")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("all_messages_persistence_notice")) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
 
         // Retry succeeds
         composeRule.onNodeWithTag("all_messages_delete_retry_btn").performClick()
@@ -272,7 +282,11 @@ class AllMessagesDeleteAndSelectionTest {
         composeRule
             .onNodeWithTag("all_messages_persistence_notice")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("all_messages_persistence_notice")) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
         composeRule
             .onNodeWithText("1 message could not be moved to Recycle Bin.")
             .assertIsDisplayed()

@@ -182,17 +182,7 @@ class WaveN423RestorePreviewUiVaultGatingTest {
         }
         composeRule.waitForIdle()
 
-        val bannerNode =
-            composeRule
-                .onNodeWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG)
-                .performScrollTo()
-                .assertIsDisplayed()
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-                .fetchSemanticsNode()
-        assertNull(
-            "Outer locked-vault banner must not absorb Unlock Vault button click semantics",
-            bannerNode.config.getOrNull(SemanticsActions.OnClick),
-        )
+        assertLockedVaultNoticeLiveRegionScoped()
 
         composeRule
             .onNode(
@@ -214,6 +204,29 @@ class WaveN423RestorePreviewUiVaultGatingTest {
         composeRule.onNodeWithTag("restore_preview_conversations_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("VaultMarkerContact").assertIsDisplayed()
+    }
+
+    private fun assertLockedVaultNoticeLiveRegionScoped() {
+        val bannerNode =
+            composeRule
+                .onNodeWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertNull(
+            "Outer locked-vault banner must not carry LiveRegion when Unlock Vault action button is present",
+            bannerNode.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        assertNull(
+            "Outer locked-vault banner must not absorb Unlock Vault button click semantics",
+            bannerNode.config.getOrNull(SemanticsActions.OnClick),
+        )
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test

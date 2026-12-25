@@ -1185,4 +1185,152 @@ class PassbookMultiStateLedgerTest {
         assertEquals(600_000L, summary.excludedInternalTransferPaise)
         assertEquals(250_000L, summary.netSpendPaise)
     }
+
+    @Test
+    fun `extractor parses 2-digit year scheduled dates in dash slash and space formats to 09 00 IST`() {
+        val receiptMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 30, 10, 0)
+        val cases =
+            listOf(
+                "02-Jan-27" to SamplePassbookCorpus.istEpochMillis(2027, 1, 2, 9, 0),
+                "05 Jan 27" to SamplePassbookCorpus.istEpochMillis(2027, 1, 5, 9, 0),
+                "02/01/27" to SamplePassbookCorpus.istEpochMillis(2027, 1, 2, 9, 0),
+                "02-01-27" to SamplePassbookCorpus.istEpochMillis(2027, 1, 2, 9, 0),
+            )
+        cases.forEachIndexed { idx, (dateToken, expectedScheduledEpoch) ->
+            val sms =
+                PassbookSmsRecord(
+                    smsId = "SHORT-YEAR-$idx",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "Pre-debit notice: INR 649.00 will be debited on $dateToken " +
+                            "from HDFC Bank A/c XX1234 towards Netflix. Mandate UMN8822$idx.",
+                    timestampEpochMillis = receiptMillis,
+                )
+            val extracted = extractor.extract(sms)
+            assertNotNull("Expected extraction for $dateToken", extracted)
+            assertEquals(FinancialTransactionState.UPCOMING_MANDATE, extracted!!.state)
+            assertEquals(
+                "Scheduled epoch mismatch for $dateToken",
+                expectedScheduledEpoch,
+                extracted.scheduledDebitEpochMillis,
+            )
+        }
+    }
+
+    @Test
+    fun `extractor rolls over late-December year-less dates and isolates scheduledDateCache across months`() {
+        val localExtractor = IndianFinancialSmsExtractor()
+        val jan1Y26 = SamplePassbookCorpus.istEpochMillis(2026, 1, 1, 10, 0)
+        val dec30Y26 = SamplePassbookCorpus.istEpochMillis(2026, 12, 30, 10, 0)
+
+        val janNotice =
+            PassbookSmsRecord(
+                smsId = "CACHE-JAN-02",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "Pre-debit notice: INR 499.00 will be debited on 02-Jan " +
+                        "from HDFC Bank A/c XX1234 towards Spotify. Mandate UMN1001.",
+                timestampEpochMillis = jan1Y26,
+            )
+        val decDashNotice =
+            PassbookSmsRecord(
+                smsId = "CACHE-DEC-02",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "Pre-debit notice: INR 499.00 will be debited on 02-Jan " +
+                        "from HDFC Bank A/c XX1234 towards Spotify. Mandate UMN1002.",
+                timestampEpochMillis = dec30Y26,
+            )
+        val decSpaceNotice =
+            PassbookSmsRecord(
+                smsId = "CACHE-DEC-05",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "Pre-debit notice: INR 799.00 will be debited on 05 Jan " +
+                        "from HDFC Bank A/c XX1234 towards Hotstar. Mandate UMN1003.",
+                timestampEpochMillis = dec30Y26,
+            )
+
+        val janExtracted = localExtractor.extract(janNotice)
+        val decDashExtracted = localExtractor.extract(decDashNotice)
+        val decSpaceExtracted = localExtractor.extract(decSpaceNotice)
+
+        assertEquals(
+            SamplePassbookCorpus.istEpochMillis(2026, 1, 2, 9, 0),
+            janExtracted?.scheduledDebitEpochMillis,
+        )
+        assertEquals(
+            SamplePassbookCorpus.istEpochMillis(2027, 1, 2, 9, 0),
+            decDashExtracted?.scheduledDebitEpochMillis,
+        )
+        assertEquals(
+            SamplePassbookCorpus.istEpochMillis(2027, 1, 5, 9, 0),
+            decSpaceExtracted?.scheduledDebitEpochMillis,
+        )
+    }
+
+    @Test
+    fun `ledger keeps year-end and short-year mandates OPEN as ACTIVE reminders and matches January settlement`() {
+        val dec30Y26 = SamplePassbookCorpus.istEpochMillis(2026, 12, 30, 11, 0)
+        val dec31Y26 = SamplePassbookCorpus.istEpochMillis(2026, 12, 31, 18, 0)
+        val jan2Y27Debit = SamplePassbookCorpus.istEpochMillis(2027, 1, 2, 10, 30)
+
+        val yearLessNotice =
+            PassbookSmsRecord(
+                smsId = "YE-YEARLESS-NOTICE",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "Pre-debit notice: INR 649.00 will be debited on 02-Jan " +
+                        "from HDFC Bank A/c XX1234 towards Netflix. Mandate UMN9101.",
+                timestampEpochMillis = dec30Y26,
+            )
+        val shortYearNotice =
+            PassbookSmsRecord(
+                smsId = "YE-SHORTYEAR-NOTICE",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "Pre-debit notice: INR 299.00 will be debited on 05/01/27 " +
+                        "from HDFC Bank A/c XX1234 towards YouTube. Mandate UMN9102.",
+                timestampEpochMillis = dec30Y26 + 60_000L,
+            )
+
+        val preSettlementSummary =
+            engine.processCorpus(
+                messages = listOf(yearLessNotice, shortYearNotice),
+                referenceTimeEpochMillis = dec31Y26,
+                monthLabelOverride = "Dec 2026",
+            )
+
+        assertEquals(2, preSettlementSummary.openUpcomingMandates.size)
+        assertEquals(0, preSettlementSummary.expiredNoticeCount)
+        assertTrue(preSettlementSummary.openUpcomingMandates.all { it.mandateStatus == MandateLifecycleStatus.OPEN })
+        assertEquals(2, preSettlementSummary.syncedReminders.size)
+        assertTrue(preSettlementSummary.syncedReminders.all { it.state == ReminderLifecycleState.ACTIVE })
+
+        val janSettledDebit =
+            PassbookSmsRecord(
+                smsId = "YE-JAN-DEBIT",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "INR 649.00 debited from HDFC Bank A/c XX1234 to Netflix via UPI AutoPay. " +
+                        "UPI Ref 700112233445. Avl Bal: INR 49,351.00.",
+                timestampEpochMillis = jan2Y27Debit,
+            )
+
+        val postSettlementSummary =
+            engine.processCorpus(
+                messages = listOf(yearLessNotice, shortYearNotice, janSettledDebit),
+                referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2027, 1, 2, 12, 0),
+                monthLabelOverride = "Jan 2027",
+            )
+
+        val matchedNotice = postSettlementSummary.allTransactions.first { it.sourceSmsId == "YE-YEARLESS-NOTICE" }
+        val settledTxn = postSettlementSummary.allTransactions.first { it.sourceSmsId == "YE-JAN-DEBIT" }
+        assertEquals(MandateLifecycleStatus.SUPERSEDED, matchedNotice.mandateStatus)
+        assertEquals(settledTxn.id, matchedNotice.supersededByTransactionId)
+        assertTrue(settledTxn.isAutoPayMatched)
+        assertEquals(1, postSettlementSummary.supersededNoticeCount)
+        assertEquals(1, postSettlementSummary.openUpcomingMandates.size)
+        assertEquals("YE-SHORTYEAR-NOTICE", postSettlementSummary.openUpcomingMandates.single().sourceSmsId)
+    }
 }

@@ -90,8 +90,8 @@ class WaveAb1DatabaseOptimizationTest {
                 )
             assertEquals(1, trashSmsIds.size)
             assertFalse(dao.hasProtectedVaultItems())
-            assertTrue(dao.existsMessageInThreadWithState(10L, MessageStorageState.TRASH_OWNED))
-            assertFalse(dao.existsMessageInThreadWithState(10L, MessageStorageState.VAULT_OWNED))
+            assertTrue(10L in dao.findThreadIdsWithMessageState(listOf(10L), MessageStorageState.TRASH_OWNED))
+            assertFalse(10L in dao.findThreadIdsWithMessageState(listOf(10L), MessageStorageState.VAULT_OWNED))
             assertEquals(1, dao.countHiddenInThread(10L, MessageStorageState.TRASH_OWNED))
 
             val vaultSmsIds =

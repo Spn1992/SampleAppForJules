@@ -32,7 +32,6 @@ class WaveK10VaultExitCleanupTest {
                 val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = spyDao)
                 assertEquals(3, cleaned)
                 assertEquals(0, spyDao.getByStateCalls.get())
-                assertEquals(0, spyDao.existsInThreadCalls.get())
                 assertEquals(1, spyDao.getAllVaultedThreadsCalls.get())
                 assertEquals(1, spyDao.getDistinctVaultOwnedThreadIdsCalls.get())
                 assertEquals(1, spyDao.getDistinctVaultedAddressesCalls.get())
@@ -127,7 +126,6 @@ class WaveK10VaultExitCleanupTest {
         val getAllVaultedThreadsCalls = AtomicInteger(0)
         val getDistinctVaultOwnedThreadIdsCalls = AtomicInteger(0)
         val getDistinctVaultedAddressesCalls = AtomicInteger(0)
-        val existsInThreadCalls = AtomicInteger(0)
         val batchDeleteCalls = AtomicInteger(0)
         val deletedIdBatches = mutableListOf<List<Long>>()
 
@@ -149,14 +147,6 @@ class WaveK10VaultExitCleanupTest {
         override suspend fun getDistinctVaultedAddresses(): List<String> {
             getDistinctVaultedAddressesCalls.incrementAndGet()
             return delegate.getDistinctVaultedAddresses()
-        }
-
-        override suspend fun existsMessageInThreadWithState(
-            threadId: Long,
-            state: MessageStorageState,
-        ): Boolean {
-            existsInThreadCalls.incrementAndGet()
-            return delegate.existsMessageInThreadWithState(threadId, state)
         }
 
         override suspend fun deleteVaultedThreadsByIds(threadIds: List<Long>) {

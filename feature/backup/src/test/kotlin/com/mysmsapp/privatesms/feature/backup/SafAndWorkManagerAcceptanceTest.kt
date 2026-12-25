@@ -535,8 +535,6 @@ internal open class FakeBackupConfigRepository(
         return current
     }
 
-    override fun hasPendingDriveOAuthRedirectUri(): Boolean = !pendingDriveOAuthRedirectUri.isNullOrBlank()
-
     override fun consumeCredentialRecoveryNotice(): Boolean {
         val current = credentialRecoveryNotice
         credentialRecoveryNotice = false

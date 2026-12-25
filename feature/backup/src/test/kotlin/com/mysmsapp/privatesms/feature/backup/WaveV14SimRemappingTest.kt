@@ -477,8 +477,6 @@ class WaveV14SimRemappingTest {
 
         override fun consumePendingDriveOAuthRedirectUri(): String? = null
 
-        override fun hasPendingDriveOAuthRedirectUri(): Boolean = false
-
         override fun isUnmeteredWifiConnected(): Boolean = false
 
         override fun isNetworkAvailable(): Boolean = false

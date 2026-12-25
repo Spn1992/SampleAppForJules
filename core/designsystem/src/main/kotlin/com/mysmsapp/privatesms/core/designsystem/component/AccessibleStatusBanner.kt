@@ -100,6 +100,10 @@ private fun colorsFor(severity: AccessibleStatusBannerSeverity): AccessibleStatu
 /**
  * Shared accessible status and alert banner enforcing Compose [liveRegion] semantics with
  * merged descendants so TalkBack automatically announces updates without moving focus.
+ *
+ * When [actionsContent] is provided or [hasInteractiveTrailingContent] is true, [liveRegion] and
+ * `mergeDescendants = true` attach only to the status-text body container so interactive controls
+ * remain independently focusable outside the live region (WCAG 2.2 SC 4.1.3 & SC 1.3.1).
  */
 @Suppress("LongParameterList")
 @Composable
@@ -114,30 +118,41 @@ fun AccessibleStatusBanner(
     progressContent: (@Composable () -> Unit)? = null,
     actionsContent: (@Composable RowScope.() -> Unit)? = null,
     liveRegionMode: LiveRegionMode? = severity.liveRegionMode,
+    statusTextModifier: Modifier = Modifier,
+    statusTextTestTag: String? = null,
+    containerColor: Color? = null,
+    border: BorderStroke? = null,
+    actionsHorizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
+    hasInteractiveTrailingContent: Boolean = false,
 ) {
     val bannerColors = colorsFor(severity)
-    val hasTitle = !title.isNullOrBlank()
     val bannerShape =
         if (severity == AccessibleStatusBannerSeverity.SecurityAlert) {
             MaterialTheme.shapes.large
         } else {
             MaterialTheme.shapes.medium
         }
-    val hasActions = actionsContent != null
+    val hasInteractiveSlots = actionsContent != null || hasInteractiveTrailingContent
     val fontScale = LocalDensity.current.fontScale
+    val resolvedStatusTextModifier = statusTextModifier.withOptionalTestTag(statusTextTestTag)
+    val bodyLiveRegionModifier =
+        if (hasInteractiveSlots) {
+            resolvedStatusTextModifier.withMergedLiveRegion(liveRegionMode)
+        } else {
+            resolvedStatusTextModifier
+        }
+    val surfaceModifier =
+        if (hasInteractiveSlots) {
+            modifier.fillMaxWidth()
+        } else {
+            modifier.fillMaxWidth().withMergedLiveRegion(liveRegionMode)
+        }
 
     Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .semantics(mergeDescendants = !hasActions) {
-                    if (liveRegionMode != null) {
-                        liveRegion = liveRegionMode
-                    }
-                },
+        modifier = surfaceModifier,
         shape = bannerShape,
-        color = bannerColors.containerColor,
-        border = bannerColors.border,
+        color = containerColor ?: bannerColors.containerColor,
+        border = border ?: bannerColors.border,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val stackTrailing = trailingContent != null && (fontScale >= 1.5f || maxWidth < 300.dp)
@@ -147,12 +162,12 @@ fun AccessibleStatusBanner(
             ) {
                 Column(
                     modifier =
-                        if (hasActions) {
+                        if (hasInteractiveTrailingContent) {
+                            Modifier.fillMaxWidth()
+                        } else {
                             Modifier
                                 .fillMaxWidth()
-                                .semantics(mergeDescendants = true) {}
-                        } else {
-                            Modifier.fillMaxWidth()
+                                .then(bodyLiveRegionModifier)
                         },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -164,17 +179,17 @@ fun AccessibleStatusBanner(
                         leadingIconContentDescription = leadingIconContentDescription,
                         trailingContent = trailingContent,
                         stackTrailing = stackTrailing,
+                        interactiveTrailingStatusModifier =
+                            bodyLiveRegionModifier.takeIf { hasInteractiveTrailingContent },
                     )
 
-                    if (progressContent != null) {
-                        progressContent()
-                    }
+                    progressContent?.invoke()
                 }
 
                 if (actionsContent != null) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = actionsHorizontalArrangement,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                         content = { actionsContent() },
@@ -184,6 +199,20 @@ fun AccessibleStatusBanner(
         }
     }
 }
+
+private fun Modifier.withOptionalTestTag(tag: String?): Modifier =
+    if (tag != null) {
+        testTag(tag)
+    } else {
+        this
+    }
+
+private fun Modifier.withMergedLiveRegion(liveRegionMode: LiveRegionMode?): Modifier =
+    semantics(mergeDescendants = true) {
+        if (liveRegionMode != null) {
+            liveRegion = liveRegionMode
+        }
+    }
 
 /**
  * Shared recoverable error banner wrapping [AccessibleStatusBanner] with
@@ -271,6 +300,7 @@ private fun AccessibleStatusBannerBody(
     leadingIconContentDescription: String?,
     trailingContent: (@Composable () -> Unit)?,
     stackTrailing: Boolean,
+    interactiveTrailingStatusModifier: Modifier? = null,
 ) {
     val hasTitle = !title.isNullOrBlank()
     Row(
@@ -278,34 +308,32 @@ private fun AccessibleStatusBannerBody(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = if (hasTitle) Alignment.Top else Alignment.CenterVertically,
     ) {
-        if (leadingIcon != null) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = leadingIconContentDescription,
-                tint = bannerColors.iconTint,
+        if (interactiveTrailingStatusModifier != null) {
+            Row(
                 modifier =
                     Modifier
-                        .size(if (hasTitle) 22.dp else 18.dp)
-                        .padding(top = if (hasTitle) 1.dp else 0.dp),
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            if (hasTitle) {
-                Text(
-                    text = title.orEmpty(),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = bannerColors.contentColor,
-                    modifier = Modifier.semantics { heading() },
+                        .weight(1f)
+                        .then(interactiveTrailingStatusModifier),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = if (hasTitle) Alignment.Top else Alignment.CenterVertically,
+            ) {
+                AccessibleStatusBannerTextContent(
+                    title = title,
+                    message = message,
+                    hasTitle = hasTitle,
+                    bannerColors = bannerColors,
+                    leadingIcon = leadingIcon,
+                    leadingIconContentDescription = leadingIconContentDescription,
                 )
             }
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = bannerColors.contentColor,
+        } else {
+            AccessibleStatusBannerTextContent(
+                title = title,
+                message = message,
+                hasTitle = hasTitle,
+                bannerColors = bannerColors,
+                leadingIcon = leadingIcon,
+                leadingIconContentDescription = leadingIconContentDescription,
             )
         }
 
@@ -323,5 +351,47 @@ private fun AccessibleStatusBannerBody(
         ) {
             trailingContent()
         }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun RowScope.AccessibleStatusBannerTextContent(
+    title: String?,
+    message: String,
+    hasTitle: Boolean,
+    bannerColors: AccessibleStatusBannerColors,
+    leadingIcon: ImageVector?,
+    leadingIconContentDescription: String?,
+) {
+    if (leadingIcon != null) {
+        Icon(
+            imageVector = leadingIcon,
+            contentDescription = leadingIconContentDescription,
+            tint = bannerColors.iconTint,
+            modifier =
+                Modifier
+                    .size(if (hasTitle) 22.dp else 18.dp)
+                    .padding(top = if (hasTitle) 1.dp else 0.dp),
+        )
+    }
+
+    Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        if (hasTitle) {
+            Text(
+                text = title.orEmpty(),
+                style = MaterialTheme.typography.titleSmall,
+                color = bannerColors.contentColor,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = bannerColors.contentColor,
+        )
     }
 }

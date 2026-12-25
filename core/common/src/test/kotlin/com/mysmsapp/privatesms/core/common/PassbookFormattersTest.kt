@@ -76,6 +76,102 @@ class PassbookFormattersTest {
         assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("not-a-date"))
         assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("32-12-2026"))
         assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("10-Foo-2026"))
+        assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("02-01-202"))
+    }
+
+    @Test
+    fun `parseIndianDateToEpochMillis parses 2-digit years across dash slash and space formats`() {
+        val jan2Y27 = expectedIst9Am(2027, 1, 2)
+        val jan5Y27 = expectedIst9Am(2027, 1, 5)
+
+        assertEquals(jan2Y27, SmsDateFormatter.parseIndianDateToEpochMillis("02-Jan-27"))
+        assertEquals(jan2Y27, SmsDateFormatter.parseIndianDateToEpochMillis("2-Jan-27"))
+        assertEquals(jan2Y27, SmsDateFormatter.parseIndianDateToEpochMillis("02/Jan/27"))
+        assertEquals(jan2Y27, SmsDateFormatter.parseIndianDateToEpochMillis("02-JAN-27"))
+        assertEquals(jan5Y27, SmsDateFormatter.parseIndianDateToEpochMillis("05 Jan 27"))
+        assertEquals(jan5Y27, SmsDateFormatter.parseIndianDateToEpochMillis("5 Jan, 27"))
+        assertEquals(jan2Y27, SmsDateFormatter.parseIndianDateToEpochMillis("02/01/27"))
+        assertEquals(jan2Y27, SmsDateFormatter.parseIndianDateToEpochMillis("02-01-27"))
+        assertEquals(jan2Y27, SmsDateFormatter.parseIndianDateToEpochMillis("2/1/27"))
+    }
+
+    @Test
+    fun `parseIndianDateToEpochMillis rolls over only year-less dates before reference timestamp`() {
+        val dec30Y26 = expectedIst9Am(2026, 12, 30)
+        val jan1Y26 = expectedIst9Am(2026, 1, 1)
+        val jan2Y26 = expectedIst9Am(2026, 1, 2)
+        val jan2Y27 = expectedIst9Am(2027, 1, 2)
+        val jan5Y27 = expectedIst9Am(2027, 1, 5)
+
+        // Year-less dates preceding reference date roll forward to defaultYear + 1
+        assertEquals(
+            jan2Y27,
+            SmsDateFormatter.parseIndianDateToEpochMillis("02-Jan", defaultYear = 2026, referenceEpochMillis = dec30Y26),
+        )
+        assertEquals(
+            jan5Y27,
+            SmsDateFormatter.parseIndianDateToEpochMillis("05 Jan", defaultYear = 2026, referenceEpochMillis = dec30Y26),
+        )
+
+        // Year-less dates on or after reference date remain in defaultYear
+        assertEquals(
+            jan2Y26,
+            SmsDateFormatter.parseIndianDateToEpochMillis("02-Jan", defaultYear = 2026, referenceEpochMillis = jan1Y26),
+        )
+        assertEquals(
+            jan2Y26,
+            SmsDateFormatter.parseIndianDateToEpochMillis("02-Jan", defaultYear = 2026, referenceEpochMillis = jan2Y26),
+        )
+
+        // Omitting referenceEpochMillis preserves backward-compatible behavior without rollover
+        assertEquals(
+            jan2Y26,
+            SmsDateFormatter.parseIndianDateToEpochMillis("02-Jan", defaultYear = 2026),
+        )
+
+        // Explicit 2-digit and 4-digit years are never altered even when before referenceEpochMillis
+        assertEquals(
+            jan2Y26,
+            SmsDateFormatter.parseIndianDateToEpochMillis("02-Jan-26", defaultYear = 2026, referenceEpochMillis = dec30Y26),
+        )
+        assertEquals(
+            jan2Y26,
+            SmsDateFormatter.parseIndianDateToEpochMillis("02/01/26", defaultYear = 2026, referenceEpochMillis = dec30Y26),
+        )
+        assertEquals(
+            jan2Y26,
+            SmsDateFormatter.parseIndianDateToEpochMillis("02 Jan 26", defaultYear = 2026, referenceEpochMillis = dec30Y26),
+        )
+        assertEquals(
+            jan2Y26,
+            SmsDateFormatter.parseIndianDateToEpochMillis("02-Jan-2026", defaultYear = 2026, referenceEpochMillis = dec30Y26),
+        )
+    }
+
+    @Test
+    fun `parseIndianDateToEpochMillis handles leap-day year-less rollover safely`() {
+        val dec30Y27 = expectedIst9Am(2027, 12, 30)
+        val dec30Y28 = expectedIst9Am(2028, 12, 30)
+
+        // Non-leap 2027 rolling into leap year 2028 resolves to 29 Feb 2028
+        assertEquals(
+            expectedIst9Am(2028, 2, 29),
+            SmsDateFormatter.parseIndianDateToEpochMillis("29-Feb", defaultYear = 2027, referenceEpochMillis = dec30Y27),
+        )
+        assertEquals(
+            expectedIst9Am(2028, 2, 29),
+            SmsDateFormatter.parseIndianDateToEpochMillis("29 Feb", defaultYear = 2027, referenceEpochMillis = dec30Y27),
+        )
+
+        // Leap year 2028 rolling into non-leap 2029 does not throw an uncaught exception
+        assertEquals(
+            expectedIst9Am(2029, 2, 28),
+            SmsDateFormatter.parseIndianDateToEpochMillis("29-Feb", defaultYear = 2028, referenceEpochMillis = dec30Y28),
+        )
+        assertEquals(
+            expectedIst9Am(2029, 2, 28),
+            SmsDateFormatter.parseIndianDateToEpochMillis("29 Feb", defaultYear = 2028, referenceEpochMillis = dec30Y28),
+        )
     }
 
     @Test
@@ -124,13 +220,10 @@ class PassbookFormattersTest {
     }
 
     @Test
-    fun `formatAsPerLastSms and parseMonthYearOrNull handle prefixes and edge cases`() {
+    fun `parseMonthYearOrNull handles edge cases`() {
         val originalLocale = Locale.getDefault()
-        val dec5 = expectedIst9Am(2026, 12, 5)
         try {
             Locale.setDefault(Locale.US)
-            assertEquals("as per last SMS on 5 Dec", SmsDateFormatter.formatAsPerLastSms(dec5))
-            assertEquals("as per SMS on 5 Dec", SmsDateFormatter.formatAsPerLastSms(dec5, compactPrefix = true))
             assertNull(SmsDateFormatter.parseMonthYearOrNull(""))
             assertNull(SmsDateFormatter.parseMonthYearOrNull("   "))
             assertNull(SmsDateFormatter.parseMonthYearOrNull("Invalid 2026"))

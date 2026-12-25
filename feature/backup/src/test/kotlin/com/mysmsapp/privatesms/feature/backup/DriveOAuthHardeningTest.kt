@@ -201,7 +201,7 @@ class DriveOAuthHardeningTest {
                 assertEquals("1//recovered_refresh", repo2.getDriveRefreshToken())
                 assertEquals(listOf("auth-code:verifier-1"), oauthClient.exchangedCodes)
                 assertNull(repo2.getPendingDriveOAuthRequest())
-                assertFalse(repo2.hasPendingDriveOAuthRedirectUri())
+                assertNull(repo2.consumePendingDriveOAuthRedirectUri())
             } finally {
                 Dispatchers.resetMain()
             }
@@ -614,9 +614,8 @@ class DriveOAuthHardeningTest {
                 val expectedUri = "com.mysmsapp.privatesms.debug:/oauth2redirect?code=auth-code&state=state-9"
                 DriveOAuthRedirectBridge.deliverRedirect(expectedUri, countingContext, DEFAULT_NOW_MS)
                 DriveOAuthRedirectBridge.clearInMemoryForTest()
-                assertTrue(DriveOAuthRedirectBridge.hasPendingRedirect(countingContext))
+                assertEquals(expectedUri, redirectPrefs.getString("pending_redirect_uri", null))
                 assertEquals(expectedUri, DriveOAuthRedirectBridge.consumePendingRedirect(countingContext))
-                assertFalse(DriveOAuthRedirectBridge.hasPendingRedirect(countingContext))
                 assertEquals(0, redirectPrefs.commitCallCount)
                 assertEquals(2, redirectPrefs.editCallCount)
                 assertEquals(2, redirectPrefs.applyCallCount)

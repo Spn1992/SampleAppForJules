@@ -12,6 +12,8 @@ import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -81,10 +83,12 @@ class FinancePassbookIntrusionAuditRouteUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.isFinanceLocked }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(FinanceIntrusionTestTags.ALERT_BANNER).assertIsDisplayed()
         composeRule
-            .onNodeWithTag(FinanceIntrusionTestTags.ALERT_BANNER)
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+            .onNode(
+                hasAnyAncestor(hasTestTag(FinanceIntrusionTestTags.ALERT_BANNER)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive),
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag(FinanceIntrusionTestTags.ALERT_REVIEW_LOG_BUTTON).assertIsDisplayed()
         composeRule.onNodeWithTag(FinanceIntrusionTestTags.HISTORY_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag(FinanceIntrusionTestTags.HISTORY_SHEET).assertDoesNotExist()

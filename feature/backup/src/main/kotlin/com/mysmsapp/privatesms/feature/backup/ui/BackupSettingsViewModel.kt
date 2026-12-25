@@ -772,17 +772,12 @@ class BackupSettingsViewModel
             if (!canAccessRealVault()) {
                 _uiState.update { state ->
                     val current = state.pendingRestorePreview ?: return@update state
-                    val protectedKeys =
-                        current.preview.conversations
-                            .asSequence()
-                            .filter { it.isProtected }
-                            .map { it.conversationKey }
-                            .toSet()
-                    if (protectedKeys.isEmpty()) return@update state
                     val sanitizedSelection =
-                        current.selection.copy(
-                            selectedConversationKeys = current.selection.selectedConversationKeys - protectedKeys,
+                        sanitizeRestoreSelectionForVaultLock(
+                            preview = current.preview,
+                            selection = current.selection,
                         )
+                    if (sanitizedSelection == current.selection) return@update state
                     state.copy(pendingRestorePreview = current.copy(selection = sanitizedSelection))
                 }
             }
@@ -2504,19 +2499,39 @@ class BackupSettingsViewModel
 
         fun onConfirmRestorePreview() {
             val pending = _uiState.value.pendingRestorePreview ?: return
-            if (_uiState.value.isRestoring || _uiState.value.isImportingXml || !pending.selection.hasAnySelection) return
-            val xmlSource = pending.archiveSource as? RestoreArchiveSource.XmlStream
+            if (_uiState.value.isRestoring || _uiState.value.isImportingXml) return
+            val effectiveSelection =
+                if (canAccessRealVault()) {
+                    pending.selection
+                } else {
+                    sanitizeRestoreSelectionForVaultLock(pending.preview, pending.selection)
+                }
+            if (!effectiveSelection.hasAnySelection) {
+                if (effectiveSelection != pending.selection) {
+                    _uiState.update { state ->
+                        val current = state.pendingRestorePreview
+                        if (current === pending) {
+                            state.copy(pendingRestorePreview = current.copy(selection = effectiveSelection))
+                        } else {
+                            state
+                        }
+                    }
+                }
+                return
+            }
+            val effectivePending = pending.copy(selection = effectiveSelection)
+            val xmlSource = effectivePending.archiveSource as? RestoreArchiveSource.XmlStream
             if (xmlSource != null) {
                 _uiState.update { it.copy(pendingRestorePreview = null) }
                 onImportXmlStream(
                     openInputStream = xmlSource.openInputStream,
-                    overwriteExisting = pending.overwriteExistingConflicts,
-                    contentSelection = pending.selection,
+                    overwriteExisting = effectivePending.overwriteExistingConflicts,
+                    contentSelection = effectivePending.selection,
                 )
                 return
             }
             val policy =
-                if (pending.overwriteExistingConflicts) {
+                if (effectivePending.overwriteExistingConflicts) {
                     ConflictResolutionPolicy.OVERWRITE_CONFIRMED
                 } else {
                     ConflictResolutionPolicy.KEEP_EXISTING
@@ -2529,7 +2544,7 @@ class BackupSettingsViewModel
                     statusKind = BackupStatusKind.INFO,
                 )
             }
-            launchConfirmedArchiveRestore(pending, policy)
+            launchConfirmedArchiveRestore(effectivePending, policy)
         }
 
         private fun launchConfirmedArchiveRestore(
@@ -3932,3 +3947,29 @@ private fun BackupSettingsUiState.applySavedDeviceKeyAuthError(message: String):
         statusMessage = message,
         statusKind = BackupStatusKind.ERROR,
     )
+
+private fun sanitizeRestoreSelectionForVaultLock(
+    preview: RestoreArchivePreview,
+    selection: RestoreContentSelection,
+): RestoreContentSelection {
+    val protectedKeys =
+        preview.conversations
+            .asSequence()
+            .filter { it.isProtected }
+            .map { it.conversationKey }
+            .toSet()
+    val hadSelectedConversations = selection.selectedConversationKeys.isNotEmpty()
+    val remainingKeys =
+        if (protectedKeys.isEmpty()) {
+            selection.selectedConversationKeys
+        } else {
+            selection.selectedConversationKeys - protectedKeys
+        }
+    val emptiedConversationFilter = hadSelectedConversations && remainingKeys.isEmpty()
+    return selection.copy(
+        includeSms = if (emptiedConversationFilter) false else selection.includeSms,
+        includeMmsAttachments = if (emptiedConversationFilter) false else selection.includeMmsAttachments,
+        selectedConversationKeys = remainingKeys,
+        includeProtectedVault = false,
+    )
+}
