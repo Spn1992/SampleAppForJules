@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordin
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
 import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -72,7 +73,10 @@ class SystemCapabilitySnapshotCoordinatorTest {
 
                 val first = async(Dispatchers.Default) { coordinator.refresh() }
                 assertTrue(enteredLatch.await(5, TimeUnit.SECONDS))
-                val second = async(Dispatchers.Default) { coordinator.refresh() }
+                val second =
+                    async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+                        coordinator.refresh()
+                    }
                 releaseLatch.countDown()
 
                 val snap1 = first.await()
