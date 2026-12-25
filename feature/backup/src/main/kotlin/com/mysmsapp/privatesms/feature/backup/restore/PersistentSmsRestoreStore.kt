@@ -1142,6 +1142,18 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 )
             wroteAny = true
         }
+        val normalizedWallpaper =
+            record.chatWallpaper?.let { BackupSettingsAllowlist.normalizeBackupWallpaperValue(it) }
+        if (normalizedWallpaper != null) {
+            destination +=
+                AppMetadataEntity(
+                    metadataKey = "${BackupSettingsAllowlist.CHAT_WALLPAPER_KEY_PREFIX}$remappedThreadKey",
+                    metadataValue = normalizedWallpaper,
+                    createdAtEpochMillis = timestampMs,
+                    updatedAtEpochMillis = timestampMs,
+                )
+            wroteAny = true
+        }
         val repeatIntervalMinutes =
             record.repeatUnreadIntervalMinutes?.takeIf {
                 it in BackupSettingsAllowlist.REPEAT_UNREAD_INTERVAL_MINUTES_RANGE
