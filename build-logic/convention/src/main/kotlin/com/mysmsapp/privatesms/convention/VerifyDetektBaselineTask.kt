@@ -13,7 +13,6 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.w3c.dom.Element
 import java.io.File
-import java.nio.charset.StandardCharsets
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -148,7 +147,7 @@ object DetektBaselineVerifier {
             .filter { it.isFile && it.extension == "kt" }
             .sortedBy { it.invariantSeparatorsPath }
             .forEach { file ->
-                val normalized = normalizeWhitespace(KotlinCommentStripper.strip(file.readText(StandardCharsets.UTF_8)))
+                val normalized = normalizeWhitespace(KotlinCommentStripper.strip(file.readText()))
                 grouped.getOrPut(file.name) { mutableListOf() }.add(normalized)
             }
         return grouped
@@ -229,7 +228,6 @@ abstract class VerifyDetektBaselineTask : DefaultTask() {
         outFile.writeText(
             "Verified ${result.entryCount} Detekt baseline entries across " +
                 "${result.checkedFileCount} Kotlin source files with 0 stale, duplicate, or malformed entries.\n",
-            StandardCharsets.UTF_8,
         )
     }
 }
