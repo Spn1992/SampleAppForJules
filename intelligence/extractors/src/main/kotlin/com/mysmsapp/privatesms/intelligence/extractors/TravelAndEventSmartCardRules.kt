@@ -4,16 +4,25 @@ import java.time.Instant
 import java.util.Locale
 
 internal object TravelAndEventSmartCardRules {
-    fun extractTravelAndEntertainment(ctx: ExtractionContext): ExtractedSmartCard? =
-        extractTrain(ctx)
+    fun extractTravelAndEntertainment(ctx: ExtractionContext): ExtractedSmartCard? {
+        if (isCancelledBookingNotice(ctx.lower)) return null
+        return extractTrain(ctx)
             ?: extractFlight(ctx)
             ?: extractBus(ctx)
             ?: extractHotel(ctx)
             ?: extractMovie(ctx)
+    }
 
     fun extractAppointmentAndDelivery(ctx: ExtractionContext): ExtractedSmartCard? =
         extractAppointment(ctx)
             ?: extractPackageDelivery(ctx)
+
+    private fun isCancelledBookingNotice(lower: String): Boolean {
+        if (!lower.contains("cancel")) return false
+        val sanitized = CANCELLATION_DISCLAIMER_REGEX.replace(lower, " ")
+        return CANCELLED_BOOKING_PHRASES.any { sanitized.contains(it) } ||
+            CANCELLED_BOOKING_REGEXES.any { it.containsMatchIn(sanitized) }
+    }
 
     private fun extractTrain(ctx: ExtractionContext): ExtractedSmartCard? {
         val hasDirectRailCue = ctx.entityCode.contains("IRCTC") || TRAIN_KEYWORD_REGEX.containsMatchIn(ctx.lower)
@@ -198,6 +207,7 @@ internal object TravelAndEventSmartCardRules {
     }
 
     private fun extractAppointment(ctx: ExtractionContext): ExtractedSmartCard? {
+        if (isCancelledBookingNotice(ctx.lower)) return null
         if (APPOINTMENT_KEYWORDS.none { ctx.lower.contains(it) }) return null
         val eventMillis =
             SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 10, 0, ctx.zoneId) ?: return null
@@ -295,6 +305,51 @@ internal object TravelAndEventSmartCardRules {
     private val APPOINTMENT_KEYWORDS = listOf("appointment", "consultation", "lab test", "sample collection")
     private val DELIVERY_KEYWORDS =
         listOf("out for delivery", "arriving today", "arriving tomorrow", "arriving on", "expected delivery", "will be delivered")
+
+    private const val BOOKING_NOUN_PATTERN =
+        "train|flight|bus|hotel|stay|room|movie|show|showtime|tickets?|bookings?|reservations?|" +
+            "pnr|trip|journey|itinerary|appointments?|consultations?|slot|lab\\s+test|sample\\s+collection"
+    private val CANCELLATION_DISCLAIMER_REGEX =
+        Regex(
+            "\\b(?:(?:please|kindly)\\s+)?(?:ignore|disregard)\\s+(?:this\\s+(?:sms|message|reminder|alert)\\s+)?if\\b[^,.!?;\\n]*|" +
+                "\\b(?:if|unless|in\\s+case)\\b[^,.!?;\\n]{0,40}\\bcancell?(?:ed|ation)?\\b[^,.!?;\\n]*|" +
+                "\\b(?:free|zero|no|complimentary|easy|instant|flexible)\\s+cancell?ation\\b[^,.!?;\\n]*|" +
+                "\\bcancell?ation\\s+(?:charges?|fees?|policy|policies|rules?|terms?|" +
+                "window|protection|plan|cover|allowed)\\b[^,.!?;\\n]*|" +
+                "\\b(?:to\\s+cancel|for\\s+cancell?ations?|you\\s+can\\s+cancel|" +
+                "(?:can|cannot|can't|can\\s+not|may)\\s+be\\s+cancell?ed)\\b[^,.!?;\\n]*|" +
+                "\\bcancel\\s+(?:or\\s+(?:modify|reschedule)|anytime|online|via|at|before|up\\s*to)\\b[^,.!?;\\n]*",
+        )
+    private val CANCELLED_BOOKING_PHRASES =
+        listOf(
+            "cancellation confirmed",
+            "cancelation confirmed",
+            "cancellation successful",
+            "cancelation successful",
+            "cancellation processed",
+            "cancelation processed",
+            "cancellation completed",
+            "cancelation completed",
+            "successfully cancelled",
+            "successfully canceled",
+            "cancelled successfully",
+            "canceled successfully",
+            "stands cancelled",
+            "stands canceled",
+        )
+    private val CANCELLED_BOOKING_REGEXES =
+        listOf(
+            Regex(
+                "\\b(?:$BOOKING_NOUN_PATTERN)\\b[^.!?;\\n]{0,80}" +
+                    "(?<!\\bnot\\s)(?<!\\bbe\\s)(?<!\\bnot\\sbeen\\s)(?<!\\bnever\\s)\\bcancell?ed\\b",
+            ),
+            Regex(
+                "(?<!\\bnot\\s)(?<!\\bbe\\s)(?<!\\bnot\\sbeen\\s)(?<!\\bnever\\s)\\bcancell?ed\\b" +
+                    "[^.!?;\\n]{0,40}\\b(?:$BOOKING_NOUN_PATTERN)\\b",
+            ),
+            Regex("\\bcancell?ation\\s+(?:of|for)\\b[^.!?;\\n]{0,40}\\b(?:$BOOKING_NOUN_PATTERN)\\b"),
+            Regex("\\bstatus\\s*[:\\-]\\s*cancell?ed\\b"),
+        )
 
     private val AIRLINE_MATCHERS =
         listOf(
