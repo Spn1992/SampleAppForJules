@@ -105,7 +105,7 @@ class StreamingBackupEngineTest {
 
         // Restore using Recovery Key via two-pass StreamingAead without writing any plaintext to disk
         val restoredDigestHex =
-            engine.restoreBackup(
+            engine.runTwoPassRestore(
                 sourceStore = store,
                 credential = BackupUnlockCredential.PrintableRecoveryKey(recoveryKey),
                 stagingDirectory = stagingDir,
@@ -163,7 +163,7 @@ class StreamingBackupEngineTest {
 
             val restorePassphrase = rawPassphrase.toCharArray()
             val restored =
-                engine.restoreBackup(
+                engine.runTwoPassRestore(
                     sourceStore = store,
                     credential = BackupUnlockCredential.Passphrase(restorePassphrase),
                     stagingDirectory = stagingDir,
@@ -199,7 +199,7 @@ class StreamingBackupEngineTest {
         val wrongPassphrase = "wrong-user-passphrase".toCharArray()
 
         assertThrows(GeneralSecurityException::class.java) {
-            engine.restoreBackup(
+            engine.runTwoPassRestore(
                 sourceStore = store,
                 credential = BackupUnlockCredential.Passphrase(wrongPassphrase),
                 stagingDirectory = stagingDir,
@@ -210,7 +210,7 @@ class StreamingBackupEngineTest {
         assertTrue(wrongPassphrase.all { it == '\u0000' }, "Wrong passphrase buffer must still be zeroized on failure")
 
         assertThrows(GeneralSecurityException::class.java) {
-            engine.restoreBackup(
+            engine.runTwoPassRestore(
                 sourceStore = store,
                 credential = BackupUnlockCredential.PrintableRecoveryKey(RecoveryKey.generate()),
                 stagingDirectory = stagingDir,
@@ -268,7 +268,7 @@ class StreamingBackupEngineTest {
             assertThrows(
                 Exception::class.java,
                 {
-                    engine.restoreBackup(
+                    engine.runTwoPassRestore(
                         sourceStore = truncatedStore,
                         credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
                         stagingDirectory = stagingDir,
@@ -330,7 +330,7 @@ class StreamingBackupEngineTest {
             assertThrows(
                 Exception::class.java,
                 {
-                    engine.restoreBackup(
+                    engine.runTwoPassRestore(
                         sourceStore = corruptedStore,
                         credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
                         stagingDirectory = stagingDir,
@@ -463,7 +463,7 @@ class StreamingBackupEngineTest {
         assertEquals(smallPayload.size.toLong(), smallSummary.plaintextByteCount)
 
         val restored =
-            engine.restoreBackup(
+            engine.runTwoPassRestore(
                 sourceStore = store,
                 credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
                 stagingDirectory = File(tempDir, "staging"),
@@ -569,69 +569,51 @@ class StreamingBackupEngineTest {
 
         val fileA = File(tempDir, "archive-a.psmsbak")
         val fileB = File(tempDir, "archive-b.psmsbak")
-        engine.createAndVerifyBackup(
-            plaintextArchiveSource = ByteArrayInputStream("Original SMS archive A".encodeToByteArray()),
-            destinationStore = TestLocalFileBackupStore(fileA),
-            passphrase = rawPassphrase.toCharArray(),
-            recoveryKey = recoveryKey,
-            argon2Config = testArgon2Config,
-        )
-        engine.createAndVerifyBackup(
-            plaintextArchiveSource = ByteArrayInputStream("Swapped SMS archive B".encodeToByteArray()),
-            destinationStore = TestLocalFileBackupStore(fileB),
-            passphrase = rawPassphrase.toCharArray(),
-            recoveryKey = recoveryKey,
-            argon2Config = testArgon2Config,
-        )
-
-        // Store returns valid archive A on Pass 1, then externally mutated archive B on Pass 2!
-        val openCount = AtomicInteger(0)
-        val mutatingStore =
-            object : BackupArtifactStore {
-                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
-
-                override fun openOutputStream() = throw UnsupportedOperationException()
-
-                override fun openInputStream(): InputStream =
-                    if (openCount.getAndIncrement() ==
-                        0
-                    ) {
-                        fileA.inputStream()
-                    } else {
-                        fileB.inputStream()
-                    }
-            }
-
-        val committed = AtomicBoolean(false)
-        val rolledBack = AtomicBoolean(false)
-        val txRunner =
-            object : RestoreTransactionRunner {
-                override fun <T> runInTransaction(block: () -> T): T =
-                    try {
-                        val res = block()
-                        committed.set(true)
-                        res
-                    } catch (t: Throwable) {
-                        rolledBack.set(true)
-                        throw t
-                    }
-            }
-
-        val restorePassphrase = rawPassphrase.toCharArray()
-        assertThrows(GeneralSecurityException::class.java) {
-            engine.restoreBackup(
-                sourceStore = mutatingStore,
-                credential = BackupUnlockCredential.Passphrase(restorePassphrase),
-                stagingDirectory = stagingDir,
-                transactionRunner = txRunner,
-            ) { stream, _ ->
-                stream.readBytes()
-            }
+        listOf(fileA to "Original SMS archive A", fileB to "Swapped SMS archive B").forEach { (file, text) ->
+            engine.createAndVerifyBackup(
+                plaintextArchiveSource = ByteArrayInputStream(text.encodeToByteArray()),
+                destinationStore = TestLocalFileBackupStore(file),
+                passphrase = rawPassphrase.toCharArray(),
+                recoveryKey = recoveryKey,
+                argon2Config = testArgon2Config,
+            )
         }
 
-        assertFalse(committed.get(), "Transaction must NOT commit when Pass 2 detects mutation")
-        assertTrue(rolledBack.get(), "Transaction MUST roll back when Pass 2 detects mutation")
-        assertTrue(restorePassphrase.all { it == '\u0000' }, "Passphrase must be zeroized after aborted restore")
+        // 1. Header mutation (swapping archive A -> archive B) is rejected BEFORE opening SuspendRestoreTransactionRunner.
+        val headerSwapStore = twoPassSwappingStore(pass1 = { fileA.inputStream() }, pass2 = { fileB.inputStream() })
+        val headerTxRunner = RecordingSuspendTransactionRunner()
+        val headerPassphrase = rawPassphrase.toCharArray()
+        assertThrows(GeneralSecurityException::class.java) {
+            engine.runTwoPassRestoreWithTransaction(
+                sourceStore = headerSwapStore,
+                credential = BackupUnlockCredential.Passphrase(headerPassphrase),
+                stagingDirectory = stagingDir,
+                transactionRunner = headerTxRunner,
+            ) { stream, _ -> stream.readBytes() }
+        }
+        assertEquals(0, headerTxRunner.entered.get(), "Header mutation must abort before opening transaction")
+        assertFalse(headerTxRunner.committed.get(), "Transaction must NOT commit when Pass 2 detects header mutation")
+        assertFalse(headerTxRunner.rolledBack.get(), "Unopened transaction must not report rollback on header mutation")
+        assertTrue(headerPassphrase.all { it == '\u0000' }, "Passphrase must be zeroized after aborted restore")
+        assertTrue(!stagingDir.exists() || stagingDir.listFiles().isNullOrEmpty(), "Zero plaintext temp files on disk")
+
+        // 2. Ciphertext body tamper (same header, flipped ciphertext byte) enters transaction and rolls back.
+        val tamperedBodyBytes = fileA.readBytes().apply { this[lastIndex] = (this[lastIndex].toInt() xor 0xFF).toByte() }
+        val bodyTamperStore = twoPassSwappingStore(pass1 = { fileA.inputStream() }, pass2 = { ByteArrayInputStream(tamperedBodyBytes) })
+        val bodyTxRunner = RecordingSuspendTransactionRunner()
+        val bodyPassphrase = rawPassphrase.toCharArray()
+        assertThrows(Exception::class.java) {
+            engine.runTwoPassRestoreWithTransaction(
+                sourceStore = bodyTamperStore,
+                credential = BackupUnlockCredential.Passphrase(bodyPassphrase),
+                stagingDirectory = stagingDir,
+                transactionRunner = bodyTxRunner,
+            ) { stream, _ -> stream.readBytes() }
+        }
+        assertEquals(1, bodyTxRunner.entered.get(), "Ciphertext body tamper occurs inside Pass 2 transaction")
+        assertFalse(bodyTxRunner.committed.get(), "Transaction must NOT commit when Pass 2 detects body tamper")
+        assertTrue(bodyTxRunner.rolledBack.get(), "Transaction MUST roll back when Pass 2 detects body tamper")
+        assertTrue(bodyPassphrase.all { it == '\u0000' }, "Passphrase must be zeroized after aborted restore")
         assertTrue(!stagingDir.exists() || stagingDir.listFiles().isNullOrEmpty(), "Zero plaintext temp files on disk")
     }
 
@@ -656,7 +638,7 @@ class StreamingBackupEngineTest {
         )
 
         val restored =
-            engine.restoreBackup(
+            engine.runTwoPassRestore(
                 sourceStore = driveStore,
                 credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
                 stagingDirectory = stagingDir,
@@ -671,11 +653,11 @@ class StreamingBackupEngineTest {
             }
 
         assertArrayEquals(secretPlaintext, restored)
-        assertTrue(stagingDir.listFiles().isNullOrEmpty(), "Ciphertext cache file must be deleted in finally")
+        assertTrue(stagingDir.listFiles().isNullOrEmpty(), "Ciphertext cache file must be deleted on close")
     }
 
     @Test
-    fun `createAndVerifyBackup and restoreBackup run exactly 1 Argon2id derivation each`(
+    fun `createAndVerifyBackup and two-pass suspending restore run exactly 1 Argon2id derivation each`(
         @TempDir tempDir: File,
     ) {
         val argon2Calls = AtomicInteger(0)
@@ -727,11 +709,11 @@ class StreamingBackupEngineTest {
         assertEquals(1, argon2Calls.get(), "createAndVerifyBackup must derive Argon2id exactly once")
         assertEquals(1, inputOpens.get(), "createAndVerifyBackup must decrypt archive exactly once for verification")
 
-        // 2. Two-pass restoreBackup: 1 Argon2id derivation, 2 stream opens (Pass 1 + Pass 2)
+        // 2. Two-pass suspending restore: 1 Argon2id derivation, 2 stream opens (Pass 1 + Pass 2)
         argon2Calls.set(0)
         inputOpens.set(0)
         val restored =
-            engine.restoreBackup(
+            engine.runTwoPassRestore(
                 sourceStore = countingStore,
                 credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
                 stagingDirectory = stagingDir,
@@ -740,12 +722,12 @@ class StreamingBackupEngineTest {
                 verifiedStream.readBytes()
             }
         assertArrayEquals(payload, restored)
-        assertEquals(1, argon2Calls.get(), "restoreBackup must derive Argon2id exactly once across Pass 1 and Pass 2")
-        assertEquals(2, inputOpens.get(), "restoreBackup must open archive stream twice (Pass 1 + Pass 2)")
+        assertEquals(1, argon2Calls.get(), "Two-pass restore must derive Argon2id exactly once across Pass 1 and Pass 2")
+        assertEquals(2, inputOpens.get(), "Two-pass restore must open archive stream twice (Pass 1 + Pass 2)")
     }
 
     @Test
-    fun `restoreBackup rejects header mutation between Pass 1 and Pass 2`(
+    fun `two-pass suspending restore rejects header mutation between Pass 1 and Pass 2`(
         @TempDir tempDir: File,
     ) {
         val engine = StreamingBackupEngine(allowCloudBackup = true)
@@ -770,20 +752,11 @@ class StreamingBackupEngineTest {
             argon2Config = testArgon2Config,
         )
 
-        val openCount = AtomicInteger(0)
-        val swappingStore =
-            object : BackupArtifactStore {
-                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
-
-                override fun openOutputStream() = throw UnsupportedOperationException()
-
-                override fun openInputStream(): InputStream =
-                    if (openCount.incrementAndGet() == 1) archiveA.inputStream() else archiveB.inputStream()
-            }
+        val swappingStore = twoPassSwappingStore(pass1 = { archiveA.inputStream() }, pass2 = { archiveB.inputStream() })
 
         val dbRowsWritten = AtomicInteger(0)
         assertThrows(GeneralSecurityException::class.java) {
-            engine.restoreBackup(
+            engine.runTwoPassRestore(
                 sourceStore = swappingStore,
                 credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
                 stagingDirectory = stagingDir,
@@ -973,7 +946,7 @@ class StreamingBackupEngineTest {
         assertEquals(listOf(chunk1.size.toLong(), fullPayload.size.toLong()), progressCallbacks)
 
         val restored =
-            engine.restoreBackup(
+            engine.runTwoPassRestore(
                 sourceStore = store,
                 credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
                 stagingDirectory = File(tempDir, "staging"),
@@ -1087,5 +1060,77 @@ class StreamingBackupEngineTest {
             val mixed = (pos xor (pos ushr 17) xor (pos * 0x5DEECE66DL ushr 24)).toInt()
             return mixed.toByte()
         }
+    }
+
+    private class RecordingSuspendTransactionRunner : SuspendRestoreTransactionRunner {
+        val entered = AtomicInteger(0)
+        val committed = AtomicBoolean(false)
+        val rolledBack = AtomicBoolean(false)
+
+        override suspend fun <T> runInTransaction(block: suspend () -> T): T {
+            entered.incrementAndGet()
+            return try {
+                val result = block()
+                committed.set(true)
+                result
+            } catch (t: Throwable) {
+                rolledBack.set(true)
+                throw t
+            }
+        }
+    }
+}
+
+private fun <T> StreamingBackupEngine.runTwoPassRestore(
+    sourceStore: BackupArtifactStore,
+    credential: BackupUnlockCredential,
+    stagingDirectory: File,
+    expectedPlaintextSha256Hex: String? = null,
+    restorer: suspend (InputStream, RestoredBackupMetadata) -> T,
+): T =
+    kotlinx.coroutines.runBlocking {
+        beginRestorePass1Suspend(
+            sourceStore = sourceStore,
+            credential = credential,
+            stagingDirectory = stagingDirectory,
+            expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+        ) { _, _ -> Unit }
+            .use { prepared ->
+                prepared.executePass2Suspend(restorer = restorer)
+            }
+    }
+
+private fun <T> StreamingBackupEngine.runTwoPassRestoreWithTransaction(
+    sourceStore: BackupArtifactStore,
+    credential: BackupUnlockCredential,
+    stagingDirectory: File,
+    transactionRunner: SuspendRestoreTransactionRunner,
+    restorer: suspend (InputStream, RestoredBackupMetadata) -> T,
+): T =
+    kotlinx.coroutines.runBlocking {
+        beginRestorePass1Suspend(
+            sourceStore = sourceStore,
+            credential = credential,
+            stagingDirectory = stagingDirectory,
+        ) { _, _ -> Unit }
+            .use { prepared ->
+                prepared.executePass2Suspend(
+                    transactionRunner = transactionRunner,
+                    restorer = restorer,
+                )
+            }
+    }
+
+private fun twoPassSwappingStore(
+    pass1: () -> InputStream,
+    pass2: () -> InputStream,
+): BackupArtifactStore {
+    val openCount = AtomicInteger(0)
+    return object : BackupArtifactStore {
+        override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+        override fun openOutputStream() = throw UnsupportedOperationException()
+
+        override fun openInputStream(): InputStream = if (openCount.incrementAndGet() == 1) pass1() else pass2()
     }
 }
