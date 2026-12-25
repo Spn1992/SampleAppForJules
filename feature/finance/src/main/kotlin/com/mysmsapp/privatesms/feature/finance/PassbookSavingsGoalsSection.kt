@@ -23,11 +23,9 @@ import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,22 +37,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -371,16 +371,14 @@ private fun PassbookSavingsGoalItemCard(
                 )
             }
 
-            LinearProgressIndicator(
+            AccessibleProgressIndicator(
+                contentDescription = progressAccessibility,
                 progress = { progress.progressRatio },
                 color = statusColor,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(MaterialTheme.shapes.small)
-                        .semantics { contentDescription = progressAccessibility },
+                        .height(8.dp),
             )
 
             FlowRow(
@@ -586,42 +584,38 @@ internal fun PassbookSavingsGoalEditorDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = false,
                         onClick = {
                             targetDateText = baseDate.plusMonths(3).format(ISO_LOCAL_DATE_FORMATTER)
                             validationError = null
                         },
                         label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_3m)) },
-                        modifier = Modifier.heightIn(min = 48.dp),
                     )
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = false,
                         onClick = {
                             targetDateText = baseDate.plusMonths(6).format(ISO_LOCAL_DATE_FORMATTER)
                             validationError = null
                         },
                         label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_6m)) },
-                        modifier = Modifier.heightIn(min = 48.dp),
                     )
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = false,
                         onClick = {
                             targetDateText = baseDate.plusMonths(12).format(ISO_LOCAL_DATE_FORMATTER)
                             validationError = null
                         },
                         label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_12m)) },
-                        modifier = Modifier.heightIn(min = 48.dp),
                     )
                     if (targetDateText.isNotBlank()) {
-                        FilterChip(
+                        PrivateSmsFilterChip(
                             selected = false,
                             onClick = {
                                 targetDateText = ""
                                 validationError = null
                             },
                             label = { Text(stringResource(R.string.passbook_savings_goal_date_clear)) },
-                            modifier = Modifier.heightIn(min = 48.dp),
                         )
                     }
                 }
@@ -767,24 +761,22 @@ internal fun PassbookSavingsGoalContributionSheet(
                 modifier = Modifier.semantics { heading() },
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 4.dp,
+            ) {
+                RadioChip(
                     selected = !isWithdrawal,
                     onClick = { isWithdrawal = false },
                     label = { Text(stringResource(R.string.passbook_savings_goal_contribution_mode_add)) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_ADD),
+                    modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_ADD),
                 )
-                FilterChip(
+                RadioChip(
                     selected = isWithdrawal,
                     onClick = { isWithdrawal = true },
                     label = { Text(stringResource(R.string.passbook_savings_goal_contribution_mode_withdraw)) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_WITHDRAW),
+                    modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_WITHDRAW),
                 )
             }
 

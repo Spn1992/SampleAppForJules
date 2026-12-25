@@ -36,7 +36,7 @@ Per `SPEC.md` Section 3 and Section 15:
 | `com.lambdapioneer.argon2kt:argon2kt` | `1.6.0` | Runtime (`:core:security`) & `:verifyNative16KbAlignment` | MIT | Android JNI wrapper around PHC reference `libargon2` (Argon2id v1.3); ships `0x4000` (16 KB) aligned `PT_LOAD` segments across all ABIs | Slot 1 memory-hard passphrase KEK derivation (`m = 64 MiB, t = 3, p = 2`). |
 | `org.bouncycastle:bcprov-jdk18on` | `1.87` | Runtime (`:core:security`) | MIT-style (Bouncy Castle License) | Pure-JVM cryptographic provider | Pure-JVM `Argon2BytesGenerator` (RFC 9106 Argon2id v1.3) fallback when Android JNI `libargon2jni.so` is unavailable. |
 | `androidx.biometric:biometric` | `1.1.0` | Runtime (`:core:security`) | Apache-2.0 | Official AndroidX BiometricPrompt integration | Biometric prompt authentication for Private Vault session gate (never bound to DB/Tink encryption keys). |
-| `com.google.ai.edge.litert:litert` | `2.4.2` | Pinned in catalog & `:verifyNative16KbAlignment` (deferred Phase 7 offline LiteRT scope) | Apache-2.0 | Official Google on-device offline LiteRT (formerly TensorFlow Lite) runtime | Replaces older unaligned `tensorflow-lite` artifacts with `0x4000` (16 KB) aligned `libLiteRt.so`. |
+| `com.google.ai.edge.litert:litert` | `2.5.0` | Pinned in catalog & `:verifyNative16KbAlignment` (deferred Phase 7 offline LiteRT scope) | Apache-2.0 | Official Google on-device offline LiteRT (formerly TensorFlow Lite) runtime | Replaces older unaligned `tensorflow-lite` artifacts with `0x4000` (16 KB) aligned `libLiteRt.so`. |
 | `com.squareup.okhttp3:okhttp` | `4.12.0` | **`standardImplementation` in `:feature:backup` ONLY** | Apache-2.0 | Actively maintained Square TLS HTTP client | **Strictly isolated**: `verifyNetworkIsolation` fails build if referenced outside `:feature:backup` or in `offline` flavor; configured with `ConnectionSpec.MODERN_TLS` only. |
 | `com.google.android.gms:play-services-auth` | `21.3.0` | **`standardImplementation` in `:feature:backup` ONLY** | Android Software Development Kit License | Official Google Identity `AuthorizationClient` OAuth 2.0 client | **Strictly isolated**: `standard` flavor only for optional Google Drive (`drive.file` / `drive.appdata`) OAuth consent; excluded from `offline` flavor. |
 | `javax.inject:javax.inject` | `1` | Runtime (`:domain`, `:core:model`) | Apache-2.0 | Standard JSR-330 `@Inject` annotations | Zero transitive dependencies for pure-JVM modules. |
@@ -84,9 +84,9 @@ Root `build.gradle.kts` registers the **`verifyNative16KbAlignment`** task and h
 | `sqlcipher-android-4.17.0.aar` | `arm64-v8a` | `libsqlcipher.so` | `0x4000` (`16,384` B) | Compliant |
 | `sqlcipher-android-4.17.0.aar` | `x86_64` | `libsqlcipher.so` | `0x4000` (`16,384` B) | Compliant |
 | `sqlcipher-android-4.17.0.aar` | `armeabi-v7a`, `x86` | `libsqlcipher.so` | `0x4000` (`16,384` B) | Compliant |
-| `litert-2.4.2.aar` | `arm64-v8a` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
-| `litert-2.4.2.aar` | `x86_64` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
-| `litert-2.4.2.aar` | `armeabi-v7a` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
+| `litert-2.5.0.aar` | `arm64-v8a` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
+| `litert-2.5.0.aar` | `x86_64` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
+| `litert-2.5.0.aar` | `armeabi-v7a` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
 
 ---
 
