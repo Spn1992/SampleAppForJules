@@ -82,6 +82,96 @@ internal fun budgetProgressStatusLabel(
         }
     }
 
+internal data class BudgetRolloverBreakdownCopy(
+    val visualText: String,
+    val spokenText: String,
+)
+
+@Composable
+internal fun budgetRolloverBreakdownCopy(
+    baseLimitPaise: Long,
+    carriedOverPaise: Long,
+    effectiveLimitPaise: Long,
+    hideBalances: Boolean,
+): BudgetRolloverBreakdownCopy {
+    val baseDisplay = passbookMaskedAmountDisplay(baseLimitPaise, hideBalances)
+    val effectiveDisplay = passbookMaskedAmountDisplay(effectiveLimitPaise, hideBalances)
+    if (hideBalances) {
+        return BudgetRolloverBreakdownCopy(
+            visualText =
+                stringResource(
+                    R.string.passbook_budget_rollover_breakdown_masked,
+                    baseDisplay.visualText,
+                    effectiveDisplay.visualText,
+                ),
+            spokenText =
+                stringResource(
+                    R.string.passbook_budget_rollover_breakdown_masked_cd,
+                    baseDisplay.spokenText,
+                    effectiveDisplay.spokenText,
+                ),
+        )
+    }
+    return when {
+        carriedOverPaise > 0L -> {
+            val deltaDisplay = passbookMaskedAmountDisplay(carriedOverPaise, hideBalances = false)
+            BudgetRolloverBreakdownCopy(
+                visualText =
+                    stringResource(
+                        R.string.passbook_budget_rollover_breakdown_positive,
+                        baseDisplay.visualText,
+                        deltaDisplay.visualText,
+                        effectiveDisplay.visualText,
+                    ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_budget_rollover_breakdown_positive_cd,
+                        baseDisplay.spokenText,
+                        deltaDisplay.spokenText,
+                        effectiveDisplay.spokenText,
+                    ),
+            )
+        }
+        carriedOverPaise < 0L -> {
+            val deltaDisplay = passbookMaskedAmountDisplay(kotlin.math.abs(carriedOverPaise), hideBalances = false)
+            BudgetRolloverBreakdownCopy(
+                visualText =
+                    stringResource(
+                        R.string.passbook_budget_rollover_breakdown_negative,
+                        baseDisplay.visualText,
+                        deltaDisplay.visualText,
+                        effectiveDisplay.visualText,
+                    ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_budget_rollover_breakdown_negative_cd,
+                        baseDisplay.spokenText,
+                        deltaDisplay.spokenText,
+                        effectiveDisplay.spokenText,
+                    ),
+            )
+        }
+        else -> {
+            val zeroDisplay = passbookMaskedAmountDisplay(0L, hideBalances = false)
+            BudgetRolloverBreakdownCopy(
+                visualText =
+                    stringResource(
+                        R.string.passbook_budget_rollover_breakdown_zero,
+                        baseDisplay.visualText,
+                        zeroDisplay.visualText,
+                        effectiveDisplay.visualText,
+                    ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_budget_rollover_breakdown_zero_cd,
+                        baseDisplay.spokenText,
+                        effectiveDisplay.spokenText,
+                    ),
+            )
+        }
+    }
+}
+
 @Suppress("LongParameterList")
 @Composable
 internal fun budgetProgressContentDescription(
@@ -91,41 +181,58 @@ internal fun budgetProgressContentDescription(
     limitSpokenText: String,
     hideBalances: Boolean,
     selectedAccountDisplayName: String?,
-): String =
-    when {
-        hideBalances && selectedAccountDisplayName != null ->
-            stringResource(
-                R.string.passbook_budget_progress_filtered_masked_cd,
-                scopeTitle,
-                spentSpokenText,
-                limitSpokenText,
-                selectedAccountDisplayName,
-            )
-        hideBalances ->
-            stringResource(
-                R.string.passbook_budget_progress_masked_cd,
-                scopeTitle,
-                spentSpokenText,
-                limitSpokenText,
-            )
-        selectedAccountDisplayName != null ->
-            stringResource(
-                R.string.passbook_budget_progress_filtered_cd,
-                scopeTitle,
-                progress.utilizationPercent,
-                spentSpokenText,
-                limitSpokenText,
-                selectedAccountDisplayName,
-            )
-        else ->
-            stringResource(
-                R.string.passbook_budget_progress_cd,
-                scopeTitle,
-                progress.utilizationPercent,
-                spentSpokenText,
-                limitSpokenText,
-            )
+): String {
+    val baseCd =
+        when {
+            hideBalances && selectedAccountDisplayName != null ->
+                stringResource(
+                    R.string.passbook_budget_progress_filtered_masked_cd,
+                    scopeTitle,
+                    spentSpokenText,
+                    limitSpokenText,
+                    selectedAccountDisplayName,
+                )
+            hideBalances ->
+                stringResource(
+                    R.string.passbook_budget_progress_masked_cd,
+                    scopeTitle,
+                    spentSpokenText,
+                    limitSpokenText,
+                )
+            selectedAccountDisplayName != null ->
+                stringResource(
+                    R.string.passbook_budget_progress_filtered_cd,
+                    scopeTitle,
+                    progress.utilizationPercent,
+                    spentSpokenText,
+                    limitSpokenText,
+                    selectedAccountDisplayName,
+                )
+            else ->
+                stringResource(
+                    R.string.passbook_budget_progress_cd,
+                    scopeTitle,
+                    progress.utilizationPercent,
+                    spentSpokenText,
+                    limitSpokenText,
+                )
+        }
+    if (!progress.rolloverPolicy.isEnabled && progress.carriedOverPaise == 0L) {
+        return baseCd
     }
+    val rolloverCopy =
+        budgetRolloverBreakdownCopy(
+            baseLimitPaise = progress.baseLimitPaise,
+            carriedOverPaise = progress.carriedOverPaise,
+            effectiveLimitPaise = progress.effectiveLimitPaise,
+            hideBalances = hideBalances,
+        )
+    return stringResource(
+        R.string.passbook_budget_progress_with_rollover_cd,
+        baseCd,
+        rolloverCopy.spokenText,
+    )
+}
 
 @Composable
 internal fun resolveBudgetAlertBody(

@@ -20,6 +20,7 @@ data class PassbookBudgetEvaluationDaos(
  * spend annotations/refund links) using [PassbookExpenseCategorizer] and
  * [PassbookBudgetCalculator.computeSummaryByCategoryKey].
  */
+@Suppress("TooManyFunctions")
 object PassbookBudgetAlertEvaluationSupport {
     suspend fun readFinancialMonthStartDay(appMetadataDao: AppMetadataDao): Int =
         PassbookLocalMetadataCodec.readFinancialMonthStartDay(appMetadataDao)
@@ -59,28 +60,36 @@ object PassbookBudgetAlertEvaluationSupport {
     private val BUDGET_EVALUATION_METADATA_KEYS_WITH_CYCLE_START: List<String> =
         BUDGET_EVALUATION_BASE_METADATA_KEYS + RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY
 
+    @Suppress("LongMethod", "LongParameterList")
     suspend fun evaluateCurrentMonthSummary(
         yearMonth: YearMonth,
         monthTransactions: List<FinancialTransaction>,
         daos: PassbookBudgetEvaluationDaos,
         monthBounds: Pair<Long, Long>? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        financialMonthStartDay: Int? = null,
+        loadHistoricalTransactions: (suspend (Long, Long) -> List<FinancialTransaction>)? = null,
     ): PassbookBudgetSummary {
         val activeYearMonth = yearMonth.toString()
-        val budgets = loadBudgetConfigs(daos.budgetDao, activeYearMonth)
-        if (budgets.isEmpty()) {
+        val initialBudgets = loadBudgetConfigs(daos.budgetDao, activeYearMonth)
+        if (initialBudgets.isEmpty()) {
             return PassbookBudgetSummary(activeYearMonth = activeYearMonth)
         }
-        val includeFinancialMonthStartDay = monthBounds == null
+        val includeFinancialMonthStartDay = monthBounds == null && financialMonthStartDay == null
         val (customMeta, localMeta) =
             readEvaluationMetadata(
                 appMetadataDao = daos.appMetadataDao,
                 includeFinancialMonthStartDay = includeFinancialMonthStartDay,
             )
+        val resolvedStartDay =
+            financialMonthStartDay?.let(SmsDateFormatter::normalizeFinancialMonthStartDay)
+                ?: localMeta.financialMonthStartDay
         val effectiveBounds =
             monthBounds
                 ?: monthEpochBounds(
                     yearMonth = yearMonth,
-                    financialMonthStartDay = localMeta.financialMonthStartDay,
+                    zoneId = zoneId,
+                    financialMonthStartDay = resolvedStartDay,
                 )
         val window = effectiveBounds.first until effectiveBounds.second
         val eligibleTransactions =
@@ -91,12 +100,71 @@ object PassbookBudgetAlertEvaluationSupport {
                 window = window,
             )
         val validCustomIds = customMeta.customCategories.mapTo(HashSet(customMeta.customCategories.size)) { it.id }
-        val categoryKeyOverrides =
-            loadCategoryKeyOverrides(
-                categoryOverrideDao = daos.categoryOverrideDao,
-                transactionIds = eligibleTransactions.map { it.id },
-                validCustomIds = validCustomIds,
-            )
+
+        val lookbackMonths = PassbookBudgetCalculator.computeRolloverLookbackYearMonths(activeYearMonth, initialBudgets)
+        val allBudgets: List<PassbookBudgetConfig>
+        val historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>
+        val categoryKeyOverrides: Map<String, PassbookCategoryKey>
+
+        if (lookbackMonths.isEmpty()) {
+            allBudgets = initialBudgets
+            historicalSpendByYearMonth = emptyMap()
+            categoryKeyOverrides =
+                loadCategoryKeyOverrides(
+                    categoryOverrideDao = daos.categoryOverrideDao,
+                    transactionIds = eligibleTransactions.map { it.id },
+                    validCustomIds = validCustomIds,
+                )
+        } else {
+            val lookbackYearMonthStrings = lookbackMonths.map { it.toString() }
+            allBudgets =
+                daos.budgetDao
+                    .getForYearMonthsAndRecurring(lookbackYearMonthStrings + activeYearMonth)
+                    .map(::toBudgetConfig)
+            val earliestBounds =
+                monthEpochBounds(
+                    yearMonth = lookbackMonths.first(),
+                    zoneId = zoneId,
+                    financialMonthStartDay = resolvedStartDay,
+                )
+            val rawHistoricalTxns =
+                if (loadHistoricalTransactions != null) {
+                    loadHistoricalTransactions(earliestBounds.first, effectiveBounds.first)
+                } else {
+                    monthTransactions
+                }
+            val historicalWindow = earliestBounds.first until effectiveBounds.first
+            val eligibleHistoricalTxns =
+                collectEligibleTransactions(
+                    monthTransactions = rawHistoricalTxns,
+                    manualExpenses = localMeta.expenses,
+                    hiddenAccountIds = localMeta.hiddenAccountIds,
+                    window = historicalWindow,
+                )
+            val allTxnIds =
+                buildList(eligibleTransactions.size + eligibleHistoricalTxns.size) {
+                    eligibleTransactions.forEach { add(it.id) }
+                    eligibleHistoricalTxns.forEach { add(it.id) }
+                }.distinct()
+            categoryKeyOverrides =
+                loadCategoryKeyOverrides(
+                    categoryOverrideDao = daos.categoryOverrideDao,
+                    transactionIds = allTxnIds,
+                    validCustomIds = validCustomIds,
+                )
+            historicalSpendByYearMonth =
+                aggregateHistoricalSpendByYearMonth(
+                    lookbackMonths = lookbackMonths,
+                    eligibleHistoricalTxns = eligibleHistoricalTxns,
+                    zoneId = zoneId,
+                    financialMonthStartDay = resolvedStartDay,
+                    customMeta = customMeta,
+                    localMeta = localMeta,
+                    categoryKeyOverrides = categoryKeyOverrides,
+                    validCustomIds = validCustomIds,
+                )
+        }
+
         val (netSpendPaise, categoryTotalsByKeyPaise) =
             aggregateMonthlySpend(
                 eligibleTransactions = eligibleTransactions,
@@ -110,9 +178,54 @@ object PassbookBudgetAlertEvaluationSupport {
             activeYearMonth = activeYearMonth,
             netSpendPaise = netSpendPaise,
             categoryTotalsByKeyPaise = categoryTotalsByKeyPaise,
-            budgets = budgets,
+            budgets = allBudgets,
             customCategories = customMeta.customCategories,
+            historicalSpendByYearMonth = historicalSpendByYearMonth,
         )
+    }
+
+    @Suppress("LongParameterList")
+    private fun aggregateHistoricalSpendByYearMonth(
+        lookbackMonths: List<YearMonth>,
+        eligibleHistoricalTxns: List<FinancialTransaction>,
+        zoneId: ZoneId,
+        financialMonthStartDay: Int,
+        customMeta: PersistedPassbookCustomCategoryMetadata,
+        localMeta: PersistedPassbookLocalMetadata,
+        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        validCustomIds: Set<String>,
+    ): Map<String, PassbookMonthlySpendSnapshot> {
+        if (lookbackMonths.isEmpty() || eligibleHistoricalTxns.isEmpty()) return emptyMap()
+        val lookbackSet = lookbackMonths.toHashSet()
+        val txnsByYearMonth = LinkedHashMap<String, MutableList<FinancialTransaction>>()
+        for (txn in eligibleHistoricalTxns) {
+            val cycleYm =
+                yearMonthOf(
+                    epochMillis = txn.occurredAtEpochMillis,
+                    zoneId = zoneId,
+                    financialMonthStartDay = financialMonthStartDay,
+                )
+            if (cycleYm in lookbackSet) {
+                txnsByYearMonth.getOrPut(cycleYm.toString()) { mutableListOf() }.add(txn)
+            }
+        }
+        val snapshots = LinkedHashMap<String, PassbookMonthlySpendSnapshot>(txnsByYearMonth.size)
+        for ((ymKey, txns) in txnsByYearMonth) {
+            val (cycleNetSpend, cycleCategoryTotals) =
+                aggregateMonthlySpend(
+                    eligibleTransactions = txns,
+                    customMeta = customMeta,
+                    localMeta = localMeta,
+                    categoryKeyOverrides = categoryKeyOverrides,
+                    validCustomIds = validCustomIds,
+                )
+            snapshots[ymKey] =
+                PassbookMonthlySpendSnapshot(
+                    netSpendPaise = cycleNetSpend,
+                    categoryTotalsByKeyPaise = cycleCategoryTotals,
+                )
+        }
+        return snapshots
     }
 
     private suspend fun readEvaluationMetadata(
@@ -141,16 +254,25 @@ object PassbookBudgetAlertEvaluationSupport {
     private suspend fun loadBudgetConfigs(
         budgetDao: PassbookMonthlyBudgetDao,
         activeYearMonth: String,
-    ): List<PassbookBudgetConfig> =
-        budgetDao.getForYearMonthAndRecurring(activeYearMonth).map { entity ->
-            PassbookBudgetConfig(
-                scopeKey = entity.scopeKey,
-                yearMonth = entity.yearMonth,
-                limitPaise = entity.limitPaise,
-                dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
-                dismissedYearMonth = entity.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
-            )
-        }
+    ): List<PassbookBudgetConfig> = budgetDao.getForYearMonthAndRecurring(activeYearMonth).map(::toBudgetConfig)
+
+    private fun toBudgetConfig(entity: com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity): PassbookBudgetConfig {
+        val policy = BudgetRolloverPolicy.fromPersistedNameOrDefault(entity.rolloverPolicy)
+        return PassbookBudgetConfig(
+            scopeKey = entity.scopeKey,
+            yearMonth = entity.yearMonth,
+            limitPaise = entity.limitPaise,
+            dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
+            dismissedYearMonth = entity.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
+            rolloverPolicy = policy,
+            rolloverStartYearMonth =
+                if (policy.isEnabled) {
+                    entity.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                },
+        )
+    }
 
     private fun collectEligibleTransactions(
         monthTransactions: List<FinancialTransaction>,

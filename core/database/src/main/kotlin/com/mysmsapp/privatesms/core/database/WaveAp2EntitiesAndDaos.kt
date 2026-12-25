@@ -130,11 +130,18 @@ data class PassbookMonthlyBudgetEntity(
     val updatedAtEpochMillis: Long,
     @ColumnInfo(name = "dismissed_year_month")
     val dismissedYearMonth: String? = null,
+    @ColumnInfo(name = "rollover_policy", defaultValue = "'NONE'")
+    val rolloverPolicy: String = ROLLOVER_POLICY_NONE,
+    @ColumnInfo(name = "rollover_start_year_month")
+    val rolloverStartYearMonth: String? = null,
 ) {
     companion object {
         const val SCOPE_OVERALL: String = "OVERALL"
         const val CATEGORY_SCOPE_PREFIX: String = "CATEGORY:"
         const val RECURRING_YEAR_MONTH: String = ""
+        const val ROLLOVER_POLICY_NONE: String = "NONE"
+        const val ROLLOVER_POLICY_SURPLUS_ONLY: String = "SURPLUS_ONLY"
+        const val ROLLOVER_POLICY_SURPLUS_AND_DEFICIT: String = "SURPLUS_AND_DEFICIT"
 
         fun categoryScopeKey(categoryName: String): String = "$CATEGORY_SCOPE_PREFIX${categoryName.trim()}"
     }
@@ -154,6 +161,13 @@ interface PassbookMonthlyBudgetDao {
             "ORDER BY year_month DESC, scope_key ASC",
     )
     suspend fun getForYearMonthAndRecurring(yearMonth: String): List<PassbookMonthlyBudgetEntity>
+
+    @Query(
+        "SELECT * FROM passbook_monthly_budgets " +
+            "WHERE year_month IN (:yearMonths) OR year_month = '${PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH}' " +
+            "ORDER BY year_month DESC, scope_key ASC",
+    )
+    suspend fun getForYearMonthsAndRecurring(yearMonths: List<String>): List<PassbookMonthlyBudgetEntity>
 
     @Upsert
     suspend fun upsert(entity: PassbookMonthlyBudgetEntity)

@@ -163,6 +163,24 @@
     <string name="passbook_budget_alerts_toggle_on_cd">Budget alert notifications enabled. Double tap to turn off.</string>
     <string name="passbook_budget_alerts_toggle_off_cd">Budget alert notifications disabled. Double tap to turn on.</string>
     <string name="passbook_budget_alerts_permission_blocked" formatted="false">Notifications are blocked in Android Settings. Allow notifications to receive 80% and 100% spending alerts.</string>
+    <string name="passbook_budget_rollover_section_label">Monthly rollover</string>
+    <string name="passbook_budget_rollover_policy_none">No rollover</string>
+    <string name="passbook_budget_rollover_policy_surplus_only">Surplus only</string>
+    <string name="passbook_budget_rollover_policy_surplus_and_deficit">Surplus &amp; deficit</string>
+    <string name="passbook_budget_rollover_desc_none">Resets to your base monthly limit every cycle.</string>
+    <string name="passbook_budget_rollover_desc_surplus_only">Unspent surplus carries forward to next month; overspend resets to zero.</string>
+    <string name="passbook_budget_rollover_desc_surplus_and_deficit">Both unspent surplus and overspend carry forward across consecutive cycles.</string>
+    <string name="passbook_budget_rollover_preview_title">Carryover preview</string>
+    <string name="passbook_budget_rollover_preview_starts_month">Rollover starts from %1$s</string>
+    <string name="passbook_budget_rollover_breakdown_positive">Base %1$s · +%2$s rollover · Effective %3$s</string>
+    <string name="passbook_budget_rollover_breakdown_negative">Base %1$s · −%2$s rollover · Effective %3$s</string>
+    <string name="passbook_budget_rollover_breakdown_zero">Base %1$s · %2$s rollover · Effective %3$s</string>
+    <string name="passbook_budget_rollover_breakdown_masked">Base %1$s · Rollover hidden · Effective %2$s</string>
+    <string name="passbook_budget_rollover_breakdown_positive_cd">Base limit %1$s, plus %2$s carried over, effective limit %3$s</string>
+    <string name="passbook_budget_rollover_breakdown_negative_cd">Base limit %1$s, minus %2$s carried over, effective limit %3$s</string>
+    <string name="passbook_budget_rollover_breakdown_zero_cd">Base limit %1$s, no carryover yet, effective limit %2$s</string>
+    <string name="passbook_budget_rollover_breakdown_masked_cd">Base limit %1$s, carryover hidden, effective limit %2$s</string>
+    <string name="passbook_budget_progress_with_rollover_cd">%1$s. %2$s</string>
     <string name="passbook_direction_all">All</string>
     <string name="passbook_direction_debit">Debits</string>
     <string name="passbook_direction_credit">Credits</string>

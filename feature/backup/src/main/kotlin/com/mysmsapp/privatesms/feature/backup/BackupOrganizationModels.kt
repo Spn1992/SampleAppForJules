@@ -412,6 +412,8 @@ data class PassbookMonthlyBudgetBackupRecord(
     val dismissedAlertLevel: String? = null,
     val updatedAtEpochMillis: Long,
     val dismissedYearMonth: String? = null,
+    val rolloverPolicy: String = "NONE",
+    val rolloverStartYearMonth: String? = null,
 )
 
 @Serializable

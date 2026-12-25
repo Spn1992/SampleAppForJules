@@ -85,12 +85,7 @@ class PassbookBudgetAlertEvaluator(
             )
         if (!hasNewCurrentMonthSpendDebit(updatedTransactions, dirtySmsIds, bounds)) return 0
 
-        val monthTransactions =
-            offlinePassbookRepository
-                .observeTransactionsInWindow(
-                    startInclusiveMillis = bounds.first,
-                    endExclusiveMillis = bounds.second,
-                ).first()
+        val monthTransactions = loadTransactionsInWindow(bounds.first, bounds.second)
         val summary =
             PassbookBudgetAlertEvaluationSupport.evaluateCurrentMonthSummary(
                 yearMonth = currentYearMonth,
@@ -102,6 +97,9 @@ class PassbookBudgetAlertEvaluator(
                         appMetadataDao = appMetadataDao,
                     ),
                 monthBounds = bounds,
+                zoneId = zoneId,
+                financialMonthStartDay = financialMonthStartDay,
+                loadHistoricalTransactions = ::loadTransactionsInWindow,
             )
         if (summary.activeAlerts.isEmpty()) return 0
 
@@ -171,4 +169,14 @@ class PassbookBudgetAlertEvaluator(
         }
         return posted
     }
+
+    private suspend fun loadTransactionsInWindow(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<FinancialTransaction> =
+        offlinePassbookRepository
+            .observeTransactionsInWindow(
+                startInclusiveMillis = startInclusiveMillis,
+                endExclusiveMillis = endExclusiveMillis,
+            ).first()
 }

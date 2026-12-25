@@ -29,6 +29,8 @@ interface PassbookBudgetStore {
         scopeKey: String,
         yearMonth: String,
         limitPaise: Long,
+        rolloverPolicy: BudgetRolloverPolicy = BudgetRolloverPolicy.NONE,
+        rolloverStartYearMonth: String? = null,
     )
 
     fun clearBudget(
@@ -62,8 +64,16 @@ class InMemoryPassbookBudgetStore(
         scopeKey: String,
         yearMonth: String,
         limitPaise: Long,
+        rolloverPolicy: BudgetRolloverPolicy,
+        rolloverStartYearMonth: String?,
     ) {
         if (scopeKey.isBlank() || limitPaise <= 0L) return
+        val normalizedRolloverStart =
+            if (rolloverPolicy.isEnabled) {
+                rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
         _budgets.update { current ->
             val filtered = current.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
             filtered +
@@ -73,6 +83,8 @@ class InMemoryPassbookBudgetStore(
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
                     dismissedYearMonth = null,
+                    rolloverPolicy = rolloverPolicy,
+                    rolloverStartYearMonth = normalizedRolloverStart,
                 )
         }
     }
@@ -171,8 +183,16 @@ class RoomPassbookBudgetStore(
         scopeKey: String,
         yearMonth: String,
         limitPaise: Long,
+        rolloverPolicy: BudgetRolloverPolicy,
+        rolloverStartYearMonth: String?,
     ) {
         if (scopeKey.isBlank() || limitPaise <= 0L) return
+        val normalizedRolloverStart =
+            if (rolloverPolicy.isEnabled) {
+                rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
         coordinator.withLock {
             val filtered = _budgets.value.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
             _budgets.value =
@@ -183,6 +203,8 @@ class RoomPassbookBudgetStore(
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
                     dismissedYearMonth = null,
+                    rolloverPolicy = rolloverPolicy,
+                    rolloverStartYearMonth = normalizedRolloverStart,
                 )
             val now = clockMillis()
             val entity =
@@ -193,6 +215,8 @@ class RoomPassbookBudgetStore(
                     dismissedAlertLevel = null,
                     updatedAtEpochMillis = now,
                     dismissedYearMonth = null,
+                    rolloverPolicy = rolloverPolicy.name,
+                    rolloverStartYearMonth = normalizedRolloverStart,
                 )
             coordinator.enqueuePersistLocked {
                 dao.upsert(entity)
@@ -274,12 +298,20 @@ class RoomPassbookBudgetStore(
 
 private fun List<PassbookMonthlyBudgetEntity>.toBudgetConfigs(): List<PassbookBudgetConfig> =
     map { entity ->
+        val policy = BudgetRolloverPolicy.fromPersistedNameOrDefault(entity.rolloverPolicy)
         PassbookBudgetConfig(
             scopeKey = entity.scopeKey,
             yearMonth = entity.yearMonth,
             limitPaise = entity.limitPaise,
             dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
             dismissedYearMonth = entity.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
+            rolloverPolicy = policy,
+            rolloverStartYearMonth =
+                if (policy.isEnabled) {
+                    entity.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                },
         )
     }
 

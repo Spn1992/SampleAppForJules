@@ -220,6 +220,8 @@ fun PassbookScreen(
     onAddCustomCategory: ((String) -> PassbookCustomCategoryCreateResult)? = null,
     onDeleteCustomCategory: ((String) -> Unit)? = null,
     onSaveBudgetForKey: ((PassbookCategoryKey?, Long, Boolean) -> Unit)? = null,
+    onSaveBudgetWithRollover: ((PassbookCategoryKey?, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
+    loadHistoricalBudgetSpend: (() -> Map<String, PassbookMonthlySpendSnapshot>)? = null,
     onClearBudgetForKey: ((PassbookCategoryKey?, Boolean) -> Unit)? = null,
     onSaveManualCashWithCategoryKey: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
     onSelectPeriodScope: ((PassbookPeriodScope) -> Unit)? = null,
@@ -353,6 +355,33 @@ fun PassbookScreen(
                 val scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(categoryKey.rawKey)
                 val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
                 PassbookBudgetStoreRegistry.getOrCreate(context).setBudget(scopeKey, ym, limitPaise)
+                if (onDismissBudgetAlert == null && localFilteredDismissedBudgetAlerts.isNotEmpty()) {
+                    localFilteredDismissedBudgetAlerts =
+                        localFilteredDismissedBudgetAlerts
+                            .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
+                            .toSet()
+                }
+            }
+        }
+    val effectiveOnSaveBudgetWithRollover: (PassbookCategoryKey?, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit =
+        onSaveBudgetWithRollover ?: { categoryKey, limitPaise, monthOnly, rolloverPolicy, rolloverStartYearMonth ->
+            val isBuiltInOrOverall = categoryKey == null || categoryKey.builtInOrNull != null
+            if (!rolloverPolicy.isEnabled && onSaveBudgetForKey != null) {
+                onSaveBudgetForKey(categoryKey, limitPaise, monthOnly)
+            } else if (!rolloverPolicy.isEnabled && onSaveBudget != null && isBuiltInOrOverall) {
+                onSaveBudget(categoryKey?.builtInOrNull, limitPaise, monthOnly)
+            } else {
+                val scopeKey =
+                    categoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
+                        ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+                val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+                PassbookBudgetStoreRegistry.getOrCreate(context).setBudget(
+                    scopeKey = scopeKey,
+                    yearMonth = ym,
+                    limitPaise = limitPaise,
+                    rolloverPolicy = rolloverPolicy,
+                    rolloverStartYearMonth = rolloverStartYearMonth,
+                )
                 if (onDismissBudgetAlert == null && localFilteredDismissedBudgetAlerts.isNotEmpty()) {
                     localFilteredDismissedBudgetAlerts =
                         localFilteredDismissedBudgetAlerts
@@ -1949,6 +1978,10 @@ fun PassbookScreen(
         }
 
         if (showBudgetEditor && !state.isFinanceLocked) {
+            val historicalBudgetSpend =
+                remember(state, loadHistoricalBudgetSpend) {
+                    loadHistoricalBudgetSpend?.invoke().orEmpty()
+                }
             PassbookBudgetEditorDialog(
                 initialCategory = budgetEditorInitialCategoryKey?.builtInOrNull,
                 initialCategoryKey = budgetEditorInitialCategoryKey,
@@ -1961,6 +1994,8 @@ fun PassbookScreen(
                 onSave = effectiveOnSaveBudget,
                 onClear = effectiveOnClearBudget,
                 onSaveByKey = effectiveOnSaveBudgetForKey,
+                onSaveWithRollover = effectiveOnSaveBudgetWithRollover,
+                historicalSpendByYearMonth = historicalBudgetSpend,
                 onClearByKey = effectiveOnClearBudgetForKey,
                 budgetAlertNotificationsEnabled = state.budgetAlertNotificationsEnabled,
                 onSetBudgetAlertNotificationsEnabled = effectiveOnSetBudgetAlertNotificationsEnabled,

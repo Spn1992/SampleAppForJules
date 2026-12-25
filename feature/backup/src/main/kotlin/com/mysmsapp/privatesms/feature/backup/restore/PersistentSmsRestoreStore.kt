@@ -2736,6 +2736,20 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
                         return@mapNotNull null
                     }
+                    val normalizedRolloverPolicy =
+                        when (record.rolloverPolicy.trim().uppercase()) {
+                            PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_ONLY ->
+                                PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_ONLY
+                            PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_AND_DEFICIT ->
+                                PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_AND_DEFICIT
+                            else -> PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_NONE
+                        }
+                    val normalizedRolloverStart =
+                        if (normalizedRolloverPolicy == PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_NONE) {
+                            null
+                        } else {
+                            record.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+                        }
                     PassbookMonthlyBudgetEntity(
                         scopeKey = scopeKey,
                         yearMonth = yearMonth,
@@ -2743,6 +2757,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         dismissedAlertLevel = record.dismissedAlertLevel,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                         dismissedYearMonth = record.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
+                        rolloverPolicy = normalizedRolloverPolicy,
+                        rolloverStartYearMonth = normalizedRolloverStart,
                     )
                 }
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
