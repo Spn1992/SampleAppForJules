@@ -125,7 +125,12 @@ sealed interface BlockingOverlayState {
         val draftErrorRes: BlockingTextResource? = null,
         val draftRuleKind: BlockingRuleKind = BlockingRuleKind.fromBlockRuleType(draftRuleType),
         val previewState: DraftRulePreviewState = DraftRulePreviewState.Idle,
-    ) : BlockingOverlayState
+        val initialKind: BlockingRuleKind = draftRuleKind,
+        val initialPattern: String = draftPattern,
+    ) : BlockingOverlayState {
+        val hasUnsavedChanges: Boolean
+            get() = draftRuleKind != initialKind || draftPattern != initialPattern
+    }
 
     data class Report1909(
         val draft: Report1909Draft,
@@ -135,7 +140,11 @@ sealed interface BlockingOverlayState {
         val senderTouched: Boolean = false,
         val excerptTouched: Boolean = false,
         val submitAttempted: Boolean = false,
-    ) : BlockingOverlayState
+        val initialDraft: Report1909Draft = draft,
+    ) : BlockingOverlayState {
+        val hasUnsavedChanges: Boolean
+            get() = draft != initialDraft
+    }
 
     data class ReviewingQuarantined(
         val item: QuarantinedMessageItem,
@@ -649,15 +658,17 @@ class BlockingViewModel(
         val cleanSender = sender?.trim().orEmpty()
         val cleanBody = reportBody?.trim().orEmpty()
         if (openReport && (cleanSender.isNotEmpty() || cleanBody.isNotEmpty())) {
+            val initialDraft =
+                Report1909Draft(
+                    senderAddress = cleanSender,
+                    messageExcerpt = cleanBody,
+                )
             _uiState.update {
                 it.copy(
                     activeOverlay =
                         BlockingOverlayState.Report1909(
-                            draft =
-                                Report1909Draft(
-                                    senderAddress = cleanSender,
-                                    messageExcerpt = cleanBody,
-                                ),
+                            draft = initialDraft,
+                            initialDraft = initialDraft,
                         ),
                 )
             }
@@ -681,6 +692,8 @@ class BlockingViewModel(
                             draftPattern = cleanSender,
                             draftError = null,
                             draftRuleKind = inferredKind,
+                            initialKind = inferredKind,
+                            initialPattern = cleanSender,
                         ),
                 )
             }
@@ -1354,17 +1367,19 @@ class BlockingViewModel(
     }
 
     fun reportQuarantinedMessageTo1909(item: QuarantinedMessageItem) {
+        val initialDraft =
+            Report1909Draft(
+                senderAddress = item.senderAddress,
+                messageExcerpt = item.body,
+            )
         _uiState.update {
             it.copy(
                 activeOverlay =
                     BlockingOverlayState.Report1909(
-                        draft =
-                            Report1909Draft(
-                                senderAddress = item.senderAddress,
-                                messageExcerpt = item.body,
-                            ),
+                        draft = initialDraft,
                         errorMessage = null,
                         isSubmitting = false,
+                        initialDraft = initialDraft,
                     ),
             )
         }
@@ -1413,6 +1428,8 @@ class BlockingViewModel(
                         draftPattern = initialPattern,
                         draftError = null,
                         draftRuleKind = initialKind,
+                        initialKind = initialKind,
+                        initialPattern = initialPattern,
                     ),
             )
         }
@@ -1694,17 +1711,19 @@ class BlockingViewModel(
         senderAddress: String = "",
         messageExcerpt: String = "",
     ) {
+        val initialDraft =
+            Report1909Draft(
+                senderAddress = senderAddress,
+                messageExcerpt = messageExcerpt,
+            )
         _uiState.update {
             it.copy(
                 activeOverlay =
                     BlockingOverlayState.Report1909(
-                        draft =
-                            Report1909Draft(
-                                senderAddress = senderAddress,
-                                messageExcerpt = messageExcerpt,
-                            ),
+                        draft = initialDraft,
                         errorMessage = null,
                         isSubmitting = false,
+                        initialDraft = initialDraft,
                     ),
             )
         }

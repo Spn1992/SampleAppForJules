@@ -279,11 +279,11 @@ class InboxActiveInsightsRegressionTest {
         // Back to All SIMs -> both visible, and attempting bulk delete with null callbacks keeps items & shows notice
         composeRule.onNodeWithTag("all_messages_sim_filter_all").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("spam_cleanup_select_btn").performClick()
+        composeRule.onNodeWithTag("all_messages_select_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("all_messages_card_10").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("spam_cleanup_bulk_delete_btn").performClick()
+        composeRule.onNodeWithTag("all_messages_bulk_delete_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("all_messages_bulk_delete_confirm_btn").performClick()
         composeRule.waitForIdle()

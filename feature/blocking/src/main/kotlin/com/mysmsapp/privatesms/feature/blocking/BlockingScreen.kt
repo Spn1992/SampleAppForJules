@@ -100,7 +100,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedBut
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
+import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
+import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
@@ -608,6 +610,8 @@ private fun BlockingOverlays(
             AddBlockRuleOverlay(
                 selectedKind = activeOverlay.draftRuleKind,
                 pattern = activeOverlay.draftPattern,
+                hasUnsavedChanges = activeOverlay.hasUnsavedChanges,
+                baselineKey = activeOverlay.initialKind to activeOverlay.initialPattern,
                 errorText = activeOverlay.draftErrorRes?.resolve() ?: activeOverlay.draftError,
                 previewState = activeOverlay.previewState,
                 onSelectKind = onDraftRuleKindSelected,
@@ -621,6 +625,8 @@ private fun BlockingOverlays(
         is BlockingOverlayState.Report1909 -> {
             Report1909ConfirmationOverlay(
                 draft = activeOverlay.draft,
+                hasUnsavedChanges = activeOverlay.hasUnsavedChanges,
+                baselineKey = activeOverlay.initialDraft,
                 isSubmitting = activeOverlay.isSubmitting,
                 errorMessage = activeOverlay.errorMessageRes?.resolve() ?: activeOverlay.errorMessage,
                 senderTouched = activeOverlay.senderTouched,
@@ -1469,6 +1475,8 @@ private fun BlockRuleCard(
 private fun AddBlockRuleOverlay(
     selectedKind: BlockingRuleKind,
     pattern: String,
+    hasUnsavedChanges: Boolean,
+    baselineKey: Any,
     errorText: String?,
     previewState: DraftRulePreviewState,
     onSelectKind: (BlockingRuleKind) -> Unit,
@@ -1478,9 +1486,23 @@ private fun AddBlockRuleOverlay(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    var showDiscardConfirmDialog by remember(baselineKey) { mutableStateOf(false) }
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirmDialog = true
+        } else {
+            onDismiss()
+        }
+    }
+    val sheetState =
+        rememberDiscardGuardedSheetState(
+            hasUnsavedChanges = hasUnsavedChanges,
+            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
+        )
+
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
-        allowScrimDismiss = true,
+        onDismissRequest = requestDismiss,
+        sheetState = sheetState,
         containerColor = colors.surfaceContainerLowest,
         testTag = "add_block_rule_overlay",
     ) {
@@ -1583,7 +1605,7 @@ private fun AddBlockRuleOverlay(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = requestDismiss,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -1604,6 +1626,19 @@ private fun AddBlockRuleOverlay(
             }
         }
     }
+
+    if (showDiscardConfirmDialog && hasUnsavedChanges) {
+        UnsavedChangesDiscardDialog(
+            dialogTestTag = "add_block_rule_discard_dialog",
+            confirmTestTag = "add_block_rule_discard_confirm_button",
+            dismissTestTag = "add_block_rule_discard_keep_button",
+            onConfirmDiscard = {
+                showDiscardConfirmDialog = false
+                onDismiss()
+            },
+            onKeepEditing = { showDiscardConfirmDialog = false },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1611,6 +1646,8 @@ private fun AddBlockRuleOverlay(
 @Composable
 private fun Report1909ConfirmationOverlay(
     draft: Report1909Draft,
+    hasUnsavedChanges: Boolean,
+    baselineKey: Any,
     isSubmitting: Boolean,
     errorMessage: String?,
     senderTouched: Boolean,
@@ -1625,6 +1662,23 @@ private fun Report1909ConfirmationOverlay(
     var localSenderTouched by remember { mutableStateOf(false) }
     var localExcerptTouched by remember { mutableStateOf(false) }
     var localSubmitAttempted by remember { mutableStateOf(false) }
+    var showDiscardConfirmDialog by remember(baselineKey) { mutableStateOf(false) }
+    val requestDismiss: () -> Unit = {
+        when {
+            isSubmitting -> Unit
+            hasUnsavedChanges -> showDiscardConfirmDialog = true
+            else -> onDismiss()
+        }
+    }
+    val sheetState =
+        rememberDiscardGuardedSheetState(
+            hasUnsavedChanges = hasUnsavedChanges || isSubmitting,
+            onRequestDiscardConfirm = {
+                if (!isSubmitting) {
+                    showDiscardConfirmDialog = true
+                }
+            },
+        )
     val validation =
         draft.resolveValidationUiState(
             isSubmitting = isSubmitting,
@@ -1635,12 +1689,9 @@ private fun Report1909ConfirmationOverlay(
         )
 
     MySmsModalBottomSheet(
-        onDismissRequest = {
-            if (!isSubmitting) {
-                onDismiss()
-            }
-        },
+        onDismissRequest = requestDismiss,
         allowScrimDismiss = !isSubmitting,
+        sheetState = sheetState,
         containerColor = colors.surfaceContainerLowest,
         testTag = "report_1909_overlay",
     ) {
@@ -1666,108 +1717,155 @@ private fun Report1909ConfirmationOverlay(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
-            if (errorMessage != null) {
-                AccessibleStatusBanner(
-                    message = errorMessage,
-                    severity = AccessibleStatusBannerSeverity.Error,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("report_1909_error_banner"),
-                )
-            }
-            PrivateSmsLabeledTextField(
-                value = draft.senderAddress,
-                onValueChange = { value ->
+            Report1909FormFields(
+                draft = draft,
+                validation = validation,
+                errorMessage = errorMessage,
+                onSenderChanged = { value ->
                     localSenderTouched = true
                     onSenderChanged(value)
                 },
-                label = stringResource(R.string.blocking_report_1909_sender_label),
-                errorMessage =
-                    if (validation.showSenderError) {
-                        stringResource(R.string.blocking_report_1909_sender_required)
-                    } else {
-                        null
-                    },
-                errorTestTag = "report_1909_sender_error",
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("report_1909_sender_input"),
-            )
-            PrivateSmsLabeledTextField(
-                value = draft.messageExcerpt,
-                onValueChange = { value ->
+                onExcerptChanged = { value ->
                     localExcerptTouched = true
                     onExcerptChanged(value)
                 },
-                label = stringResource(R.string.blocking_report_1909_excerpt_label),
-                errorMessage =
-                    if (validation.showExcerptError) {
-                        stringResource(R.string.blocking_report_1909_excerpt_required)
-                    } else {
-                        null
-                    },
-                errorTestTag = "report_1909_excerpt_error",
-                maxLines = 3,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("report_1909_excerpt_input"),
             )
-            if (validation.showValidationHint) {
-                Text(
-                    text = stringResource(R.string.blocking_report_1909_validation_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("report_1909_validation_hint"),
-                )
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    enabled = !isSubmitting,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("report_1909_cancel_button"),
-                ) {
-                    Text(stringResource(R.string.blocking_cancel))
-                }
-                Button(
-                    onClick = {
-                        localSubmitAttempted = true
-                        onConfirmSend()
-                    },
-                    enabled = validation.canAttemptSubmit,
-                    shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = colors.error,
-                            contentColor = colors.onError,
-                        ),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("report_1909_confirm_send_button"),
-                ) {
-                    Text(
-                        if (isSubmitting) {
-                            stringResource(R.string.blocking_report_1909_queuing)
-                        } else {
-                            stringResource(R.string.blocking_report_1909_send_cta)
-                        },
-                    )
-                }
-            }
+            Report1909ActionButtons(
+                isSubmitting = isSubmitting,
+                canAttemptSubmit = validation.canAttemptSubmit,
+                onDismiss = requestDismiss,
+                onConfirmSend = {
+                    localSubmitAttempted = true
+                    onConfirmSend()
+                },
+            )
+        }
+    }
+
+    if (showDiscardConfirmDialog && hasUnsavedChanges && !isSubmitting) {
+        UnsavedChangesDiscardDialog(
+            dialogTestTag = "report_1909_discard_dialog",
+            confirmTestTag = "report_1909_discard_confirm_button",
+            dismissTestTag = "report_1909_discard_keep_button",
+            onConfirmDiscard = {
+                showDiscardConfirmDialog = false
+                onDismiss()
+            },
+            onKeepEditing = { showDiscardConfirmDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun Report1909FormFields(
+    draft: Report1909Draft,
+    validation: Report1909ValidationUiState,
+    errorMessage: String?,
+    onSenderChanged: (String) -> Unit,
+    onExcerptChanged: (String) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    if (errorMessage != null) {
+        AccessibleStatusBanner(
+            message = errorMessage,
+            severity = AccessibleStatusBannerSeverity.Error,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("report_1909_error_banner"),
+        )
+    }
+    PrivateSmsLabeledTextField(
+        value = draft.senderAddress,
+        onValueChange = onSenderChanged,
+        label = stringResource(R.string.blocking_report_1909_sender_label),
+        errorMessage =
+            if (validation.showSenderError) {
+                stringResource(R.string.blocking_report_1909_sender_required)
+            } else {
+                null
+            },
+        errorTestTag = "report_1909_sender_error",
+        singleLine = true,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("report_1909_sender_input"),
+    )
+    PrivateSmsLabeledTextField(
+        value = draft.messageExcerpt,
+        onValueChange = onExcerptChanged,
+        label = stringResource(R.string.blocking_report_1909_excerpt_label),
+        errorMessage =
+            if (validation.showExcerptError) {
+                stringResource(R.string.blocking_report_1909_excerpt_required)
+            } else {
+                null
+            },
+        errorTestTag = "report_1909_excerpt_error",
+        maxLines = 3,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("report_1909_excerpt_input"),
+    )
+    if (validation.showValidationHint) {
+        Text(
+            text = stringResource(R.string.blocking_report_1909_validation_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("report_1909_validation_hint"),
+        )
+    }
+}
+
+@Composable
+private fun Report1909ActionButtons(
+    isSubmitting: Boolean,
+    canAttemptSubmit: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmSend: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TextButton(
+            onClick = onDismiss,
+            enabled = !isSubmitting,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("report_1909_cancel_button"),
+        ) {
+            Text(stringResource(R.string.blocking_cancel))
+        }
+        Button(
+            onClick = onConfirmSend,
+            enabled = canAttemptSubmit,
+            shape = CircleShape,
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = colors.error,
+                    contentColor = colors.onError,
+                ),
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("report_1909_confirm_send_button"),
+        ) {
+            Text(
+                if (isSubmitting) {
+                    stringResource(R.string.blocking_report_1909_queuing)
+                } else {
+                    stringResource(R.string.blocking_report_1909_send_cta)
+                },
+            )
         }
     }
 }

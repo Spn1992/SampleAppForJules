@@ -36,8 +36,8 @@
     <string name="offline_search_filters_sheet_title">Search filters</string>
     <string name="offline_search_filters_sheet_done">Done</string>
     <string name="offline_search_filters_section_category">Category</string>
+    <string name="offline_search_filters_section_destination">Category &amp; folder</string>
     <string name="offline_search_filters_section_direction">Direction</string>
-    <string name="offline_search_filters_section_custom_folder">Custom folder</string>
     <string name="offline_search_filters_section_media">Media</string>
     <string name="offline_search_filters_section_sender_type">Sender type</string>
     <string name="offline_search_filters_section_date">Date range</string>
@@ -47,7 +47,7 @@
     <string name="offline_search_filter_direction_any">Any</string>
     <string name="offline_search_filter_direction_sent">Sent</string>
     <string name="offline_search_filter_direction_received">Received</string>
-    <string name="offline_search_filter_custom_folder_any">Any folder</string>
+    <string name="offline_search_filter_destination_any">Any</string>
     <string name="offline_search_filter_custom_folder_value">Folder: %1$s</string>
     <string name="offline_search_filter_media_any">Any media</string>
     <string name="offline_search_filter_media_images">Images</string>
