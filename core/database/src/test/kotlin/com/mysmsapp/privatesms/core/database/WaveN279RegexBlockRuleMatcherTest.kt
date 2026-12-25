@@ -239,5 +239,21 @@ class WaveN279RegexBlockRuleMatcherTest {
         override suspend fun getAllRules(): List<BlockRuleEntity> = emptyList()
 
         override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> = emptyList()
+
+        override suspend fun getRuleById(ruleId: String): BlockRuleEntity? = getAllRules().firstOrNull { it.ruleId == ruleId }
+
+        override suspend fun updateRuleEnabled(
+            ruleId: String,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int = 0
+
+        override suspend fun updateRulePattern(
+            ruleId: String,
+            ruleType: String,
+            pattern: String,
+            normalizedPattern: String,
+            updatedAtEpochMillis: Long,
+        ): Int = 0
     }
 }

@@ -40,6 +40,7 @@ internal class QuarantinedRuleMatchCache(
         val ruleType: String,
         val pattern: String,
         val normalizedPattern: String,
+        val isEnabled: Boolean,
     )
 
     private data class MessageMatchKey(
@@ -157,6 +158,7 @@ internal class QuarantinedRuleMatchCache(
                     ruleType = rule.ruleType,
                     pattern = rule.pattern,
                     normalizedPattern = rule.normalizedPattern,
+                    isEnabled = rule.isEnabled,
                 )
             }
         if (signatures != cachedRuleSignatures) {

@@ -180,6 +180,51 @@ class WaveAs5BlockingFixesTest {
 
         override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> = state.value.filter { it.ruleType == ruleType }
 
+        override suspend fun getRuleById(ruleId: String): BlockRuleEntity? = state.value.firstOrNull { it.ruleId == ruleId }
+
+        override suspend fun updateRuleEnabled(
+            ruleId: String,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            var updated = 0
+            state.value =
+                state.value.map { rule ->
+                    if (rule.ruleId == ruleId) {
+                        updated += 1
+                        rule.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
+                    } else {
+                        rule
+                    }
+                }
+            return updated
+        }
+
+        override suspend fun updateRulePattern(
+            ruleId: String,
+            ruleType: String,
+            pattern: String,
+            normalizedPattern: String,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            var updated = 0
+            state.value =
+                state.value.map { rule ->
+                    if (rule.ruleId == ruleId) {
+                        updated += 1
+                        rule.copy(
+                            ruleType = ruleType,
+                            pattern = pattern,
+                            normalizedPattern = normalizedPattern,
+                            updatedAtEpochMillis = updatedAtEpochMillis,
+                        )
+                    } else {
+                        rule
+                    }
+                }
+            return updated
+        }
+
         override suspend fun upsertRule(entity: BlockRuleEntity) {
             state.value = state.value.filterNot { it.ruleId == entity.ruleId } + entity
         }

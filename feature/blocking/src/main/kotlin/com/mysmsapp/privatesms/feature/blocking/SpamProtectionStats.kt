@@ -62,7 +62,7 @@ internal fun computeSpamProtectionStats(
         ruleBlockedCount = ruleBlocked,
         spamDetectedCount = spamDetected,
         unknownSenderCount = unknownSender,
-        activeRulesCount = rules.size,
+        activeRulesCount = rules.count { it.isEnabled },
         ruleHitCounts = hitCounts,
     )
 }

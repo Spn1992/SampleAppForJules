@@ -305,6 +305,7 @@ internal class StreamingDeviceBackupDataSource(
                         normalizedPattern = entity.normalizedPattern,
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        isEnabled = entity.isEnabled,
                     ),
                 )
             }
