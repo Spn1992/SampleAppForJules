@@ -289,6 +289,14 @@ object SettingsTestTags {
     fun renameFolderButton(folderId: String): String = "settings_rename_folder_$folderId"
 
     fun deleteFolderButton(folderId: String): String = "settings_delete_folder_$folderId"
+
+    fun moveFolderUpButton(folderId: String): String = "settings_move_folder_up_$folderId"
+
+    fun moveFolderDownButton(folderId: String): String = "settings_move_folder_down_$folderId"
+
+    fun folderIconOption(iconKey: String?): String = "settings_folder_icon_${iconKey ?: "none"}"
+
+    fun folderAccentOption(accentColorKey: String?): String = "settings_folder_accent_${accentColorKey ?: "default"}"
 }
 
 /**
@@ -752,7 +760,10 @@ fun SettingsRoute(
             onSelectSmsSendDelay = viewModel::onSelectSmsSendDelay,
             onSelectLeftSwipeOption = viewModel::onSelectLeftSwipeOption,
             onSelectRightSwipeOption = viewModel::onSelectRightSwipeOption,
-            onCreateCustomFolder = viewModel::onCreateCustomFolder,
+            onCreateCustomFolder = { viewModel.onCreateCustomFolder(it) },
+            onCreateCustomFolderWithStyle = viewModel::onCreateCustomFolder,
+            onUpdateCustomFolder = viewModel::onUpdateCustomFolder,
+            onMoveCustomFolder = viewModel::onMoveCustomFolder,
             onOpenBatteryOptimizationSettingsClick = viewModel::onOpenBatteryOptimizationSettingsClicked,
             onOpenExactAlarmSettingsClick = viewModel::onOpenExactAlarmSettingsClicked,
             onRefreshSystemHealthClick = viewModel::onRefreshSystemHealthClicked,
@@ -912,6 +923,17 @@ fun SettingsScreen(
     },
     onToggleGroupMmsDefault: (Boolean) -> Unit = {},
     onCreateCustomFolder: (String) -> Unit = {},
+    onCreateCustomFolderWithStyle: ((name: String, iconKey: String?, accentColorKey: String?) -> Unit)? = null,
+    onUpdateCustomFolder: (
+        (
+            folderId: String,
+            oldName: String,
+            newName: String,
+            iconKey: String?,
+            accentColorKey: String?,
+        ) -> Unit
+    )? = null,
+    onMoveCustomFolder: (folderId: String, moveUp: Boolean) -> Unit = { _, _ -> },
     onOpenBatteryOptimizationSettingsClick: () -> Unit = {},
     onOpenExactAlarmSettingsClick: () -> Unit = {},
     onRefreshSystemHealthClick: () -> Unit = {},
@@ -1539,6 +1561,9 @@ fun SettingsScreen(
                             onRenameCustomFolder = onRenameCustomFolder,
                             onResortAllMessages = onResortAllMessages,
                             onCreateCustomFolder = onCreateCustomFolder,
+                            onCreateCustomFolderWithStyle = onCreateCustomFolderWithStyle,
+                            onUpdateCustomFolder = onUpdateCustomFolder,
+                            onMoveCustomFolder = onMoveCustomFolder,
                             savedKeywordRules = uiState.savedKeywordRules,
                             onUpdateMoveRule = onUpdateMoveRule,
                             onSaveKeywordRule = onSaveKeywordRule,

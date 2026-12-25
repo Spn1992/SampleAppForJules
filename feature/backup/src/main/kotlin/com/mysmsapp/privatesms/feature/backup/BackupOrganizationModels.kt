@@ -327,6 +327,9 @@ data class CustomFolderBackupRecord(
     val normalizedName: String,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    val iconKey: String? = null,
+    val accentColorKey: String? = null,
+    val sortOrder: Int = 0,
 )
 
 @Serializable

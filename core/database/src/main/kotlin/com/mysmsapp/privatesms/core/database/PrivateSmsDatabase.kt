@@ -2845,6 +2845,53 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v49 -> v50: Non-destructive additive migration adding nullable `icon_key` (`TEXT`),
+     * nullable `accent_color_key` (`TEXT`), and `sort_order` (`INTEGER NOT NULL DEFAULT 0`)
+     * to `custom_folders`, deterministically backfilling `sort_order` from alphabetical order.
+     */
+    val MIGRATION_49_50: Migration =
+        object : Migration(49, 50) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`custom_folders`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("icon_key" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `custom_folders` ADD COLUMN `icon_key` TEXT")
+                }
+                if ("accent_color_key" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `custom_folders` ADD COLUMN `accent_color_key` TEXT")
+                }
+                if ("sort_order" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `custom_folders` ADD COLUMN `sort_order` INTEGER NOT NULL DEFAULT 0",
+                    )
+                    val orderedFolderIds = mutableListOf<String>()
+                    db
+                        .query(
+                            "SELECT `folder_id` FROM `custom_folders` " +
+                                "ORDER BY `display_name` COLLATE NOCASE ASC, `folder_id` ASC",
+                        ).use { cursor ->
+                            while (cursor.moveToNext()) {
+                                orderedFolderIds += cursor.getString(0)
+                            }
+                        }
+                    orderedFolderIds.forEachIndexed { index, folderId ->
+                        db.execSQL(
+                            "UPDATE `custom_folders` SET `sort_order` = ? WHERE `folder_id` = ?",
+                            arrayOf<Any>(index, folderId),
+                        )
+                    }
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2895,6 +2942,7 @@ object DatabaseMigrations {
             MIGRATION_46_47,
             MIGRATION_47_48,
             MIGRATION_48_49,
+            MIGRATION_49_50,
         )
 }
 
@@ -2939,7 +2987,7 @@ object DatabaseMigrations {
         PinnedMessageEntity::class,
         ThreadAutoDeleteEntity::class,
     ],
-    version = 49,
+    version = 50,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

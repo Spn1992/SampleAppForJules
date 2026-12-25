@@ -5336,6 +5336,8 @@ class LiveConversationViewModel(
         val dao = customFolderDao ?: return
         val normalized = trimmed.lowercase(Locale.ROOT)
         val existing = dao.getByNormalizedName(normalized)
+        val sortOrder =
+            existing?.sortOrder ?: ((dao.getAllFolders().maxOfOrNull { it.sortOrder } ?: -1) + 1)
         dao.upsertFolder(
             CustomFolderEntity(
                 folderId = existing?.folderId ?: "folder_${UUID.randomUUID().toString().take(8)}",
@@ -5343,6 +5345,9 @@ class LiveConversationViewModel(
                 normalizedName = normalized,
                 createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
                 updatedAtEpochMillis = nowMillis,
+                iconKey = existing?.iconKey,
+                accentColorKey = existing?.accentColorKey,
+                sortOrder = sortOrder,
             ),
         )
     }

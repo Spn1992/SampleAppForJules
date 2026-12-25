@@ -184,6 +184,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFlo
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
+import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderPalette
+import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderStyle
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
@@ -1456,17 +1458,29 @@ class MainActivity : FragmentActivity() {
                                     val defaultInboxTab by defaultInboxTabFlow.collectAsStateWithLifecycle(
                                         initialValue = InboxFilterTab.ALL_MESSAGES,
                                     )
-                                    val customFoldersFlow =
+                                    val customFolderEntitiesFlow =
                                         remember {
                                             lazyIoFlow {
-                                                customFolderDao.get().observeAllFolders().map { folders ->
-                                                    folders.map { it.displayName }
-                                                }
+                                                customFolderDao.get().observeAllFolders()
                                             }
                                         }
-                                    val customFolders by customFoldersFlow.collectAsStateWithLifecycle(
+                                    val customFolderEntities by customFolderEntitiesFlow.collectAsStateWithLifecycle(
                                         initialValue = emptyList(),
                                     )
+                                    val customFolders =
+                                        remember(customFolderEntities) {
+                                            customFolderEntities.map { it.displayName }
+                                        }
+                                    val customFolderStyles =
+                                        remember(customFolderEntities) {
+                                            customFolderEntities.associate { entity ->
+                                                entity.normalizedName to
+                                                    CustomFolderStyle(
+                                                        iconKey = entity.iconKey,
+                                                        accentColorKey = entity.accentColorKey,
+                                                    )
+                                            }
+                                        }
 
                                     LaunchedEffect(threads) {
                                         val activeRetryableKeys =
@@ -1736,6 +1750,7 @@ class MainActivity : FragmentActivity() {
                                         defaultInboxTab = defaultInboxTab,
                                         onStarredTabActiveChange = { isStarredInboxTabActive = it },
                                         customFolders = customFolders,
+                                        customFolderStyles = customFolderStyles,
                                         previewDensity = previewDensity,
                                         unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
                                         vaultTrashInventory = vaultInventory,
@@ -3749,6 +3764,7 @@ internal fun MainWorkspaceShell(
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     onStarredTabActiveChange: (Boolean) -> Unit = {},
     customFolders: List<String> = emptyList(),
+    customFolderStyles: Map<String, CustomFolderStyle> = emptyMap(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
     unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
@@ -3847,6 +3863,7 @@ internal fun MainWorkspaceShell(
                                 defaultInboxTab = defaultInboxTab,
                                 onStarredTabActiveChange = onStarredTabActiveChange,
                                 customFolders = customFolders,
+                                customFolderStyles = customFolderStyles,
                                 previewDensity = previewDensity,
                                 unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
                                 vaultTrashInventory = vaultTrashInventory,
@@ -3978,6 +3995,7 @@ fun InboxHomeScreen(
     starredMessages: List<InboxStarredMessageItem> = emptyList(),
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     customFolders: List<String> = emptyList(),
+    customFolderStyles: Map<String, CustomFolderStyle> = emptyMap(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
     unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
     onOpenComposeClick: () -> Unit = {},
@@ -4763,10 +4781,14 @@ fun InboxHomeScreen(
                     }
                     effectiveCustomFolders.forEach { folderName ->
                         val isSelected = selectedCustomFolder.equals(folderName, ignoreCase = true)
+                        val folderStyle =
+                            CustomFolderPalette.normalizeKey(folderName)?.let { customFolderStyles[it] }
                         InboxCategoryChip(
                             label = folderName,
                             isSelected = isSelected,
                             unreadCount = tabUnreadCounts.countForCustomFolder(folderName),
+                            iconKey = folderStyle?.iconKey,
+                            accentColorKey = folderStyle?.accentColorKey,
                             onClick = { selectedCustomFolder = folderName },
                             modifier = Modifier.testTag(InboxTestTags.customFolderChip(folderName)),
                         )
@@ -5516,16 +5538,59 @@ private fun PrimaryBottomNavTab.toPrimarySectionTab(): PrimarySectionTab =
         PrimaryBottomNavTab.SEARCH -> PrimarySectionTab.SEARCH
     }
 
+private data class InboxCategoryChipVisuals(
+    val containerColor: Color,
+    val labelColor: Color,
+    val iconTint: Color,
+    val border: BorderStroke?,
+)
+
 @Composable
-private fun InboxCategoryChip(
+private fun resolveInboxCategoryChipVisuals(
+    isSelected: Boolean,
+    resolvedAccent: com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderAccentOption?,
+    isDarkTheme: Boolean,
+): InboxCategoryChipVisuals {
+    val extended = LocalPrivateSmsExtendedColors.current
+    if (isSelected) {
+        val container = resolvedAccent?.selectedContainer(isDarkTheme) ?: MaterialTheme.colorScheme.secondaryContainer
+        val content = resolvedAccent?.selectedContent(isDarkTheme) ?: MaterialTheme.colorScheme.primary
+        return InboxCategoryChipVisuals(
+            containerColor = container,
+            labelColor = content,
+            iconTint = content,
+            border = null,
+        )
+    }
+    val accentIndicator = resolvedAccent?.indicator(isDarkTheme)
+    return InboxCategoryChipVisuals(
+        containerColor = MaterialTheme.colorScheme.surface,
+        labelColor = extended.subtleText,
+        iconTint = accentIndicator ?: extended.subtleText,
+        border =
+            if (accentIndicator != null) {
+                BorderStroke(1.5.dp, accentIndicator)
+            } else {
+                BorderStroke(1.dp, extended.controlBorder)
+            },
+    )
+}
+
+@Composable
+internal fun InboxCategoryChip(
     label: String,
     isSelected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     unreadCount: Int = 0,
     role: Role = Role.Tab,
+    iconKey: String? = null,
+    accentColorKey: String? = null,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
+    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val resolvedIcon = CustomFolderPalette.resolveIcon(iconKey)
+    val resolvedAccent = CustomFolderPalette.resolveAccentColor(accentColorKey)
+    val visuals = resolveInboxCategoryChipVisuals(isSelected, resolvedAccent, isDarkTheme)
     val chipContentDescription =
         InboxUnreadBadgeCalculator.buildTabUnreadContentDescription(
             tabLabel = label,
@@ -5544,36 +5609,37 @@ private fun InboxCategoryChip(
                     onClick = onClick,
                 ),
         shape = CircleShape,
-        color =
-            if (isSelected) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-        border =
-            if (isSelected) {
-                null
-            } else {
-                BorderStroke(1.dp, extended.controlBorder)
-            },
+        color = visuals.containerColor,
+        border = visuals.border,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (resolvedIcon != null) {
+                Icon(
+                    imageVector = resolvedIcon.imageVector,
+                    contentDescription = null,
+                    tint = visuals.iconTint,
+                    modifier = Modifier.size(16.dp),
+                )
+            } else if (resolvedAccent != null && !isSelected) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(resolvedAccent.indicator(isDarkTheme)),
+                )
+            }
             Text(
                 text = label,
                 style =
                     MaterialTheme.typography.labelLarge.copy(
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                     ),
-                color =
-                    if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        extended.subtleText
-                    },
+                color = visuals.labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
