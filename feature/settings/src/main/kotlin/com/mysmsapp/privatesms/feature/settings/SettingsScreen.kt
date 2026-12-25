@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.settings
 
 import android.Manifest
@@ -11,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -67,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -83,6 +88,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
@@ -124,6 +130,13 @@ object SettingsTestTags {
     const val SETTINGS_OPEN_APP_ICON_DISGUISE_BUTTON = "settings_open_app_icon_disguise_button"
     const val SETTINGS_SWIPE_GESTURES_CARD = "settings_swipe_gestures_card"
     const val SETTINGS_APPEARANCE_CARD = "settings_appearance_card"
+    const val SETTINGS_APPEARANCE_CHAT_PREVIEW = "settings_appearance_chat_preview"
+    const val SETTINGS_APPEARANCE_PREVIEW_INCOMING_BUBBLE = "settings_appearance_preview_incoming_bubble"
+    const val SETTINGS_APPEARANCE_PREVIEW_OUTGOING_BUBBLE = "settings_appearance_preview_outgoing_bubble"
+    const val SETTINGS_APPEARANCE_PREVIEW_INCOMING_TEXT = "settings_appearance_preview_incoming_text"
+    const val SETTINGS_APPEARANCE_PREVIEW_OUTGOING_TEXT = "settings_appearance_preview_outgoing_text"
+    const val SETTINGS_APPEARANCE_PREVIEW_INCOMING_TIME = "settings_appearance_preview_incoming_time"
+    const val SETTINGS_APPEARANCE_PREVIEW_OUTGOING_TIME = "settings_appearance_preview_outgoing_time"
     const val SETTINGS_DYNAMIC_COLOR_SWITCH = "settings_dynamic_color_switch"
     const val SETTINGS_NETWORK_ACCESS_SUMMARY = "settings_network_access_summary"
     const val SETTINGS_DEFAULT_TAB_CARD = "settings_default_tab_card"
@@ -1884,6 +1897,12 @@ internal fun SettingsAppearanceCard(
                 )
             }
 
+            AppearanceChatPreviewBox(
+                selectedPreference = selectedPreference,
+                selectedChatFontSize = selectedChatFontSize,
+                dynamicColor = dynamicColor,
+            )
+
             FlowRow(
                 modifier =
                     Modifier
@@ -1952,6 +1971,158 @@ internal fun SettingsAppearanceCard(
                     onCheckedChange = onToggleDynamicColor,
                     modifier = Modifier.testTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AppearanceChatPreviewBox(
+    selectedPreference: ThemePreference,
+    selectedChatFontSize: ChatFontSizeOption,
+    dynamicColor: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val themeLabel =
+        when (selectedPreference) {
+            ThemePreference.SYSTEM -> stringResource(R.string.settings_appearance_mode_system)
+            ThemePreference.LIGHT -> stringResource(R.string.settings_appearance_mode_light)
+            ThemePreference.DARK -> stringResource(R.string.settings_appearance_mode_dark)
+            ThemePreference.AMOLED -> stringResource(R.string.settings_appearance_mode_amoled)
+        }
+    val fontSizeLabel = selectedChatFontSize.localizedLabel()
+    val previewCd =
+        if (dynamicColor) {
+            stringResource(
+                R.string.settings_appearance_preview_dynamic_cd_format,
+                themeLabel,
+                fontSizeLabel,
+            )
+        } else {
+            stringResource(
+                R.string.settings_appearance_preview_cd_format,
+                themeLabel,
+                fontSizeLabel,
+            )
+        }
+
+    MySmsTheme(
+        themePreference = selectedPreference,
+        dynamicColor = dynamicColor,
+    ) {
+        val colorScheme = MaterialTheme.colorScheme
+        val extendedColors = LocalPrivateSmsExtendedColors.current
+        val scaleFactor = selectedChatFontSize.scaleFactor
+        val baseBodyStyle = MaterialTheme.typography.bodyMedium
+        val scaledBodyStyle =
+            baseBodyStyle.copy(
+                fontSize = baseBodyStyle.fontSize * scaleFactor,
+                lineHeight = baseBodyStyle.lineHeight * scaleFactor,
+            )
+        val baseTimeStyle = MaterialTheme.typography.labelSmall
+        val scaledTimeStyle =
+            baseTimeStyle.copy(
+                fontSize = baseTimeStyle.fontSize * scaleFactor,
+                lineHeight = baseTimeStyle.lineHeight * scaleFactor,
+            )
+        val incomingBubbleShape =
+            MaterialTheme.shapes.large.copy(
+                topStart = MaterialTheme.shapes.extraSmall.topStart,
+            )
+        val outgoingBubbleShape =
+            MaterialTheme.shapes.large.copy(
+                topEnd = MaterialTheme.shapes.extraSmall.topEnd,
+            )
+
+        Surface(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .testTag(SettingsTestTags.SETTINGS_APPEARANCE_CHAT_PREVIEW)
+                    .clearAndSetSemantics {
+                        contentDescription = previewCd
+                    },
+            shape = MaterialTheme.shapes.large,
+            color = colorScheme.background,
+            border = BorderStroke(1.dp, extendedColors.cardBorder),
+        ) {
+            BoxWithConstraints(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+            ) {
+                val bubbleMaxWidth = minOf(maxWidth * 0.85f, 260.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Surface(
+                            modifier =
+                                Modifier
+                                    .widthIn(max = bubbleMaxWidth)
+                                    .testTag(SettingsTestTags.SETTINGS_APPEARANCE_PREVIEW_INCOMING_BUBBLE),
+                            shape = incomingBubbleShape,
+                            color = colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, extendedColors.controlBorder),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_appearance_preview_incoming_message),
+                                    modifier = Modifier.testTag(SettingsTestTags.SETTINGS_APPEARANCE_PREVIEW_INCOMING_TEXT),
+                                    style = scaledBodyStyle,
+                                    color = colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_appearance_preview_incoming_time),
+                                    modifier = Modifier.testTag(SettingsTestTags.SETTINGS_APPEARANCE_PREVIEW_INCOMING_TIME),
+                                    style = scaledTimeStyle,
+                                    color = extendedColors.subtleText,
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        Surface(
+                            modifier =
+                                Modifier
+                                    .widthIn(max = bubbleMaxWidth)
+                                    .testTag(SettingsTestTags.SETTINGS_APPEARANCE_PREVIEW_OUTGOING_BUBBLE),
+                            shape = outgoingBubbleShape,
+                            color = extendedColors.prominentContainer.container,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_appearance_preview_outgoing_message),
+                                    modifier = Modifier.testTag(SettingsTestTags.SETTINGS_APPEARANCE_PREVIEW_OUTGOING_TEXT),
+                                    style = scaledBodyStyle,
+                                    color = extendedColors.prominentContainer.content,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_appearance_preview_outgoing_time),
+                                    modifier = Modifier.testTag(SettingsTestTags.SETTINGS_APPEARANCE_PREVIEW_OUTGOING_TIME),
+                                    style = scaledTimeStyle,
+                                    color = extendedColors.prominentContainer.content.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

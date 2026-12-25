@@ -177,6 +177,12 @@
     <string name="settings_appearance_mode_light">Light</string>
     <string name="settings_appearance_mode_dark">Dark</string>
     <string name="settings_appearance_mode_amoled">AMOLED</string>
+    <string name="settings_appearance_preview_incoming_message">Hey! How does this look?</string>
+    <string name="settings_appearance_preview_incoming_time">9:41 AM</string>
+    <string name="settings_appearance_preview_outgoing_message">Clean and easy to read.</string>
+    <string name="settings_appearance_preview_outgoing_time">9:42 AM</string>
+    <string name="settings_appearance_preview_cd_format">Live chat preview. Theme: %1$s. Text size: %2$s.</string>
+    <string name="settings_appearance_preview_dynamic_cd_format">Live chat preview. Theme: %1$s with dynamic colour. Text size: %2$s.</string>
     <string name="settings_dynamic_color_title">Dynamic colour</string>
     <string name="settings_dynamic_color_subtitle">Match wallpaper colours on Android 12+</string>
     <string name="settings_summary_network_access_offline">Network access: Disabled (offline-only build)</string>

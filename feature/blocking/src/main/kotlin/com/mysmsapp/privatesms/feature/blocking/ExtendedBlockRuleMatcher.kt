@@ -25,7 +25,7 @@ enum class BlockingRuleKind(
     WILDCARD("WILDCARD", BlockRuleType.PREFIX, isExtended = true, fallbackDisplayLabel = "Wildcard"),
     NON_NUMERIC("NON_NUMERIC", BlockRuleType.HEADER, isExtended = true, fallbackDisplayLabel = "Non-numeric"),
     INTERNATIONAL_PREFIX("INTERNATIONAL_PREFIX", BlockRuleType.PREFIX, isExtended = true, fallbackDisplayLabel = "Intl prefix"),
-    REGEX("REGEX", BlockRuleType.KEYWORD, isExtended = true, fallbackDisplayLabel = "Regex"),
+    REGEX("REGEX", BlockRuleType.KEYWORD, isExtended = true, fallbackDisplayLabel = "Advanced pattern"),
     ;
 
     companion object {
@@ -219,7 +219,7 @@ internal object ExtendedBlockRuleMatcher {
 
                     RegexRuleValidationError.TOO_LONG ->
                         ExtendedRuleValidationResult.Invalid(
-                            message = "Regex pattern must be 120 characters or fewer.",
+                            message = "Pattern must be 120 characters or fewer.",
                             messageRes = BlockingTextResource.Plain(R.string.blocking_error_regex_too_long),
                         )
 
@@ -229,14 +229,16 @@ internal object ExtendedBlockRuleMatcher {
                     ->
                         ExtendedRuleValidationResult.Invalid(
                             message =
-                                "Unsafe regex pattern: nested quantifiers, backreferences, " +
-                                    "and lookarounds are not allowed.",
+                                "This pattern is too complex to run safely. " +
+                                    "Simplify repeated or grouped parts and try again.",
                             messageRes = BlockingTextResource.Plain(R.string.blocking_error_regex_unsafe),
                         )
 
                     RegexRuleValidationError.INVALID_SYNTAX ->
                         ExtendedRuleValidationResult.Invalid(
-                            message = "Enter a valid regular expression.",
+                            message =
+                                "This pattern could not be understood. " +
+                                    "Check for unmatched brackets or symbols and try again.",
                             messageRes = BlockingTextResource.Plain(R.string.blocking_error_regex_syntax),
                         )
                 }
