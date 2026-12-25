@@ -283,6 +283,7 @@ internal fun ConversationSnoozeBanner(
         severity = AccessibleStatusBannerSeverity.Info,
         leadingIcon = Icons.Outlined.NotificationsOff,
         leadingIconContentDescription = null,
+        hasInteractiveTrailingContent = true,
         trailingContent = {
             TextButton(
                 onClick = onUnsnooze,

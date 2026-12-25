@@ -100,6 +100,8 @@ object PassbookBudgetTestTags {
 
     fun alertBanner(scopeKey: String): String = "passbook_budget_alert_$scopeKey"
 
+    fun alertStatus(scopeKey: String): String = "passbook_budget_alert_status_$scopeKey"
+
     fun alertScopeNote(scopeKey: String): String = "passbook_budget_alert_scope_note_$scopeKey"
 
     fun alertDismiss(scopeKey: String): String = "passbook_budget_alert_dismiss_$scopeKey"
@@ -279,7 +281,6 @@ internal fun PassbookMonthlyBudgetSummaryCard(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite }
                             .testTag(PassbookBudgetTestTags.NON_MONTHLY_BUDGET_SCOPE_NOTICE),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -287,6 +288,7 @@ internal fun PassbookMonthlyBudgetSummaryCard(
                         text = stringResource(R.string.passbook_budget_monthly_only_notice),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     PrivateSmsOutlinedButton(
                         onClick = onSwitchToMonth,
@@ -525,12 +527,7 @@ internal fun PassbookBudgetAlertBannerItem(
         modifier =
             modifier
                 .fillMaxWidth()
-                .semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    if (copy.bannerCd != null) {
-                        contentDescription = copy.bannerCd
-                    }
-                }.testTag(PassbookBudgetTestTags.alertBanner(alert.scopeKey)),
+                .testTag(PassbookBudgetTestTags.alertBanner(alert.scopeKey)),
     ) {
         Row(
             modifier =
@@ -547,7 +544,15 @@ internal fun PassbookBudgetAlertBannerItem(
                 modifier = Modifier.size(20.dp),
             )
             Column(
-                modifier = Modifier.weight(1f),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            if (copy.bannerCd != null) {
+                                contentDescription = copy.bannerCd
+                            }
+                        }.testTag(PassbookBudgetTestTags.alertStatus(alert.scopeKey)),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(

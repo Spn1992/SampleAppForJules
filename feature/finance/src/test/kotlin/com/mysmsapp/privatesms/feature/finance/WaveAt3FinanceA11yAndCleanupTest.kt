@@ -348,7 +348,16 @@ class WaveAt3FinanceA11yAndCleanupTest {
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("upcoming_autopay_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag("upcoming_autopay_header")
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag("mandate_row_SMS-M-A11Y")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
 
         val hideBtn = composeRule.onNodeWithTag("toggle_hide_balances")
         assertEquals("Balances visible", hideBtn.fetchSemanticsNode().config[SemanticsProperties.StateDescription])

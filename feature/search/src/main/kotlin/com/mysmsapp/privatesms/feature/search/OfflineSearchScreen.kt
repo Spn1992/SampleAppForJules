@@ -735,6 +735,7 @@ private fun OfflineSearchErrorBanner(
         message = errorMessage,
         severity = AccessibleStatusBannerSeverity.Error,
         modifier = Modifier.testTag("offline_search_error_state"),
+        hasInteractiveTrailingContent = !stackActions,
         trailingContent = if (stackActions) null else retryButton,
         actionsContent = if (stackActions) ({ retryButton() }) else null,
     )

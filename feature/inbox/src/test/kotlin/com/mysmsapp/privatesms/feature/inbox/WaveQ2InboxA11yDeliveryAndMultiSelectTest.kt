@@ -152,13 +152,25 @@ class WaveQ2InboxA11yDeliveryAndMultiSelectTest {
         composeRule
             .onNodeWithTag("conversation_action_feedback_banner")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText("Message copied")
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         composeRule
             .onNodeWithTag("conversation_mms_status_banner")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText("MMS attachment exceeds carrier limit")
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
         composeRule
             .onNodeWithTag("conversation_schedule_confirmation_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText("Scheduled for tomorrow 9:00 AM")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }

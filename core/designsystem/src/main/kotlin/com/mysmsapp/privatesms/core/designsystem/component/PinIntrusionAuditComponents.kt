@@ -136,6 +136,7 @@ fun PinIntrusionAlertBanner(
             ),
         severity = AccessibleStatusBannerSeverity.SecurityAlert,
         leadingIcon = Icons.Outlined.GppMaybe,
+        hasInteractiveTrailingContent = true,
         trailingContent = {
             IconButton(
                 onClick = onDismiss,

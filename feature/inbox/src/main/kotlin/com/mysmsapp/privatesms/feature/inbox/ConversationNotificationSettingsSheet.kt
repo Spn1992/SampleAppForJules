@@ -420,6 +420,7 @@ private fun ActiveMuteExpiryBanner(
         severity = AccessibleStatusBannerSeverity.Info,
         liveRegionMode = LiveRegionMode.Polite,
         modifier = Modifier.testTag("chat_notif_mute_expiry_banner"),
+        hasInteractiveTrailingContent = true,
         trailingContent = {
             OutlinedButton(
                 onClick = onUnmute,

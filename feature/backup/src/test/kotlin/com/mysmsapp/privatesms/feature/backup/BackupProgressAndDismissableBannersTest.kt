@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -139,6 +141,59 @@ class BackupProgressAndDismissableBannersTest {
 
         assertEquals(0, toggleCalls)
         assertEquals(0, reconnectCalls)
+    }
+
+    @Test
+    fun driveOAuthWarningBanner_scopesLiveRegionToMessageAndKeepsReconnectButtonSeparate() {
+        var reconnectCalls = 0
+        val warningMessage = "Google Drive authorization expired."
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state =
+                        BackupSettingsUiState(
+                            isDriveSupportedInFlavor = true,
+                            driveStatus =
+                                DriveSyncStatus(
+                                    enabled = true,
+                                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                                ),
+                            isAuthorizingDrive = false,
+                            driveBannerAlert =
+                                DriveBannerAlert(
+                                    healthState = DriveTokenHealthState.AUTH_ERROR,
+                                    message = warningMessage,
+                                ),
+                        ),
+                    onReconnectDriveOAuth = { reconnectCalls++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("drive_oauth_warning_banner")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText(warningMessage)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag("drive_reconnect_btn")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .performClick()
+        assertEquals(1, reconnectCalls)
     }
 
     @Test

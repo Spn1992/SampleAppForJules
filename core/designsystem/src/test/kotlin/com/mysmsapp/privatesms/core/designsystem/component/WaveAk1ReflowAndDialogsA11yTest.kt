@@ -526,14 +526,12 @@ class WaveAk1ReflowAndDialogsA11yTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("narrow_banner").assertIsDisplayed()
         composeRule
-            .onNodeWithTag("narrow_banner")
+            .onNodeWithText("Default SMS access is required to send messages.")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule
-            .onNodeWithTag("banner_trailing_action", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .performClick()
+        composeRule.onNodeWithTag("banner_trailing_action").assertIsDisplayed().performClick()
         assertTrue(clicked)
     }
 

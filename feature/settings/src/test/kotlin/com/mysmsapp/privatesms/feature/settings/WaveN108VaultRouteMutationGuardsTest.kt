@@ -454,7 +454,14 @@ class WaveN108VaultRouteMutationGuardsTest {
         composeRule
             .onNodeWithTag("offboarding_status_banner")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("offboarding_status_banner_dismiss")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         assertEquals(0, pickerLaunchCount.get())
 
         // Clear fault and tap Retry -> restores thread, navigates to Hub, and launches system SMS picker.
