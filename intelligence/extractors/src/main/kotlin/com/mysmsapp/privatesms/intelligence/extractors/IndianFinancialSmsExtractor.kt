@@ -779,19 +779,24 @@ class IndianFinancialSmsExtractor(
                     ?.value
             }
         if (rawDate != null) {
-            val year =
+            val receiptDate =
                 Instant
                     .ofEpochMilli(fallbackSmsTimestamp)
                     .atZone(INDIA_ZONE)
-                    .year
-            val cacheKey = "$rawDate|$year"
+                    .toLocalDate()
+            val cacheKey = "$rawDate|$receiptDate"
             scheduledDateCache[cacheKey]?.let { return it }
-            SmsDateFormatter.parseIndianDateToEpochMillis(rawDate, defaultYear = year)?.let { epoch ->
-                if (scheduledDateCache.size < MAX_MERCHANT_CACHE_ENTRIES) {
-                    scheduledDateCache.putIfAbsent(cacheKey, epoch)
+            SmsDateFormatter
+                .parseIndianDateToEpochMillis(
+                    dateToken = rawDate,
+                    defaultYear = receiptDate.year,
+                    referenceEpochMillis = fallbackSmsTimestamp,
+                )?.let { epoch ->
+                    if (scheduledDateCache.size < MAX_MERCHANT_CACHE_ENTRIES) {
+                        scheduledDateCache.putIfAbsent(cacheKey, epoch)
+                    }
+                    return epoch
                 }
-                return epoch
-            }
         }
         return null
     }
@@ -1092,11 +1097,11 @@ class IndianFinancialSmsExtractor(
             )
         private val SCHEDULED_DATE_LOWER_REGEX =
             Regex(
-                "(?:will be debited on|debited on|scheduled (?:for|on)|on)\\s+(\\d{1,2}[/-][a-z]{3}(?:[/-]\\d{4})?|\\d{1,2}\\s+[a-z]{3}(?:\\s+\\d{4})?|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})",
+                "(?:will be debited on|debited on|scheduled (?:for|on)|on)\\s+(\\d{1,2}[/-][a-z]{3}(?:[/-](?:\\d{4}|\\d{2})(?!\\d))?|\\d{1,2}\\s+[a-z]{3}(?:\\s+(?:\\d{4}|\\d{2})(?!\\d))?|\\d{1,2}[/-]\\d{1,2}[/-](?:\\d{4}|\\d{2})(?!\\d))",
             )
         private val SCHEDULED_DATE_REGEX =
             Regex(
-                "(?:will be debited on|debited on|scheduled (?:for|on)|on)\\s+(\\d{1,2}[/-][A-Za-z]{3}(?:[/-]\\d{4})?|\\d{1,2}\\s+[A-Za-z]{3}(?:\\s+\\d{4})?|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})",
+                "(?:will be debited on|debited on|scheduled (?:for|on)|on)\\s+(\\d{1,2}[/-][A-Za-z]{3}(?:[/-](?:\\d{4}|\\d{2})(?!\\d))?|\\d{1,2}\\s+[A-Za-z]{3}(?:\\s+(?:\\d{4}|\\d{2})(?!\\d))?|\\d{1,2}[/-]\\d{1,2}[/-](?:\\d{4}|\\d{2})(?!\\d))",
                 RegexOption.IGNORE_CASE,
             )
 
