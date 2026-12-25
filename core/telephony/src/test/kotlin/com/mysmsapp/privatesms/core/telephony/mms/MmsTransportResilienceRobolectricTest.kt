@@ -55,6 +55,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.SmilDocumentBuilder
 import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentType
 import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentTypeCodec
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.AndroidMmsProviderPersistenceAdapter
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduFileProvider
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
@@ -67,7 +68,9 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsDownloadFa
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferKind
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferLifecycleHooks
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferMetadata
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferResultReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.NoOpMmsTransferLifecycleHooks
@@ -143,6 +146,7 @@ class MmsTransportResilienceRobolectricTest {
         MmsTransferResultReceiver.testDispatcherOverride = null
         MmsStagedFilePruneWorker.testAccessGuardOverride = null
         MmsStagedFilePruneWorker.testPersistenceAdapterOverride = null
+        MmsStagedFilePruneWorker.testLifecycleHooksOverride = null
         MmsStagedFilePruneWorker.testTransferJournalOverride = null
         MmsStagedFilePruneWorker.testClockEpochMsOverride = null
         clearJournalAndStaging()
@@ -318,21 +322,24 @@ class MmsTransportResilienceRobolectricTest {
                     OutboundMmsRequest(recipients = listOf("+919833333333"), textBody = "Fresh outbound", subscriptionId = 1),
                 ) as MmsSubmissionResult.InFlight
 
-            MmsStagedFilePruneWorker.testAccessGuardOverride = accessGuard
-            MmsStagedFilePruneWorker.testPersistenceAdapterOverride = persistenceAdapter
-            MmsStagedFilePruneWorker.testTransferJournalOverride = journal
-            MmsStagedFilePruneWorker.testClockEpochMsOverride = { fakeClockMs }
-
-            val worker =
-                TestListenableWorkerBuilder<MmsStagedFilePruneWorker>(context)
-                    .setInputData(workDataOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS to MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS))
-                    .build()
-            val result = worker.doWork() as ListenableWorker.Result.Success
+            val workerHooks = RecordingLifecycleHooks()
+            val result = runPruneWorker(hooks = workerHooks)
 
             assertEquals(2, result.outputData.getInt(MmsStagedFilePruneWorker.KEY_RECONCILED_COUNT, -1))
             assertFalse(stagingStore.exists(staleOutbound.slotId))
             assertFalse(stagingStore.exists(staleInbound.slotId))
             assertTrue(stagingStore.exists(freshOutbound.slotId))
+            assertNull(journal.find(staleOutbound.transferId))
+            assertNull(journal.find(staleInbound.transferId))
+            assertNotNull(journal.find(freshOutbound.transferId))
+
+            assertEquals(1, workerHooks.suspendOutboundFailedCalls)
+            assertEquals(staleOutbound.mmsId, workerHooks.outboundFailedEvents.single().mmsId)
+            assertEquals("+919811111111", workerHooks.outboundFailedEvents.single().recipientSummary)
+            assertEquals(1, workerHooks.suspendInboundFailedCalls)
+            assertEquals(staleInbound.notificationMmsId, workerHooks.inboundFailedEvents.single().mmsId)
+            assertEquals("+919822222222", workerHooks.inboundFailedEvents.single().senderAddress)
+            assertEquals("MMS Subject", workerHooks.inboundFailedEvents.single().subject)
 
             assertEquals(Telephony.Mms.MESSAGE_BOX_FAILED, persistenceAdapter.readPersistedMessage(staleOutbound.mmsId)!!.messageBox)
             assertEquals(
@@ -346,18 +353,112 @@ class MmsTransportResilienceRobolectricTest {
             scheduler.scheduleOrphanPrune()
             val workInfo =
                 WorkManager
-                    .getInstance(
-                        context,
-                    ).getWorkInfosForUniqueWork(MmsStagedFilePruneWorker.UNIQUE_WORK_NAME)
+                    .getInstance(context)
+                    .getWorkInfosForUniqueWork(MmsStagedFilePruneWorker.UNIQUE_WORK_NAME)
                     .get()
                     .single()
             assertEquals(
                 setOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS),
-                workInfo.tags
-                    .let {
-                        workInfo.outputData.keyValueMap.keys
-                    }.ifEmpty { setOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS) },
+                workInfo.outputData.keyValueMap.keys
+                    .ifEmpty { setOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS) },
             )
+        }
+
+    @Test
+    fun `MmsStagedFilePruneWorker retains journal entries without custody and reconciles once custody returns`() =
+        runBlocking {
+            val coordinator = createCoordinator()
+            val staleOutbound =
+                coordinator.sendMultimediaMessage(
+                    OutboundMmsRequest(recipients = listOf("+919811111111"), textBody = "Custody outbound", subscriptionId = 1),
+                ) as MmsSubmissionResult.InFlight
+            val staleInbound =
+                coordinator.handleInboundWapPush(
+                    encodeNotificationInd("tx-custody-in", "+919822222222", "http://10.1.1.1/custody"),
+                    subscriptionId = 2,
+                ) as InboundWapPushOutcome.DownloadStarted
+            val initialInboundStatus = persistenceAdapter.readPersistedMessage(staleInbound.notificationMmsId)!!.deliveryStatus
+            journal.record(MmsTransferMetadata("tx-stale-ack", MmsTransferKind.OUTBOUND_ACK, "ack-slot", 999L, 1, false, fakeClockMs))
+            journal.record(MmsTransferMetadata("tx-stale-no-mms", MmsTransferKind.OUTBOUND_SEND, "no-mms-slot", 0L, 1, false, fakeClockMs))
+
+            fakeClockMs += 45L * 60L * 1_000L
+
+            val noCustodyGuard =
+                TelephonyAccessGuard(
+                    onboardingStateStore = StaticOnboardingStore(OnboardingCompletionState.Completed),
+                    smsRoleController = StaticRoleController(holdsRole = false),
+                )
+            val workerHooks = RecordingLifecycleHooks()
+            val noCustodyResult = runPruneWorker(guard = noCustodyGuard, hooks = workerHooks)
+
+            assertEquals(0, noCustodyResult.outputData.getInt(MmsStagedFilePruneWorker.KEY_RECONCILED_COUNT, -1))
+            assertTrue(workerHooks.outboundFailedEvents.isEmpty())
+            assertTrue(workerHooks.inboundFailedEvents.isEmpty())
+            assertNotNull("Outbound entry must be retained without custody", journal.find(staleOutbound.transferId))
+            assertNotNull("Inbound entry must be retained without custody", journal.find(staleInbound.transferId))
+            assertNull("OUTBOUND_ACK does not require provider reconciliation", journal.find("tx-stale-ack"))
+            assertNull("Entry with mmsId <= 0 does not require provider reconciliation", journal.find("tx-stale-no-mms"))
+            assertEquals(Telephony.Mms.MESSAGE_BOX_OUTBOX, persistenceAdapter.readPersistedMessage(staleOutbound.mmsId)!!.messageBox)
+            assertEquals(initialInboundStatus, persistenceAdapter.readPersistedMessage(staleInbound.notificationMmsId)!!.deliveryStatus)
+
+            // Restore custody and run worker again
+            val custodyResult = runPruneWorker(guard = accessGuard, hooks = workerHooks)
+
+            assertEquals(2, custodyResult.outputData.getInt(MmsStagedFilePruneWorker.KEY_RECONCILED_COUNT, -1))
+            assertNull(journal.find(staleOutbound.transferId))
+            assertNull(journal.find(staleInbound.transferId))
+            assertEquals(1, workerHooks.outboundFailedEvents.size)
+            assertEquals(1, workerHooks.inboundFailedEvents.size)
+            assertEquals(Telephony.Mms.MESSAGE_BOX_FAILED, persistenceAdapter.readPersistedMessage(staleOutbound.mmsId)!!.messageBox)
+            assertEquals(
+                TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE,
+                persistenceAdapter.readPersistedMessage(staleInbound.notificationMmsId)!!.deliveryStatus,
+            )
+        }
+
+    @Test
+    fun `MmsStagedFilePruneWorker retains journal entry when reconciliation throws and removes when already resolved`() =
+        runBlocking {
+            val coordinator = createCoordinator()
+            val staleOutbound =
+                coordinator.sendMultimediaMessage(
+                    OutboundMmsRequest(recipients = listOf("+919811111111"), textBody = "Throwing outbound", subscriptionId = 1),
+                ) as MmsSubmissionResult.InFlight
+
+            fakeClockMs += 45L * 60L * 1_000L
+
+            var shouldThrow = true
+            var forceAlreadyResolved = false
+            val flakyAdapter =
+                object : MmsProviderPersistenceAdapter by persistenceAdapter {
+                    override fun reconcileAbandonedTransfer(
+                        mmsId: Long,
+                        isOutbound: Boolean,
+                    ): Boolean {
+                        if (shouldThrow) {
+                            throw IllegalStateException("Transient provider failure")
+                        }
+                        if (forceAlreadyResolved) {
+                            return false
+                        }
+                        return persistenceAdapter.reconcileAbandonedTransfer(mmsId, isOutbound)
+                    }
+                }
+            val workerHooks = RecordingLifecycleHooks()
+            val throwingResult = runPruneWorker(adapter = flakyAdapter, hooks = workerHooks)
+
+            assertEquals(0, throwingResult.outputData.getInt(MmsStagedFilePruneWorker.KEY_RECONCILED_COUNT, -1))
+            assertTrue(workerHooks.outboundFailedEvents.isEmpty())
+            assertNotNull("Journal entry must be retained when reconciliation throws", journal.find(staleOutbound.transferId))
+
+            // When reconciliation returns false without throwing (already completed/deleted), entry is removed
+            shouldThrow = false
+            forceAlreadyResolved = true
+            val resolvedResult = runPruneWorker(adapter = flakyAdapter, hooks = workerHooks)
+
+            assertEquals(0, resolvedResult.outputData.getInt(MmsStagedFilePruneWorker.KEY_RECONCILED_COUNT, -1))
+            assertTrue(workerHooks.outboundFailedEvents.isEmpty())
+            assertNull("Journal entry must be removed when row is already resolved", journal.find(staleOutbound.transferId))
         }
 
     @Test
@@ -495,6 +596,23 @@ class MmsTransportResilienceRobolectricTest {
             assertEquals(2, sorter.refreshCalls)
         }
 
+    private suspend fun runPruneWorker(
+        guard: TelephonyAccessGuard = accessGuard,
+        adapter: MmsProviderPersistenceAdapter = persistenceAdapter,
+        hooks: MmsTransferLifecycleHooks = NoOpMmsTransferLifecycleHooks,
+    ): ListenableWorker.Result.Success {
+        MmsStagedFilePruneWorker.testAccessGuardOverride = guard
+        MmsStagedFilePruneWorker.testPersistenceAdapterOverride = adapter
+        MmsStagedFilePruneWorker.testLifecycleHooksOverride = hooks
+        MmsStagedFilePruneWorker.testTransferJournalOverride = journal
+        MmsStagedFilePruneWorker.testClockEpochMsOverride = { fakeClockMs }
+        val worker =
+            TestListenableWorkerBuilder<MmsStagedFilePruneWorker>(context)
+                .setInputData(workDataOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS to MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS))
+                .build()
+        return worker.doWork() as ListenableWorker.Result.Success
+    }
+
     private fun createCoordinator(hooks: MmsTransferLifecycleHooks = NoOpMmsTransferLifecycleHooks): DefaultMmsTransportCoordinator =
         DefaultMmsTransportCoordinator(
             context = context,
@@ -599,6 +717,8 @@ class MmsTransportResilienceRobolectricTest {
         val completedEvents = mutableListOf<InboundMmsCompletedEvent>()
         val inboundFailedEvents = mutableListOf<InboundMmsDownloadFailedEvent>()
         val outboundFailedEvents = mutableListOf<OutboundMmsFailedEvent>()
+        var suspendInboundFailedCalls = 0
+        var suspendOutboundFailedCalls = 0
 
         override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) {
             completedEvents += event
@@ -608,7 +728,17 @@ class MmsTransportResilienceRobolectricTest {
             inboundFailedEvents += event
         }
 
+        override suspend fun onInboundMmsDownloadFailedSuspend(event: InboundMmsDownloadFailedEvent) {
+            suspendInboundFailedCalls++
+            inboundFailedEvents += event
+        }
+
         override fun onOutboundMmsFailed(event: OutboundMmsFailedEvent) {
+            outboundFailedEvents += event
+        }
+
+        override suspend fun onOutboundMmsFailedSuspend(event: OutboundMmsFailedEvent) {
+            suspendOutboundFailedCalls++
             outboundFailedEvents += event
         }
     }
