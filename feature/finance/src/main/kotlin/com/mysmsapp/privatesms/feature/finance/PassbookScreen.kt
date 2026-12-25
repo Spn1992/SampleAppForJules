@@ -1297,398 +1297,390 @@ fun PassbookScreen(
                             .testTag("passbook_lazy_list"),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
-                    item(key = "passbook_header") {
-                        PassbookHeader(
-                            hideBalances = hideBalances,
-                            isLocked = false,
-                            isLockEnabled = state.isFinanceLockEnabled,
-                            onToggleHideBalances = onToggleHideBalances,
-                            onHeaderLockClick = onHeaderLockClick,
-                            onOpenOffersClick = onOpenOffersClick,
-                        )
-                    }
-
-                    if (resolvedLoadErrorMessage != null) {
-                        item(key = "passbook_load_error_banner") {
-                            AccessibleStatusBanner(
-                                message = resolvedLoadErrorMessage,
-                                severity = AccessibleStatusBannerSeverity.Error,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                                        .testTag("passbook_error_state"),
-                                actionsContent = {
-                                    Button(
-                                        onClick = onRetryLoad,
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("passbook_retry_button"),
-                                    ) {
-                                        Text(stringResource(R.string.passbook_retry))
-                                    }
-                                },
-                            )
-                        }
-                    }
-
-                    if (state.isFinanceLockEnabled) {
-                        item(key = "finance_lock_banner") {
-                            FinanceLockActiveBanner(
-                                intrusionAuditCount =
-                                    if (canShowFinanceIntrusionAudit) intrusionAuditEntries.size else 0,
-                                onOpenIntrusionLog =
-                                    if (canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
-                                        { showIntrusionLogSheet = true }
-                                    } else {
-                                        null
-                                    },
-                                modifier =
-                                    Modifier
-                                        .padding(horizontal = 16.dp)
-                                        .padding(bottom = 12.dp),
-                            )
-                        }
-                    }
-
-                    if (canShowFinanceIntrusionAudit && unacknowledgedIntrusionCount > 0) {
-                        item(key = "finance_intrusion_alert_banner") {
-                            FinanceIntrusionAlertBannerSection(
-                                isAuthenticated = true,
-                                unacknowledgedCount = unacknowledgedIntrusionCount,
-                                onDismiss = onDismissIntrusionAlert,
-                                onReviewLog =
-                                    if (intrusionAuditEntries.isNotEmpty()) {
-                                        { showIntrusionLogSheet = true }
-                                    } else {
-                                        null
-                                    },
-                                modifier =
-                                    Modifier
-                                        .padding(horizontal = 16.dp)
-                                        .padding(bottom = 12.dp),
-                            )
-                        }
-                    }
-
-                    if (!authFeedbackMessage.isNullOrBlank()) {
-                        item(key = "auth_feedback") {
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                                        .semantics { liveRegion = LiveRegionMode.Polite }
-                                        .testTag("passbook_auth_feedback"),
-                            ) {
-                                Text(
-                                    text = authFeedbackMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    if (state.isExportingCsv) {
-                        item(key = "csv_exporting_banner") {
-                            AccessibleStatusBanner(
-                                message =
-                                    stringResource(
-                                        if (state.activeExportFormat == PassbookExportFormat.PDF) {
-                                            R.string.passbook_pdf_exporting
-                                        } else {
-                                            R.string.passbook_csv_exporting
-                                        },
-                                    ),
-                                severity = AccessibleStatusBannerSeverity.Progress,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                                        .testTag("passbook_csv_exporting_banner"),
-                            )
-                        }
-                    }
-
-                    if (!effectiveCsvFeedback.isNullOrBlank()) {
-                        item(key = "csv_export_feedback") {
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                                        .semantics { liveRegion = LiveRegionMode.Polite }
-                                        .testTag("passbook_csv_export_feedback"),
-                            ) {
-                                Row(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = effectiveCsvFeedback,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.weight(1f),
+                    passbookTopHeaderAndBannerItems(
+                        flags =
+                            PassbookTopBannerFlags(
+                                hasLoadError = resolvedLoadErrorMessage != null,
+                                isFinanceLockEnabled = state.isFinanceLockEnabled,
+                                hasIntrusionAlert = canShowFinanceIntrusionAudit && unacknowledgedIntrusionCount > 0,
+                                hasAuthFeedback = !authFeedbackMessage.isNullOrBlank(),
+                                isExportingCsv = state.isExportingCsv,
+                                hasCsvFeedback = !effectiveCsvFeedback.isNullOrBlank(),
+                                showAccountFilterIndicator =
+                                    selectedAccountDisplayName != null && effectiveSelectedTab != PassbookTab.ACTIVITY,
+                            ),
+                        slots =
+                            PassbookTopBannerSlots(
+                                header = {
+                                    PassbookHeader(
+                                        hideBalances = hideBalances,
+                                        isLocked = false,
+                                        isLockEnabled = state.isFinanceLockEnabled,
+                                        onToggleHideBalances = onToggleHideBalances,
+                                        onHeaderLockClick = onHeaderLockClick,
+                                        onOpenOffersClick = onOpenOffersClick,
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            onDismissCsvExportFeedback?.invoke()
-                                        },
+                                },
+                                loadErrorBanner = {
+                                    AccessibleStatusBanner(
+                                        message = checkNotNull(resolvedLoadErrorMessage),
+                                        severity = AccessibleStatusBannerSeverity.Error,
                                         modifier =
                                             Modifier
-                                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                                .testTag("passbook_csv_export_feedback_dismiss"),
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                                .testTag("passbook_error_state"),
+                                        actionsContent = {
+                                            Button(
+                                                onClick = onRetryLoad,
+                                                modifier =
+                                                    Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("passbook_retry_button"),
+                                            ) {
+                                                Text(stringResource(R.string.passbook_retry))
+                                            }
+                                        },
+                                    )
+                                },
+                                financeLockBanner = {
+                                    FinanceLockActiveBanner(
+                                        intrusionAuditCount =
+                                            if (canShowFinanceIntrusionAudit) intrusionAuditEntries.size else 0,
+                                        onOpenIntrusionLog =
+                                            if (canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
+                                                { showIntrusionLogSheet = true }
+                                            } else {
+                                                null
+                                            },
+                                        modifier =
+                                            Modifier
+                                                .padding(horizontal = 16.dp)
+                                                .padding(bottom = 12.dp),
+                                    )
+                                },
+                                intrusionAlertBanner = {
+                                    FinanceIntrusionAlertBannerSection(
+                                        isAuthenticated = true,
+                                        unacknowledgedCount = unacknowledgedIntrusionCount,
+                                        onDismiss = onDismissIntrusionAlert,
+                                        onReviewLog =
+                                            if (intrusionAuditEntries.isNotEmpty()) {
+                                                { showIntrusionLogSheet = true }
+                                            } else {
+                                                null
+                                            },
+                                        modifier =
+                                            Modifier
+                                                .padding(horizontal = 16.dp)
+                                                .padding(bottom = 12.dp),
+                                    )
+                                },
+                                authFeedbackBanner = {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = MaterialTheme.colorScheme.errorContainer,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                                .testTag("passbook_auth_feedback"),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = stringResource(R.string.passbook_dismiss),
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(18.dp),
+                                        Text(
+                                            text = checkNotNull(authFeedbackMessage),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                         )
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    item(key = "passbook_tab_bar") {
-                        PassbookTabBar(
-                            selectedTab = effectiveSelectedTab,
-                            activeFilterCount = effectiveState.activeActivityFilterCount,
-                            onSelectTab = effectiveOnSelectTab,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 16.dp)
-                                    .padding(bottom = 12.dp),
-                        )
-                    }
-
-                    item(key = "passbook_period_header") {
-                        PassbookPeriodHeaderCard(
-                            monthLabel = summary.monthLabel,
-                            financialCycleDateRange = effectiveState.activeFinancialCycleDateRange,
-                            financialMonthStartDay = effectiveState.financialMonthStartDay,
-                            periodScope = effectiveState.periodScope,
-                            canNavigatePreviousPeriod = effectiveState.canNavigatePreviousPeriod,
-                            canNavigateNextPeriod = effectiveState.canNavigateNextPeriod,
-                            onPreviousPeriodClick = effectiveOnPreviousPeriodClick,
-                            onNextPeriodClick = effectiveOnNextPeriodClick,
-                            onSelectPeriodScopeKind = effectiveOnSelectPeriodScopeKind,
-                            onEditCustomRangeClick = { showCustomRangeDialog = true },
-                            onOpenCycleStartDayPicker = { showFinancialMonthStartDayDialog = true },
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 16.dp)
-                                    .padding(bottom = 12.dp),
-                        )
-                    }
-
-                    if (selectedAccountDisplayName != null && effectiveSelectedTab != PassbookTab.ACTIVITY) {
-                        item(key = "passbook_account_filter_indicator") {
-                            PassbookAccountFilterIndicator(
-                                accountLabel = selectedAccountDisplayName,
-                                onClearAccountFilter = {
-                                    effectiveState.selectedAccountId?.let(onToggleAccountFilter)
                                 },
-                                modifier =
-                                    Modifier
-                                        .padding(horizontal = 16.dp)
-                                        .padding(bottom = 10.dp),
-                            )
-                        }
-                    }
+                                csvExportingBanner = {
+                                    AccessibleStatusBanner(
+                                        message =
+                                            stringResource(
+                                                if (state.activeExportFormat == PassbookExportFormat.PDF) {
+                                                    R.string.passbook_pdf_exporting
+                                                } else {
+                                                    R.string.passbook_csv_exporting
+                                                },
+                                            ),
+                                        severity = AccessibleStatusBannerSeverity.Progress,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                                .testTag("passbook_csv_exporting_banner"),
+                                    )
+                                },
+                                csvExportFeedbackBanner = {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                                .testTag("passbook_csv_export_feedback"),
+                                    ) {
+                                        Row(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = checkNotNull(effectiveCsvFeedback),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    onDismissCsvExportFeedback?.invoke()
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                        .testTag("passbook_csv_export_feedback_dismiss"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = stringResource(R.string.passbook_dismiss),
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                tabBar = {
+                                    PassbookTabBar(
+                                        selectedTab = effectiveSelectedTab,
+                                        activeFilterCount = effectiveState.activeActivityFilterCount,
+                                        onSelectTab = effectiveOnSelectTab,
+                                        modifier =
+                                            Modifier
+                                                .padding(horizontal = 16.dp)
+                                                .padding(bottom = 12.dp),
+                                    )
+                                },
+                                periodHeader = {
+                                    PassbookPeriodHeaderCard(
+                                        monthLabel = summary.monthLabel,
+                                        financialCycleDateRange = effectiveState.activeFinancialCycleDateRange,
+                                        financialMonthStartDay = effectiveState.financialMonthStartDay,
+                                        periodScope = effectiveState.periodScope,
+                                        canNavigatePreviousPeriod = effectiveState.canNavigatePreviousPeriod,
+                                        canNavigateNextPeriod = effectiveState.canNavigateNextPeriod,
+                                        onPreviousPeriodClick = effectiveOnPreviousPeriodClick,
+                                        onNextPeriodClick = effectiveOnNextPeriodClick,
+                                        onSelectPeriodScopeKind = effectiveOnSelectPeriodScopeKind,
+                                        onEditCustomRangeClick = { showCustomRangeDialog = true },
+                                        onOpenCycleStartDayPicker = { showFinancialMonthStartDayDialog = true },
+                                        modifier =
+                                            Modifier
+                                                .padding(horizontal = 16.dp)
+                                                .padding(bottom = 12.dp),
+                                    )
+                                },
+                                accountFilterIndicator = {
+                                    PassbookAccountFilterIndicator(
+                                        accountLabel = checkNotNull(selectedAccountDisplayName),
+                                        onClearAccountFilter = {
+                                            effectiveState.selectedAccountId?.let(onToggleAccountFilter)
+                                        },
+                                        modifier =
+                                            Modifier
+                                                .padding(horizontal = 16.dp)
+                                                .padding(bottom = 10.dp),
+                                    )
+                                },
+                            ),
+                    )
 
                     when (effectiveSelectedTab) {
                         PassbookTab.OVERVIEW -> {
                             val budgetSummary = effectiveState.budgetSummary
-                            item(key = "net_spend_hero") {
-                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                    NetSpendHeroCard(
-                                        monthLabel = summary.monthLabel,
-                                        financialCycleDateRange = effectiveState.activeFinancialCycleDateRange,
-                                        periodScope = effectiveState.periodScope,
-                                        netSpendPaise = effectiveState.activePeriodNetSpendPaise,
-                                        totalIncomePaise = effectiveState.activePeriodTotalIncomePaise,
-                                        netCashflowPaise = effectiveState.activePeriodNetCashflowPaise,
-                                        excludedTransfersPaise = effectiveState.activePeriodExcludedInternalTransferPaise,
-                                        excludedMandateCapsPaise = effectiveState.activePeriodExcludedMandateCapPaise,
-                                        buckets = effectiveState.activePeriodSpendChartBuckets,
-                                        hideBalances = hideBalances,
-                                        isMonthlyBudgetScope = effectiveState.isMonthlyBudgetScope,
-                                        overallBudgetProgress = budgetSummary.overallProgress,
-                                        hasAnyBudget = budgetSummary.hasAnyBudget,
-                                        onOpenBudgetEditor = {
-                                            budgetEditorInitialCategoryKey = null
-                                            showBudgetEditor = true
-                                        },
-                                        selectedAccountDisplayName = selectedAccountDisplayName,
-                                        foreignCurrencySpendByCode = effectiveState.activePeriodForeignCurrencySpendByCode,
-                                        selectedCurrencyCode = effectiveState.selectedCurrencyCode,
-                                        onToggleCurrencyFilter = { code ->
-                                            val wasSelected =
-                                                effectiveState.selectedCurrencyCode.equals(code.trim(), ignoreCase = true)
-                                            effectiveOnToggleCurrencyFilter(code)
-                                            if (!wasSelected && onToggleCurrencyFilter != null) {
-                                                navigateToActivityTab()
+                            val liquidPositionSummary = effectiveState.liquidPositionSummary
+                            passbookOverviewTabItems(
+                                showLiquidPositionSummary = liquidPositionSummary.shouldDisplay,
+                                showAccountAndCardGrid = summary.accounts.isNotEmpty() || state.hiddenAccounts.isNotEmpty(),
+                                slots =
+                                    PassbookOverviewTabSlots(
+                                        netSpendHero = {
+                                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                                NetSpendHeroCard(
+                                                    monthLabel = summary.monthLabel,
+                                                    financialCycleDateRange = effectiveState.activeFinancialCycleDateRange,
+                                                    periodScope = effectiveState.periodScope,
+                                                    netSpendPaise = effectiveState.activePeriodNetSpendPaise,
+                                                    totalIncomePaise = effectiveState.activePeriodTotalIncomePaise,
+                                                    netCashflowPaise = effectiveState.activePeriodNetCashflowPaise,
+                                                    excludedTransfersPaise = effectiveState.activePeriodExcludedInternalTransferPaise,
+                                                    excludedMandateCapsPaise = effectiveState.activePeriodExcludedMandateCapPaise,
+                                                    buckets = effectiveState.activePeriodSpendChartBuckets,
+                                                    hideBalances = hideBalances,
+                                                    isMonthlyBudgetScope = effectiveState.isMonthlyBudgetScope,
+                                                    overallBudgetProgress = budgetSummary.overallProgress,
+                                                    hasAnyBudget = budgetSummary.hasAnyBudget,
+                                                    onOpenBudgetEditor = {
+                                                        budgetEditorInitialCategoryKey = null
+                                                        showBudgetEditor = true
+                                                    },
+                                                    selectedAccountDisplayName = selectedAccountDisplayName,
+                                                    foreignCurrencySpendByCode = effectiveState.activePeriodForeignCurrencySpendByCode,
+                                                    selectedCurrencyCode = effectiveState.selectedCurrencyCode,
+                                                    onToggleCurrencyFilter = { code ->
+                                                        val wasSelected =
+                                                            effectiveState.selectedCurrencyCode.equals(code.trim(), ignoreCase = true)
+                                                        effectiveOnToggleCurrencyFilter(code)
+                                                        if (!wasSelected && onToggleCurrencyFilter != null) {
+                                                            navigateToActivityTab()
+                                                        }
+                                                    },
+                                                )
                                             }
                                         },
-                                    )
-                                }
-                            }
-
-                            val liquidPositionSummary = effectiveState.liquidPositionSummary
-                            if (liquidPositionSummary.shouldDisplay) {
-                                item(key = "liquid_position_summary") {
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .padding(horizontal = 16.dp)
-                                                .padding(top = 16.dp),
-                                    ) {
-                                        LiquidPositionSummaryCard(
-                                            summary = liquidPositionSummary,
-                                            hideBalances = hideBalances,
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (summary.accounts.isNotEmpty() || state.hiddenAccounts.isNotEmpty()) {
-                                item(key = "account_and_card_grid") {
-                                    Box(modifier = Modifier.padding(top = 16.dp)) {
-                                        AccountAndCardGrid(
-                                            accounts = summary.accounts,
-                                            selectedAccountId = state.selectedAccountId,
-                                            hideBalances = hideBalances,
-                                            onToggleAccountFilter = onToggleAccountFilter,
-                                            hiddenAccounts = state.hiddenAccounts,
-                                            accountNicknames = state.accountNicknames,
-                                            onOpenManageAccounts = {
-                                                openManageAccountsInCashEditMode = false
-                                                showManageAccountsSheet = true
-                                            },
-                                            onOpenCashOpeningBalanceSetup = {
-                                                if (!state.isFinanceLocked) {
-                                                    openManageAccountsInCashEditMode = true
-                                                    showManageAccountsSheet = true
-                                                }
-                                            },
-                                            cardBillDueByAccountId = effectiveState.cardBillDueByAccountId,
-                                            referenceTimeMillis = effectiveState.referenceTimeMillis,
-                                            onOpenBillReminder = onOpenBillReminder,
-                                        )
-                                    }
-                                }
-                            }
-
-                            item(key = "category_spend_breakdown") {
-                                PassbookCategorySpendBreakdownCard(
-                                    items = activePrecomputedAnalytics?.categorySpendBreakdown ?: effectiveState.categorySpendBreakdown,
-                                    hideBalances = hideBalances,
-                                    selectedCategoryKey = state.effectiveSelectedCategoryKey,
-                                    onSelectCategory = { category ->
-                                        onToggleCategoryFilter(category)
-                                        navigateToActivityTab()
-                                    },
-                                    onSelectCategoryKey = { key ->
-                                        effectiveOnToggleCategoryKeyFilter(key)
-                                        navigateToActivityTab()
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .padding(horizontal = 16.dp)
-                                            .padding(top = 16.dp),
-                                )
-                            }
-
-                            item(key = "top_merchants_card") {
-                                PassbookTopMerchantsCard(
-                                    items = activePrecomputedAnalytics?.topMerchantSpends ?: effectiveState.topMerchantSpends,
-                                    hideBalances = hideBalances,
-                                    selectedMerchantKey = effectiveState.selectedMerchantKey,
-                                    onSelectMerchant = { item ->
-                                        effectiveOnToggleMerchantFilter(item.merchantKey, item.merchantDisplayName)
-                                        navigateToActivityTab()
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .padding(horizontal = 16.dp)
-                                            .padding(top = 12.dp),
-                                )
-                            }
-
-                            item(key = "tag_spend_breakdown") {
-                                PassbookTagSpendBreakdownCard(
-                                    items = activePrecomputedAnalytics?.tagSpendBreakdown ?: effectiveState.tagSpendBreakdown,
-                                    hideBalances = hideBalances,
-                                    selectedTag = effectiveState.selectedTag,
-                                    onSelectTag = { item ->
-                                        effectiveOnToggleTagFilter(item.tagLabel)
-                                        navigateToActivityTab()
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .padding(horizontal = 16.dp)
-                                            .padding(top = 12.dp),
-                                )
-                            }
-
-                            item(key = "spend_trends_card") {
-                                PassbookSpendTrendsCard(
-                                    trend = activePrecomputedAnalytics?.spendTrendComparison ?: effectiveState.spendTrendComparison,
-                                    hideBalances = hideBalances,
-                                    selectedTrendYearMonth = effectiveState.selectedTrendYearMonth,
-                                    onSelectTrendMonth = { point ->
-                                        effectiveOnToggleTrendMonthFilter(point.yearMonth)
-                                        navigateToActivityTab()
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .padding(horizontal = 16.dp)
-                                            .padding(top = 12.dp),
-                                )
-                            }
-
-                            item(key = "cashflow_trend_card") {
-                                PassbookCashflowTrendCard(
-                                    trend = activePrecomputedAnalytics?.cashflowTrendSummary ?: effectiveState.cashflowTrendSummary,
-                                    hideBalances = hideBalances,
-                                    modifier =
-                                        Modifier
-                                            .padding(horizontal = 16.dp)
-                                            .padding(top = 12.dp),
-                                )
-                            }
-
-                            item(key = "iou_ledger_card") {
-                                PassbookIouLedgerCard(
-                                    summary = effectiveState.iouLedgerSummary,
-                                    hideBalances = hideBalances,
-                                    onAddIouClick = {
-                                        editingIouEntry = null
-                                        iouEditorSourceTransaction = null
-                                        showIouEditor = true
-                                    },
-                                    onOpenCounterparty = { counterparty ->
-                                        activeIouCounterpartyKey = counterparty.normalizedCounterpartyKey
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .padding(horizontal = 16.dp)
-                                            .padding(top = 12.dp),
-                                )
-                            }
+                                        liquidPositionSummary = {
+                                            Box(
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 16.dp),
+                                            ) {
+                                                LiquidPositionSummaryCard(
+                                                    summary = liquidPositionSummary,
+                                                    hideBalances = hideBalances,
+                                                )
+                                            }
+                                        },
+                                        accountAndCardGrid = {
+                                            Box(modifier = Modifier.padding(top = 16.dp)) {
+                                                AccountAndCardGrid(
+                                                    accounts = summary.accounts,
+                                                    selectedAccountId = state.selectedAccountId,
+                                                    hideBalances = hideBalances,
+                                                    onToggleAccountFilter = onToggleAccountFilter,
+                                                    hiddenAccounts = state.hiddenAccounts,
+                                                    accountNicknames = state.accountNicknames,
+                                                    onOpenManageAccounts = {
+                                                        openManageAccountsInCashEditMode = false
+                                                        showManageAccountsSheet = true
+                                                    },
+                                                    onOpenCashOpeningBalanceSetup = {
+                                                        if (!state.isFinanceLocked) {
+                                                            openManageAccountsInCashEditMode = true
+                                                            showManageAccountsSheet = true
+                                                        }
+                                                    },
+                                                    cardBillDueByAccountId = effectiveState.cardBillDueByAccountId,
+                                                    referenceTimeMillis = effectiveState.referenceTimeMillis,
+                                                    onOpenBillReminder = onOpenBillReminder,
+                                                )
+                                            }
+                                        },
+                                        categorySpendBreakdown = {
+                                            PassbookCategorySpendBreakdownCard(
+                                                items =
+                                                    activePrecomputedAnalytics?.categorySpendBreakdown
+                                                        ?: effectiveState.categorySpendBreakdown,
+                                                hideBalances = hideBalances,
+                                                selectedCategoryKey = state.effectiveSelectedCategoryKey,
+                                                onSelectCategory = { category ->
+                                                    onToggleCategoryFilter(category)
+                                                    navigateToActivityTab()
+                                                },
+                                                onSelectCategoryKey = { key ->
+                                                    effectiveOnToggleCategoryKeyFilter(key)
+                                                    navigateToActivityTab()
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 16.dp),
+                                            )
+                                        },
+                                        topMerchantsCard = {
+                                            PassbookTopMerchantsCard(
+                                                items = activePrecomputedAnalytics?.topMerchantSpends ?: effectiveState.topMerchantSpends,
+                                                hideBalances = hideBalances,
+                                                selectedMerchantKey = effectiveState.selectedMerchantKey,
+                                                onSelectMerchant = { item ->
+                                                    effectiveOnToggleMerchantFilter(item.merchantKey, item.merchantDisplayName)
+                                                    navigateToActivityTab()
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
+                                        tagSpendBreakdown = {
+                                            PassbookTagSpendBreakdownCard(
+                                                items = activePrecomputedAnalytics?.tagSpendBreakdown ?: effectiveState.tagSpendBreakdown,
+                                                hideBalances = hideBalances,
+                                                selectedTag = effectiveState.selectedTag,
+                                                onSelectTag = { item ->
+                                                    effectiveOnToggleTagFilter(item.tagLabel)
+                                                    navigateToActivityTab()
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
+                                        spendTrendsCard = {
+                                            PassbookSpendTrendsCard(
+                                                trend =
+                                                    activePrecomputedAnalytics?.spendTrendComparison ?: effectiveState.spendTrendComparison,
+                                                hideBalances = hideBalances,
+                                                selectedTrendYearMonth = effectiveState.selectedTrendYearMonth,
+                                                onSelectTrendMonth = { point ->
+                                                    effectiveOnToggleTrendMonthFilter(point.yearMonth)
+                                                    navigateToActivityTab()
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
+                                        cashflowTrendCard = {
+                                            PassbookCashflowTrendCard(
+                                                trend =
+                                                    activePrecomputedAnalytics?.cashflowTrendSummary ?: effectiveState.cashflowTrendSummary,
+                                                hideBalances = hideBalances,
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
+                                        iouLedgerCard = {
+                                            PassbookIouLedgerCard(
+                                                summary = effectiveState.iouLedgerSummary,
+                                                hideBalances = hideBalances,
+                                                onAddIouClick = {
+                                                    editingIouEntry = null
+                                                    iouEditorSourceTransaction = null
+                                                    showIouEditor = true
+                                                },
+                                                onOpenCounterparty = { counterparty ->
+                                                    activeIouCounterpartyKey = counterparty.normalizedCounterpartyKey
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
+                                    ),
+                            )
                         }
 
                         PassbookTab.ACTIVITY -> {
@@ -1797,121 +1789,120 @@ fun PassbookScreen(
 
                         PassbookTab.BUDGETS_AND_BILLS -> {
                             val budgetSummary = effectiveState.budgetSummary
-
-                            item(key = "monthly_budget_summary_card") {
-                                PassbookMonthlyBudgetSummaryCard(
-                                    isMonthlyBudgetScope = effectiveState.isMonthlyBudgetScope,
-                                    overallProgress = budgetSummary.overallProgress,
-                                    hasAnyBudget = budgetSummary.hasAnyBudget,
-                                    monthLabel = summary.monthLabel,
-                                    hideBalances = hideBalances,
-                                    onOpenBudgetEditor = {
-                                        budgetEditorInitialCategoryKey = null
-                                        showBudgetEditor = true
-                                    },
-                                    onSwitchToMonth = {
-                                        effectiveOnSelectPeriodScopeKind(PassbookPeriodScopeKind.MONTH)
-                                    },
-                                    selectedAccountDisplayName = selectedAccountDisplayName,
-                                    modifier =
-                                        Modifier
-                                            .padding(horizontal = 16.dp)
-                                            .padding(bottom = 12.dp),
-                                )
-                            }
-                            if (effectiveState.isMonthlyBudgetScope && budgetSummary.activeAlerts.isNotEmpty()) {
-                                budgetSummary.activeAlerts.forEach { alert ->
-                                    item(key = "budget_alert_${alert.scopeKey}_${alert.yearMonth}") {
-                                        PassbookBudgetAlertBannerItem(
-                                            alert = alert,
-                                            hideBalances = hideBalances,
-                                            onDismiss = {
-                                                effectiveOnDismissBudgetAlert(alert.scopeKey, alert.yearMonth, alert.alertLevel)
-                                            },
-                                            selectedAccountDisplayName = selectedAccountDisplayName,
-                                            modifier =
-                                                Modifier
-                                                    .padding(horizontal = 16.dp)
-                                                    .padding(bottom = 10.dp),
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (effectiveState.isMonthlyBudgetScope && budgetSummary.categoryProgresses.isNotEmpty()) {
-                                item(key = "category_budgets_card") {
-                                    PassbookCategoryBudgetsCard(
-                                        categoryProgresses = budgetSummary.categoryProgresses,
-                                        hideBalances = hideBalances,
-                                        onEditCategoryBudget = { category ->
-                                            budgetEditorInitialCategoryKey = PassbookCategoryKey.of(category)
-                                            showBudgetEditor = true
+                            passbookBudgetsAndBillsTabItems(
+                                activeAlerts =
+                                    if (effectiveState.isMonthlyBudgetScope) budgetSummary.activeAlerts else emptyList(),
+                                showCategoryBudgets =
+                                    effectiveState.isMonthlyBudgetScope && budgetSummary.categoryProgresses.isNotEmpty(),
+                                hasUpcomingMandates = hasUpcomingMandates,
+                                slots =
+                                    PassbookBudgetsAndBillsTabSlots(
+                                        monthlyBudgetSummary = {
+                                            PassbookMonthlyBudgetSummaryCard(
+                                                isMonthlyBudgetScope = effectiveState.isMonthlyBudgetScope,
+                                                overallProgress = budgetSummary.overallProgress,
+                                                hasAnyBudget = budgetSummary.hasAnyBudget,
+                                                monthLabel = summary.monthLabel,
+                                                hideBalances = hideBalances,
+                                                onOpenBudgetEditor = {
+                                                    budgetEditorInitialCategoryKey = null
+                                                    showBudgetEditor = true
+                                                },
+                                                onSwitchToMonth = {
+                                                    effectiveOnSelectPeriodScopeKind(PassbookPeriodScopeKind.MONTH)
+                                                },
+                                                selectedAccountDisplayName = selectedAccountDisplayName,
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(bottom = 12.dp),
+                                            )
                                         },
-                                        onEditCategoryBudgetKey = { categoryKey ->
-                                            budgetEditorInitialCategoryKey = categoryKey
-                                            showBudgetEditor = true
+                                        budgetAlertBanner = { alert ->
+                                            PassbookBudgetAlertBannerItem(
+                                                alert = alert,
+                                                hideBalances = hideBalances,
+                                                onDismiss = {
+                                                    effectiveOnDismissBudgetAlert(alert.scopeKey, alert.yearMonth, alert.alertLevel)
+                                                },
+                                                selectedAccountDisplayName = selectedAccountDisplayName,
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(bottom = 10.dp),
+                                            )
                                         },
-                                        selectedAccountDisplayName = selectedAccountDisplayName,
-                                        modifier =
-                                            Modifier
-                                                .padding(horizontal = 16.dp)
-                                                .padding(bottom = 12.dp),
-                                    )
-                                }
-                            }
-
-                            if (hasUpcomingMandates) {
-                                item(key = "upcoming_autopay") {
-                                    Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                                        UpcomingAutoPayBanner(
-                                            openMandates = activeUpcomingMandates,
-                                            hideBalances = hideBalances,
-                                            onRowClick = { onSelectTransaction(it.id) },
-                                        )
-                                    }
-                                }
-                            }
-
-                            item(key = "savings_goals_card") {
-                                PassbookSavingsGoalsCard(
-                                    goalProgresses = effectiveState.savingsGoalProgresses,
-                                    hideBalances = hideBalances,
-                                    onAddGoalClick = {
-                                        editingSavingsGoal = null
-                                        showSavingsGoalEditor = true
-                                    },
-                                    onContributeClick = { progress ->
-                                        contributingGoalId = progress.goal.goalId
-                                    },
-                                    onEditGoalClick = { goal ->
-                                        editingSavingsGoal = goal
-                                        showSavingsGoalEditor = true
-                                    },
-                                    onToggleArchiveGoal = { goal ->
-                                        effectiveOnSetSavingsGoalArchived(goal.goalId, !goal.isArchived)
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .padding(horizontal = 16.dp)
-                                            .padding(bottom = 12.dp),
-                                )
-                            }
-
-                            item(key = "recurring_bills_card") {
-                                PassbookRecurringBillsCard(
-                                    summary = activePrecomputedAnalytics?.recurringBillsSummary ?: effectiveState.recurringBillsSummary,
-                                    hideBalances = hideBalances,
-                                    selectedRecurringMerchantKey = effectiveState.selectedRecurringMerchantKey,
-                                    onSelectRecurringBill = { item ->
-                                        effectiveOnToggleRecurringBillFilter(item.merchantKey, item.merchantDisplayName)
-                                        navigateToActivityTab()
-                                    },
-                                    onManageRecurringCommitment = { item ->
-                                        managingRecurringCommitment = item
-                                    },
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                )
-                            }
+                                        categoryBudgetsCard = {
+                                            PassbookCategoryBudgetsCard(
+                                                categoryProgresses = budgetSummary.categoryProgresses,
+                                                hideBalances = hideBalances,
+                                                onEditCategoryBudget = { category ->
+                                                    budgetEditorInitialCategoryKey = PassbookCategoryKey.of(category)
+                                                    showBudgetEditor = true
+                                                },
+                                                onEditCategoryBudgetKey = { categoryKey ->
+                                                    budgetEditorInitialCategoryKey = categoryKey
+                                                    showBudgetEditor = true
+                                                },
+                                                selectedAccountDisplayName = selectedAccountDisplayName,
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(bottom = 12.dp),
+                                            )
+                                        },
+                                        upcomingAutoPayBanner = {
+                                            Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                                                UpcomingAutoPayBanner(
+                                                    openMandates = activeUpcomingMandates,
+                                                    hideBalances = hideBalances,
+                                                    onRowClick = { onSelectTransaction(it.id) },
+                                                )
+                                            }
+                                        },
+                                        savingsGoalsCard = {
+                                            PassbookSavingsGoalsCard(
+                                                goalProgresses = effectiveState.savingsGoalProgresses,
+                                                hideBalances = hideBalances,
+                                                onAddGoalClick = {
+                                                    editingSavingsGoal = null
+                                                    showSavingsGoalEditor = true
+                                                },
+                                                onContributeClick = { progress ->
+                                                    contributingGoalId = progress.goal.goalId
+                                                },
+                                                onEditGoalClick = { goal ->
+                                                    editingSavingsGoal = goal
+                                                    showSavingsGoalEditor = true
+                                                },
+                                                onToggleArchiveGoal = { goal ->
+                                                    effectiveOnSetSavingsGoalArchived(goal.goalId, !goal.isArchived)
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(bottom = 12.dp),
+                                            )
+                                        },
+                                        recurringBillsCard = {
+                                            PassbookRecurringBillsCard(
+                                                summary =
+                                                    activePrecomputedAnalytics?.recurringBillsSummary
+                                                        ?: effectiveState.recurringBillsSummary,
+                                                hideBalances = hideBalances,
+                                                selectedRecurringMerchantKey = effectiveState.selectedRecurringMerchantKey,
+                                                onSelectRecurringBill = { item ->
+                                                    effectiveOnToggleRecurringBillFilter(item.merchantKey, item.merchantDisplayName)
+                                                    navigateToActivityTab()
+                                                },
+                                                onManageRecurringCommitment = { item ->
+                                                    managingRecurringCommitment = item
+                                                },
+                                                modifier = Modifier.padding(horizontal = 16.dp),
+                                            )
+                                        },
+                                    ),
+                            )
                         }
                     }
                 }

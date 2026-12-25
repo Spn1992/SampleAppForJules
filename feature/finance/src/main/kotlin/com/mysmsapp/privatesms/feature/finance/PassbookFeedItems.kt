@@ -1,0 +1,215 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+
+internal data class PassbookTopBannerFlags(
+    val hasLoadError: Boolean,
+    val isFinanceLockEnabled: Boolean,
+    val hasIntrusionAlert: Boolean,
+    val hasAuthFeedback: Boolean,
+    val isExportingCsv: Boolean,
+    val hasCsvFeedback: Boolean,
+    val showAccountFilterIndicator: Boolean,
+)
+
+@Suppress("LongParameterList")
+internal class PassbookTopBannerSlots(
+    val header: @Composable LazyItemScope.() -> Unit,
+    val loadErrorBanner: @Composable LazyItemScope.() -> Unit,
+    val financeLockBanner: @Composable LazyItemScope.() -> Unit,
+    val intrusionAlertBanner: @Composable LazyItemScope.() -> Unit,
+    val authFeedbackBanner: @Composable LazyItemScope.() -> Unit,
+    val csvExportingBanner: @Composable LazyItemScope.() -> Unit,
+    val csvExportFeedbackBanner: @Composable LazyItemScope.() -> Unit,
+    val tabBar: @Composable LazyItemScope.() -> Unit,
+    val periodHeader: @Composable LazyItemScope.() -> Unit,
+    val accountFilterIndicator: @Composable LazyItemScope.() -> Unit,
+)
+
+@Suppress("LongParameterList")
+internal class PassbookOverviewTabSlots(
+    val netSpendHero: @Composable LazyItemScope.() -> Unit,
+    val liquidPositionSummary: @Composable LazyItemScope.() -> Unit,
+    val accountAndCardGrid: @Composable LazyItemScope.() -> Unit,
+    val categorySpendBreakdown: @Composable LazyItemScope.() -> Unit,
+    val topMerchantsCard: @Composable LazyItemScope.() -> Unit,
+    val tagSpendBreakdown: @Composable LazyItemScope.() -> Unit,
+    val spendTrendsCard: @Composable LazyItemScope.() -> Unit,
+    val cashflowTrendCard: @Composable LazyItemScope.() -> Unit,
+    val iouLedgerCard: @Composable LazyItemScope.() -> Unit,
+)
+
+internal class PassbookBudgetsAndBillsTabSlots(
+    val monthlyBudgetSummary: @Composable LazyItemScope.() -> Unit,
+    val budgetAlertBanner: @Composable LazyItemScope.(PassbookBudgetAlertBanner) -> Unit,
+    val categoryBudgetsCard: @Composable LazyItemScope.() -> Unit,
+    val upcomingAutoPayBanner: @Composable LazyItemScope.() -> Unit,
+    val savingsGoalsCard: @Composable LazyItemScope.() -> Unit,
+    val recurringBillsCard: @Composable LazyItemScope.() -> Unit,
+)
+
+internal fun LazyListScope.passbookTopHeaderAndBannerItems(
+    flags: PassbookTopBannerFlags,
+    slots: PassbookTopBannerSlots,
+) {
+    item(key = "passbook_header", contentType = PassbookListContentType.HEADER, content = slots.header)
+    if (flags.hasLoadError) {
+        item(
+            key = "passbook_load_error_banner",
+            contentType = PassbookListContentType.LOAD_ERROR_BANNER,
+            content = slots.loadErrorBanner,
+        )
+    }
+    if (flags.isFinanceLockEnabled) {
+        item(
+            key = "finance_lock_banner",
+            contentType = PassbookListContentType.FINANCE_LOCK_BANNER,
+            content = slots.financeLockBanner,
+        )
+    }
+    if (flags.hasIntrusionAlert) {
+        item(
+            key = "finance_intrusion_alert_banner",
+            contentType = PassbookListContentType.INTRUSION_ALERT_BANNER,
+            content = slots.intrusionAlertBanner,
+        )
+    }
+    if (flags.hasAuthFeedback) {
+        item(
+            key = "auth_feedback",
+            contentType = PassbookListContentType.AUTH_FEEDBACK_BANNER,
+            content = slots.authFeedbackBanner,
+        )
+    }
+    if (flags.isExportingCsv) {
+        item(
+            key = "csv_exporting_banner",
+            contentType = PassbookListContentType.CSV_EXPORTING_BANNER,
+            content = slots.csvExportingBanner,
+        )
+    }
+    if (flags.hasCsvFeedback) {
+        item(
+            key = "csv_export_feedback",
+            contentType = PassbookListContentType.CSV_EXPORT_FEEDBACK_BANNER,
+            content = slots.csvExportFeedbackBanner,
+        )
+    }
+    item(key = "passbook_tab_bar", contentType = PassbookListContentType.TAB_BAR, content = slots.tabBar)
+    item(
+        key = "passbook_period_header",
+        contentType = PassbookListContentType.PERIOD_HEADER,
+        content = slots.periodHeader,
+    )
+    if (flags.showAccountFilterIndicator) {
+        item(
+            key = "passbook_account_filter_indicator",
+            contentType = PassbookListContentType.ACCOUNT_FILTER_INDICATOR,
+            content = slots.accountFilterIndicator,
+        )
+    }
+}
+
+internal fun LazyListScope.passbookOverviewTabItems(
+    showLiquidPositionSummary: Boolean,
+    showAccountAndCardGrid: Boolean,
+    slots: PassbookOverviewTabSlots,
+) {
+    item(
+        key = "net_spend_hero",
+        contentType = PassbookListContentType.NET_SPEND_HERO,
+        content = slots.netSpendHero,
+    )
+    if (showLiquidPositionSummary) {
+        item(
+            key = "liquid_position_summary",
+            contentType = PassbookListContentType.LIQUID_POSITION_SUMMARY,
+            content = slots.liquidPositionSummary,
+        )
+    }
+    if (showAccountAndCardGrid) {
+        item(
+            key = "account_and_card_grid",
+            contentType = PassbookListContentType.ACCOUNT_AND_CARD_GRID,
+            content = slots.accountAndCardGrid,
+        )
+    }
+    item(
+        key = "category_spend_breakdown",
+        contentType = PassbookListContentType.CATEGORY_SPEND_BREAKDOWN,
+        content = slots.categorySpendBreakdown,
+    )
+    item(
+        key = "top_merchants_card",
+        contentType = PassbookListContentType.TOP_MERCHANTS_CARD,
+        content = slots.topMerchantsCard,
+    )
+    item(
+        key = "tag_spend_breakdown",
+        contentType = PassbookListContentType.TAG_SPEND_BREAKDOWN,
+        content = slots.tagSpendBreakdown,
+    )
+    item(
+        key = "spend_trends_card",
+        contentType = PassbookListContentType.SPEND_TRENDS_CARD,
+        content = slots.spendTrendsCard,
+    )
+    item(
+        key = "cashflow_trend_card",
+        contentType = PassbookListContentType.CASHFLOW_TREND_CARD,
+        content = slots.cashflowTrendCard,
+    )
+    item(
+        key = "iou_ledger_card",
+        contentType = PassbookListContentType.IOU_LEDGER_CARD,
+        content = slots.iouLedgerCard,
+    )
+}
+
+internal fun LazyListScope.passbookBudgetsAndBillsTabItems(
+    activeAlerts: List<PassbookBudgetAlertBanner>,
+    showCategoryBudgets: Boolean,
+    hasUpcomingMandates: Boolean,
+    slots: PassbookBudgetsAndBillsTabSlots,
+) {
+    item(
+        key = "monthly_budget_summary_card",
+        contentType = PassbookListContentType.MONTHLY_BUDGET_SUMMARY,
+        content = slots.monthlyBudgetSummary,
+    )
+    if (activeAlerts.isNotEmpty()) {
+        items(
+            items = activeAlerts,
+            key = { alert -> "budget_alert_${alert.scopeKey}_${alert.yearMonth}" },
+            contentType = { PassbookListContentType.BUDGET_ALERT_BANNER },
+            itemContent = slots.budgetAlertBanner,
+        )
+    }
+    if (showCategoryBudgets) {
+        item(
+            key = "category_budgets_card",
+            contentType = PassbookListContentType.CATEGORY_BUDGETS_CARD,
+            content = slots.categoryBudgetsCard,
+        )
+    }
+    if (hasUpcomingMandates) {
+        item(
+            key = "upcoming_autopay",
+            contentType = PassbookListContentType.UPCOMING_AUTOPAY_BANNER,
+            content = slots.upcomingAutoPayBanner,
+        )
+    }
+    item(
+        key = "savings_goals_card",
+        contentType = PassbookListContentType.SAVINGS_GOALS_CARD,
+        content = slots.savingsGoalsCard,
+    )
+    item(
+        key = "recurring_bills_card",
+        contentType = PassbookListContentType.RECURRING_BILLS_CARD,
+        content = slots.recurringBillsCard,
+    )
+}

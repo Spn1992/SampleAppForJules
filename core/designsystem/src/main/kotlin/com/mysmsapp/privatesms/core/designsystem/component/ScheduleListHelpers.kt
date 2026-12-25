@@ -97,6 +97,17 @@ fun ScheduleEmptyStateCard(
     }
 }
 
+/**
+ * Allocation-free `LazyColumn` slot content types shared by schedule and reminders feeds.
+ */
+enum class ScheduleListContentType {
+    EXACT_ALARM_BANNER,
+    DIRECT_BOOT_STRIP,
+    SECTION_HEADER,
+    NEEDS_ATTENTION_CARD,
+    EMPTY_STATE_CARD,
+}
+
 fun LazyListScope.scheduleStatusBanners(
     canScheduleExactAlarms: Boolean,
     isDirectBootReady: Boolean,
@@ -105,7 +116,10 @@ fun LazyListScope.scheduleStatusBanners(
     onAllowExactTimingClick: () -> Unit,
 ) {
     if (!canScheduleExactAlarms) {
-        item(key = exactAlarmBannerKey) {
+        item(
+            key = exactAlarmBannerKey,
+            contentType = ScheduleListContentType.EXACT_ALARM_BANNER,
+        ) {
             ExactTimingPausedBanner(
                 onAllowExactTimingClick = onAllowExactTimingClick,
             )
@@ -113,7 +127,10 @@ fun LazyListScope.scheduleStatusBanners(
     }
 
     if (isDirectBootReady) {
-        item(key = directBootStripKey) {
+        item(
+            key = directBootStripKey,
+            contentType = ScheduleListContentType.DIRECT_BOOT_STRIP,
+        ) {
             LockedRebootReadyStrip()
         }
     }
@@ -123,7 +140,10 @@ fun LazyListScope.scheduleSectionHeaderItem(
     key: Any,
     title: String,
 ) {
-    item(key = key) {
+    item(
+        key = key,
+        contentType = ScheduleListContentType.SECTION_HEADER,
+    ) {
         ScheduleSectionHeader(title = title)
     }
 }
@@ -145,6 +165,7 @@ fun LazyListScope.scheduleNeedsAttentionSection(
     items(
         items = items,
         key = { "${keys.itemKeyPrefix}${it.scheduleUuid}" },
+        contentType = { ScheduleListContentType.NEEDS_ATTENTION_CARD },
     ) { item ->
         PerSegmentNeedsAttentionCard(
             item = item,
@@ -162,7 +183,10 @@ fun LazyListScope.scheduleEmptyStateItem(
     cardTestTag: String,
     titleIsHeading: Boolean = false,
 ) {
-    item(key = key) {
+    item(
+        key = key,
+        contentType = ScheduleListContentType.EMPTY_STATE_CARD,
+    ) {
         ScheduleEmptyStateCard(
             title = title,
             body = body,

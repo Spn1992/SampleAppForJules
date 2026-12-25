@@ -109,13 +109,19 @@ internal fun OfflineSearchEmptyAndHistoryContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (shortcuts.isNotEmpty()) {
-            item(key = "quick_browse_shortcuts") {
+            item(
+                key = "quick_browse_shortcuts",
+                contentType = OfflineSearchEmptyStateContentType.QUICK_BROWSE_SHORTCUTS,
+            ) {
                 QuickBrowseCategoryShortcutsSection(shortcuts = shortcuts)
             }
         }
 
         if (savedSearches.isNotEmpty()) {
-            item(key = "saved_searches_header") {
+            item(
+                key = "saved_searches_header",
+                contentType = OfflineSearchEmptyStateContentType.SAVED_SEARCHES_HEADER,
+            ) {
                 Text(
                     text = stringResource(R.string.offline_search_saved_header),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -126,7 +132,11 @@ internal fun OfflineSearchEmptyAndHistoryContent(
                             .testTag("saved_searches_section"),
                 )
             }
-            itemsIndexed(savedSearches, key = { _, preset -> "saved_${preset.id}" }) { idx, preset ->
+            itemsIndexed(
+                items = savedSearches,
+                key = { _, preset -> "saved_${preset.id}" },
+                contentType = { _, _ -> OfflineSearchEmptyStateContentType.SAVED_SEARCH_ROW },
+            ) { idx, preset ->
                 SavedSearchPresetRow(
                     index = idx,
                     preset = preset,
@@ -137,7 +147,10 @@ internal fun OfflineSearchEmptyAndHistoryContent(
         }
 
         if (onToggleSearchHistoryEnabled != null) {
-            item(key = "search_history_toggle") {
+            item(
+                key = "search_history_toggle",
+                contentType = OfflineSearchEmptyStateContentType.SEARCH_HISTORY_TOGGLE,
+            ) {
                 SearchHistoryPrivacyControl(
                     isSearchHistoryEnabled = isSearchHistoryEnabled,
                     onToggleSearchHistoryEnabled = onToggleSearchHistoryEnabled,
@@ -146,10 +159,17 @@ internal fun OfflineSearchEmptyAndHistoryContent(
         }
 
         if (recentQueries.isNotEmpty()) {
-            item(key = "recent_searches_header") {
+            item(
+                key = "recent_searches_header",
+                contentType = OfflineSearchEmptyStateContentType.RECENT_SEARCHES_HEADER,
+            ) {
                 RecentSearchesHeaderRow(onClearAllRecentQueries = onClearAllRecentQueries)
             }
-            itemsIndexed(recentQueries, key = { _, recent -> "recent_$recent" }) { idx, recent ->
+            itemsIndexed(
+                items = recentQueries,
+                key = { _, recent -> "recent_$recent" },
+                contentType = { _, _ -> OfflineSearchEmptyStateContentType.RECENT_SEARCH_ROW },
+            ) { idx, recent ->
                 RecentSearchQueryRow(
                     index = idx,
                     recent = recent,
@@ -158,11 +178,24 @@ internal fun OfflineSearchEmptyAndHistoryContent(
                 )
             }
         } else if (savedSearches.isEmpty()) {
-            item(key = "empty_recent_prompt") {
+            item(
+                key = "empty_recent_prompt",
+                contentType = OfflineSearchEmptyStateContentType.EMPTY_RECENT_PROMPT,
+            ) {
                 OfflineSearchZeroStatePrompt(modifier = Modifier.fillMaxWidth())
             }
         }
     }
+}
+
+internal enum class OfflineSearchEmptyStateContentType {
+    QUICK_BROWSE_SHORTCUTS,
+    SAVED_SEARCHES_HEADER,
+    SAVED_SEARCH_ROW,
+    SEARCH_HISTORY_TOGGLE,
+    RECENT_SEARCHES_HEADER,
+    RECENT_SEARCH_ROW,
+    EMPTY_RECENT_PROMPT,
 }
 
 private fun buildQuickBrowseShortcuts(callbacks: OfflineSearchFilterCallbacks): List<QuickBrowseShortcutItem> =

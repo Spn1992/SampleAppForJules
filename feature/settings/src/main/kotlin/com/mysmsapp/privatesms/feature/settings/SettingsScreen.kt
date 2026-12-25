@@ -1154,7 +1154,10 @@ fun SettingsScreen(
         ) {
             when (currentSubScreen) {
                 SettingsSubScreen.HUB -> {
-                    item(key = "settings_search_bar") {
+                    item(
+                        key = "settings_search_bar",
+                        contentType = SettingsListContentType.SEARCH_BAR,
+                    ) {
                         SettingsSearchBar(
                             query = searchQuery,
                             onQueryChange = { searchQuery = it },
@@ -1163,13 +1166,17 @@ fun SettingsScreen(
 
                     if (isSearching) {
                         if (!visibility.hasAnyMatch) {
-                            item(key = "settings_search_empty") {
+                            item(
+                                key = "settings_search_empty",
+                                contentType = SettingsListContentType.SEARCH_EMPTY_STATE,
+                            ) {
                                 SettingsSearchEmptyState(query = searchQuery.trim())
                             }
                         } else {
                             items(
                                 items = searchResults,
                                 key = { "search_result_${it.key}" },
+                                contentType = { SettingsListContentType.DRILL_DOWN_CARD },
                             ) { result ->
                                 SettingsSubScreenDrillDownCard(
                                     title = result.title,
@@ -1194,14 +1201,20 @@ fun SettingsScreen(
                     } else {
                         // Conditional urgent status banners only when action is required
                         if (!uiState.isSmsRoleHeld) {
-                            item(key = "hub_urgent_default_sms") {
+                            item(
+                                key = "hub_urgent_default_sms",
+                                contentType = SettingsListContentType.DEFAULT_SMS_ROLE_CARD,
+                            ) {
                                 SettingsDefaultSmsRoleCard(
                                     uiState = uiState,
                                     onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
                                 )
                             }
                             if (uiState.showRestrictedUnlockGuide) {
-                                item(key = "hub_urgent_restricted_unlock") {
+                                item(
+                                    key = "hub_urgent_restricted_unlock",
+                                    contentType = SettingsListContentType.RESTRICTED_UNLOCK_CARD,
+                                ) {
                                     SettingsRestrictedUnlockChecklistCard(
                                         uiState = uiState,
                                         onToggleOemGuide = onToggleOemGuide,
@@ -1214,7 +1227,10 @@ fun SettingsScreen(
                         }
 
                         if (uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed) {
-                            item(key = "hub_urgent_root_warning") {
+                            item(
+                                key = "hub_urgent_root_warning",
+                                contentType = SettingsListContentType.ROOT_WARNING_BANNER,
+                            ) {
                                 SettingsRootTamperWarningBanner(
                                     indicators = uiState.rootTamperStatus.indicators,
                                     onDismiss = onDismissRootWarning,
@@ -1223,7 +1239,10 @@ fun SettingsScreen(
                         }
 
                         if (!uiState.isContactsGranted) {
-                            item(key = "hub_urgent_contacts") {
+                            item(
+                                key = "hub_urgent_contacts",
+                                contentType = SettingsListContentType.CONTACTS_CARD,
+                            ) {
                                 SettingsContactsCard(
                                     hasRequestedContactsPermission = uiState.hasRequestedContactsPermission,
                                     onRequestContactsPermissionClick = onRequestContactsPermissionClick,
@@ -1232,7 +1251,10 @@ fun SettingsScreen(
                             }
                         }
 
-                        item(key = "hub_card_appearance_inbox") {
+                        item(
+                            key = "hub_card_appearance_inbox",
+                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                        ) {
                             SettingsHubCategoryCard(
                                 title = stringResource(R.string.settings_section_appearance_inbox),
                                 summary = summaries.appearanceInbox,
@@ -1248,7 +1270,10 @@ fun SettingsScreen(
                             )
                         }
 
-                        item(key = "hub_card_messaging") {
+                        item(
+                            key = "hub_card_messaging",
+                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                        ) {
                             SettingsHubCategoryCard(
                                 title = stringResource(R.string.settings_section_messaging),
                                 summary = summaries.messagingSim,
@@ -1264,7 +1289,10 @@ fun SettingsScreen(
                             )
                         }
 
-                        item(key = "hub_card_notifications_privacy") {
+                        item(
+                            key = "hub_card_notifications_privacy",
+                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                        ) {
                             SettingsHubCategoryCard(
                                 title = stringResource(R.string.settings_section_notifications_privacy),
                                 summary = summaries.notificationsPrivacy,
@@ -1280,7 +1308,10 @@ fun SettingsScreen(
                             )
                         }
 
-                        item(key = "hub_card_backup_storage") {
+                        item(
+                            key = "hub_card_backup_storage",
+                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                        ) {
                             SettingsHubCategoryCard(
                                 title = stringResource(R.string.settings_section_backup_storage),
                                 summary = summaries.backupStorage,
@@ -1296,7 +1327,10 @@ fun SettingsScreen(
                             )
                         }
 
-                        item(key = "hub_card_advanced") {
+                        item(
+                            key = "hub_card_advanced",
+                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                        ) {
                             SettingsHubCategoryCard(
                                 title = stringResource(R.string.settings_section_advanced),
                                 summary = summaries.advanced,
@@ -1312,7 +1346,10 @@ fun SettingsScreen(
                             )
                         }
 
-                        item(key = "hub_card_about_support") {
+                        item(
+                            key = "hub_card_about_support",
+                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                        ) {
                             val healthChecklist = uiState.systemHealthChecklist
                             SettingsHubCategoryCard(
                                 title = stringResource(R.string.settings_section_about_support),
@@ -1496,7 +1533,10 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.SMS_SIGNATURES -> {
-                    item(key = "subscreen_sms_signatures") {
+                    item(
+                        key = "subscreen_sms_signatures",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
                         SettingsSmsSignatureCard(
                             isSignatureEnabled = uiState.isSmsSignatureEnabled,
                             globalSignature = uiState.globalSmsSignature,
@@ -1511,7 +1551,10 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.QUICK_REPLIES -> {
-                    item(key = "subscreen_quick_replies") {
+                    item(
+                        key = "subscreen_quick_replies",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
                         SettingsCustomQuickRepliesCard(
                             templates = uiState.quickReplyTemplates,
                             onAddQuickReply = onAddQuickReply,
@@ -1525,7 +1568,10 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.AUTO_REPLY -> {
-                    item(key = "subscreen_auto_reply") {
+                    item(
+                        key = "subscreen_auto_reply",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
                         SettingsAwayModeCard(
                             settings = uiState.awayModeSettings,
                             activeSims = uiState.activeSims,
@@ -1546,7 +1592,10 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.AUTO_DELETE_CLEANUP -> {
-                    item(key = "subscreen_auto_delete") {
+                    item(
+                        key = "subscreen_auto_delete",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
                         SettingsAutoDeleteCard(
                             preferences = uiState.retentionPreferences,
                             onSelectOtpRetention = onSelectOtpRetention,
@@ -1561,7 +1610,10 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.SMART_SORTING_RULES -> {
-                    item(key = "subscreen_smart_sorting") {
+                    item(
+                        key = "subscreen_smart_sorting",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
                         SettingsSmartSortingCard(
                             savedMoveRules = uiState.savedMoveRules,
                             customFolders = uiState.customFolders,
@@ -1585,7 +1637,10 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.REPEAT_UNREAD_ALERTS -> {
-                    item(key = "subscreen_repeat_unread_alerts") {
+                    item(
+                        key = "subscreen_repeat_unread_alerts",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
                         SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 SettingsRepeatUnreadAlertsSection(
@@ -1600,7 +1655,10 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS -> {
-                    item(key = "subscreen_notification_action_buttons") {
+                    item(
+                        key = "subscreen_notification_action_buttons",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
                         SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 SettingsNotificationActionSlotsSection(
@@ -1615,7 +1673,10 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.QUIET_HOURS -> {
-                    item(key = "subscreen_quiet_hours") {
+                    item(
+                        key = "subscreen_quiet_hours",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
                         SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 SettingsQuietHoursSection(
@@ -1628,7 +1689,10 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS -> {
-                    item(key = "subscreen_per_sim_notification_channels") {
+                    item(
+                        key = "subscreen_per_sim_notification_channels",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
                         SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 SettingsPerSimNotificationChannelsSection(

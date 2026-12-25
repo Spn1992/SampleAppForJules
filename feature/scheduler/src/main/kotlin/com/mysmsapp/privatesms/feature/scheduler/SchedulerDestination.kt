@@ -719,7 +719,10 @@ fun SchedulerScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (!resolvedErrorMessage.isNullOrBlank() && !showFullErrorState) {
-                    item(key = "scheduler_error_banner") {
+                    item(
+                        key = "scheduler_error_banner",
+                        contentType = SchedulerListContentType.ERROR_BANNER,
+                    ) {
                         RetryDismissErrorBanner(
                             message = resolvedErrorMessage,
                             canRetry = state.canRetryError,
@@ -734,7 +737,10 @@ fun SchedulerScreen(
                     }
                 }
                 if (!resolvedStatusMessage.isNullOrBlank()) {
-                    item(key = "scheduler_status_banner") {
+                    item(
+                        key = "scheduler_status_banner",
+                        contentType = SchedulerListContentType.STATUS_BANNER,
+                    ) {
                         Surface(
                             modifier =
                                 Modifier
@@ -805,6 +811,7 @@ fun SchedulerScreen(
                     items(
                         items = state.scheduledItems,
                         key = { "scheduled_${it.scheduleUuid}" },
+                        contentType = { SchedulerListContentType.SCHEDULED_QUEUE_CARD },
                     ) { scheduled ->
                         val hasHubScheduleActions =
                             onSendNowScheduledSmsClick != null ||
@@ -846,6 +853,7 @@ fun SchedulerScreen(
                     items(
                         items = state.sentItems,
                         key = { "sent_${it.scheduleUuid}" },
+                        contentType = { SchedulerListContentType.SCHEDULED_QUEUE_CARD },
                     ) { sent ->
                         ScheduledQueueCard(item = sent)
                     }
@@ -854,7 +862,10 @@ fun SchedulerScreen(
                 if (!hasItems) {
                     when {
                         state.isLoading -> {
-                            item(key = "scheduler_loading_state") {
+                            item(
+                                key = "scheduler_loading_state",
+                                contentType = SchedulerListContentType.LOADING_STATE,
+                            ) {
                                 AccessibleStatePlaceholder(
                                     kind = AccessibleStatePlaceholderKind.Loading,
                                     message = stringResource(R.string.scheduler_loading_message),
@@ -868,7 +879,10 @@ fun SchedulerScreen(
                         }
 
                         state.hasLoadError -> {
-                            item(key = "scheduler_error_state") {
+                            item(
+                                key = "scheduler_error_state",
+                                contentType = SchedulerListContentType.ERROR_STATE,
+                            ) {
                                 AccessibleStatePlaceholder(
                                     kind = AccessibleStatePlaceholderKind.Error,
                                     title = errorStateTitle,
@@ -1292,4 +1306,12 @@ private fun ScheduledQueueCardContent(
             modifier = Modifier.size(22.dp),
         )
     }
+}
+
+internal enum class SchedulerListContentType {
+    ERROR_BANNER,
+    STATUS_BANNER,
+    SCHEDULED_QUEUE_CARD,
+    LOADING_STATE,
+    ERROR_STATE,
 }

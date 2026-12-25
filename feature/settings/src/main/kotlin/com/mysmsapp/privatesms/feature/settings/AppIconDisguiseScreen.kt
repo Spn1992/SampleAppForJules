@@ -179,7 +179,10 @@ fun AppIconDisguiseScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (isApplying) {
-                item(key = "app_icon_disguise_applying") {
+                item(
+                    key = "app_icon_disguise_applying",
+                    contentType = AppIconDisguiseContentType.APPLYING_BANNER,
+                ) {
                     AccessibleStatusBanner(
                         message = stringResource(R.string.app_icon_disguise_applying_status),
                         severity = AccessibleStatusBannerSeverity.Progress,
@@ -191,7 +194,10 @@ fun AppIconDisguiseScreen(
             val currentError = errorMessage
             val retryTarget = failedPreset
             if (currentError != null) {
-                item(key = "app_icon_disguise_error") {
+                item(
+                    key = "app_icon_disguise_error",
+                    contentType = AppIconDisguiseContentType.ERROR_BANNER,
+                ) {
                     AccessibleStatusBanner(
                         message = currentError,
                         severity = AccessibleStatusBannerSeverity.Error,
@@ -221,14 +227,20 @@ fun AppIconDisguiseScreen(
                 }
             }
 
-            item(key = "app_icon_disguise_current") {
+            item(
+                key = "app_icon_disguise_current",
+                contentType = AppIconDisguiseContentType.CURRENT_ICON_CARD,
+            ) {
                 CurrentLauncherIconCard(
                     selectedPreset = selectedPreset,
                     appName = appName,
                 )
             }
 
-            item(key = "app_icon_disguise_selector") {
+            item(
+                key = "app_icon_disguise_selector",
+                contentType = AppIconDisguiseContentType.SELECTOR_CARD,
+            ) {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = extended.surfaceLowest,
@@ -351,4 +363,11 @@ private fun CurrentLauncherIconCard(
             }
         }
     }
+}
+
+internal enum class AppIconDisguiseContentType {
+    APPLYING_BANNER,
+    ERROR_BANNER,
+    CURRENT_ICON_CARD,
+    SELECTOR_CARD,
 }

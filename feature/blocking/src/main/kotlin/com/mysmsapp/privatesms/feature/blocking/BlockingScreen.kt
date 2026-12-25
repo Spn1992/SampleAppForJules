@@ -905,7 +905,10 @@ private fun QuarantinedMessagesTabContent(
                         ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    item(key = "quarantine_search_and_filter_bar") {
+                    item(
+                        key = "quarantine_search_and_filter_bar",
+                        contentType = BlockingListContentType.QUARANTINE_SEARCH_BAR,
+                    ) {
                         QuarantineSearchAndFilterBar(
                             searchQuery = searchQuery,
                             onSearchQueryChange = onSearchQueryChange,
@@ -925,7 +928,11 @@ private fun QuarantinedMessagesTabContent(
                             },
                         )
                     }
-                    items(quarantinedState.messages, key = { it.smsId }) { item ->
+                    items(
+                        items = quarantinedState.messages,
+                        key = { it.smsId },
+                        contentType = { BlockingListContentType.QUARANTINED_MESSAGE_CARD },
+                    ) { item ->
                         Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                             QuarantinedMessageCardSelectionSlot(
                                 item = item,
@@ -1413,7 +1420,10 @@ private fun BlockRulesTabContent(
                 contentPadding = PaddingValues(bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                item(key = "block_rules_header") {
+                item(
+                    key = "block_rules_header",
+                    contentType = BlockingListContentType.BLOCK_RULES_HEADER,
+                ) {
                     BlockRulesHeaderSection(
                         state = state,
                         onSelectRuleKindFilter = onSelectRuleKindFilter,
@@ -1422,7 +1432,11 @@ private fun BlockRulesTabContent(
                         onRequestContactsPermission = onRequestContactsPermission,
                     )
                 }
-                items(content.rules, key = { it.ruleId }) { rule ->
+                items(
+                    items = content.rules,
+                    key = { it.ruleId },
+                    contentType = { BlockingListContentType.BLOCK_RULE_CARD },
+                ) { rule ->
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         BlockRuleCard(
                             rule = rule,
@@ -1433,7 +1447,10 @@ private fun BlockRulesTabContent(
                         )
                     }
                 }
-                item(key = "trusted_senders_allowlist") {
+                item(
+                    key = "trusted_senders_allowlist",
+                    contentType = BlockingListContentType.TRUSTED_SENDERS_ALLOWLIST,
+                ) {
                     TrustedSendersAllowlistCard(
                         trustedSenders = state.trustedSenders,
                         inputValue = state.trustedSenderInput,
@@ -1446,6 +1463,14 @@ private fun BlockRulesTabContent(
             }
         }
     }
+}
+
+internal enum class BlockingListContentType {
+    QUARANTINE_SEARCH_BAR,
+    QUARANTINED_MESSAGE_CARD,
+    BLOCK_RULES_HEADER,
+    BLOCK_RULE_CARD,
+    TRUSTED_SENDERS_ALLOWLIST,
 }
 
 @Composable

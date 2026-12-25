@@ -74,6 +74,41 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
 
+internal enum class PassbookListContentType {
+    HEADER,
+    LOAD_ERROR_BANNER,
+    FINANCE_LOCK_BANNER,
+    INTRUSION_ALERT_BANNER,
+    AUTH_FEEDBACK_BANNER,
+    CSV_EXPORTING_BANNER,
+    CSV_EXPORT_FEEDBACK_BANNER,
+    TAB_BAR,
+    PERIOD_HEADER,
+    ACCOUNT_FILTER_INDICATOR,
+    NET_SPEND_HERO,
+    LIQUID_POSITION_SUMMARY,
+    ACCOUNT_AND_CARD_GRID,
+    CATEGORY_SPEND_BREAKDOWN,
+    TOP_MERCHANTS_CARD,
+    TAG_SPEND_BREAKDOWN,
+    SPEND_TRENDS_CARD,
+    CASHFLOW_TREND_CARD,
+    IOU_LEDGER_CARD,
+    SETTLED_ACTIVITY_HEADER,
+    SETTLED_ACTIVITY_ACTIVE_FILTERS,
+    SETTLED_ACTIVITY_FILTERS,
+    SETTLED_ACTIVITY_CALENDAR_GRID,
+    SETTLED_ACTIVITY_CALENDAR_SELECTED_DAY_STRIP,
+    SETTLED_ACTIVITY_EMPTY,
+    SETTLED_ACTIVITY_ROW,
+    MONTHLY_BUDGET_SUMMARY,
+    BUDGET_ALERT_BANNER,
+    CATEGORY_BUDGETS_CARD,
+    UPCOMING_AUTOPAY_BANNER,
+    SAVINGS_GOALS_CARD,
+    RECURRING_BILLS_CARD,
+}
+
 private val EmptySelectedTransactionIdsState: State<Set<String>> =
     object : State<Set<String>> {
         override val value: Set<String> = emptySet()
@@ -154,7 +189,10 @@ internal fun LazyListScope.settledActivityItems(
         }
     }
 
-    item(key = "settled_activity_header") {
+    item(
+        key = "settled_activity_header",
+        contentType = PassbookListContentType.SETTLED_ACTIVITY_HEADER,
+    ) {
         SettledActivityHeaderRow(
             topPadding = topPadding,
             isSelectionMode = isSelectionMode,
@@ -168,7 +206,10 @@ internal fun LazyListScope.settledActivityItems(
     }
 
     if (hasActiveFilters) {
-        item(key = "settled_activity_active_filters") {
+        item(
+            key = "settled_activity_active_filters",
+            contentType = PassbookListContentType.SETTLED_ACTIVITY_ACTIVE_FILTERS,
+        ) {
             ActiveFiltersSummaryRow(
                 selectedAccountLabel = selectedAccountDisplayName,
                 selectedCategoryKey = selectedCategoryKey,
@@ -204,7 +245,10 @@ internal fun LazyListScope.settledActivityItems(
         }
     }
 
-    item(key = "settled_activity_filters") {
+    item(
+        key = "settled_activity_filters",
+        contentType = PassbookListContentType.SETTLED_ACTIVITY_FILTERS,
+    ) {
         PassbookActivityFiltersBar(
             searchQuery = searchQuery,
             directionFilter = directionFilter,
@@ -227,7 +271,10 @@ internal fun LazyListScope.settledActivityItems(
     }
 
     if (activityViewMode == PassbookActivityViewMode.CALENDAR && calendarMonth != null) {
-        item(key = "settled_activity_calendar_grid") {
+        item(
+            key = "settled_activity_calendar_grid",
+            contentType = PassbookListContentType.SETTLED_ACTIVITY_CALENDAR_GRID,
+        ) {
             PassbookActivityCalendarCard(
                 calendarMonth = calendarMonth,
                 hideBalances = hideBalances,
@@ -242,7 +289,10 @@ internal fun LazyListScope.settledActivityItems(
         }
         val selectedDate = calendarMonth.selectedDate
         if (selectedDate != null) {
-            item(key = "settled_activity_calendar_selected_day_strip") {
+            item(
+                key = "settled_activity_calendar_selected_day_strip",
+                contentType = PassbookListContentType.SETTLED_ACTIVITY_CALENDAR_SELECTED_DAY_STRIP,
+            ) {
                 PassbookCalendarSelectedDayBillsStrip(
                     selectedDate = selectedDate,
                     bills = calendarMonth.selectedDateBills,
@@ -259,7 +309,10 @@ internal fun LazyListScope.settledActivityItems(
     }
 
     if (combined.isEmpty()) {
-        item(key = "settled_activity_empty") {
+        item(
+            key = "settled_activity_empty",
+            contentType = PassbookListContentType.SETTLED_ACTIVITY_EMPTY,
+        ) {
             SettledActivityEmptyCard(
                 selectedAccountLabel = selectedAccountDisplayName,
                 hasActiveFilters = hasActiveFilters,
@@ -276,6 +329,7 @@ internal fun LazyListScope.settledActivityItems(
         itemsIndexed(
             items = combined,
             key = { _, txn -> txn.id },
+            contentType = { _, _ -> PassbookListContentType.SETTLED_ACTIVITY_ROW },
         ) { index, txn ->
             SettledActivityRowSelectionSlot(
                 txn = txn,

@@ -3445,97 +3445,90 @@ private fun ConversationMessageTimelineViewport(
                             },
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    if (reversedPendingScheduledMessages.isNotEmpty()) {
-                        items(
-                            items = reversedPendingScheduledMessages,
-                            key = { "inline_scheduled_${it.scheduleUuid}" },
-                        ) { scheduled ->
-                            InlineScheduledMessageCard(
-                                scheduled = scheduled,
-                                onEditClick = { onEditScheduledMessage(scheduled) },
-                                onSendNowClick = {
-                                    onSendScheduledMessageNow?.invoke(scheduled.scheduleUuid)
+                    conversationTimelineListItems(
+                        reversedPendingScheduledMessages = reversedPendingScheduledMessages,
+                        reversedTimelineItems = reversedTimelineItems,
+                        hasPhishingBanner = hasPhishingBanner,
+                        hasDatePill = hasDatePill,
+                        slots =
+                            ConversationTimelineListSlots(
+                                scheduledMessageContent = { scheduled ->
+                                    InlineScheduledMessageCard(
+                                        scheduled = scheduled,
+                                        onEditClick = { onEditScheduledMessage(scheduled) },
+                                        onSendNowClick = {
+                                            onSendScheduledMessageNow?.invoke(scheduled.scheduleUuid)
+                                        },
+                                        onCancelClick = {
+                                            onCancelScheduledMessage?.invoke(scheduled.scheduleUuid)
+                                        },
+                                        modifier = Modifier.padding(top = 8.dp),
+                                    )
                                 },
-                                onCancelClick = {
-                                    onCancelScheduledMessage?.invoke(scheduled.scheduleUuid)
-                                },
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                        }
-                    }
+                                timelineItemContent = { timelineItem ->
+                                    when (timelineItem) {
+                                        is ConversationTimelineItem.DayHeader -> {
+                                            ConversationDateSeparator(
+                                                label = timelineItem.label,
+                                                hasWallpaper = hasActiveWallpaper,
+                                                modifier =
+                                                    Modifier.padding(
+                                                        top = if (timelineItem.isFirst) 2.dp else 16.dp,
+                                                        bottom = 10.dp,
+                                                    ),
+                                            )
+                                        }
 
-                    items(
-                        items = reversedTimelineItems,
-                        key = { it.key },
-                    ) { timelineItem ->
-                        when (timelineItem) {
-                            is ConversationTimelineItem.DayHeader -> {
-                                ConversationDateSeparator(
-                                    label = timelineItem.label,
-                                    hasWallpaper = hasActiveWallpaper,
-                                    modifier =
-                                        Modifier.padding(
-                                            top = if (timelineItem.isFirst) 2.dp else 16.dp,
-                                            bottom = 10.dp,
-                                        ),
-                                )
-                            }
+                                        is ConversationTimelineItem.UnreadDivider -> {
+                                            ConversationUnreadDivider(
+                                                unreadCount = timelineItem.unreadCount,
+                                                modifier = Modifier.padding(vertical = 10.dp),
+                                            )
+                                        }
 
-                            is ConversationTimelineItem.UnreadDivider -> {
-                                ConversationUnreadDivider(
-                                    unreadCount = timelineItem.unreadCount,
-                                    modifier = Modifier.padding(vertical = 10.dp),
-                                )
-                            }
-
-                            is ConversationTimelineItem.MessageItem -> {
-                                val entry = timelineItem.entry
-                                val itemResolvedSimColors =
-                                    if (entry.messageSubId >= 0) {
-                                        resolvedBubbleSimColorsBySubId[entry.messageSubId]
-                                    } else {
-                                        null
+                                        is ConversationTimelineItem.MessageItem -> {
+                                            val entry = timelineItem.entry
+                                            val itemResolvedSimColors =
+                                                if (entry.messageSubId >= 0) {
+                                                    resolvedBubbleSimColorsBySubId[entry.messageSubId]
+                                                } else {
+                                                    null
+                                                }
+                                            ConversationMessageSelectionSlot(
+                                                entry = entry,
+                                                selectedIdsState = currentEffectiveSelectedIdsState,
+                                                starredIdsState = currentStarredIdsState,
+                                                highlightedMessageIdState = currentHighlightedMessageIdState,
+                                                sheetHighlightedMessageIdState = currentSheetHighlightedMessageIdState,
+                                                resolvedSimColors = itemResolvedSimColors,
+                                                availableSims = availableSimsHolder,
+                                                searchQuery = activeSearchQuery,
+                                                chatFontScale = localChatFontScale,
+                                                chatBubblePalette = chatBubblePalette,
+                                                suppressEntityActionChips = suppressEntityActionChips,
+                                                swipeToReplyEnabled = swipeToReplyEnabled,
+                                                callbacks = rowCallbacks,
+                                            )
+                                        }
                                     }
-                                ConversationMessageSelectionSlot(
-                                    entry = entry,
-                                    selectedIdsState = currentEffectiveSelectedIdsState,
-                                    starredIdsState = currentStarredIdsState,
-                                    highlightedMessageIdState = currentHighlightedMessageIdState,
-                                    sheetHighlightedMessageIdState = currentSheetHighlightedMessageIdState,
-                                    resolvedSimColors = itemResolvedSimColors,
-                                    availableSims = availableSimsHolder,
-                                    searchQuery = activeSearchQuery,
-                                    chatFontScale = localChatFontScale,
-                                    chatBubblePalette = chatBubblePalette,
-                                    suppressEntityActionChips = suppressEntityActionChips,
-                                    swipeToReplyEnabled = swipeToReplyEnabled,
-                                    callbacks = rowCallbacks,
-                                )
-                            }
-                        }
-                    }
-
-                    // Requirement 2: Phishing banner when OTP or banking text arrives on -P
-                    if (hasPhishingBanner) {
-                        item(key = "conversation_phishing_banner") {
-                            PromotionalPhishingWarningBanner(
-                                banner = checkNotNull(activePhishingBanner),
-                                onBlockSender = if (!isGroupMmsThread) onBlockSender else null,
-                                onReportNotSpam = onReportNotSpam,
-                                onEmptySpam = onRequestEmptySpam,
-                                modifier = Modifier.padding(bottom = 12.dp),
-                            )
-                        }
-                    }
-
-                    if (hasDatePill) {
-                        item(key = "conversation_date_pill") {
-                            ConversationDateSeparator(
-                                label = dateLabel,
-                                modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
-                            )
-                        }
-                    }
+                                },
+                                phishingBannerContent = {
+                                    PromotionalPhishingWarningBanner(
+                                        banner = checkNotNull(activePhishingBanner),
+                                        onBlockSender = if (!isGroupMmsThread) onBlockSender else null,
+                                        onReportNotSpam = onReportNotSpam,
+                                        onEmptySpam = onRequestEmptySpam,
+                                        modifier = Modifier.padding(bottom = 12.dp),
+                                    )
+                                },
+                                datePillContent = {
+                                    ConversationDateSeparator(
+                                        label = dateLabel,
+                                        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+                                    )
+                                },
+                            ),
+                    )
                 }
 
                 if (showJumpToLatest) {

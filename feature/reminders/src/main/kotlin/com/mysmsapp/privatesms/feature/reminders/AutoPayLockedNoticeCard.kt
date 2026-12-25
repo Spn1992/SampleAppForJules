@@ -39,6 +39,23 @@ internal data class AutoPayLockedConfig(
     val recoveryGuidance: String? = null,
 )
 
+internal enum class RemindersListContentType {
+    SEARCH_AND_FILTERS,
+    ERROR_BANNER,
+    NOTIFICATION_PERMISSION_BANNER,
+    SECTION_HEADER,
+    SUGGESTED_REMINDER_CARD,
+    AUTOPAY_LOCKED_NOTICE,
+    AUTOPAY_NOTICE_CARD,
+    UNPAID_BILLS_SUMMARY,
+    ACTIVE_REMINDER_CARD,
+    COMPLETED_SECTION_HEADER,
+    COMPLETED_REMINDER_CARD,
+    LOADING_STATE,
+    ERROR_STATE,
+    EMPTY_STATE_PLACEHOLDER,
+}
+
 internal fun LazyListScope.remindersAutoPaySection(
     showLockedNotice: Boolean,
     visibleAutoPay: List<SmartReminderItem>,
@@ -51,7 +68,10 @@ internal fun LazyListScope.remindersAutoPaySection(
             key = "autopay_notices_header",
             title = lockedConfig.headerTitle,
         )
-        item(key = "autopay_locked_notice") {
+        item(
+            key = "autopay_locked_notice",
+            contentType = RemindersListContentType.AUTOPAY_LOCKED_NOTICE,
+        ) {
             AutoPayLockedNoticeCard(
                 onUnlockClick = lockedConfig.onUnlockFinanceClick,
                 recoveryGuidance = lockedConfig.recoveryGuidance,
@@ -65,6 +85,7 @@ internal fun LazyListScope.remindersAutoPaySection(
         items(
             items = visibleAutoPay,
             key = { "autopay_${it.reminderId}" },
+            contentType = { RemindersListContentType.AUTOPAY_NOTICE_CARD },
         ) { notice ->
             noticeCardContent(notice) { onOpenSourceSms(notice.sourceSmsId) }
         }
