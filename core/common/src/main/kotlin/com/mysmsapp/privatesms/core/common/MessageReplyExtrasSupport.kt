@@ -14,19 +14,80 @@ data class SignatureSettings(
     val perSimSignatures: Map<Int, String> = emptyMap(),
 )
 
+sealed interface ConversationSignatureOverride {
+    data object Inherit : ConversationSignatureOverride
+
+    data object Disabled : ConversationSignatureOverride
+
+    data class Custom(
+        val text: String,
+    ) : ConversationSignatureOverride
+}
+
 object SmsSignatureResolver {
     const val KEY_SIGNATURE_ENABLED = "sms_signature_enabled"
     const val KEY_GLOBAL_SIGNATURE = "sms_signature_global"
     const val KEY_SIM_SIGNATURE_PREFIX = "sms_signature_sim_"
+    const val KEY_THREAD_SIGNATURE_PREFIX = "sms_signature_thread:"
+    private const val OVERRIDE_VALUE_DISABLED = "disabled"
+    private const val OVERRIDE_VALUE_CUSTOM_PREFIX = "custom:"
 
     fun simSignatureKey(subscriptionId: Int): String = "$KEY_SIM_SIGNATURE_PREFIX$subscriptionId"
+
+    fun threadSignatureKey(threadKey: String): String = "$KEY_THREAD_SIGNATURE_PREFIX${threadKey.trim()}"
+
+    fun normalizeConversationOverride(override: ConversationSignatureOverride): ConversationSignatureOverride =
+        when (override) {
+            ConversationSignatureOverride.Inherit -> ConversationSignatureOverride.Inherit
+            ConversationSignatureOverride.Disabled -> ConversationSignatureOverride.Disabled
+            is ConversationSignatureOverride.Custom -> {
+                val cleaned = override.text.trim()
+                if (cleaned.isEmpty()) {
+                    ConversationSignatureOverride.Disabled
+                } else {
+                    ConversationSignatureOverride.Custom(cleaned)
+                }
+            }
+        }
+
+    fun serializeConversationOverride(override: ConversationSignatureOverride): String? =
+        when (val normalized = normalizeConversationOverride(override)) {
+            ConversationSignatureOverride.Inherit -> null
+            ConversationSignatureOverride.Disabled -> OVERRIDE_VALUE_DISABLED
+            is ConversationSignatureOverride.Custom -> "$OVERRIDE_VALUE_CUSTOM_PREFIX${normalized.text}"
+        }
+
+    fun parseConversationOverride(rawValue: String?): ConversationSignatureOverride {
+        val trimmed = rawValue?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ConversationSignatureOverride.Inherit
+        if (trimmed.equals(OVERRIDE_VALUE_DISABLED, ignoreCase = true)) {
+            return ConversationSignatureOverride.Disabled
+        }
+        if (trimmed.startsWith(OVERRIDE_VALUE_CUSTOM_PREFIX)) {
+            val customText = trimmed.removePrefix(OVERRIDE_VALUE_CUSTOM_PREFIX).trim()
+            return if (customText.isEmpty()) {
+                ConversationSignatureOverride.Disabled
+            } else {
+                ConversationSignatureOverride.Custom(customText)
+            }
+        }
+        return ConversationSignatureOverride.Custom(trimmed)
+    }
 
     fun resolveActiveSignature(
         isSignatureEnabled: Boolean,
         globalSignature: String,
         perSimSignatures: Map<Int, String>,
         selectedSubscriptionId: Int,
+        conversationOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     ): String? {
+        when (conversationOverride) {
+            ConversationSignatureOverride.Disabled -> return null
+            is ConversationSignatureOverride.Custom -> {
+                return conversationOverride.text.trim().takeIf { it.isNotEmpty() }
+            }
+            ConversationSignatureOverride.Inherit -> Unit
+        }
         if (!isSignatureEnabled) return null
         val simSpecific =
             if (selectedSubscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {

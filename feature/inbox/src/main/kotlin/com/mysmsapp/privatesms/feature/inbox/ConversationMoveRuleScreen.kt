@@ -171,6 +171,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
@@ -419,6 +420,7 @@ class ConversationActionBridge(
     val onDeleteQuickReplyTemplate: ((Int) -> Unit)? = null,
     val onReorderQuickReplyTemplate: ((Int, Int) -> Unit)? = null,
     val onResetQuickReplyTemplates: (() -> Unit)? = null,
+    val onSelectConversationSignatureOverride: ((ConversationSignatureOverride) -> Unit)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -493,6 +495,7 @@ data class ConversationMoveUiState(
     val globalSignature: String = "",
     val perSimSignatures: Map<Int, String> = emptyMap(),
     val isSignatureEnabled: Boolean = true,
+    val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
     val simpleCharactersEnabled: Boolean = false,
     val chatFontScale: Float = 1.0f,
@@ -527,6 +530,7 @@ data class ConversationMoveUiState(
                 globalSignature = globalSignature,
                 perSimSignatures = perSimSignatures,
                 selectedSubscriptionId = selectedSubscriptionId,
+                conversationOverride = conversationSignatureOverride,
             )
 
     val selectedCount: Int
@@ -1218,6 +1222,11 @@ fun ConversationMoveRuleScreen(
         } else {
             localAutoDeleteWindow ?: state.threadAutoDeleteWindow
         }
+    val signatureOverrideController =
+        rememberConversationSignatureOverrideController(
+            state = state,
+            reportActionFeedback = reportActionFeedback,
+        )
     val chatBubblePalette = resolveChatBubblePalette(effectiveChatThemeColor)
     val handleToggleMuteChat: (Boolean) -> Unit = { muted ->
         if (!muted) {
@@ -2551,6 +2560,8 @@ fun ConversationMoveRuleScreen(
         )
     }
 
+    ConversationSignatureOverrideSheetHost(controller = signatureOverrideController)
+
     editingScheduledMessage?.let { targetScheduled ->
         ConversationEditScheduledMessageOverlay(
             scheduled = targetScheduled,
@@ -2750,6 +2761,8 @@ fun ConversationMoveRuleScreen(
                                     } else {
                                         null
                                     },
+                                conversationSignatureOverride = signatureOverrideController.effectiveOverride,
+                                onOpenSignatureOverrideSheet = signatureOverrideController.openSheet,
                             ),
                     )
                 }
@@ -2948,7 +2961,7 @@ fun ConversationMoveRuleScreen(
                 isSendingReply = state.isSendingReply || state.pendingDelayedSend != null,
                 isGroupMmsThread = state.isGroupMmsThread,
                 groupTotalPeopleCount = state.groupTotalPeopleCount,
-                activeSignature = state.activeSignature,
+                activeSignature = signatureOverrideController.effectiveActiveSignature,
                 quickReplyTemplates = state.quickReplyTemplates,
                 contextualSmartReplies = contextualSmartReplies,
                 onDraftChanged = onReplyDraftChanged,
@@ -5052,6 +5065,8 @@ internal data class ConversationTopBarTriageActions(
     val onOpenJumpToDate: (() -> Unit)? = null,
     val autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
     val onOpenAutoDeleteTimerSheet: (() -> Unit)? = null,
+    val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
+    val onOpenSignatureOverrideSheet: (() -> Unit)? = null,
 )
 
 @Composable
