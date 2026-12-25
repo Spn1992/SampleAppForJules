@@ -26,6 +26,8 @@ import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
+import com.mysmsapp.privatesms.core.database.PassbookIouEntryEntity
+import com.mysmsapp.privatesms.core.database.PassbookIouSettlementLinkEntity
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalContributionEntity
@@ -106,6 +108,8 @@ import com.mysmsapp.privatesms.feature.backup.MmsThreadAddressBatchResolver
 import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
@@ -2882,6 +2886,117 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         rawNote
             ?.let { AccountMaskValidator.redactAccountRuns(it).trim() }
             ?.takeIf { it.isNotEmpty() }
+
+    override suspend fun restorePassbookIouEntriesBatch(entries: List<PassbookIouEntryBackupRecord>): Int {
+        if (entries.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookIouDao()
+            val existingById = dao.getAllEntriesSnapshot().associateByTo(mutableMapOf()) { it.iouId }
+            val pendingById = LinkedHashMap<String, PassbookIouEntryEntity>()
+            var restored = 0
+            for (record in entries) {
+                val entity = toSanitizedIouEntryEntity(record, existingById) ?: continue
+                existingById[entity.iouId] = entity
+                pendingById[entity.iouId] = entity
+                restored++
+            }
+            for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertEntries(chunk)
+            }
+            restored
+        }
+    }
+
+    private fun toSanitizedIouEntryEntity(
+        record: PassbookIouEntryBackupRecord,
+        existingById: Map<String, PassbookIouEntryEntity>,
+    ): PassbookIouEntryEntity? {
+        val iouId = record.iouId.trim()
+        val sanitizedName = AccountMaskValidator.redactAccountRuns(record.counterpartyName).trim()
+        if (iouId.isEmpty() || sanitizedName.isEmpty() || record.principalAmountPaise <= 0L) return null
+        val existing = existingById[iouId]
+        if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
+        val normalizedKey =
+            AccountMaskValidator
+                .redactAccountRuns(record.normalizedCounterpartyKey)
+                .trim()
+                .lowercase(java.util.Locale.ROOT)
+                .ifEmpty { sanitizedName.lowercase(java.util.Locale.ROOT) }
+        val direction =
+            when (record.direction.trim().uppercase(java.util.Locale.ROOT)) {
+                "BORROWED" -> "BORROWED"
+                else -> "LENT"
+            }
+        val status =
+            when (record.settlementStatus.trim().uppercase(java.util.Locale.ROOT)) {
+                "SETTLED" -> "SETTLED"
+                else -> "OPEN"
+            }
+        val currencyCode =
+            record.currencyCode
+                .trim()
+                .uppercase(java.util.Locale.ROOT)
+                .takeIf { it.length == 3 && it.all(Char::isLetter) }
+                ?: "INR"
+        return PassbookIouEntryEntity(
+            iouId = iouId,
+            counterpartyName = sanitizedName,
+            normalizedCounterpartyKey = normalizedKey,
+            direction = direction,
+            principalAmountPaise = record.principalAmountPaise,
+            currencyCode = currencyCode,
+            sourceTransactionId = record.sourceTransactionId?.trim()?.takeIf { it.isNotEmpty() },
+            dueDateEpochMillis = record.dueDateEpochMillis,
+            note = sanitizeOptionalSavingsNote(record.note),
+            settlementStatus = status,
+            createdAtEpochMillis = record.createdAtEpochMillis,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+        )
+    }
+
+    override suspend fun restorePassbookIouSettlementLinksBatch(links: List<PassbookIouSettlementLinkBackupRecord>): Int {
+        if (links.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookIouDao()
+            val existingIouIds = dao.getAllEntriesSnapshot().mapTo(HashSet()) { it.iouId }
+            if (existingIouIds.isEmpty()) return@withRestoreIoContext 0
+            val existingById = dao.getAllSettlementLinksSnapshot().associateByTo(mutableMapOf()) { it.settlementId }
+            val pendingById = LinkedHashMap<String, PassbookIouSettlementLinkEntity>()
+            var restored = 0
+            for (record in links) {
+                val entity = toSanitizedIouSettlementLinkEntity(record, existingIouIds, existingById) ?: continue
+                existingById[entity.settlementId] = entity
+                pendingById[entity.settlementId] = entity
+                restored++
+            }
+            for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertSettlementLinks(chunk)
+            }
+            restored
+        }
+    }
+
+    private fun toSanitizedIouSettlementLinkEntity(
+        record: PassbookIouSettlementLinkBackupRecord,
+        existingIouIds: Set<String>,
+        existingById: Map<String, PassbookIouSettlementLinkEntity>,
+    ): PassbookIouSettlementLinkEntity? {
+        val settlementId = record.settlementId.trim()
+        val iouId = record.iouId.trim()
+        if (settlementId.isEmpty() || iouId !in existingIouIds || record.amountPaise <= 0L) return null
+        val existing = existingById[settlementId]
+        if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
+        return PassbookIouSettlementLinkEntity(
+            settlementId = settlementId,
+            iouId = iouId,
+            repaymentTransactionId = record.repaymentTransactionId?.trim()?.takeIf { it.isNotEmpty() },
+            amountPaise = record.amountPaise,
+            note = sanitizeOptionalSavingsNote(record.note),
+            settledAtEpochMillis = record.settledAtEpochMillis,
+            createdAtEpochMillis = record.createdAtEpochMillis,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+        )
+    }
 
     override suspend fun restorePassbookSmartRemindersBatch(
         reminders: List<PassbookSmartReminderBackupRecord>,

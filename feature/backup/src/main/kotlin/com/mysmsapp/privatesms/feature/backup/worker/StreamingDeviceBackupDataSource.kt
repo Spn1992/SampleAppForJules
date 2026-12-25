@@ -56,6 +56,8 @@ import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecor
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategorySplitBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
@@ -941,6 +943,48 @@ internal class StreamingDeviceBackupDataSource(
                         amountPaise = entity.amountPaise,
                         note = entity.note,
                         occurredAtEpochMillis = entity.occurredAtEpochMillis,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookIouEntries(): Flow<PassbookIouEntryBackupRecord> =
+        flow {
+            for (entity in database.passbookIouDao().getAllEntriesSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookIouEntryBackupRecord(
+                        iouId = entity.iouId,
+                        counterpartyName = entity.counterpartyName,
+                        normalizedCounterpartyKey = entity.normalizedCounterpartyKey,
+                        direction = entity.direction,
+                        principalAmountPaise = entity.principalAmountPaise,
+                        currencyCode = entity.currencyCode,
+                        sourceTransactionId = entity.sourceTransactionId,
+                        dueDateEpochMillis = entity.dueDateEpochMillis,
+                        note = entity.note,
+                        settlementStatus = entity.settlementStatus,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookIouSettlementLinks(): Flow<PassbookIouSettlementLinkBackupRecord> =
+        flow {
+            for (entity in database.passbookIouDao().getAllSettlementLinksSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookIouSettlementLinkBackupRecord(
+                        settlementId = entity.settlementId,
+                        iouId = entity.iouId,
+                        repaymentTransactionId = entity.repaymentTransactionId,
+                        amountPaise = entity.amountPaise,
+                        note = entity.note,
+                        settledAtEpochMillis = entity.settledAtEpochMillis,
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
                     ),

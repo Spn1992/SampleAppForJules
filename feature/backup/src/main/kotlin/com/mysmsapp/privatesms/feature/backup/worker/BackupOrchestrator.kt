@@ -1053,6 +1053,22 @@ class BackupOrchestrator
                                             NdjsonArchiveRecord.PassbookSavingsGoalContribution(contribution),
                                         )
                                     }
+                                    dataSource.passbookIouEntries().collect { iouEntry ->
+                                        if (!matchesScopedStandaloneRecord(iouEntry.updatedAtEpochMillis, scopeFilter)) {
+                                            return@collect
+                                        }
+                                        ndjsonWriter.writeRecord(
+                                            NdjsonArchiveRecord.PassbookIouEntry(iouEntry),
+                                        )
+                                    }
+                                    dataSource.passbookIouSettlementLinks().collect { settlementLink ->
+                                        if (!matchesScopedStandaloneRecord(settlementLink.settledAtEpochMillis, scopeFilter)) {
+                                            return@collect
+                                        }
+                                        ndjsonWriter.writeRecord(
+                                            NdjsonArchiveRecord.PassbookIouSettlementLink(settlementLink),
+                                        )
+                                    }
                                     for (smartReminder in passbookSmartReminders) {
                                         val enriched =
                                             enrichSmartReminderRecord(

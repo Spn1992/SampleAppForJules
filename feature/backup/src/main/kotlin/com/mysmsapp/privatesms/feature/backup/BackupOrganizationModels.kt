@@ -635,6 +635,34 @@ data class PassbookSavingsGoalContributionBackupRecord(
     val updatedAtEpochMillis: Long,
 )
 
+@Serializable
+data class PassbookIouEntryBackupRecord(
+    val iouId: String,
+    val counterpartyName: String,
+    val normalizedCounterpartyKey: String,
+    val direction: String,
+    val principalAmountPaise: Long,
+    val currencyCode: String = "INR",
+    val sourceTransactionId: String? = null,
+    val dueDateEpochMillis: Long? = null,
+    val note: String? = null,
+    val settlementStatus: String = "OPEN",
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PassbookIouSettlementLinkBackupRecord(
+    val settlementId: String,
+    val iouId: String,
+    val repaymentTransactionId: String? = null,
+    val amountPaise: Long,
+    val note: String? = null,
+    val settledAtEpochMillis: Long,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
 data class RestoredOrganizationCounts(
     val blockRulesRestored: Int = 0,
     val keywordSortingRulesRestored: Int = 0,
@@ -661,6 +689,8 @@ data class RestoredOrganizationCounts(
     val passbookSmartRemindersRestored: Int = 0,
     val passbookSavingsGoalsRestored: Int = 0,
     val passbookSavingsGoalContributionsRestored: Int = 0,
+    val passbookIouEntriesRestored: Int = 0,
+    val passbookIouSettlementLinksRestored: Int = 0,
 ) {
     val totalItems: Int
         get() =
@@ -688,7 +718,9 @@ data class RestoredOrganizationCounts(
                 passbookRecurringCommitmentsRestored +
                 passbookSmartRemindersRestored +
                 passbookSavingsGoalsRestored +
-                passbookSavingsGoalContributionsRestored
+                passbookSavingsGoalContributionsRestored +
+                passbookIouEntriesRestored +
+                passbookIouSettlementLinksRestored
 }
 
 internal data class ParsedCanonicalMessageId(
