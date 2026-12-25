@@ -183,6 +183,8 @@ sealed interface BlockingOverlayState {
         val selectedMode: BlocklistImportMode = BlocklistImportMode.MERGE,
         val isApplying: Boolean = false,
     ) : BlockingOverlayState
+
+    data object Report1909History : BlockingOverlayState
 }
 
 data class BlockingUiState(
@@ -212,7 +214,12 @@ data class BlockingUiState(
     val statusBannerTransfer: BlocklistTransferBanner? = null,
     val unknownSenderQuarantineMode: UnknownSenderQuarantineMode =
         if (quarantineUnknownSenders) UnknownSenderQuarantineMode.ALL else UnknownSenderQuarantineMode.OFF,
+    val report1909History: List<Trai1909ReportItem> = emptyList(),
+    val report1909HistoryFilterQuery: String = "",
 ) {
+    val filteredReport1909History: List<Trai1909ReportItem>
+        get() = filterTrai1909Reports(report1909History, report1909HistoryFilterQuery)
+
     val effectiveFilterKind: BlockingRuleKind?
         get() = selectedRuleKindFilter ?: selectedFilter?.let(BlockingRuleKind::fromBlockRuleType)
 
@@ -257,6 +264,7 @@ class BlockingViewModel(
     private var observeQuarantinedJob: Job? = null
     private var observeUnknownSenderPolicyJob: Job? = null
     private var observeTrustedSendersJob: Job? = null
+    private var observeReport1909HistoryJob: Job? = null
     private var previewJob: Job? = null
     private var quarantineFilterJob: Job? = null
     private var quarantineFilterGeneration: Long = 0L
@@ -277,6 +285,20 @@ class BlockingViewModel(
         startObservingQuarantinedMessages()
         startObservingUnknownSenderPolicy()
         startObservingTrustedSenders()
+        startObservingReport1909History()
+    }
+
+    private fun startObservingReport1909History() {
+        observeReport1909HistoryJob?.cancel()
+        observeReport1909HistoryJob =
+            viewModelScope.launch {
+                repository
+                    .observeReport1909History()
+                    .catch { /* keep last known 1909 report history */ }
+                    .collect { history ->
+                        _uiState.update { it.copy(report1909History = history) }
+                    }
+            }
     }
 
     private fun startObservingTrustedSenders() {
@@ -1889,31 +1911,47 @@ class BlockingViewModel(
                 withContext(ioDispatcher) {
                     report1909Dispatcher.queueReportSms(payload)
                 }
-            when (result) {
-                Report1909DispatchResult.Queued -> {
-                    _uiState.update {
-                        it.copy(
-                            activeOverlay = BlockingOverlayState.None,
-                            statusBannerMessage = "Spam report SMS queued to 1909.",
-                            statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_report_1909_queued),
-                            statusBannerIsError = false,
-                        )
-                    }
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.recordReport1909Attempt(
+                        senderAddress = draft.senderAddress,
+                        complaintExcerpt = draft.messageExcerpt,
+                        dispatchedPayload = payload,
+                        result = result,
+                    )
                 }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+            applyReport1909DispatchResult(result)
+        }
+    }
 
-                is Report1909DispatchResult.Failed -> {
-                    val errorMessage = "Could not queue 1909 report: ${result.reason}"
-                    updateReport1909Overlay { active ->
-                        active.copy(
-                            isSubmitting = false,
-                            errorMessage = errorMessage,
-                            errorMessageRes =
-                                BlockingTextResource.WithArg(
-                                    R.string.blocking_error_report_1909_failed,
-                                    result.reason,
-                                ),
-                        )
-                    }
+    private fun applyReport1909DispatchResult(result: Report1909DispatchResult) {
+        when (result) {
+            Report1909DispatchResult.Queued -> {
+                _uiState.update {
+                    it.copy(
+                        activeOverlay = BlockingOverlayState.None,
+                        statusBannerMessage = "Spam report SMS queued to 1909.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_report_1909_queued),
+                        statusBannerIsError = false,
+                    )
+                }
+            }
+
+            is Report1909DispatchResult.Failed -> {
+                val errorMessage = "Could not queue 1909 report: ${result.reason}"
+                updateReport1909Overlay { active ->
+                    active.copy(
+                        isSubmitting = false,
+                        errorMessage = errorMessage,
+                        errorMessageRes =
+                            BlockingTextResource.WithArg(
+                                R.string.blocking_error_report_1909_failed,
+                                result.reason,
+                            ),
+                    )
                 }
             }
         }
@@ -1923,6 +1961,66 @@ class BlockingViewModel(
         _uiState.update { current ->
             val active = current.activeOverlay as? BlockingOverlayState.Report1909 ?: return@update current
             current.copy(activeOverlay = transform(active))
+        }
+    }
+
+    fun openReport1909History() {
+        _uiState.update { current ->
+            current.copy(activeOverlay = BlockingOverlayState.Report1909History)
+        }
+    }
+
+    fun dismissReport1909History() {
+        _uiState.update { current ->
+            if (current.activeOverlay is BlockingOverlayState.Report1909History) {
+                current.copy(activeOverlay = BlockingOverlayState.None)
+            } else {
+                current
+            }
+        }
+    }
+
+    fun updateReport1909HistoryFilter(query: String) {
+        _uiState.update { it.copy(report1909HistoryFilterQuery = query) }
+    }
+
+    fun clearReport1909HistoryFilter() {
+        _uiState.update { it.copy(report1909HistoryFilterQuery = "") }
+    }
+
+    fun reReportOrRetryFromHistory(item: Trai1909ReportItem) {
+        openReport1909Dialog(
+            senderAddress = item.senderAddress,
+            messageExcerpt = item.complaintExcerpt,
+        )
+    }
+
+    fun deleteReport1909HistoryEntry(reportId: String) {
+        viewModelScope.launch {
+            val deleted =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        repository.deleteReport1909Entry(reportId)
+                    }
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    false
+                }
+            _uiState.update {
+                if (deleted) {
+                    it.copy(
+                        statusBannerMessage = "1909 report history entry removed.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_report_1909_history_deleted),
+                        statusBannerIsError = false,
+                    )
+                } else {
+                    it.copy(
+                        statusBannerMessage = "Could not remove report history entry. Please try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_report_1909_history_delete),
+                        statusBannerIsError = true,
+                    )
+                }
+            }
         }
     }
 

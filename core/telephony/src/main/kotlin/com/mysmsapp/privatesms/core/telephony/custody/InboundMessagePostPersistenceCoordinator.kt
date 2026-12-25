@@ -8,6 +8,8 @@ import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.Trai1909CarrierAckMatcher
+import com.mysmsapp.privatesms.core.database.Trai1909ReportDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -128,6 +130,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
     private val inboxThreadSummaryDaoProvider: (() -> InboxThreadSummaryDao?)?,
     private val awayModeAutoReplyEvaluatorProvider: (() -> AwayModeAutoReplyEvaluator?)?,
+    private val trai1909ReportDaoProvider: (() -> Trai1909ReportDao?)?,
     private val isUserUnlocked: () -> Boolean,
 ) {
     @Inject
@@ -149,6 +152,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         vaultTrashDao: Lazy<VaultTrashDao>,
         inboxThreadSummaryDao: Lazy<InboxThreadSummaryDao>,
         awayModeAutoReplyEvaluator: Lazy<AwayModeAutoReplyEvaluator>,
+        trai1909ReportDao: Lazy<Trai1909ReportDao>,
     ) : this(
         context = context,
         notificationDispatcher = notificationDispatcher,
@@ -169,6 +173,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         vaultTrashDaoProvider = { vaultTrashDao.get() },
         inboxThreadSummaryDaoProvider = { inboxThreadSummaryDao.get() },
         awayModeAutoReplyEvaluatorProvider = { awayModeAutoReplyEvaluator.get() },
+        trai1909ReportDaoProvider = { trai1909ReportDao.get() },
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )
 
@@ -192,6 +197,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         vaultTrashDao: VaultTrashDao? = null,
         inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
         awayModeAutoReplyEvaluator: AwayModeAutoReplyEvaluator? = null,
+        trai1909ReportDao: Trai1909ReportDao? = null,
         isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
     ) : this(
         context = context,
@@ -213,6 +219,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         vaultTrashDaoProvider = vaultTrashDao?.let { dao -> { dao } },
         inboxThreadSummaryDaoProvider = inboxThreadSummaryDao?.let { dao -> { dao } },
         awayModeAutoReplyEvaluatorProvider = awayModeAutoReplyEvaluator?.let { evaluator -> { evaluator } },
+        trai1909ReportDaoProvider = trai1909ReportDao?.let { dao -> { dao } },
         isUserUnlocked = isUserUnlocked,
     )
 
@@ -230,6 +237,9 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
             reconciliationReport != null &&
                 (reconciliationReport.autoVaultedIncomingMessages > 0 || reconciliationReport.suppressedTombstoneMatches > 0)
         if (!suppressedByVault) {
+            if (request is InboundSmsPostPersistenceRequest) {
+                matchTrai1909CarrierAckSafelySuspend(request)
+            }
             val isQuarantined = quarantineUnknownSenderIfNeededSuspend(request)
             val allowNotification =
                 !isQuarantined &&
@@ -251,6 +261,21 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
             }
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+    }
+
+    private suspend fun matchTrai1909CarrierAckSafelySuspend(request: InboundSmsPostPersistenceRequest) {
+        val dao =
+            trai1909ReportDaoProvider?.let { provider ->
+                runCatchingNonCancellation { provider.invoke() }.getOrNull()
+            } ?: return
+        runCatchingNonCancellation {
+            Trai1909CarrierAckMatcher.matchAndAcknowledge(
+                dao = dao,
+                senderAddress = request.sender,
+                body = request.body,
+                receivedAtEpochMillis = request.receivedAtEpochMs,
+            )
+        }
     }
 
     private suspend fun reconcileVaultSafelySuspend(messageUri: Uri): SyncReconciliationReport? =

@@ -1,0 +1,165 @@
+package com.mysmsapp.privatesms.core.database
+
+import android.content.Context
+import android.os.Build
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class Trai1909CarrierAckMatcherTest {
+    @Test
+    fun `isTrai1909Sender matches 1909 short code and TRAI 1909 headers only`() {
+        assertTrue(Trai1909CarrierAckParser.isTrai1909Sender("1909"))
+        assertTrue(Trai1909CarrierAckParser.isTrai1909Sender(" 1909 "))
+        assertTrue(Trai1909CarrierAckParser.isTrai1909Sender("VM-1909"))
+        assertTrue(Trai1909CarrierAckParser.isTrai1909Sender("ad-1909-s"))
+
+        assertFalse(Trai1909CarrierAckParser.isTrai1909Sender("+919819091234"))
+        assertFalse(Trai1909CarrierAckParser.isTrai1909Sender("VM-HDFCBK-T"))
+        assertFalse(Trai1909CarrierAckParser.isTrai1909Sender(""))
+        assertFalse(Trai1909CarrierAckParser.isTrai1909Sender(null))
+    }
+
+    @Test
+    fun `parseCarrierAck extracts reference ID and normalized sender while rejecting invalid-format replies`() {
+        val headerReply =
+            Trai1909CarrierAckParser.parseCarrierAck(
+                "Your complaint against vm-spamco-p has been registered with Reference No. 1234567890.",
+            )
+        assertNotNull(headerReply)
+        assertEquals("1234567890", headerReply?.carrierReferenceId)
+        assertTrue("VM-SPAMCO-P" in headerReply?.mentionedNormalizedSenders.orEmpty())
+
+        val phoneReply =
+            Trai1909CarrierAckParser.parseCarrierAck(
+                "Thank you for reporting UCC against 9876543210. Complaint ID: TRAI-2026-998877.",
+            )
+        assertNotNull(phoneReply)
+        assertEquals("TRAI-2026-998877", phoneReply?.carrierReferenceId)
+        assertTrue("+919876543210" in phoneReply?.mentionedNormalizedSenders.orEmpty())
+
+        assertNull(
+            Trai1909CarrierAckParser.parseCarrierAck(
+                "Invalid format. Please send SMS as <description>, <sender>, <dd/mm/yy> to 1909.",
+            ),
+        )
+        assertNull(
+            Trai1909CarrierAckParser.parseCarrierAck(
+                "Your complaint could not be registered because the date was missing.",
+            ),
+        )
+    }
+
+    @Test
+    fun `matchAndAcknowledge matches by normalized sender and updates QUEUED to ACKNOWLEDGED`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val dao = db.trai1909ReportDao()
+                dao.upsertAll(
+                    listOf(
+                        Trai1909ReportEntity(
+                            reportId = "rep-a",
+                            senderAddress = "9876543210",
+                            normalizedSender = "+919876543210",
+                            complaintExcerpt = "Fake lottery message",
+                            dispatchedPayload = "Fake lottery message, 9876543210",
+                            status = Trai1909ReportStatus.QUEUED.name,
+                            createdAtEpochMillis = 10_000L,
+                            updatedAtEpochMillis = 10_000L,
+                        ),
+                        Trai1909ReportEntity(
+                            reportId = "rep-b",
+                            senderAddress = "VM-SPAMCO-P",
+                            normalizedSender = "VM-SPAMCO-P",
+                            complaintExcerpt = "Spam loan offer",
+                            dispatchedPayload = "Spam loan offer, VM-SPAMCO-P",
+                            status = Trai1909ReportStatus.QUEUED.name,
+                            createdAtEpochMillis = 20_000L,
+                            updatedAtEpochMillis = 20_000L,
+                        ),
+                    ),
+                )
+
+                val result =
+                    Trai1909CarrierAckMatcher.matchAndAcknowledge(
+                        dao = dao,
+                        senderAddress = "1909",
+                        body = "Your DND complaint against +91 98765 43210 has been registered. Ref No: SR-987654321",
+                        receivedAtEpochMillis = 60_000L,
+                    )
+
+                assertNotNull(result)
+                assertEquals("rep-a", result?.reportId)
+                assertEquals("SR-987654321", result?.carrierReferenceId)
+
+                val updatedA = dao.getById("rep-a")
+                val untouchedB = dao.getById("rep-b")
+                assertEquals(Trai1909ReportStatus.ACKNOWLEDGED.name, updatedA?.status)
+                assertEquals("SR-987654321", updatedA?.carrierReferenceId)
+                assertEquals(60_000L, updatedA?.acknowledgedAtEpochMillis)
+                assertEquals(Trai1909ReportStatus.QUEUED.name, untouchedB?.status)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `matchAndAcknowledge falls back to complaint window when sender is omitted and ignores conflicting senders`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val dao = db.trai1909ReportDao()
+                dao.upsert(
+                    Trai1909ReportEntity(
+                        reportId = "rep-only",
+                        senderAddress = "AD-PROMO-P",
+                        normalizedSender = "AD-PROMO-P",
+                        complaintExcerpt = "Promotional SMS",
+                        dispatchedPayload = "Promotional SMS, AD-PROMO-P",
+                        status = Trai1909ReportStatus.QUEUED.name,
+                        createdAtEpochMillis = 100_000L,
+                        updatedAtEpochMillis = 100_000L,
+                    ),
+                )
+
+                // Reply naming a DIFFERENT sender must NOT falsely acknowledge rep-only
+                val conflicting =
+                    Trai1909CarrierAckMatcher.matchAndAcknowledge(
+                        dao = dao,
+                        senderAddress = "1909",
+                        body = "Your complaint against VM-OTHER-P has been registered. Ref No: REF999999",
+                        receivedAtEpochMillis = 120_000L,
+                    )
+                assertNull(conflicting)
+                assertEquals(Trai1909ReportStatus.QUEUED.name, dao.getById("rep-only")?.status)
+
+                // Reply without sender but with Ref ID within complaint window matches rep-only
+                val windowMatch =
+                    Trai1909CarrierAckMatcher.matchAndAcknowledge(
+                        dao = dao,
+                        senderAddress = "1909",
+                        body = "Your UCC complaint has been registered. Reference ID: DND-55667788.",
+                        receivedAtEpochMillis = 130_000L,
+                    )
+                assertNotNull(windowMatch)
+                assertEquals("rep-only", windowMatch?.reportId)
+                assertEquals("DND-55667788", windowMatch?.carrierReferenceId)
+                assertEquals(Trai1909ReportStatus.ACKNOWLEDGED.name, dao.getById("rep-only")?.status)
+            } finally {
+                db.close()
+            }
+        }
+}
