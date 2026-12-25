@@ -50,15 +50,16 @@ internal suspend fun resolveValidDriveAccessToken(
         return DriveTokenResolution.Failure(DriveOAuthErrorType.INSUFFICIENT_SCOPE)
     }
 
-    val currentToken = configRepository.getDriveAccessToken()
-    val expiresAt = configRepository.getDriveAccessTokenExpiresAtEpochMs()
+    val tokens = configRepository.getDriveOAuthTokens()
+    val currentToken = tokens.accessToken
+    val expiresAt = tokens.expiresAtEpochMs
     val isExpired = expiresAt != null && nowEpochMs >= (expiresAt - DRIVE_TOKEN_REFRESH_SKEW_MS)
 
     if (!currentToken.isNullOrBlank() && !isExpired) {
         return DriveTokenResolution.Valid(currentToken, driveStatus)
     }
 
-    val refreshToken = configRepository.getDriveRefreshToken()
+    val refreshToken = tokens.refreshToken
     if (!refreshToken.isNullOrBlank() && driveOAuthClient.isSupportedInFlavor) {
         return when (val refreshed = driveOAuthClient.refreshAccessToken(refreshToken, nowEpochMs)) {
             is DriveOAuthResult.Authorized ->

@@ -259,11 +259,10 @@ internal fun hasUsableDriveToken(
     nowEpochMs: Long,
     expirySkewMs: Long,
 ): Boolean {
-    val accessToken = configRepository.getDriveAccessToken()
-    val refreshToken = configRepository.getDriveRefreshToken()
-    val expiresAt = configRepository.getDriveAccessTokenExpiresAtEpochMs()
+    val tokens = configRepository.getDriveOAuthTokens()
+    val expiresAt = tokens.expiresAtEpochMs
     val accessValid =
-        !accessToken.isNullOrBlank() &&
+        !tokens.accessToken.isNullOrBlank() &&
             (expiresAt == null || expiresAt > nowEpochMs + expirySkewMs)
-    return accessValid || !refreshToken.isNullOrBlank()
+    return accessValid || !tokens.refreshToken.isNullOrBlank()
 }
