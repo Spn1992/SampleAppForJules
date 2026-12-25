@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.room.Room
@@ -51,6 +52,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -721,6 +723,144 @@ class InboxUnreadWidgetTest {
             )
             assertEquals(InboxUnreadWidgetState.Empty, loadInboxUnreadWidgetState(isUserUnlocked = true, dependencies = deps))
         }
+
+    @Test
+    fun interactiveWidgetTargetsEnforce48dpMinHeightAndNativeComposeButtonRole() {
+        assertInteractiveWidgetTouchTargetsAndComposeRole(context)
+    }
+
+    @Test
+    fun badgesSetSingularPluralAndOverflowContentDescriptionsAndClearStaleLabels() {
+        assertBadgeContentDescriptionsAndClearing(context)
+    }
+}
+
+private fun assertInteractiveWidgetTouchTargetsAndComposeRole(context: Context) {
+    val minTouchTargetPx = (48 * context.resources.displayMetrics.density).toInt()
+    val state =
+        InboxUnreadWidgetState.Content(
+            totalUnreadThreads = 1,
+            rows = listOf(widgetTimestampRow(1L, 1_760_000_000_000L)),
+        )
+    val inflated = InboxUnreadWidgetRenderer.buildRemoteViews(context, state).apply(context, FrameLayout(context))
+
+    val composeView = inflated.findViewById<View>(R.id.widget_compose_button)
+    assertTrue("widget_compose_button must inflate as android.widget.Button", composeView is Button)
+    val composeButton = composeView as Button
+    assertTrue(
+        "widget_compose_button minHeight (${composeButton.minHeight}px) must be >= ${minTouchTargetPx}px",
+        composeButton.minHeight >= minTouchTargetPx,
+    )
+    assertTrue(
+        "widget_compose_button minimumHeight (${composeButton.minimumHeight}px) must be >= ${minTouchTargetPx}px",
+        composeButton.minimumHeight >= minTouchTargetPx,
+    )
+    assertFalse("widget_compose_button must disable all-caps styling", composeButton.isAllCaps)
+
+    val titleView = inflated.findViewById<TextView>(R.id.widget_title)
+    assertTrue(
+        "widget_title minimumHeight (${titleView.minimumHeight}px) must be >= ${minTouchTargetPx}px",
+        titleView.minimumHeight >= minTouchTargetPx,
+    )
+
+    listOf(
+        R.id.widget_row_0,
+        R.id.widget_row_1,
+        R.id.widget_row_2,
+        R.id.widget_row_3,
+        R.id.widget_row_4,
+    ).forEach { rowId ->
+        val rowView = inflated.findViewById<View>(rowId)
+        assertTrue(
+            "Row $rowId minimumHeight (${rowView.minimumHeight}px) must be >= ${minTouchTargetPx}px",
+            rowView.minimumHeight >= minTouchTargetPx,
+        )
+    }
+}
+
+private fun assertBadgeContentDescriptionsAndClearing(context: Context) {
+    val now = 1_760_000_000_000L
+    val singularState =
+        InboxUnreadWidgetState.Content(
+            totalUnreadThreads = 1,
+            rows = listOf(widgetTimestampRow(1L, now).copy(unreadCount = 1)),
+        )
+    val inflated = InboxUnreadWidgetRenderer.buildRemoteViews(context, singularState, now).apply(context, FrameLayout(context))
+    val headerBadge = inflated.findViewById<TextView>(R.id.widget_unread_count_badge)
+    val rowBadges =
+        listOf(
+            inflated.findViewById<TextView>(R.id.widget_row_0_badge),
+            inflated.findViewById<TextView>(R.id.widget_row_1_badge),
+            inflated.findViewById<TextView>(R.id.widget_row_2_badge),
+        )
+
+    assertEquals("1", headerBadge.text.toString())
+    assertEquals("1 unread conversation", headerBadge.contentDescription?.toString())
+    assertEquals("1", rowBadges[0].text.toString())
+    assertEquals("1 unread message", rowBadges[0].contentDescription?.toString())
+    assertNull(rowBadges[1].contentDescription)
+
+    val pluralAndOverflowState =
+        InboxUnreadWidgetState.Content(
+            totalUnreadThreads = 120,
+            rows =
+                listOf(
+                    widgetTimestampRow(1L, now).copy(unreadCount = 3),
+                    widgetTimestampRow(2L, now).copy(unreadCount = 105),
+                    widgetTimestampRow(3L, now).copy(unreadCount = 1),
+                ),
+        )
+    InboxUnreadWidgetRenderer.buildRemoteViews(context, pluralAndOverflowState, now).reapply(context, inflated)
+    assertEquals("99+", headerBadge.text.toString())
+    assertEquals("More than 99 unread conversations", headerBadge.contentDescription?.toString())
+    assertEquals("3", rowBadges[0].text.toString())
+    assertEquals("3 unread messages", rowBadges[0].contentDescription?.toString())
+    assertEquals("99+", rowBadges[1].text.toString())
+    assertEquals("More than 99 unread messages", rowBadges[1].contentDescription?.toString())
+    assertEquals("1", rowBadges[2].text.toString())
+    assertEquals("1 unread message", rowBadges[2].contentDescription?.toString())
+
+    assertStaleBadgeDescriptionsCleared(context, inflated, pluralAndOverflowState, now)
+}
+
+private fun assertStaleBadgeDescriptionsCleared(
+    context: Context,
+    inflated: View,
+    populatedState: InboxUnreadWidgetState.Content,
+    now: Long,
+) {
+    val headerBadge = inflated.findViewById<TextView>(R.id.widget_unread_count_badge)
+    val rowBadges =
+        listOf(
+            inflated.findViewById<TextView>(R.id.widget_row_0_badge),
+            inflated.findViewById<TextView>(R.id.widget_row_1_badge),
+            inflated.findViewById<TextView>(R.id.widget_row_2_badge),
+        )
+    val pluralHeaderState =
+        InboxUnreadWidgetState.Content(
+            totalUnreadThreads = 4,
+            rows = listOf(widgetTimestampRow(1L, now).copy(unreadCount = 2)),
+        )
+    InboxUnreadWidgetRenderer.buildRemoteViews(context, pluralHeaderState, now).reapply(context, inflated)
+    assertEquals("4", headerBadge.text.toString())
+    assertEquals("4 unread conversations", headerBadge.contentDescription?.toString())
+    assertEquals("2 unread messages", rowBadges[0].contentDescription?.toString())
+    assertNull("Unused row 1 badge must clear stale contentDescription", rowBadges[1].contentDescription)
+    assertNull("Unused row 2 badge must clear stale contentDescription", rowBadges[2].contentDescription)
+
+    listOf(
+        InboxUnreadWidgetState.Empty,
+        InboxUnreadWidgetState.Locked,
+        InboxUnreadWidgetState.PreviewsHidden,
+        InboxUnreadWidgetState.LoadError,
+    ).forEach { nonContentState ->
+        InboxUnreadWidgetRenderer.buildRemoteViews(context, populatedState, now).reapply(context, inflated)
+        InboxUnreadWidgetRenderer.buildRemoteViews(context, nonContentState, now).reapply(context, inflated)
+        assertNull("Header badge contentDescription must be cleared in $nonContentState", headerBadge.contentDescription)
+        rowBadges.forEachIndexed { idx, badge ->
+            assertNull("Row $idx badge contentDescription must be cleared in $nonContentState", badge.contentDescription)
+        }
+    }
 }
 
 private fun assertRedactedWidgetView(
