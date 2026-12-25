@@ -369,6 +369,7 @@ class LiveConversationViewModel(
     private val threadSearchMatchTimestampsById = HashMap<String, Long>()
     internal var chronologicalMergeCallCountForTest: Int = 0
         private set
+    internal var onThreadHydrationStageForTest: (suspend (ThreadHydrationStageForTest) -> Unit)? = null
     private val reconcilerWatermarkStore: TelephonySyncWatermarkStore? by lazy {
         appContext?.let { SharedPreferencesReconcilerWatermarkStore(it) }
     }
@@ -1699,7 +1700,24 @@ class LiveConversationViewModel(
         return true
     }
 
-    private suspend fun applyLoadedThreadRecords(
+    private data class ThreadHydrationInputs(
+        val threadRecords: List<ThreadSmsRecord>,
+        val resolvedSender: String,
+        val expectedGeneration: Long,
+        val targetThreadId: Long,
+        val availableSims: List<ActiveSimSlot>,
+        val resolvedSubIdForCarrier: Int,
+    )
+
+    private data class HydratedThreadRecords(
+        val resolvedContact: ContactSummary?,
+        val evaluated: List<EvaluatedSmsMessage>,
+        val groupState: ResolvedGroupThreadState,
+        val groupMmsSupported: Boolean,
+        val smsFailureDetailsByMessageId: Map<String, SmsSendFailureDetails>,
+    )
+
+    internal suspend fun applyLoadedThreadRecords(
         threadRecords: List<ThreadSmsRecord>,
         senderAddress: String,
         hasMoreOlder: Boolean,
@@ -1720,68 +1738,112 @@ class LiveConversationViewModel(
         if (boundSenderAddress.isNullOrBlank() && resolvedSender.isNotBlank()) {
             boundSenderAddress = resolvedSender
         }
-        val resolvedContact =
-            withContext(ioDispatcher) {
-                contactsResolver.lookupByPhoneNumber(resolvedSender)
-            }
-
-        val evaluated =
-            withContext(ioDispatcher) {
-                evaluateThreadRecordsDelta(threadRecords, resolvedSender, expectedGeneration)
-            } ?: return
+        val availableSims = _uiState.value.availableSims
+        val resolvedSubIdForCarrier =
+            resolveEffectiveSubscriptionId(
+                availableSims = availableSims,
+                manualSubscriptionId = manualSelectedSubscriptionId,
+                persistedThreadSubscriptionId = persistedThreadSubscriptionId,
+                threadRecords = threadRecords,
+            )
+        val hydrated =
+            hydrateThreadRecordsInParallel(
+                ThreadHydrationInputs(
+                    threadRecords = threadRecords,
+                    resolvedSender = resolvedSender,
+                    expectedGeneration = expectedGeneration,
+                    targetThreadId = boundThreadId,
+                    availableSims = availableSims,
+                    resolvedSubIdForCarrier = resolvedSubIdForCarrier,
+                ),
+            ) ?: return
         if (bindGeneration.get() != expectedGeneration) return
+        rawThreadParticipantAddresses = hydrated.groupState.rawParticipantAddresses
         val latestDateLabel =
             threadRecords.lastOrNull()?.let {
                 formatDaySeparatorLabel(it.timestampEpochMs)
             } ?: "Today"
-        val groupState =
-            resolveGroupMmsThreadState(
-                threadId = boundThreadId,
-                threadRecords = threadRecords,
-                availableSims = _uiState.value.availableSims,
-            )
-        val (smsFailureDetailsByMessageId, groupMmsSupported) =
-            loadFailureDetailsAndGroupMmsSupport(
-                threadRecords = threadRecords,
-                isGroupMmsThread = groupState.isGroupMmsThread,
-            )
-        if (bindGeneration.get() != expectedGeneration) return
 
         updateUiStateWithLoadedThread(
             threadRecords = threadRecords,
             resolvedSender = resolvedSender,
-            resolvedContact = resolvedContact,
+            resolvedContact = hydrated.resolvedContact,
             latestDateLabel = latestDateLabel,
-            evaluated = evaluated,
-            groupState = groupState,
-            groupMmsSupported = groupMmsSupported,
-            smsFailureDetailsByMessageId = smsFailureDetailsByMessageId,
+            evaluated = hydrated.evaluated,
+            groupState = hydrated.groupState,
+            groupMmsSupported = hydrated.groupMmsSupported,
+            smsFailureDetailsByMessageId = hydrated.smsFailureDetailsByMessageId,
             hasMoreOlder = hasMoreOlder,
             isLoadingOlder = isLoadingOlder,
         )
     }
 
-    private suspend fun loadFailureDetailsAndGroupMmsSupport(
-        threadRecords: List<ThreadSmsRecord>,
-        isGroupMmsThread: Boolean,
-    ): Pair<Map<String, SmsSendFailureDetails>, Boolean> {
-        val resolvedSubIdForCarrier =
-            resolveEffectiveSubscriptionId(
-                availableSims = _uiState.value.availableSims,
-                manualSubscriptionId = manualSelectedSubscriptionId,
-                persistedThreadSubscriptionId = persistedThreadSubscriptionId,
-                threadRecords = threadRecords,
+    private suspend fun resolveGroupStateAndCarrierSupport(inputs: ThreadHydrationInputs): Pair<ResolvedGroupThreadState, Boolean> {
+        val groupState =
+            resolveGroupMmsThreadState(
+                threadId = inputs.targetThreadId,
+                threadRecords = inputs.threadRecords,
+                availableSims = inputs.availableSims,
             )
-        return withContext(ioDispatcher) {
-            val failureDetails = loadSmsFailureDetailsByMessageId(threadRecords)
-            val carrierGroupMmsSupported =
-                !isGroupMmsThread ||
-                    effectiveSendModeCoordinator
-                        .resolveCarrierConfig(resolvedSubIdForCarrier)
-                        .groupMmsEnabled
-            failureDetails to carrierGroupMmsSupported
-        }
+        val carrierGroupMmsSupported =
+            !groupState.isGroupMmsThread ||
+                effectiveSendModeCoordinator
+                    .resolveCarrierConfig(inputs.resolvedSubIdForCarrier)
+                    .groupMmsEnabled
+        return groupState to carrierGroupMmsSupported
     }
+
+    private suspend fun hydrateThreadRecordsInParallel(inputs: ThreadHydrationInputs): HydratedThreadRecords? =
+        coroutineScope {
+            val contactDeferred =
+                async(ioDispatcher) {
+                    onThreadHydrationStageForTest?.invoke(ThreadHydrationStageForTest.SENDER_CONTACT_LOOKUP)
+                    contactsResolver.lookupByPhoneNumber(inputs.resolvedSender)
+                }
+            val evaluatedDeferred =
+                async(ioDispatcher) {
+                    onThreadHydrationStageForTest?.invoke(ThreadHydrationStageForTest.MESSAGE_DELTA_EVALUATION)
+                    evaluateThreadRecordsDelta(inputs.threadRecords, inputs.resolvedSender, inputs.expectedGeneration)
+                }
+            val groupResolutionDeferred =
+                async(ioDispatcher) {
+                    onThreadHydrationStageForTest?.invoke(ThreadHydrationStageForTest.GROUP_MMS_RESOLUTION)
+                    resolveGroupStateAndCarrierSupport(inputs)
+                }
+            val failureDetailsDeferred =
+                async(ioDispatcher) {
+                    onThreadHydrationStageForTest?.invoke(ThreadHydrationStageForTest.SMS_FAILURE_LOOKUP)
+                    loadSmsFailureDetailsByMessageId(inputs.threadRecords)
+                }
+
+            val evaluated = evaluatedDeferred.await()
+            if (evaluated == null || bindGeneration.get() != inputs.expectedGeneration) {
+                contactDeferred.cancel()
+                groupResolutionDeferred.cancel()
+                failureDetailsDeferred.cancel()
+                return@coroutineScope null
+            }
+            val resolvedContact = contactDeferred.await()
+            if (bindGeneration.get() != inputs.expectedGeneration) {
+                groupResolutionDeferred.cancel()
+                failureDetailsDeferred.cancel()
+                return@coroutineScope null
+            }
+            val (groupState, groupMmsSupported) = groupResolutionDeferred.await()
+            if (bindGeneration.get() != inputs.expectedGeneration) {
+                failureDetailsDeferred.cancel()
+                return@coroutineScope null
+            }
+            val smsFailureDetailsByMessageId = failureDetailsDeferred.await()
+            if (bindGeneration.get() != inputs.expectedGeneration) return@coroutineScope null
+            HydratedThreadRecords(
+                resolvedContact = resolvedContact,
+                evaluated = evaluated,
+                groupState = groupState,
+                groupMmsSupported = groupMmsSupported,
+                smsFailureDetailsByMessageId = smsFailureDetailsByMessageId,
+            )
+        }
 
     private fun loadSmsFailureDetailsByMessageId(threadRecords: List<ThreadSmsRecord>): Map<String, SmsSendFailureDetails> {
         val result = LinkedHashMap<String, SmsSendFailureDetails>()
@@ -1931,6 +1993,7 @@ class LiveConversationViewModel(
         val isGroupMmsThread: Boolean,
         val participants: List<GroupParticipantUiModel>,
         val senderDisplayNamesByAddress: Map<String, String>,
+        val rawParticipantAddresses: List<String> = emptyList(),
     )
 
     private suspend fun resolveGroupMmsThreadState(
@@ -1954,7 +2017,6 @@ class LiveConversationViewModel(
                     hydratedAddresses += rec.address
                 }
             }
-            rawThreadParticipantAddresses = hydratedAddresses
             buildResolvedGroupThreadState(
                 rawParticipants = hydratedAddresses,
                 threadRecords = threadRecords,
@@ -1975,6 +2037,7 @@ class LiveConversationViewModel(
                 isGroupMmsThread = false,
                 participants = emptyList(),
                 senderDisplayNamesByAddress = emptyMap(),
+                rawParticipantAddresses = rawParticipants,
             )
         }
         val senderNames = LinkedHashMap<String, String>()
@@ -2018,6 +2081,7 @@ class LiveConversationViewModel(
             isGroupMmsThread = true,
             participants = participants,
             senderDisplayNamesByAddress = senderNames,
+            rawParticipantAddresses = rawParticipants,
         )
     }
 
@@ -8033,4 +8097,11 @@ private object ChronologicalRecordMerger {
         }
         return byId.values.sortedWith(LiveConversationViewModel.CHRONOLOGICAL_RECORD_COMPARATOR)
     }
+}
+
+internal enum class ThreadHydrationStageForTest {
+    SENDER_CONTACT_LOOKUP,
+    MESSAGE_DELTA_EVALUATION,
+    GROUP_MMS_RESOLUTION,
+    SMS_FAILURE_LOOKUP,
 }
