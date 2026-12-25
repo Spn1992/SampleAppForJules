@@ -919,6 +919,22 @@ class BackupSettingsViewModel
         private fun isFinanceLockLocked(): Boolean =
             financeAuthSessionManager?.let { it.isFinanceLockEnabled.value && !it.isFinanceUnlocked.value } == true
 
+        private fun reportDriveDeleteAuthRequired(archive: DriveRemoteArchive) {
+            val authError =
+                resources.resolveString(
+                    R.string.backup_auth_required_drive_delete_error,
+                    AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                )
+            _uiState.update {
+                it.copy(
+                    driveArchivePickerError = authError,
+                    statusMessage = authError,
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
+                )
+            }
+        }
+
         fun onDeleteDriveArchiveAuthenticated(
             archive: DriveRemoteArchive,
             financeVerified: Boolean = false,
@@ -929,19 +945,7 @@ class BackupSettingsViewModel
             }
             if (isFinanceLockLocked() && !financeVerified) {
                 authGate.revokeDriveDelete()
-                val authError =
-                    resources.resolveString(
-                        R.string.backup_auth_required_drive_delete_error,
-                        AUTH_REQUIRED_DRIVE_DELETE_ERROR,
-                    )
-                _uiState.update {
-                    it.copy(
-                        driveArchivePickerError = authError,
-                        statusMessage = authError,
-                        statusKind = BackupStatusKind.ERROR,
-                        failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
-                    )
-                }
+                reportDriveDeleteAuthRequired(archive)
                 return
             }
             authGate.authorizeDriveDelete()
@@ -951,19 +955,7 @@ class BackupSettingsViewModel
         fun onDeleteDriveArchive(archive: DriveRemoteArchive) {
             if (!_uiState.value.isDriveSupportedInFlavor || _uiState.value.isDeletingDriveBackups) return
             if (!authGate.consumeDriveDelete()) {
-                val authError =
-                    resources.resolveString(
-                        R.string.backup_auth_required_drive_delete_error,
-                        AUTH_REQUIRED_DRIVE_DELETE_ERROR,
-                    )
-                _uiState.update {
-                    it.copy(
-                        driveArchivePickerError = authError,
-                        statusMessage = authError,
-                        statusKind = BackupStatusKind.ERROR,
-                        failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
-                    )
-                }
+                reportDriveDeleteAuthRequired(archive)
                 return
             }
             _uiState.update {
@@ -1185,20 +1177,14 @@ class BackupSettingsViewModel
             _uiState.update { it.copy(pendingXmlImportPickerLaunch = false) }
         }
 
-        fun onPreviewXmlStream(
-            openInputStream: () -> InputStream?,
-            displayName: String? = null,
+        private fun launchXmlStreamOperation(
+            progressLabel: String,
+            block: suspend () -> Unit,
         ) {
-            if (_uiState.value.isImportingXml || _uiState.value.isRestoring) return
-            val resolvedName = displayName?.takeIf { it.isNotBlank() } ?: "sms-backup.xml"
             _uiState.update {
                 it.copy(
                     isImportingXml = true,
-                    xmlImportProgressLabel =
-                        resources.resolveString(
-                            R.string.backup_xml_preview_scanning,
-                            "Scanning XML backup…",
-                        ),
+                    xmlImportProgressLabel = progressLabel,
                     statusMessage = null,
                     statusKind = BackupStatusKind.INFO,
                     failedOperation = null,
@@ -1206,8 +1192,7 @@ class BackupSettingsViewModel
             }
             viewModelScope.launch {
                 try {
-                    val outcome = runXmlPreview(openInputStream)
-                    applyXmlPreviewOutcome(outcome, openInputStream, resolvedName)
+                    block()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1228,6 +1213,43 @@ class BackupSettingsViewModel
                         )
                     }
                 }
+            }
+        }
+
+        private fun applyXmlRoleRequiredState() {
+            val roleMessage =
+                resolveRoleRequiredMessage(
+                    resId = R.string.backup_xml_import_role_required,
+                    fallback = XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
+                    resources = resources,
+                    appName = options.appName,
+                )
+            _uiState.update {
+                it.copy(
+                    isImportingXml = false,
+                    xmlImportProgressLabel = null,
+                    statusMessage = roleMessage,
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
+                )
+            }
+        }
+
+        fun onPreviewXmlStream(
+            openInputStream: () -> InputStream?,
+            displayName: String? = null,
+        ) {
+            if (_uiState.value.isImportingXml || _uiState.value.isRestoring) return
+            val resolvedName = displayName?.takeIf { it.isNotBlank() } ?: "sms-backup.xml"
+            launchXmlStreamOperation(
+                progressLabel =
+                    resources.resolveString(
+                        R.string.backup_xml_preview_scanning,
+                        "Scanning XML backup…",
+                    ),
+            ) {
+                val outcome = runXmlPreview(openInputStream)
+                applyXmlPreviewOutcome(outcome, openInputStream, resolvedName)
             }
         }
 
@@ -1256,22 +1278,7 @@ class BackupSettingsViewModel
         ) {
             when (outcome) {
                 is XmlPreviewOutcome.RoleRequired -> {
-                    val roleMessage =
-                        resolveRoleRequiredMessage(
-                            resId = R.string.backup_xml_import_role_required,
-                            fallback = XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
-                            resources = resources,
-                            appName = options.appName,
-                        )
-                    _uiState.update {
-                        it.copy(
-                            isImportingXml = false,
-                            xmlImportProgressLabel = null,
-                            statusMessage = roleMessage,
-                            statusKind = BackupStatusKind.ERROR,
-                            failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
-                        )
-                    }
+                    applyXmlRoleRequiredState()
                 }
 
                 is XmlPreviewOutcome.Ready -> {
@@ -1306,64 +1313,21 @@ class BackupSettingsViewModel
             contentSelection: RestoreContentSelection = RestoreContentSelection(),
         ) {
             if (_uiState.value.isImportingXml) return
-            _uiState.update {
-                it.copy(
-                    isImportingXml = true,
-                    xmlImportProgressLabel =
-                        resources.resolveString(
-                            R.string.backup_xml_import_reading,
-                            "Reading XML backup…",
-                        ),
-                    statusMessage = null,
-                    statusKind = BackupStatusKind.INFO,
-                    failedOperation = null,
-                )
-            }
-            viewModelScope.launch {
-                try {
-                    applyXmlImportOutcome(runXmlImport(openInputStream, overwriteExisting, contentSelection))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    _uiState.update {
-                        it.copy(
-                            isImportingXml = false,
-                            xmlImportProgressLabel = null,
-                            statusMessage =
-                                sanitizeBackupErrorMessage(
-                                    e.message,
-                                    resources.resolveString(
-                                        R.string.backup_xml_import_error,
-                                        "XML import could not be completed. Please try again.",
-                                    ),
-                                ),
-                            statusKind = BackupStatusKind.ERROR,
-                            failedOperation = BackupRetryOperation.XmlImport,
-                        )
-                    }
-                }
+            launchXmlStreamOperation(
+                progressLabel =
+                    resources.resolveString(
+                        R.string.backup_xml_import_reading,
+                        "Reading XML backup…",
+                    ),
+            ) {
+                applyXmlImportOutcome(runXmlImport(openInputStream, overwriteExisting, contentSelection))
             }
         }
 
         private fun applyXmlImportOutcome(outcome: XmlImportOutcome) {
             when (outcome) {
                 is XmlImportOutcome.RoleRequired -> {
-                    val roleMessage =
-                        resolveRoleRequiredMessage(
-                            resId = R.string.backup_xml_import_role_required,
-                            fallback = XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
-                            resources = resources,
-                            appName = options.appName,
-                        )
-                    _uiState.update {
-                        it.copy(
-                            isImportingXml = false,
-                            xmlImportProgressLabel = null,
-                            statusMessage = roleMessage,
-                            statusKind = BackupStatusKind.ERROR,
-                            failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
-                        )
-                    }
+                    applyXmlRoleRequiredState()
                 }
 
                 is XmlImportOutcome.Completed -> {
@@ -1434,23 +1398,27 @@ class BackupSettingsViewModel
                 }
             }
 
+        private fun reportPlaintextExportAuthRequired() {
+            _uiState.update {
+                it.copy(
+                    showPlaintextExportDialog = false,
+                    statusMessage =
+                        resources.resolveString(
+                            R.string.backup_auth_required_plaintext_export_error,
+                            AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
+                        ),
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.PlaintextExport,
+                )
+            }
+        }
+
         fun onPlaintextExportAuthenticated(financeVerified: Boolean = false) {
             val financeLocked =
                 financeAuthSessionManager?.let { it.isFinanceLockEnabled.value && !it.isFinanceUnlocked.value } == true
             if (financeLocked && !financeVerified) {
                 authGate.revokePlaintextExport()
-                _uiState.update {
-                    it.copy(
-                        showPlaintextExportDialog = false,
-                        statusMessage =
-                            resources.resolveString(
-                                R.string.backup_auth_required_plaintext_export_error,
-                                AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
-                            ),
-                        statusKind = BackupStatusKind.ERROR,
-                        failedOperation = BackupRetryOperation.PlaintextExport,
-                    )
-                }
+                reportPlaintextExportAuthRequired()
                 return
             }
             val realVaultAuthorized = canAccessRealVault()
@@ -1677,18 +1645,7 @@ class BackupSettingsViewModel
                 return
             }
             if (!authGate.isPlaintextExportAuthorized || isFinanceLockBlockingPlaintextExport()) {
-                _uiState.update {
-                    it.copy(
-                        showPlaintextExportDialog = false,
-                        statusMessage =
-                            resources.resolveString(
-                                R.string.backup_auth_required_plaintext_export_error,
-                                AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
-                            ),
-                        statusKind = BackupStatusKind.ERROR,
-                        failedOperation = BackupRetryOperation.PlaintextExport,
-                    )
-                }
+                reportPlaintextExportAuthRequired()
                 return
             }
             _uiState.update { it.copy(showPlaintextExportDialog = true) }
