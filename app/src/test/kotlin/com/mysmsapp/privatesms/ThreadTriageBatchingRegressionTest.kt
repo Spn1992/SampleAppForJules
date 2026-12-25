@@ -68,7 +68,6 @@ class ThreadTriageBatchingRegressionTest {
                 assertNull(snapshots[2].second)
 
                 restoreThreadTriageSnapshotsInDao(dao = spy, previous = snapshots)
-                assertEquals(0, spy.singleDeleteCalls.get())
                 assertEquals(1, spy.batchDeleteCalls.get())
                 assertEquals(1, spy.batchDeleteChunkCalls.get())
                 assertNull(realDao.getByThreadKey("thread:new1"))
@@ -131,7 +130,6 @@ class ThreadTriageBatchingRegressionTest {
     ) : ThreadTriageStateDao by delegate {
         val getAllCalls = AtomicInteger(0)
         val getByKeysChunkCalls = AtomicInteger(0)
-        val singleDeleteCalls = AtomicInteger(0)
         val batchDeleteCalls = AtomicInteger(0)
         val batchDeleteChunkCalls = AtomicInteger(0)
 
@@ -152,11 +150,6 @@ class ThreadTriageBatchingRegressionTest {
 
         override suspend fun getByThreadKeysMap(threadKeys: List<String>): Map<String, ThreadTriageStateEntity> =
             getByThreadKeys(threadKeys).associateBy { it.threadKey }
-
-        override suspend fun deleteByThreadKey(threadKey: String) {
-            singleDeleteCalls.incrementAndGet()
-            delegate.deleteByThreadKey(threadKey)
-        }
 
         override suspend fun deleteByThreadKeysChunk(threadKeys: List<String>): Int {
             batchDeleteChunkCalls.incrementAndGet()

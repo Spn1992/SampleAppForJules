@@ -618,11 +618,6 @@ class WaveAd1StartupAndSyncHardeningTest {
             return delegate.getProviderBackedIdsByAddresses(addresses)
         }
 
-        override suspend fun getProviderBackedByThreadIds(threadIds: List<Long>): List<MessageMetaEntity> {
-            legacyFullRowQueries++
-            return delegate.getProviderBackedByThreadIds(threadIds)
-        }
-
         override suspend fun getProviderBackedByAddress(address: String): List<MessageMetaEntity> {
             legacyFullRowQueries++
             return delegate.getProviderBackedByAddress(address)

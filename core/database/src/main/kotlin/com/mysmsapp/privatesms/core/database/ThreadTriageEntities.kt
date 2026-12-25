@@ -107,9 +107,6 @@ interface ThreadTriageStateDao {
     @Upsert
     suspend fun upsertAll(entities: List<ThreadTriageStateEntity>)
 
-    @Query("DELETE FROM thread_triage_state WHERE thread_key = :threadKey")
-    suspend fun deleteByThreadKey(threadKey: String)
-
     @Query("DELETE FROM thread_triage_state WHERE thread_key IN (:threadKeys)")
     suspend fun deleteByThreadKeysChunk(threadKeys: List<String>): Int
 

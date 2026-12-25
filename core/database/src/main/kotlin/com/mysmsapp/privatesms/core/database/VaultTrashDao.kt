@@ -1026,9 +1026,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
 
     // --- Atomic SQLCipher State Machine Transactions ---
 
-    @Query("DELETE FROM pinned_messages WHERE thread_id = :threadId")
-    suspend fun deletePinnedMessagesByThreadId(threadId: Long)
-
     @Query("DELETE FROM pinned_messages WHERE message_id IN (:messageIds)")
     suspend fun deletePinnedMessagesByMessageIdsChunk(messageIds: List<String>)
 

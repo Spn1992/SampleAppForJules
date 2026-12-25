@@ -64,9 +64,6 @@ interface ThreadAutoDeleteDao {
     @Upsert
     suspend fun upsertAll(entities: List<ThreadAutoDeleteEntity>)
 
-    @Query("DELETE FROM thread_auto_delete_timers WHERE thread_key = :threadKey")
-    suspend fun deleteByThreadKey(threadKey: String)
-
     @Query("DELETE FROM thread_auto_delete_timers WHERE thread_key IN (:threadKeys)")
     suspend fun deleteByThreadKeysChunk(threadKeys: List<String>): Int
 

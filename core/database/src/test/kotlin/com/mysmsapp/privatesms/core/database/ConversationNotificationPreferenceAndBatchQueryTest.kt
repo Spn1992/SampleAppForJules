@@ -62,9 +62,6 @@ class ConversationNotificationPreferenceAndBatchQueryTest {
             val queried = dao.getByThreadKeys((1..520).map { "thread:$it" })
             assertEquals(520, queried.size)
 
-            dao.deleteByThreadKey("thread:5")
-            assertNull(dao.getByThreadKey("thread:5"))
-
             dao.clearAll()
             assertTrue(dao.getByThreadKeys(listOf("thread:1", "thread:10")).isEmpty())
         }

@@ -83,7 +83,7 @@ class ThreadAutoDeleteMigrationTest {
                 assertEquals(ThreadAutoDeleteWindow.DAYS_30, dao.getByThreadKey("sender:+919876543210")?.toWindow())
 
                 // Turning Off removes the row
-                dao.deleteByThreadKey("thread:42")
+                dao.deleteByThreadKeys(listOf("thread:42"))
                 assertNull(dao.getByThreadKey("thread:42"))
                 assertEquals(1, dao.countActive())
 
