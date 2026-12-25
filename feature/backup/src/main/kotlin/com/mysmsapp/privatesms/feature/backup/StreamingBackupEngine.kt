@@ -13,8 +13,6 @@ import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.UnlockSlot
 import java.io.Closeable
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.IOException
@@ -94,7 +92,7 @@ class PreparedStreamingRestore<S>
             check(!closed) { "PreparedStreamingRestore session has already been closed" }
             val openCiphertextStream: suspend () -> InputStream = {
                 val cached = cloudCiphertextCache
-                if (cached != null) FileInputStream(cached) else sourceStore.openInputStreamSuspend()
+                if (cached != null) cached.inputStream() else sourceStore.openInputStreamSuspend()
             }
             return engine.executePreparedPass2Suspend(
                 openCiphertextStream = openCiphertextStream,
@@ -385,7 +383,7 @@ class StreamingBackupEngine(
             cloudCiphertextCache = stageCloudCiphertextIfNeededSuspend(sourceStore, stagingDirectory)
             val openCiphertextStream: suspend () -> InputStream = {
                 val cached = cloudCiphertextCache
-                if (cached != null) FileInputStream(cached) else sourceStore.openInputStreamSuspend()
+                if (cached != null) cached.inputStream() else sourceStore.openInputStreamSuspend()
             }
             return runPreparedPass1Scan(
                 sourceStore = sourceStore,
@@ -526,7 +524,7 @@ class StreamingBackupEngine(
         val copyBuffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
         try {
             sourceStore.openInputStreamSuspend().use { remoteCiphertext ->
-                FileOutputStream(cacheFile, false).use { cacheOut ->
+                cacheFile.outputStream().use { cacheOut ->
                     FileDescriptorSyncHelper.truncateToZero(cacheOut.fd, cacheOut)
                     copyStreamWithBuffer(remoteCiphertext, cacheOut, copyBuffer)
                     cacheOut.flush()
