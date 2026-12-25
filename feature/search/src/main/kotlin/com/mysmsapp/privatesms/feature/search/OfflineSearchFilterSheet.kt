@@ -65,6 +65,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal data class OfflineSearchFilterCallbacks(
     val onToggleCategoryFilter: ((SmsCategory) -> Unit)? = null,
+    val onSetDirectionFilter: ((SearchDirectionFilter) -> Unit)? = null,
+    val onSetCustomFolderFilter: ((String?) -> Unit)? = null,
     val onSetMediaFilter: ((SearchMediaFilter) -> Unit)? = null,
     val onCycleMediaFilter: (() -> Unit)? = null,
     val onSetSenderTypeFilter: ((SearchSenderTypeFilter) -> Unit)? = null,
@@ -84,6 +86,8 @@ internal data class OfflineSearchFilterCallbacks(
     val hasAnyFilterCallback: Boolean
         get() =
             onToggleCategoryFilter != null ||
+                onSetDirectionFilter != null ||
+                onSetCustomFolderFilter != null ||
                 onSetMediaFilter != null ||
                 onCycleMediaFilter != null ||
                 onSetSenderTypeFilter != null ||
@@ -110,6 +114,7 @@ internal fun OfflineSearchFiltersBottomSheet(
     isContactsPermissionGranted: Boolean,
     isContactsPermissionPermanentlyDenied: Boolean = false,
     onRequestContactsPermission: (() -> Unit)? = null,
+    availableCustomFolders: List<String> = emptyList(),
     callbacks: OfflineSearchFilterCallbacks,
     onDismissRequest: () -> Unit,
 ) {
@@ -136,6 +141,19 @@ internal fun OfflineSearchFiltersBottomSheet(
                 selectedCategory = filters.category,
                 onToggleCategoryFilter = callbacks.onToggleCategoryFilter,
             )
+
+            DirectionFilterSection(
+                selectedDirection = filters.directionFilter,
+                onSetDirectionFilter = callbacks.onSetDirectionFilter,
+            )
+
+            if (availableCustomFolders.isNotEmpty()) {
+                CustomFolderFilterSection(
+                    selectedCustomFolderName = filters.customFolderName,
+                    availableCustomFolders = availableCustomFolders,
+                    onSetCustomFolderFilter = callbacks.onSetCustomFolderFilter,
+                )
+            }
 
             MediaFilterSection(
                 selectedMedia = filters.mediaFilter,
@@ -267,6 +285,80 @@ private fun CategoryFilterSection(
                 label = { Text(stringResource(R.string.offline_search_filter_personal)) },
                 modifier = Modifier.testTag("search_filter_personal"),
             )
+        }
+    }
+}
+
+@Composable
+private fun DirectionFilterSection(
+    selectedDirection: SearchDirectionFilter,
+    onSetDirectionFilter: ((SearchDirectionFilter) -> Unit)?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterSectionTitle(stringResource(R.string.offline_search_filters_section_direction))
+        FlowRow(
+            modifier =
+                Modifier
+                    .selectableGroup()
+                    .testTag("search_filter_direction_group"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (option in SearchDirectionFilter.entries) {
+                PrivateSmsFilterChip(
+                    selected = selectedDirection == option,
+                    onClick = { onSetDirectionFilter?.invoke(option) },
+                    enabled = onSetDirectionFilter != null,
+                    role = Role.RadioButton,
+                    label = { Text(stringResource(option.labelRes)) },
+                    modifier = Modifier.testTag(option.testTag),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomFolderFilterSection(
+    selectedCustomFolderName: String?,
+    availableCustomFolders: List<String>,
+    onSetCustomFolderFilter: ((String?) -> Unit)?,
+) {
+    val trimmedSelected = selectedCustomFolderName?.trim()?.takeIf { it.isNotEmpty() }
+    Column(
+        modifier = Modifier.testTag("search_filter_custom_folder_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterSectionTitle(stringResource(R.string.offline_search_filters_section_custom_folder))
+        FlowRow(
+            modifier =
+                Modifier
+                    .selectableGroup()
+                    .testTag("search_filter_custom_folder_group"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PrivateSmsFilterChip(
+                selected = trimmedSelected == null,
+                onClick = { onSetCustomFolderFilter?.invoke(null) },
+                enabled = onSetCustomFolderFilter != null,
+                role = Role.RadioButton,
+                label = { Text(stringResource(R.string.offline_search_filter_custom_folder_any)) },
+                modifier = Modifier.testTag("search_filter_custom_folder_any"),
+            )
+            for (folderName in availableCustomFolders) {
+                val isSelected = trimmedSelected != null && trimmedSelected.equals(folderName, ignoreCase = true)
+                PrivateSmsFilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        onSetCustomFolderFilter?.invoke(if (isSelected) null else folderName)
+                    },
+                    enabled = onSetCustomFolderFilter != null,
+                    role = Role.RadioButton,
+                    label = { Text(folderName) },
+                    modifier = Modifier.testTag("search_filter_custom_folder_${folderName.lowercase(Locale.ROOT)}"),
+                )
+            }
         }
     }
 }
@@ -777,6 +869,14 @@ internal fun resolveAppliedCustomDateRange(
             ?.minus(1L)
     return startMillis to endMillis
 }
+
+private val SearchDirectionFilter.testTag: String
+    get() =
+        when (this) {
+            SearchDirectionFilter.ANY -> "search_filter_direction_any"
+            SearchDirectionFilter.SENT -> "search_filter_direction_sent"
+            SearchDirectionFilter.RECEIVED -> "search_filter_direction_received"
+        }
 
 private val SearchMediaFilter.testTag: String
     get() =

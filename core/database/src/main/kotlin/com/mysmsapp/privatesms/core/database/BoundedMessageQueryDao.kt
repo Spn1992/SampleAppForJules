@@ -133,7 +133,9 @@ interface BoundedMessageQueryDao {
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
         contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
         category: String? = null,
+        customFolderName: String? = null,
         starredOnly: Boolean = false,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
@@ -152,7 +154,9 @@ interface BoundedMessageQueryDao {
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
         contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
         category: String? = null,
+        customFolderName: String? = null,
         starredOnly: Boolean = false,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
@@ -172,9 +176,11 @@ interface BoundedMessageQueryDao {
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
         contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
         amountOnly: Boolean = false,
         linksOnly: Boolean = false,
         category: String? = null,
+        customFolderName: String? = null,
         starredOnly: Boolean = false,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
@@ -193,9 +199,11 @@ interface BoundedMessageQueryDao {
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
         contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
         amountOnly: Boolean = false,
         linksOnly: Boolean = false,
         category: String? = null,
+        customFolderName: String? = null,
         starredOnly: Boolean = false,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
@@ -528,6 +536,7 @@ interface BoundedMessageQueryDao {
               OR m.display_title LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
               OR m.address LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
           )
+          AND (:isOutbound IS NULL OR m.is_outbound = :isOutbound)
             """
 
         private const val PROVIDER_BACKED_BODY_FILTERS_SQL =
@@ -560,6 +569,18 @@ interface BoundedMessageQueryDao {
         private const val PROVIDER_BACKED_SEARCH_TAIL_SQL =
             """
 $EFFECTIVE_CATEGORY_FILTER_SQL
+          AND (
+              :customFolderName IS NULL
+              OR EXISTS (
+                  SELECT 1 FROM classification_audit_records AS cf
+                  WHERE cf.customFolderName = :customFolderName COLLATE NOCASE
+                    AND cf.messageId = CASE m.protocol
+                        WHEN 'SMS' THEN 'sms:' || m.provider_message_id
+                        WHEN 'MMS' THEN 'mms:' || m.provider_message_id
+                        ELSE ''
+                    END
+              )
+          )
           AND (
               :starredOnly = 0 OR EXISTS (
                   SELECT 1 FROM starred_messages AS s

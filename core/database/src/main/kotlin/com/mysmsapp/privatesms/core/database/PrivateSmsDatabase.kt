@@ -2765,6 +2765,37 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v46 -> v47: Non-destructive additive migration adding nullable `is_outbound` (`INTEGER`) and
+     * composite index `index_message_meta_storage_state_is_outbound_timestamp_millis` to
+     * `message_meta` so Global Search can filter `Sent` vs `Received` messages directly in SQLite
+     * while preserving `PROVIDER_BACKED` isolation and keyset pagination.
+     */
+    val MIGRATION_46_47: Migration =
+        object : Migration(46, 47) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`message_meta`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("is_outbound" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `message_meta` ADD COLUMN `is_outbound` INTEGER",
+                    )
+                }
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_message_meta_storage_state_is_outbound_timestamp_millis` " +
+                        "ON `message_meta` (`storage_state`, `is_outbound`, `timestamp_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2812,6 +2843,7 @@ object DatabaseMigrations {
             MIGRATION_43_44,
             MIGRATION_44_45,
             MIGRATION_45_46,
+            MIGRATION_46_47,
         )
 }
 
@@ -2856,7 +2888,7 @@ object DatabaseMigrations {
         PinnedMessageEntity::class,
         ThreadAutoDeleteEntity::class,
     ],
-    version = 46,
+    version = 47,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -215,6 +215,9 @@ fun OfflineSearchRoute(
         onSetCustomDateRange = viewModel::setCustomDateRange,
         onSetSimFilter = viewModel::setSimFilter,
         onSetSenderTypeFilter = viewModel::setSenderTypeFilter,
+        onSetDirectionFilter = viewModel::setDirectionFilter,
+        onSetCustomFolderFilter = viewModel::setCustomFolderFilter,
+        availableCustomFolders = state.availableCustomFolders,
         onClearFilters = viewModel::clearFilters,
         onRetrySearch = viewModel::retrySearch,
         onSubmitSearch = viewModel::submitSearch,
@@ -277,10 +280,15 @@ fun OfflineSearchTab(
     isLoadingMore: Boolean = false,
     onLoadMore: (() -> Unit)? = null,
     onToggleDraftsOnly: (() -> Unit)? = null,
+    availableCustomFolders: List<String> = emptyList(),
+    onSetDirectionFilter: ((SearchDirectionFilter) -> Unit)? = null,
+    onSetCustomFolderFilter: ((String?) -> Unit)? = null,
 ) {
     val filterCallbacks =
         OfflineSearchFilterCallbacks(
             onToggleCategoryFilter = onToggleCategoryFilter,
+            onSetDirectionFilter = onSetDirectionFilter,
+            onSetCustomFolderFilter = onSetCustomFolderFilter,
             onSetMediaFilter = onSetMediaFilter,
             onCycleMediaFilter = onCycleMediaFilter,
             onSetSenderTypeFilter = onSetSenderTypeFilter,
@@ -367,6 +375,7 @@ fun OfflineSearchTab(
                 query = query,
                 categoriesByMetaId = categoriesByMetaId,
                 filters = filters,
+                availableCustomFolders = availableCustomFolders,
                 filterCallbacks = filterCallbacks,
                 savedSearches = savedSearches,
                 onApplySavedSearch = onApplySavedSearch,
@@ -417,6 +426,7 @@ fun OfflineSearchTab(
         isContactsPermissionGranted = isContactsPermissionGranted,
         isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
         onRequestContactsPermission = onRequestContactsPermission,
+        availableCustomFolders = availableCustomFolders,
         filterCallbacks = filterCallbacks,
         onSaveCurrentSearch = onSaveCurrentSearch,
         onDeleteSavedSearch = onDeleteSavedSearch,
@@ -438,6 +448,7 @@ private fun OfflineSearchDialogs(
     isContactsPermissionGranted: Boolean,
     isContactsPermissionPermanentlyDenied: Boolean,
     onRequestContactsPermission: (() -> Unit)?,
+    availableCustomFolders: List<String>,
     filterCallbacks: OfflineSearchFilterCallbacks,
     onSaveCurrentSearch: ((String?) -> Unit)?,
     onDeleteSavedSearch: ((String) -> Unit)?,
@@ -451,6 +462,7 @@ private fun OfflineSearchDialogs(
             isContactsPermissionGranted = isContactsPermissionGranted,
             isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
             onRequestContactsPermission = onRequestContactsPermission,
+            availableCustomFolders = availableCustomFolders,
             callbacks = filterCallbacks,
             onDismissRequest = onDismissFiltersSheet,
         )
@@ -496,6 +508,7 @@ private fun OfflineSearchBodyContent(
     query: String,
     categoriesByMetaId: Map<Long, SmsCategory>,
     filters: SearchFilterCriteria,
+    availableCustomFolders: List<String>,
     filterCallbacks: OfflineSearchFilterCallbacks,
     savedSearches: List<SavedSearchPreset>,
     onApplySavedSearch: ((SavedSearchPreset) -> Unit)?,
@@ -532,15 +545,23 @@ private fun OfflineSearchBodyContent(
             OfflineSearchLoadingState(modifier = modifier)
         OfflineSearchResultsState.Error ->
             Spacer(modifier = modifier)
-        OfflineSearchResultsState.Empty ->
+        OfflineSearchResultsState.Empty -> {
+            val missingCustomFolderName =
+                filters.customFolderName
+                    ?.trim()
+                    ?.takeIf { folder ->
+                        folder.isNotEmpty() && availableCustomFolders.none { it.equals(folder, ignoreCase = true) }
+                    }
             OfflineSearchEmptyResults(
                 hasActiveFilters = filters.hasActiveFilters && onClearFilters != null,
                 onClearFilters = { onClearFilters?.invoke() },
+                missingCustomFolderName = missingCustomFolderName,
                 hasMore = hasMore && onLoadMore != null,
                 isLoadingMore = isLoadingMore,
                 onLoadMore = { onLoadMore?.invoke() },
                 modifier = modifier,
             )
+        }
         OfflineSearchResultsState.Results ->
             OfflineSearchResultsList(
                 results = results,
@@ -592,12 +613,25 @@ private fun dispatchOpenResult(
 private fun OfflineSearchEmptyResults(
     hasActiveFilters: Boolean,
     onClearFilters: () -> Unit,
+    missingCustomFolderName: String? = null,
     hasMore: Boolean = false,
     isLoadingMore: Boolean = false,
     onLoadMore: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val hasActionButtons = hasActiveFilters || hasMore
+    val titleText =
+        if (missingCustomFolderName != null) {
+            stringResource(R.string.offline_search_empty_deleted_folder_title)
+        } else {
+            stringResource(R.string.offline_search_empty_results_title)
+        }
+    val bodyText =
+        if (missingCustomFolderName != null) {
+            stringResource(R.string.offline_search_empty_deleted_folder_body, missingCustomFolderName)
+        } else {
+            stringResource(R.string.offline_search_empty_results_body)
+        }
     Box(
         modifier =
             modifier
@@ -620,14 +654,14 @@ private fun OfflineSearchEmptyResults(
                 modifier = Modifier.size(36.dp),
             )
             Text(
-                text = stringResource(R.string.offline_search_empty_results_title),
+                text = titleText,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = stringResource(R.string.offline_search_empty_results_body),
+                text = bodyText,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

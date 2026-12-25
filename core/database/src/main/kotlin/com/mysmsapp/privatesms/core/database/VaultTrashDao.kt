@@ -32,6 +32,22 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM message_meta WHERE message_meta_id = :messageMetaId LIMIT 1")
     suspend fun getMessageMetaById(messageMetaId: Long): MessageMetaEntity?
 
+    @Query(
+        """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND is_outbound IS NULL
+          AND protocol = :protocol
+          AND provider_message_id IS NOT NULL
+        ORDER BY timestamp_millis DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getProviderBackedMissingDirection(
+        protocol: MessageProtocol,
+        limit: Int = 500,
+    ): List<MessageMetaEntity>
+
     @Query("SELECT * FROM message_meta WHERE message_meta_id IN (:ids)")
     suspend fun getMessageMetasByIdsChunk(ids: List<Long>): List<MessageMetaEntity>
 

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.search
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -61,6 +62,7 @@ data class OfflineSearchUiState(
     val recentQueries: List<String> = emptyList(),
     val isSearchHistoryEnabled: Boolean = true,
     val savedSearches: List<SavedSearchPreset> = emptyList(),
+    val availableCustomFolders: List<String> = emptyList(),
     val isDualSimAvailable: Boolean = true,
     val isContactsPermissionGranted: Boolean = false,
     val isContactsPermissionPermanentlyDenied: Boolean = false,
@@ -81,6 +83,7 @@ class OfflineSearchViewModel(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val savedSearchStore: SearchPreferencesAndSavedSearchStore = SearchPreferencesAndSavedSearchStore(),
     private val invalidationDebounceMillis: Long = DEFAULT_INVALIDATION_DEBOUNCE_MILLIS,
+    private val customFolderDao: CustomFolderDao? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -88,6 +91,7 @@ class OfflineSearchViewModel(
         activeSimProvider: ActiveSimProvider,
         contactsResolver: ContactsResolver,
         savedSearchStore: SearchPreferencesAndSavedSearchStore,
+        customFolderDao: CustomFolderDao,
     ) : this(
         repository = repository,
         activeSimProvider = activeSimProvider,
@@ -96,6 +100,7 @@ class OfflineSearchViewModel(
         contactsResolver = contactsResolver,
         savedSearchStore = savedSearchStore,
         invalidationDebounceMillis = DEFAULT_INVALIDATION_DEBOUNCE_MILLIS,
+        customFolderDao = customFolderDao,
     )
 
     private val _uiState =
@@ -154,6 +159,17 @@ class OfflineSearchViewModel(
         viewModelScope.launch {
             savedSearchStore.observeSavedSearches().collect { presets ->
                 _uiState.update { it.copy(savedSearches = presets) }
+            }
+        }
+        customFolderDao?.let { folderDao ->
+            viewModelScope.launch {
+                folderDao.observeAllFolders().collect { folders ->
+                    _uiState.update { state ->
+                        state.copy(
+                            availableCustomFolders = folders.map { it.displayName }.filter { it.isNotBlank() },
+                        )
+                    }
+                }
             }
         }
         observeSearchInvalidations()
@@ -452,6 +468,23 @@ class OfflineSearchViewModel(
         _uiState.update { current ->
             val next = if (current.filters.category == category) null else category
             current.copy(filters = current.filters.copy(category = next))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun setDirectionFilter(directionFilter: SearchDirectionFilter) {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(directionFilter = directionFilter))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun setCustomFolderFilter(customFolderName: String?) {
+        pendingRetryAction = null
+        val normalized = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(customFolderName = normalized))
         }
         scheduleSearch(debounce = false, recordRecent = false)
     }
