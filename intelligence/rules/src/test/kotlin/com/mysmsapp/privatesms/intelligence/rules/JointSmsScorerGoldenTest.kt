@@ -462,4 +462,64 @@ class JointSmsScorerGoldenTest {
                 unanchoredFailedCredit.verifiedAnchor == VerifiedAnchorType.SECURITY_ALERT,
         )
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `bank and 3DS OTP challenges with debit or credit wording lock to OTP anchor instead of Passbook ledger`() {
+        val otpChallengesWithLedgerWording =
+            listOf(
+                "3ds-otp-txn-card" to
+                    "849201 is your OTP for txn of Rs. 3,400.00 on your HDFC Bank Card XX1234 at AMAZON. " +
+                    "Do not share OTP with anyone.",
+                "bank-otp-debited-from" to
+                    "Your OTP is 492817 for Rs. 5,000.00 debited from A/c XX1234 via NetBanking. Valid for 5 mins.",
+                "3ds-security-code-card" to
+                    "Use security code 738291 to authorize txn of Rs. 1,250.00 on your Axis Card XX4821.",
+                "bank-auth-code-debited" to
+                    "Auth code 559201 for Rs. 2,000.00 debited from A/c XX9912. Never share this code.",
+                "bank-authentication-code-credited" to
+                    "Authentication code 612345 to approve Rs. 1,500.00 credited to beneficiary A/c XX9912.",
+                "bank-otp-refund-wording" to
+                    "Use OTP 904321 to confirm refund of Rs. 799.00 to Card XX4821.",
+            )
+
+        for ((id, body) in otpChallengesWithLedgerWording) {
+            val decision = scorer.classify(IncomingSms(messageId = id, sender = "AX-HDFCBK-T", body = body))
+            assertEquals("Expected TRANSACTIONS for $id", SmsCategory.TRANSACTIONS, decision.category)
+            assertEquals("Expected OTP anchor for $id", VerifiedAnchorType.OTP, decision.verifiedAnchor)
+            assertTrue("Expected anchorLocked=true for $id", decision.anchorLocked)
+            assertTrue("Expected MessageLabel.OTP for $id; got ${decision.labels}", MessageLabel.OTP in decision.labels)
+            assertFalse("Expected passbookEligible=false for $id", decision.passbookEligible)
+        }
+
+        // Genuine completed debit and credit alerts ending with "Never share OTP" disclaimers
+        // still lock as ledger anchors with passbookEligible = true.
+        val completedAlertsWithDisclaimer =
+            listOf(
+                Triple(
+                    "completed-debit-disclaimer",
+                    "Rs. 3,400.00 debited from A/c XX1234 on 06-Dec-2026 via UPI Ref 634011223344. " +
+                        "Never share OTP with anyone.",
+                    VerifiedAnchorType.DEBIT,
+                ),
+                Triple(
+                    "completed-card-txn-disclaimer",
+                    "Txn of Rs. 1,250.00 on your HDFC Bank Card XX4821 at SWIGGY. Never share OTP with anyone.",
+                    VerifiedAnchorType.DEBIT,
+                ),
+                Triple(
+                    "completed-credit-disclaimer",
+                    "Rs. 1,500.00 credited to A/c XX9912 via IMPS Ref 634011223345. Never share OTP with anyone.",
+                    VerifiedAnchorType.CREDIT,
+                ),
+            )
+
+        for ((id, body, expectedAnchor) in completedAlertsWithDisclaimer) {
+            val decision = scorer.classify(IncomingSms(messageId = id, sender = "AX-HDFCBK-T", body = body))
+            assertEquals("Expected TRANSACTIONS for $id", SmsCategory.TRANSACTIONS, decision.category)
+            assertEquals("Wrong anchor for $id", expectedAnchor, decision.verifiedAnchor)
+            assertTrue("Expected passbookEligible=true for $id", decision.passbookEligible)
+            assertFalse("Did not expect OTP label for $id", MessageLabel.OTP in decision.labels)
+        }
+    }
 }

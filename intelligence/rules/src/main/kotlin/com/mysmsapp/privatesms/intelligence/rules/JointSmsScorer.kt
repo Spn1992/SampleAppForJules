@@ -390,13 +390,20 @@ class JointSmsScorer(
     ): AnchorEvaluation {
         if (isPromotionalCapped) return AnchorEvaluation()
         val isConditionalOffer = rulePack.conditionalOfferExclusionMatcher.matchesLower(lowerBody)
+        val matchedOtpAnchor =
+            rulePack.compiledPositiveAnchors.firstOrNull { candidate ->
+                candidate.rule.anchorType == VerifiedAnchorType.OTP &&
+                    matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer)
+            }
+        val hasVerifiedOtpAnchor = matchedOtpAnchor != null
         val matchedAnchor =
             rulePack.compiledPositiveAnchors.firstOrNull { candidate ->
                 candidate.rule.anchorType.isPassbookLedgerAnchor &&
-                    matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer)
-            } ?: rulePack.compiledPositiveAnchors.firstOrNull { candidate ->
+                    matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer, hasVerifiedOtpAnchor)
+            } ?: matchedOtpAnchor ?: rulePack.compiledPositiveAnchors.firstOrNull { candidate ->
                 !candidate.rule.anchorType.isPassbookLedgerAnchor &&
-                    matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer)
+                    candidate.rule.anchorType != VerifiedAnchorType.OTP &&
+                    matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer, hasVerifiedOtpAnchor)
             } ?: return AnchorEvaluation()
 
         val failedGuardVerdict =
@@ -451,8 +458,10 @@ class JointSmsScorer(
         rawBody: String,
         lowerBody: String,
         isConditionalOffer: Boolean,
+        hasVerifiedOtpAnchor: Boolean = false,
     ): Boolean {
         val anchorType = candidate.rule.anchorType
+        if (hasVerifiedOtpAnchor && anchorType.isPassbookLedgerAnchor) return false
         val isFinancial = anchorType == VerifiedAnchorType.DEBIT || anchorType == VerifiedAnchorType.CREDIT
         if (isConditionalOffer && isFinancial) return false
         if (!candidate.matcher.matchesLower(lowerBody)) return false

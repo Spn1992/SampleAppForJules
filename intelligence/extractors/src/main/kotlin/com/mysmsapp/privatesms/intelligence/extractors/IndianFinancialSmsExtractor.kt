@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.VerifiedAnchorType
 import com.mysmsapp.privatesms.intelligence.rules.CompiledRulePack
 import com.mysmsapp.privatesms.intelligence.rules.FailedTransactionGuardPolicy
 import com.mysmsapp.privatesms.intelligence.rules.RulePackLoader
@@ -42,6 +43,10 @@ class IndianFinancialSmsExtractor(
     private val displayTitleCache = ConcurrentHashMap<String, String>()
     private val institutionSlugCache = ConcurrentHashMap<String, String>()
     private val scheduledDateCache = ConcurrentHashMap<String, Long>()
+    private val otpAnchorRegexes: List<Regex> =
+        rulePack.compiledPositiveAnchors
+            .filter { it.rule.anchorType == VerifiedAnchorType.OTP }
+            .map { it.regex }
 
     private data class LabeledMoneyMatch(
         val paise: Long,
@@ -112,9 +117,9 @@ class IndianFinancialSmsExtractor(
         // Fast-path exit: all primary amount / max-cap extractors require a supported currency token.
         if (!hasCurrencyToken(lower)) return null
 
-        // Reject pure OTP messages and promotional discount spam
+        // Reject OTP challenges and promotional discount spam
+        if (isPureOtpMessage(body, lower)) return null
         val hasDebitVerb = hasDebitVerb(lower)
-        if (isPureOtpMessage(body, lower, hasDebitVerb)) return null
         if (isPromotionalCopy(lower, hasDebitVerb)) return null
 
         // Reject failed, declined, unsuccessful, rejected, or timed-out attempts (SPEC.md Section 4.6)
@@ -397,20 +402,24 @@ class IndianFinancialSmsExtractor(
     private fun isPureOtpMessage(
         body: String,
         lower: String,
-        hasDebitVerb: Boolean,
     ): Boolean {
-        val isOtp =
+        val isOtpKeyword =
             SmsFastTextScanners.containsAsciiWord(lower, "otp") ||
                 SmsFastTextScanners.containsAsciiWord(lower, "one time password") ||
+                SmsFastTextScanners.containsAsciiWord(lower, "one-time password") ||
                 SmsFastTextScanners.containsAsciiWord(lower, "verification code") ||
-                SmsFastTextScanners.containsAsciiWord(lower, "login code")
-        if (!isOtp || !OtpCodeExtractor.isOtpMessage(body)) return false
-        val hasLedgerVerb = hasDebitVerb || hasCreditOnlyVerb(lower)
+                SmsFastTextScanners.containsAsciiWord(lower, "login code") ||
+                SmsFastTextScanners.containsAsciiWord(lower, "security code") ||
+                SmsFastTextScanners.containsAsciiWord(lower, "auth code") ||
+                SmsFastTextScanners.containsAsciiWord(lower, "authentication code")
+        if (!isOtpKeyword) return false
+        val matchesOtpAnchor = otpAnchorRegexes.any { it.containsMatchIn(lower) }
+        if (!matchesOtpAnchor || !OtpCodeExtractor.isOtpMessage(body)) return false
         val hasMandateOrReceipt =
             isMandateRegistrationAlert(lower) ||
                 isUpcomingMandateAlert(lower) ||
                 isCreditCardBillReceipt(lower)
-        return !hasLedgerVerb && !hasMandateOrReceipt
+        return !hasMandateOrReceipt
     }
 
     private fun isPromotionalCopy(
