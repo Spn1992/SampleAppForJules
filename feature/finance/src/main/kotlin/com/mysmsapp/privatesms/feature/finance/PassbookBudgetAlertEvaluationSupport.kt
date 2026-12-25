@@ -148,6 +148,7 @@ object PassbookBudgetAlertEvaluationSupport {
                 yearMonth = entity.yearMonth,
                 limitPaise = entity.limitPaise,
                 dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
+                dismissedYearMonth = entity.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
 
