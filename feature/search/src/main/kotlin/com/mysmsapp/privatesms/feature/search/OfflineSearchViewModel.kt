@@ -300,10 +300,11 @@ class OfflineSearchViewModel(
     fun applySavedSearch(preset: SavedSearchPreset) {
         pendingRetryAction = null
         val granted = contactsResolver.hasReadContactsPermission()
+        val normalizedFilters = preset.filters.normalizedDestination()
         _uiState.update { current ->
             current.copy(
                 query = preset.query,
-                filters = preset.filters,
+                filters = normalizedFilters,
                 isContactsPermissionGranted = granted,
                 isContactsPermissionPermanentlyDenied = if (granted) false else current.isContactsPermissionPermanentlyDenied,
                 errorMessage = null,
@@ -467,7 +468,13 @@ class OfflineSearchViewModel(
         pendingRetryAction = null
         _uiState.update { current ->
             val next = if (current.filters.category == category) null else category
-            current.copy(filters = current.filters.copy(category = next))
+            current.copy(
+                filters =
+                    current.filters.copy(
+                        category = next,
+                        customFolderName = if (next != null) null else current.filters.customFolderName,
+                    ),
+            )
         }
         scheduleSearch(debounce = false, recordRecent = false)
     }
@@ -484,7 +491,13 @@ class OfflineSearchViewModel(
         pendingRetryAction = null
         val normalized = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
         _uiState.update { current ->
-            current.copy(filters = current.filters.copy(customFolderName = normalized))
+            current.copy(
+                filters =
+                    current.filters.copy(
+                        category = if (normalized != null) null else current.filters.category,
+                        customFolderName = normalized,
+                    ),
+            )
         }
         scheduleSearch(debounce = false, recordRecent = false)
     }
