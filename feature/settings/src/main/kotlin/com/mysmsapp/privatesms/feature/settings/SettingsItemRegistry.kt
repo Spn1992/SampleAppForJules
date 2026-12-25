@@ -24,6 +24,10 @@ internal object SettingsItemKeys {
 
     // Notifications & Privacy
     const val NP_NOTIFICATIONS = "np_notifications"
+    const val NP_DRILLDOWN_REPEAT_UNREAD_ALERTS = "np_drilldown_repeat_unread_alerts"
+    const val NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS = "np_drilldown_notification_action_buttons"
+    const val NP_DRILLDOWN_QUIET_HOURS = "np_drilldown_quiet_hours"
+    const val NP_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS = "np_drilldown_per_sim_notification_channels"
     const val NP_BATTERY_EXEMPTION = "np_battery_exemption"
     const val NP_CONTACTS = "np_contacts"
     const val NP_ROOT_WARNING = "np_root_warning"
@@ -363,26 +367,66 @@ private val NotificationsAndPermissionsEntries: List<SettingsRegistryEntry> =
             searchKey = "notifications",
             hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
             titleRes = R.string.settings_notifications_title,
-            keywords =
-                "notifications preview hide sensitive alerts channels " +
-                    "quiet hours dnd do not disturb mute schedule " +
-                    "repeat unread reminder alerts " +
-                    "notification action buttons notification buttons quick actions shade actions " +
-                    "reply mark as read archive delete block sender mute duration shade mute duration " +
-                    "per-sim per sim sim tone sim channels",
+            keywords = "notifications preview hide sensitive alerts channels",
             localizedSearchResIds =
                 listOf(
                     R.string.settings_notifications_title,
                     R.string.settings_notifications_subtitle,
                     R.string.settings_notifications_hide_previews_title,
                     R.string.settings_notifications_hide_previews_subtitle,
-                    R.string.settings_quiet_hours_title,
-                    R.string.settings_quiet_hours_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_DRILLDOWN_REPEAT_UNREAD_ALERTS,
+            searchKey = "repeat_unread_alerts",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            searchTargetSubScreen = SettingsSubScreen.REPEAT_UNREAD_ALERTS,
+            titleRes = R.string.settings_repeat_unread_title,
+            keywords = "repeat unread reminder alerts",
+            localizedSearchResIds =
+                listOf(
                     R.string.settings_repeat_unread_title,
                     R.string.settings_repeat_unread_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS,
+            searchKey = "notification_action_buttons",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            searchTargetSubScreen = SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS,
+            titleRes = R.string.settings_notification_actions_title,
+            keywords =
+                "notification action buttons notification buttons quick actions shade actions " +
+                    "reply mark as read archive delete block sender mute duration shade mute duration",
+            localizedSearchResIds =
+                listOf(
                     R.string.settings_notification_actions_title,
                     R.string.settings_notification_actions_subtitle,
                     R.string.settings_notification_actions_mute_duration_label,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_DRILLDOWN_QUIET_HOURS,
+            searchKey = "quiet_hours",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            searchTargetSubScreen = SettingsSubScreen.QUIET_HOURS,
+            titleRes = R.string.settings_quiet_hours_title,
+            keywords = "quiet hours dnd do not disturb mute schedule",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_quiet_hours_title,
+                    R.string.settings_quiet_hours_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS,
+            searchKey = "per_sim_notification_channels",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            searchTargetSubScreen = SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS,
+            titleRes = R.string.settings_notifications_per_sim_title,
+            keywords = "per-sim per sim sim tone sim channels",
+            localizedSearchResIds =
+                listOf(
                     R.string.settings_notifications_per_sim_title,
                     R.string.settings_notifications_per_sim_subtitle,
                 ),

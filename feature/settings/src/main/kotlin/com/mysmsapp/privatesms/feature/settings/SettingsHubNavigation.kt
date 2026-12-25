@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -13,20 +14,28 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsNavigationCard
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
+import com.mysmsapp.privatesms.core.notifications.QuietHoursDeliveryMode
 
-internal enum class SettingsSubScreen {
-    HUB,
-    APPEARANCE_INBOX,
-    MESSAGING_SIM,
-    NOTIFICATIONS_PRIVACY,
-    BACKUP_STORAGE,
-    ADVANCED_MAINTENANCE,
-    ABOUT_SUPPORT,
-    AUTO_DELETE_CLEANUP,
-    SMART_SORTING_RULES,
-    SMS_SIGNATURES,
-    QUICK_REPLIES,
-    AUTO_REPLY,
+internal enum class SettingsSubScreen(
+    @StringRes val titleRes: Int,
+) {
+    HUB(R.string.settings_screen_title),
+    APPEARANCE_INBOX(R.string.settings_section_appearance_inbox),
+    MESSAGING_SIM(R.string.settings_section_messaging),
+    NOTIFICATIONS_PRIVACY(R.string.settings_section_notifications_privacy),
+    BACKUP_STORAGE(R.string.settings_section_backup_storage),
+    ADVANCED_MAINTENANCE(R.string.settings_section_advanced),
+    ABOUT_SUPPORT(R.string.settings_section_about_support),
+    AUTO_DELETE_CLEANUP(R.string.settings_auto_delete_title),
+    SMART_SORTING_RULES(R.string.settings_smart_sorting_title),
+    SMS_SIGNATURES(R.string.settings_sms_signature_title),
+    QUICK_REPLIES(R.string.settings_quick_replies_title),
+    AUTO_REPLY(R.string.settings_auto_reply_title),
+    REPEAT_UNREAD_ALERTS(R.string.settings_repeat_unread_title),
+    NOTIFICATION_ACTION_BUTTONS(R.string.settings_notification_actions_title),
+    QUIET_HOURS(R.string.settings_quiet_hours_title),
+    PER_SIM_NOTIFICATION_CHANNELS(R.string.settings_notifications_per_sim_title),
 }
 
 internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
@@ -43,27 +52,18 @@ internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
         SettingsSubScreen.QUICK_REPLIES,
         SettingsSubScreen.AUTO_REPLY,
         -> SettingsSubScreen.MESSAGING_SIM
+        SettingsSubScreen.REPEAT_UNREAD_ALERTS,
+        SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS,
+        SettingsSubScreen.QUIET_HOURS,
+        SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS,
+        -> SettingsSubScreen.NOTIFICATIONS_PRIVACY
         SettingsSubScreen.AUTO_DELETE_CLEANUP,
         SettingsSubScreen.SMART_SORTING_RULES,
         -> SettingsSubScreen.BACKUP_STORAGE
     }
 
 @Composable
-internal fun SettingsSubScreen.titleText(): String =
-    when (this) {
-        SettingsSubScreen.HUB -> stringResource(R.string.settings_screen_title)
-        SettingsSubScreen.APPEARANCE_INBOX -> stringResource(R.string.settings_section_appearance_inbox)
-        SettingsSubScreen.MESSAGING_SIM -> stringResource(R.string.settings_section_messaging)
-        SettingsSubScreen.NOTIFICATIONS_PRIVACY -> stringResource(R.string.settings_section_notifications_privacy)
-        SettingsSubScreen.BACKUP_STORAGE -> stringResource(R.string.settings_section_backup_storage)
-        SettingsSubScreen.ADVANCED_MAINTENANCE -> stringResource(R.string.settings_section_advanced)
-        SettingsSubScreen.ABOUT_SUPPORT -> stringResource(R.string.settings_section_about_support)
-        SettingsSubScreen.AUTO_DELETE_CLEANUP -> stringResource(R.string.settings_auto_delete_title)
-        SettingsSubScreen.SMART_SORTING_RULES -> stringResource(R.string.settings_smart_sorting_title)
-        SettingsSubScreen.SMS_SIGNATURES -> stringResource(R.string.settings_sms_signature_title)
-        SettingsSubScreen.QUICK_REPLIES -> stringResource(R.string.settings_quick_replies_title)
-        SettingsSubScreen.AUTO_REPLY -> stringResource(R.string.settings_auto_reply_title)
-    }
+internal fun SettingsSubScreen.titleText(): String = stringResource(titleRes)
 
 @Composable
 internal fun SettingsHubCategoryCard(
@@ -257,8 +257,90 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
                 rulesCountLabel,
                 customFoldersCountLabel,
             ),
+        repeatUnreadAlerts = repeatUnreadAlertsSummaryText(uiState),
+        notificationActionButtons = notificationActionButtonsSummaryText(uiState),
+        quietHours = quietHoursSummaryText(uiState),
+        perSimNotificationChannels = perSimNotificationChannelsSummaryText(uiState),
     )
 }
+
+@Composable
+private fun repeatUnreadAlertsSummaryText(uiState: SettingsUiState): String =
+    if (uiState.repeatUnreadIntervalMinutes <= 0) {
+        stringResource(R.string.settings_subscreen_repeat_unread_summary_off)
+    } else {
+        val intervalLabel =
+            pluralStringResource(
+                R.plurals.settings_repeat_unread_interval_minutes_option,
+                uiState.repeatUnreadIntervalMinutes,
+                uiState.repeatUnreadIntervalMinutes,
+            )
+        stringResource(
+            R.string.settings_subscreen_repeat_unread_summary_on_format,
+            intervalLabel,
+            uiState.repeatUnreadMaxCount,
+        )
+    }
+
+@Composable
+private fun notificationActionButtonsSummaryText(uiState: SettingsUiState): String {
+    val normalized = uiState.notificationActionSlots.normalize()
+    val activeLabels =
+        normalized.orderedSlots
+            .filter { it != NotificationActionSlotOption.NONE }
+            .map { stringResource(it.labelRes()) }
+    if (activeLabels.isEmpty()) {
+        return stringResource(R.string.settings_notification_actions_preview_no_actions)
+    }
+    val separator = stringResource(R.string.settings_subscreen_notification_actions_separator)
+    val actionsList = activeLabels.joinToString(separator = separator)
+    return if (normalized.hasMuteAction) {
+        stringResource(
+            R.string.settings_subscreen_notification_actions_summary_with_mute_format,
+            actionsList,
+            stringResource(normalized.defaultMuteDuration.labelRes()),
+        )
+    } else {
+        actionsList
+    }
+}
+
+@Composable
+private fun quietHoursSummaryText(uiState: SettingsUiState): String {
+    val config = uiState.quietHoursConfig
+    if (!config.enabled) {
+        return stringResource(R.string.settings_subscreen_quiet_hours_summary_off)
+    }
+    val modeLabel =
+        stringResource(
+            if (config.deliveryMode == QuietHoursDeliveryMode.SUPPRESS) {
+                R.string.settings_quiet_hours_mode_suppress_title
+            } else {
+                R.string.settings_quiet_hours_mode_silent_title
+            },
+        )
+    return stringResource(
+        R.string.settings_quiet_hours_summary_active_format,
+        formatMinuteOfDay(config.startMinutesOfDay),
+        formatMinuteOfDay(config.endMinutesOfDay),
+        modeLabel,
+    )
+}
+
+@Composable
+private fun perSimNotificationChannelsSummaryText(uiState: SettingsUiState): String =
+    when {
+        !uiState.perSimNotificationChannelsEnabled ->
+            stringResource(R.string.settings_subscreen_per_sim_channels_summary_off)
+        uiState.simNotificationChannels.isEmpty() ->
+            stringResource(R.string.settings_subscreen_per_sim_channels_summary_on_empty)
+        else ->
+            pluralStringResource(
+                R.plurals.settings_subscreen_per_sim_channels_summary_on_count,
+                uiState.simNotificationChannels.size,
+                uiState.simNotificationChannels.size,
+            )
+    }
 
 internal data class SettingsHubSummaryTexts(
     val appearanceInbox: String,
@@ -272,4 +354,8 @@ internal data class SettingsHubSummaryTexts(
     val autoReply: String,
     val autoDelete: String,
     val smartSorting: String,
+    val repeatUnreadAlerts: String = "",
+    val notificationActionButtons: String = "",
+    val quietHours: String = "",
+    val perSimNotificationChannels: String = "",
 )

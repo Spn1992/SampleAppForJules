@@ -126,7 +126,7 @@ class NotificationActionSlotsSettingsTest {
         }
 
     @Test
-    fun `SettingsNotificationsCard renders live preview, compact slot rows, picker bottom sheet, and conditional mute duration`() {
+    fun `SettingsNotificationActionSlotsSection renders preview, slot rows, picker sheet, and mute duration`() {
         var config by mutableStateOf(NotificationActionSlotsConfig.DEFAULT)
         var selectedDurationUpdate: NotificationShadeMuteDuration? = null
         var resetClicked = false
@@ -134,20 +134,16 @@ class NotificationActionSlotsSettingsTest {
         composeRule.setContent {
             MySmsTheme {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    SettingsNotificationsCard(
-                        isNotificationsGranted = true,
-                        channels = emptyList(),
-                        onOpenAppNotificationSettings = {},
-                        onOpenChannelSettings = {},
-                        notificationActionSlots = config,
-                        onSelectNotificationActionSlot = { slotIndex, action ->
+                    SettingsNotificationActionSlotsSection(
+                        config = config,
+                        onSelectSlotAction = { slotIndex, action ->
                             config = config.assignSlot(slotIndex, action).config
                         },
-                        onSelectNotificationShadeMuteDuration = { duration ->
+                        onSelectShadeMuteDuration = { duration ->
                             selectedDurationUpdate = duration
                             config = config.copy(defaultMuteDuration = duration)
                         },
-                        onResetNotificationActionSlots = { resetClicked = true },
+                        onResetToDefaults = { resetClicked = true },
                     )
                 }
             }

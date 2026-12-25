@@ -55,10 +55,6 @@ import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
-import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
-import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
-import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
-import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 
 private val DEFAULT_TAB_OPTIONS =
     listOf(
@@ -337,19 +333,6 @@ internal fun SettingsNotificationsCard(
     modifier: Modifier = Modifier,
     hideNotificationPreviews: Boolean = false,
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
-    repeatUnreadIntervalMinutes: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
-    repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
-    onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
-    onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
-    notificationActionSlots: NotificationActionSlotsConfig = NotificationActionSlotsConfig.DEFAULT,
-    onSelectNotificationActionSlot: (Int, NotificationActionSlotOption) -> Unit = { _, _ -> },
-    onSelectNotificationShadeMuteDuration: (NotificationShadeMuteDuration) -> Unit = {},
-    onResetNotificationActionSlots: () -> Unit = {},
-    perSimNotificationChannelsEnabled: Boolean = false,
-    simNotificationChannels: List<NotificationChannelStatus> = emptyList(),
-    onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
-    quietHoursConfig: QuietHoursConfig = QuietHoursConfig(),
-    onUpdateQuietHours: (QuietHoursConfig) -> Unit = {},
 ) {
     SettingsCardSurface(
         modifier =
@@ -430,40 +413,6 @@ internal fun SettingsNotificationsCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            SettingsRepeatUnreadAlertsSection(
-                selectedIntervalMinutes = repeatUnreadIntervalMinutes,
-                selectedMaxCount = repeatUnreadMaxCount,
-                onSelectIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
-                onSelectMaxCount = onSelectRepeatUnreadMaxCount,
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            SettingsNotificationActionSlotsSection(
-                config = notificationActionSlots,
-                onSelectSlotAction = onSelectNotificationActionSlot,
-                onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
-                onResetToDefaults = onResetNotificationActionSlots,
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            SettingsQuietHoursSection(
-                config = quietHoursConfig,
-                onUpdateConfig = onUpdateQuietHours,
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            SettingsPerSimNotificationChannelsSection(
-                enabled = perSimNotificationChannelsEnabled,
-                simChannels = simNotificationChannels,
-                onToggleEnabled = onTogglePerSimNotificationChannels,
-                onOpenChannelSettings = onOpenChannelSettings,
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 channels.forEach { channel ->
                     SettingsNotificationChannelRow(
@@ -492,13 +441,17 @@ internal fun SettingsNotificationsCard(
 }
 
 @Composable
-private fun SettingsRepeatUnreadAlertsSection(
+internal fun SettingsRepeatUnreadAlertsSection(
     selectedIntervalMinutes: Int,
     selectedMaxCount: Int,
     onSelectIntervalMinutes: (Int) -> Unit,
     onSelectMaxCount: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = stringResource(R.string.settings_repeat_unread_title),

@@ -218,6 +218,10 @@ object SettingsTestTags {
     const val SETTINGS_DRILLDOWN_AUTO_REPLY = "settings_drilldown_auto_reply"
     const val SETTINGS_DRILLDOWN_AUTO_DELETE = "settings_drilldown_auto_delete"
     const val SETTINGS_DRILLDOWN_SMART_SORTING = "settings_drilldown_smart_sorting"
+    const val SETTINGS_DRILLDOWN_REPEAT_UNREAD_ALERTS = "settings_drilldown_repeat_unread_alerts"
+    const val SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS = "settings_drilldown_notification_action_buttons"
+    const val SETTINGS_DRILLDOWN_QUIET_HOURS = "settings_drilldown_quiet_hours"
+    const val SETTINGS_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS = "settings_drilldown_per_sim_notification_channels"
     const val SETTINGS_SUBSCREEN_BACK_BUTTON = "settings_subscreen_back_button"
 
     fun searchResultItem(key: String): String = "settings_search_result_$key"
@@ -1353,16 +1357,34 @@ fun SettingsScreen(
                 SettingsSubScreen.NOTIFICATIONS_PRIVACY -> {
                     notificationsPrivacySubScreenItems(
                         uiState = uiState,
+                        summaries = summaries,
                         onOpenAppNotificationSettings = onOpenAppNotificationSettings,
                         onOpenChannelSettings = onOpenChannelSettings,
                         onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
-                        onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
-                        onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
-                        onSelectNotificationActionSlot = onSelectNotificationActionSlot,
-                        onSelectNotificationShadeMuteDuration = onSelectNotificationShadeMuteDuration,
-                        onResetNotificationActionSlots = onResetNotificationActionSlots,
-                        onTogglePerSimNotificationChannels = onTogglePerSimNotificationChannels,
-                        onUpdateQuietHours = onUpdateQuietHours,
+                        onOpenRepeatUnreadAlerts = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.REPEAT_UNREAD_ALERTS,
+                                from = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                            )
+                        },
+                        onOpenNotificationActionButtons = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS,
+                                from = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                            )
+                        },
+                        onOpenQuietHours = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.QUIET_HOURS,
+                                from = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                            )
+                        },
+                        onOpenPerSimNotificationChannels = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS,
+                                from = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                            )
+                        },
                         onSelectOemSkin = onSelectOemSkin,
                         onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
                         onRequestContactsPermissionClick = onRequestContactsPermissionClick,
@@ -1512,6 +1534,64 @@ fun SettingsScreen(
                             initialExpanded = true,
                             showTitle = false,
                         )
+                    }
+                }
+
+                SettingsSubScreen.REPEAT_UNREAD_ALERTS -> {
+                    item(key = "subscreen_repeat_unread_alerts") {
+                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                SettingsRepeatUnreadAlertsSection(
+                                    selectedIntervalMinutes = uiState.repeatUnreadIntervalMinutes,
+                                    selectedMaxCount = uiState.repeatUnreadMaxCount,
+                                    onSelectIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
+                                    onSelectMaxCount = onSelectRepeatUnreadMaxCount,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS -> {
+                    item(key = "subscreen_notification_action_buttons") {
+                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                SettingsNotificationActionSlotsSection(
+                                    config = uiState.notificationActionSlots,
+                                    onSelectSlotAction = onSelectNotificationActionSlot,
+                                    onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
+                                    onResetToDefaults = onResetNotificationActionSlots,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SettingsSubScreen.QUIET_HOURS -> {
+                    item(key = "subscreen_quiet_hours") {
+                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                SettingsQuietHoursSection(
+                                    config = uiState.quietHoursConfig,
+                                    onUpdateConfig = onUpdateQuietHours,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS -> {
+                    item(key = "subscreen_per_sim_notification_channels") {
+                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                SettingsPerSimNotificationChannelsSection(
+                                    enabled = uiState.perSimNotificationChannelsEnabled,
+                                    simChannels = uiState.simNotificationChannels,
+                                    onToggleEnabled = onTogglePerSimNotificationChannels,
+                                    onOpenChannelSettings = onOpenChannelSettings,
+                                )
+                            }
+                        }
                     }
                 }
             }

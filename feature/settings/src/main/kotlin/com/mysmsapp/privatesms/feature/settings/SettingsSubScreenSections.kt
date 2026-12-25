@@ -25,9 +25,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButt
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OemSkin
-import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
-import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
-import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 
 internal fun settingsSubScreenItemKeys(
     subScreen: SettingsSubScreen,
@@ -245,16 +242,14 @@ private fun LazyListScope.messagingDrilldownShortcutItems(
 @Suppress("LongParameterList")
 internal fun LazyListScope.notificationsPrivacySubScreenItems(
     uiState: SettingsUiState,
+    summaries: SettingsHubSummaryTexts,
     onOpenAppNotificationSettings: () -> Unit,
     onOpenChannelSettings: (String) -> Unit,
     onToggleHideNotificationPreviews: (Boolean) -> Unit,
-    onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
-    onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
-    onSelectNotificationActionSlot: (Int, NotificationActionSlotOption) -> Unit = { _, _ -> },
-    onSelectNotificationShadeMuteDuration: (NotificationShadeMuteDuration) -> Unit = {},
-    onResetNotificationActionSlots: () -> Unit = {},
-    onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
-    onUpdateQuietHours: (QuietHoursConfig) -> Unit = {},
+    onOpenRepeatUnreadAlerts: () -> Unit,
+    onOpenNotificationActionButtons: () -> Unit,
+    onOpenQuietHours: () -> Unit,
+    onOpenPerSimNotificationChannels: () -> Unit,
     onSelectOemSkin: (OemSkin) -> Unit,
     onOpenBatteryOptimizationSettingsClick: () -> Unit,
     onRequestContactsPermissionClick: () -> Unit,
@@ -276,21 +271,15 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
             onOpenChannelSettings = onOpenChannelSettings,
             hideNotificationPreviews = uiState.hideNotificationPreviews,
             onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
-            repeatUnreadIntervalMinutes = uiState.repeatUnreadIntervalMinutes,
-            repeatUnreadMaxCount = uiState.repeatUnreadMaxCount,
-            onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
-            onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
-            notificationActionSlots = uiState.notificationActionSlots,
-            onSelectNotificationActionSlot = onSelectNotificationActionSlot,
-            onSelectNotificationShadeMuteDuration = onSelectNotificationShadeMuteDuration,
-            onResetNotificationActionSlots = onResetNotificationActionSlots,
-            perSimNotificationChannelsEnabled = uiState.perSimNotificationChannelsEnabled,
-            simNotificationChannels = uiState.simNotificationChannels,
-            onTogglePerSimNotificationChannels = onTogglePerSimNotificationChannels,
-            quietHoursConfig = uiState.quietHoursConfig,
-            onUpdateQuietHours = onUpdateQuietHours,
         )
     }
+    notificationsDrilldownShortcutItems(
+        summaries = summaries,
+        onOpenRepeatUnreadAlerts = onOpenRepeatUnreadAlerts,
+        onOpenNotificationActionButtons = onOpenNotificationActionButtons,
+        onOpenQuietHours = onOpenQuietHours,
+        onOpenPerSimNotificationChannels = onOpenPerSimNotificationChannels,
+    )
     item(key = SettingsItemKeys.NP_BATTERY_EXEMPTION) {
         SettingsBatteryExemptionCard(
             status = uiState.batteryOptimizationStatus,
@@ -315,6 +304,47 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
         onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
         onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
     )
+}
+
+private fun LazyListScope.notificationsDrilldownShortcutItems(
+    summaries: SettingsHubSummaryTexts,
+    onOpenRepeatUnreadAlerts: () -> Unit,
+    onOpenNotificationActionButtons: () -> Unit,
+    onOpenQuietHours: () -> Unit,
+    onOpenPerSimNotificationChannels: () -> Unit,
+) {
+    item(key = SettingsItemKeys.NP_DRILLDOWN_REPEAT_UNREAD_ALERTS) {
+        SettingsSubScreenDrillDownCard(
+            title = stringResource(R.string.settings_repeat_unread_title),
+            summary = summaries.repeatUnreadAlerts,
+            testTag = SettingsTestTags.SETTINGS_DRILLDOWN_REPEAT_UNREAD_ALERTS,
+            onClick = onOpenRepeatUnreadAlerts,
+        )
+    }
+    item(key = SettingsItemKeys.NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS) {
+        SettingsSubScreenDrillDownCard(
+            title = stringResource(R.string.settings_notification_actions_title),
+            summary = summaries.notificationActionButtons,
+            testTag = SettingsTestTags.SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS,
+            onClick = onOpenNotificationActionButtons,
+        )
+    }
+    item(key = SettingsItemKeys.NP_DRILLDOWN_QUIET_HOURS) {
+        SettingsSubScreenDrillDownCard(
+            title = stringResource(R.string.settings_quiet_hours_title),
+            summary = summaries.quietHours,
+            testTag = SettingsTestTags.SETTINGS_DRILLDOWN_QUIET_HOURS,
+            onClick = onOpenQuietHours,
+        )
+    }
+    item(key = SettingsItemKeys.NP_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS) {
+        SettingsSubScreenDrillDownCard(
+            title = stringResource(R.string.settings_notifications_per_sim_title),
+            summary = summaries.perSimNotificationChannels,
+            testTag = SettingsTestTags.SETTINGS_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS,
+            onClick = onOpenPerSimNotificationChannels,
+        )
+    }
 }
 
 private fun LazyListScope.notificationsPrivacyOptionalNoticeItems(

@@ -70,6 +70,10 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
             autoReply = "Off",
             autoDelete = "OTP: 24h • Promotions: Off",
             smartSorting = "0 rules • 0 folders",
+            repeatUnreadAlerts = "Off • No repeat reminders",
+            notificationActionButtons = "Reply · Mark as read · Delete",
+            quietHours = "Quiet hours: Off",
+            perSimNotificationChannels = "Per-SIM channels: Off",
         )
 
     private fun recordEmittedKeysForSubScreen(
@@ -82,7 +86,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         when (subScreen) {
             SettingsSubScreen.APPEARANCE_INBOX -> scope.emitAppearanceInbox(uiState)
             SettingsSubScreen.MESSAGING_SIM -> scope.emitMessagingSim(uiState, summaries)
-            SettingsSubScreen.NOTIFICATIONS_PRIVACY -> scope.emitNotificationsPrivacy(uiState, callbacks)
+            SettingsSubScreen.NOTIFICATIONS_PRIVACY -> scope.emitNotificationsPrivacy(uiState, summaries, callbacks)
             SettingsSubScreen.BACKUP_STORAGE -> scope.emitBackupStorage(summaries, callbacks)
             SettingsSubScreen.ADVANCED_MAINTENANCE -> scope.emitAdvancedMaintenance(uiState)
             SettingsSubScreen.ABOUT_SUPPORT -> scope.emitAboutSupport(uiState)
@@ -136,13 +140,19 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
 
     private fun RecordingLazyListScope.emitNotificationsPrivacy(
         uiState: SettingsUiState,
+        summaries: SettingsHubSummaryTexts,
         callbacks: SettingsCallbackAvailability,
     ) {
         notificationsPrivacySubScreenItems(
             uiState = uiState,
+            summaries = summaries,
             onOpenAppNotificationSettings = {},
             onOpenChannelSettings = {},
             onToggleHideNotificationPreviews = {},
+            onOpenRepeatUnreadAlerts = {},
+            onOpenNotificationActionButtons = {},
+            onOpenQuietHours = {},
+            onOpenPerSimNotificationChannels = {},
             onSelectOemSkin = {},
             onOpenBatteryOptimizationSettingsClick = {},
             onRequestContactsPermissionClick = {},
@@ -347,33 +357,8 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
                 hasBackup = true,
             )
 
-        val expectedMatches =
-            mapOf(
-                "quiet" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "dnd" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "mute" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "schedule" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "repeat" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "unread" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "reminder" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "notification action buttons" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "notification buttons" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "quick actions" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "mute duration" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "per-sim" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "sim tone" to SettingsItemKeys.NP_NOTIFICATIONS,
-                "blocklist" to SettingsItemKeys.NP_SPAM_AND_BLOCKED,
-                "quarantine" to SettingsItemKeys.NP_SPAM_AND_BLOCKED,
-                "export" to SettingsItemKeys.NP_SPAM_AND_BLOCKED,
-                "import" to SettingsItemKeys.NP_SPAM_AND_BLOCKED,
-                "keyword" to SettingsItemKeys.NP_SPAM_AND_BLOCKED,
-                "regex" to SettingsItemKeys.NP_SPAM_AND_BLOCKED,
-                "ask sim" to SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME,
-                "dual sim" to SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME,
-                "sim prompt" to SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME,
-            )
-
-        expectedMatches.forEach { (query, expectedItemKey) ->
+        expectedSearchSynonymTargets().forEach { (query, expected) ->
+            val (expectedItemKey, expectedTargetSubScreen) = expected
             val matches =
                 SettingsItemRegistry.matchingEntries(
                     query = query,
@@ -381,12 +366,52 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
                     callbacks = callbacks,
                     resolveString = context::getString,
                 )
+            val matched = matches.firstOrNull { it.itemKey == expectedItemKey }
             assertTrue(
                 "Expected query '$query' to match $expectedItemKey, got ${matches.map { it.itemKey }}",
-                matches.any { it.itemKey == expectedItemKey },
+                matched != null,
+            )
+            assertEquals(
+                "Expected query '$query' target sub-screen to be $expectedTargetSubScreen",
+                expectedTargetSubScreen,
+                matched?.searchTargetSubScreen,
             )
         }
     }
+
+    private fun expectedSearchSynonymTargets(): Map<String, Pair<String, SettingsSubScreen>> =
+        mapOf(
+            "quiet" to (SettingsItemKeys.NP_DRILLDOWN_QUIET_HOURS to SettingsSubScreen.QUIET_HOURS),
+            "dnd" to (SettingsItemKeys.NP_DRILLDOWN_QUIET_HOURS to SettingsSubScreen.QUIET_HOURS),
+            "mute" to (SettingsItemKeys.NP_DRILLDOWN_QUIET_HOURS to SettingsSubScreen.QUIET_HOURS),
+            "schedule" to (SettingsItemKeys.NP_DRILLDOWN_QUIET_HOURS to SettingsSubScreen.QUIET_HOURS),
+            "repeat" to (SettingsItemKeys.NP_DRILLDOWN_REPEAT_UNREAD_ALERTS to SettingsSubScreen.REPEAT_UNREAD_ALERTS),
+            "unread" to (SettingsItemKeys.NP_DRILLDOWN_REPEAT_UNREAD_ALERTS to SettingsSubScreen.REPEAT_UNREAD_ALERTS),
+            "reminder" to (SettingsItemKeys.NP_DRILLDOWN_REPEAT_UNREAD_ALERTS to SettingsSubScreen.REPEAT_UNREAD_ALERTS),
+            "notification action buttons" to
+                (SettingsItemKeys.NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS to SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS),
+            "action buttons" to
+                (SettingsItemKeys.NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS to SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS),
+            "notification buttons" to
+                (SettingsItemKeys.NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS to SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS),
+            "quick actions" to
+                (SettingsItemKeys.NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS to SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS),
+            "mute duration" to
+                (SettingsItemKeys.NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS to SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS),
+            "per-sim" to
+                (SettingsItemKeys.NP_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS to SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS),
+            "sim tone" to
+                (SettingsItemKeys.NP_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS to SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS),
+            "blocklist" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
+            "quarantine" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
+            "export" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
+            "import" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
+            "keyword" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
+            "regex" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
+            "ask sim" to (SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME to SettingsSubScreen.MESSAGING_SIM),
+            "dual sim" to (SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME to SettingsSubScreen.MESSAGING_SIM),
+            "sim prompt" to (SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME to SettingsSubScreen.MESSAGING_SIM),
+        )
 
     @Test
     fun search_indexesAppIconDisguiseAndPresetSynonyms() {
@@ -512,25 +537,25 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
             }
         }
 
-        // Ask which SIM before sending scrolls straight to the card with zero index offset
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("ask sim")
-        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("ask_sim_every_time")).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_ASK_SIM_EVERY_TIME_CARD).assertIsDisplayed()
-
-        // MMS auto-download (below Ask SIM) also scrolls straight to the exact card
+        // Ask which SIM & MMS auto-download scroll straight to their cards
+        assertSearchOpensTag("ask sim", "ask_sim_every_time", SettingsTestTags.SETTINGS_ASK_SIM_EVERY_TIME_CARD)
         composeRule.navigateBackSettingsSubScreen()
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("mms auto download")
-        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("mms_auto_download")).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_CARD).assertIsDisplayed()
+        assertSearchOpensTag("mms auto download", "mms_auto_download", SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_CARD)
 
-        // Quiet Hours synonym jumps straight to Notifications card
+        // Notification child sub-screens open directly from granular search results
         composeRule.navigateBackSettingsSubScreen()
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("quiet")
-        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("notifications")).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD).assertIsDisplayed()
+        assertSearchOpensTag("quiet", "quiet_hours", SettingsTestTags.SETTINGS_QUIET_HOURS_SECTION)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD).assertDoesNotExist()
+        composeRule.navigateBackSettingsSubScreen()
+        assertSearchOpensTag("repeat", "repeat_unread_alerts", SettingsTestTags.repeatUnreadIntervalOption(0))
+        composeRule.navigateBackSettingsSubScreen()
+        assertSearchOpensTag("mute duration", "notification_action_buttons", SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_SECTION)
+        composeRule.navigateBackSettingsSubScreen()
+        assertSearchOpensTag(
+            "per-sim",
+            "per_sim_notification_channels",
+            SettingsTestTags.SETTINGS_PER_SIM_NOTIFICATION_CHANNELS_SWITCH,
+        )
 
         // Blocklist synonym triggers Spam & Blocked direct action
         composeRule.navigateBackSettingsSubScreen()
@@ -544,6 +569,17 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("app_icon_disguise")).performClick()
         composeRule.waitForIdle()
         assertEquals(1, iconDisguiseClicks)
+    }
+
+    private fun assertSearchOpensTag(
+        query: String,
+        searchKey: String,
+        expectedTag: String,
+    ) {
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput(query)
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem(searchKey)).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(expectedTag).assertIsDisplayed()
     }
 
     @Test
