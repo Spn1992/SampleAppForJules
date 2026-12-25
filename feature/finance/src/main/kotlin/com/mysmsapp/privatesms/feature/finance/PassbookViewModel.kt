@@ -1985,7 +1985,7 @@ data class PassbookUiState(
     val hasActiveAmountFilter: Boolean
         get() = minAmountPaise != null || maxAmountPaise != null
 
-    val activeActivityFilterCount: Int
+    val activeNonCalendarActivityFilterCount: Int
         get() =
             (if (selectedAccountId != null) 1 else 0) +
                 (if (searchQuery.isNotBlank()) 1 else 0) +
@@ -1997,7 +1997,14 @@ data class PassbookUiState(
                 (if (selectedTrendYearMonth != null) 1 else 0) +
                 (if (selectedRecurringMerchantKey != null) 1 else 0) +
                 (if (hasActiveAmountFilter) 1 else 0) +
-                (if (periodScope is PassbookPeriodScope.CustomRange) 1 else 0) +
+                (if (periodScope is PassbookPeriodScope.CustomRange) 1 else 0)
+
+    val hasNonCalendarActivityFilters: Boolean
+        get() = activeNonCalendarActivityFilterCount > 0
+
+    val activeActivityFilterCount: Int
+        get() =
+            activeNonCalendarActivityFilterCount +
                 (if (selectedCalendarDate != null) 1 else 0)
 
     val hasActiveActivityFilters: Boolean

@@ -69,6 +69,8 @@
     <string name="passbook_clear_account_filter_cd">Clear filter for %1$s</string>
     <string name="passbook_clear_account_filter_context">clear filter</string>
     <string name="passbook_empty_filters">No transactions match your current filters.</string>
+    <string name="passbook_empty_calendar_day">No settled transactions on %1$s.</string>
+    <string name="passbook_empty_calendar_day_filters">No transactions match your current filters on %1$s.</string>
     <string name="passbook_empty_account">No settled activity for %1$s.</string>
     <string name="passbook_empty_default">No settled activity yet.</string>
     <string name="passbook_clear_filters">Clear filters</string>
