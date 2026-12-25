@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
@@ -56,6 +57,7 @@ fun AttachmentPickerMenu(
     modifier: Modifier = Modifier,
     testTags: AttachmentPickerMenuTestTags = AttachmentPickerMenuTestTags.Default,
     onInsertContactTextClick: (() -> Unit)? = null,
+    extraItems: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     DropdownMenu(
         expanded = expanded,
@@ -150,5 +152,6 @@ fun AttachmentPickerMenu(
                     .heightIn(min = 48.dp)
                     .testTag(testTags.files),
         )
+        extraItems?.invoke(this)
     }
 }

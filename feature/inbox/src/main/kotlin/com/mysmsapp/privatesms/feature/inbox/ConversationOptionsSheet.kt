@@ -17,6 +17,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Delete
@@ -25,12 +26,11 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Timer
@@ -75,19 +75,13 @@ import java.util.Locale
 @Composable
 internal fun ConversationOptionsSheet(
     isGroupMmsThread: Boolean,
-    canOpenOrAddContact: Boolean,
-    isSavedContact: Boolean,
-    contactActionLabel: String,
     canSelectMessages: Boolean,
     triageActions: ConversationTopBarTriageActions,
     onDismiss: () -> Unit,
     onOpenThreadGallery: () -> Unit,
     onRenameGroup: () -> Unit,
-    onOpenOrAddContact: () -> Unit,
     onSelectMessages: () -> Unit,
-    onLockConversationToVault: () -> Unit,
-    onBlockSender: () -> Unit,
-    onReportSpam1909: () -> Unit,
+    onOpenDetailsAndPrivacy: () -> Unit,
     onMoveConversationToTrash: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -104,7 +98,7 @@ internal fun ConversationOptionsSheet(
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
@@ -125,22 +119,76 @@ internal fun ConversationOptionsSheet(
 
             ConversationOptionsThreadActionsSection(
                 isGroupMmsThread = isGroupMmsThread,
-                canOpenOrAddContact = canOpenOrAddContact,
-                isSavedContact = isSavedContact,
-                contactActionLabel = contactActionLabel,
                 canSelectMessages = canSelectMessages,
                 triageActions = triageActions,
                 onDismiss = onDismiss,
                 onOpenThreadGallery = onOpenThreadGallery,
                 onRenameGroup = onRenameGroup,
-                onOpenOrAddContact = onOpenOrAddContact,
                 onSelectMessages = onSelectMessages,
+                onOpenDetailsAndPrivacy = onOpenDetailsAndPrivacy,
             )
             HorizontalDivider(
                 thickness = 1.dp,
                 color = extended.cardBorder,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             )
+            ConversationOptionsActionRow(
+                label = stringResource(R.string.inbox_message_actions_move_to_trash),
+                icon = Icons.Outlined.Delete,
+                testTag = "conversation_menu_move_to_trash",
+                isDestructive = true,
+                onClick = {
+                    onDismiss()
+                    onMoveConversationToTrash()
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongParameterList", "LongMethod")
+@Composable
+internal fun ConversationDetailsAndPrivacySheet(
+    isGroupMmsThread: Boolean,
+    triageActions: ConversationTopBarTriageActions,
+    onDismiss: () -> Unit,
+    onLockConversationToVault: () -> Unit,
+    onBlockSender: () -> Unit,
+    onReportSpam1909: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
+
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = "conversation_details_and_privacy_sheet",
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.inbox_details_sheet_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = stringResource(R.string.inbox_details_sheet_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extended.subtleText,
+                )
+            }
 
             ConversationOptionsSectionHeader(
                 title = stringResource(R.string.inbox_options_section_appearance),
@@ -163,21 +211,29 @@ internal fun ConversationOptionsSheet(
                     triageActions.onOpenChatThemePicker()
                 },
             )
-            triageActions.onToggleSubjectField?.let { onToggleSubjectField ->
+            triageActions.onOpenAutoDeleteTimerSheet?.let { onOpenAutoDeleteTimerSheet ->
+                val currentTimerLabel = formatThreadAutoDeleteWindowLabel(triageActions.autoDeleteWindow)
                 ConversationOptionsActionRow(
-                    label =
-                        stringResource(
-                            if (triageActions.isSubjectFieldVisible) {
-                                R.string.inbox_menu_hide_subject
-                            } else {
-                                R.string.inbox_menu_show_subject
-                            },
-                        ),
-                    icon = Icons.Outlined.Edit,
-                    testTag = "conversation_menu_toggle_subject",
+                    label = stringResource(R.string.inbox_menu_auto_delete_timer),
+                    trailingLabel = currentTimerLabel,
+                    contentDescriptionOverride =
+                        stringResource(R.string.inbox_menu_auto_delete_timer_cd, currentTimerLabel),
+                    icon = Icons.Outlined.Timer,
+                    testTag = "conversation_menu_auto_delete_timer",
                     onClick = {
                         onDismiss()
-                        onToggleSubjectField()
+                        onOpenAutoDeleteTimerSheet()
+                    },
+                )
+            }
+            triageActions.onExportChat?.let { onExportChat ->
+                ConversationOptionsActionRow(
+                    label = stringResource(R.string.inbox_menu_export_conversation),
+                    icon = Icons.Outlined.Download,
+                    testTag = "conversation_menu_export_chat",
+                    onClick = {
+                        onDismiss()
+                        onExportChat()
                     },
                 )
             }
@@ -186,7 +242,6 @@ internal fun ConversationOptionsSheet(
                 color = extended.cardBorder,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             )
-
             ConversationOptionsPrivacyActionsSection(
                 isGroupMmsThread = isGroupMmsThread,
                 triageActions = triageActions,
@@ -194,7 +249,6 @@ internal fun ConversationOptionsSheet(
                 onLockConversationToVault = onLockConversationToVault,
                 onBlockSender = onBlockSender,
                 onReportSpam1909 = onReportSpam1909,
-                onMoveConversationToTrash = onMoveConversationToTrash,
             )
         }
     }
@@ -204,16 +258,13 @@ internal fun ConversationOptionsSheet(
 @Composable
 private fun ConversationOptionsThreadActionsSection(
     isGroupMmsThread: Boolean,
-    canOpenOrAddContact: Boolean,
-    isSavedContact: Boolean,
-    contactActionLabel: String,
     canSelectMessages: Boolean,
     triageActions: ConversationTopBarTriageActions,
     onDismiss: () -> Unit,
     onOpenThreadGallery: () -> Unit,
     onRenameGroup: () -> Unit,
-    onOpenOrAddContact: () -> Unit,
     onSelectMessages: () -> Unit,
+    onOpenDetailsAndPrivacy: () -> Unit,
 ) {
     ConversationOptionsSectionHeader(
         title = stringResource(R.string.inbox_options_section_thread),
@@ -266,17 +317,6 @@ private fun ConversationOptionsThreadActionsSection(
             },
         )
     }
-    if (canOpenOrAddContact) {
-        ConversationOptionsActionRow(
-            label = contactActionLabel,
-            icon = if (isSavedContact) Icons.Outlined.Person else Icons.Outlined.PersonAdd,
-            testTag = "conversation_menu_contact_action",
-            onClick = {
-                onDismiss()
-                onOpenOrAddContact()
-            },
-        )
-    }
     if (canSelectMessages) {
         ConversationOptionsActionRow(
             label = stringResource(R.string.inbox_menu_select_messages),
@@ -285,21 +325,6 @@ private fun ConversationOptionsThreadActionsSection(
             onClick = {
                 onDismiss()
                 onSelectMessages()
-            },
-        )
-    }
-    triageActions.onOpenAutoDeleteTimerSheet?.let { onOpenAutoDeleteTimerSheet ->
-        val currentTimerLabel = formatThreadAutoDeleteWindowLabel(triageActions.autoDeleteWindow)
-        ConversationOptionsActionRow(
-            label = stringResource(R.string.inbox_menu_auto_delete_timer),
-            trailingLabel = currentTimerLabel,
-            contentDescriptionOverride =
-                stringResource(R.string.inbox_menu_auto_delete_timer_cd, currentTimerLabel),
-            icon = Icons.Outlined.Timer,
-            testTag = "conversation_menu_auto_delete_timer",
-            onClick = {
-                onDismiss()
-                onOpenAutoDeleteTimerSheet()
             },
         )
     }
@@ -314,17 +339,16 @@ private fun ConversationOptionsThreadActionsSection(
             },
         )
     }
-    triageActions.onExportChat?.let { onExportChat ->
-        ConversationOptionsActionRow(
-            label = stringResource(R.string.inbox_menu_export_conversation),
-            icon = Icons.Outlined.Download,
-            testTag = "conversation_menu_export_chat",
-            onClick = {
-                onDismiss()
-                onExportChat()
-            },
-        )
-    }
+    ConversationOptionsActionRow(
+        label = stringResource(R.string.inbox_menu_details_and_privacy),
+        icon = Icons.Outlined.Info,
+        trailingIcon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+        testTag = "conversation_menu_details_and_privacy",
+        onClick = {
+            onDismiss()
+            onOpenDetailsAndPrivacy()
+        },
+    )
 }
 
 @Suppress("LongParameterList")
@@ -336,7 +360,6 @@ private fun ConversationOptionsPrivacyActionsSection(
     onLockConversationToVault: () -> Unit,
     onBlockSender: () -> Unit,
     onReportSpam1909: () -> Unit,
-    onMoveConversationToTrash: () -> Unit,
 ) {
     ConversationOptionsSectionHeader(
         title = stringResource(R.string.inbox_options_section_privacy),
@@ -384,16 +407,6 @@ private fun ConversationOptionsPrivacyActionsSection(
             },
         )
     }
-    ConversationOptionsActionRow(
-        label = stringResource(R.string.inbox_message_actions_move_to_trash),
-        icon = Icons.Outlined.Delete,
-        testTag = "conversation_menu_move_to_trash",
-        isDestructive = true,
-        onClick = {
-            onDismiss()
-            onMoveConversationToTrash()
-        },
-    )
 }
 
 @Composable
@@ -417,6 +430,7 @@ private fun ConversationOptionsActionRow(
     testTag: String,
     onClick: () -> Unit,
     trailingLabel: String? = null,
+    trailingIcon: ImageVector? = null,
     contentDescriptionOverride: String? = null,
     isDestructive: Boolean = false,
 ) {
@@ -458,6 +472,13 @@ private fun ConversationOptionsActionRow(
                 text = trailingLabel,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
+            )
+        } else if (trailingIcon != null) {
+            Spacer(modifier = Modifier.weight(1f))
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
             )
         }
     }

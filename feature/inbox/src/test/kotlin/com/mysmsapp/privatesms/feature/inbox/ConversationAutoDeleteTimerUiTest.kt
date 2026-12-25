@@ -153,10 +153,11 @@ class ConversationAutoDeleteTimerUiTest {
         // Default Off -> header indicator must not be shown
         composeRule.onNodeWithTag("conversation_header_auto_delete_indicator").assertDoesNotExist()
 
-        // Open overflow menu -> Conversation options sheet
+        // Open overflow menu -> Conversation options sheet -> Thread details & privacy
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
 
-        // Verify Auto-delete timer entry in ConversationOptionsSheet with >= 48dp height and TalkBack label
+        // Verify Auto-delete timer entry in ConversationDetailsAndPrivacySheet with >= 48dp height and TalkBack label
         val autoDeleteRow = composeRule.onNodeWithTag("conversation_menu_auto_delete_timer")
         autoDeleteRow.assertIsDisplayed()
         autoDeleteRow.assertHeightIsAtLeast(48.dp)
@@ -215,6 +216,7 @@ class ConversationAutoDeleteTimerUiTest {
         }
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
         composeRule.onNodeWithTag("conversation_menu_auto_delete_timer").assertDoesNotExist()
     }
 
@@ -234,6 +236,7 @@ class ConversationAutoDeleteTimerUiTest {
         }
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
         composeRule.onNodeWithTag("conversation_menu_auto_delete_timer").performClick()
         composeRule
             .onNodeWithText(

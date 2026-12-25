@@ -417,11 +417,13 @@ class GroupMmsConversationTest {
         composeRule.waitForIdle()
         assertEquals(listOf("+14155550102"), reportedAddresses)
 
-        // Open overflow menu -> Block sender and Report spam must not exist on Group MMS
+        // Open overflow menu -> Move to trash in primary sheet; Lock to vault (and no Block/Report) in details & privacy sheet
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation_menu_lock_to_vault").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_menu_move_to_trash").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_lock_to_vault").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_menu_block_sender").assertDoesNotExist()
         composeRule.onNodeWithTag("conversation_menu_report_1909").assertDoesNotExist()
     }

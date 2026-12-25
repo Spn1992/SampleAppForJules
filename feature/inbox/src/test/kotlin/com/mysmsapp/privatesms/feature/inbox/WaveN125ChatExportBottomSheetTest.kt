@@ -312,6 +312,8 @@ class WaveN125ChatExportBottomSheetTest {
     private fun openExportBottomSheet() {
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_menu_export_chat").performScrollTo().performClick()
         composeRule.waitForIdle()
     }

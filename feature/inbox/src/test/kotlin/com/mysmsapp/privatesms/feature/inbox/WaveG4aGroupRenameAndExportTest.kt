@@ -341,14 +341,7 @@ class WaveG4aGroupRenameAndExportTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("conversation_menu_export_chat")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeRule.waitForIdle()
+        openExportChatDialogFromOverflow()
 
         composeRule.onNodeWithTag("chat_export_format_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("export_delivery_group").assertIsDisplayed()
@@ -379,14 +372,7 @@ class WaveG4aGroupRenameAndExportTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("conversation_menu_export_chat")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeRule.waitForIdle()
+        openExportChatDialogFromOverflow()
 
         composeRule.onNodeWithTag("chat_export_format_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("export_delivery_group").assertDoesNotExist()
@@ -397,6 +383,19 @@ class WaveG4aGroupRenameAndExportTest {
             .onNodeWithTag("export_format_confirm_button")
             .assertIsDisplayed()
             .assertTextContains("Save TXT")
+    }
+
+    private fun openExportChatDialogFromOverflow() {
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("conversation_menu_export_chat")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
     }
 
     @Test

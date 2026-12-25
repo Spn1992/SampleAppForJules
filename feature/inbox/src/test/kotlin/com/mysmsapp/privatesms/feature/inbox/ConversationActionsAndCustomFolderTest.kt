@@ -193,10 +193,12 @@ class ConversationActionsAndCustomFolderTest {
         }
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
         composeRule.onNodeWithTag("conversation_menu_block_sender").assertIsDisplayed().performClick()
         assertTrue(blocked)
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
         composeRule.onNodeWithTag("conversation_menu_report_1909").assertIsDisplayed().performClick()
         assertTrue(reported)
     }

@@ -206,6 +206,8 @@ class WaveS1InboxImprovementsTest {
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_menu_text_size").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_text_size_bar").assertIsDisplayed()
