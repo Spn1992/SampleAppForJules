@@ -183,45 +183,42 @@ internal suspend fun loadRemoteDriveArchivesForPicker(
     nowEpochMs: Long,
     ioDispatcher: CoroutineDispatcher,
     resources: Resources? = null,
-): DriveArchivePickerLoadResult {
-    val currentStatus = configRepository.getDriveSyncStatus()
-    val tokenResult =
-        withContext(ioDispatcher) {
+): DriveArchivePickerLoadResult =
+    withContext(ioDispatcher) {
+        val currentStatus = configRepository.getDriveSyncStatus()
+        val tokenResult =
             resolveValidDriveAccessToken(
                 configRepository = configRepository,
                 driveOAuthClient = driveOAuthClient,
                 driveStatus = currentStatus,
                 nowEpochMs = nowEpochMs,
             )
-        }
-    val accessToken =
-        when (tokenResult) {
-            is DriveTokenResolution.Valid -> tokenResult.accessToken
-            is DriveTokenResolution.Failure -> {
-                recordDriveOAuthErrorIfEnabled(configRepository, tokenResult.errorType)
-                return DriveArchivePickerLoadResult.Failed(
-                    formatDriveAuthErrorMessage(tokenResult.errorType, resources = resources),
-                )
+        val accessToken =
+            when (tokenResult) {
+                is DriveTokenResolution.Valid -> tokenResult.accessToken
+                is DriveTokenResolution.Failure -> {
+                    recordDriveOAuthErrorIfEnabled(configRepository, tokenResult.errorType)
+                    return@withContext DriveArchivePickerLoadResult.Failed(
+                        formatDriveAuthErrorMessage(tokenResult.errorType, resources = resources),
+                    )
+                }
             }
-        }
-    return when (
-        val listOutcome =
-            withContext(ioDispatcher) {
+        when (
+            val listOutcome =
                 driveSyncClient.listRemoteArchives(
                     accessToken = accessToken,
                     scopeMode = currentStatus.scopeMode,
                 )
+        ) {
+            is DriveArchiveListOutcome.Success -> DriveArchivePickerLoadResult.Loaded(listOutcome.archives)
+            is DriveArchiveListOutcome.Failure -> {
+                recordDriveOAuthErrorIfEnabled(configRepository, listOutcome.errorType)
+                DriveArchivePickerLoadResult.Failed(
+                    formatDriveAuthErrorMessage(listOutcome.errorType, listOutcome.diagnosticCode, resources = resources),
+                )
             }
-    ) {
-        is DriveArchiveListOutcome.Success -> DriveArchivePickerLoadResult.Loaded(listOutcome.archives)
-        is DriveArchiveListOutcome.Failure -> {
-            recordDriveOAuthErrorIfEnabled(configRepository, listOutcome.errorType)
-            DriveArchivePickerLoadResult.Failed(
-                formatDriveAuthErrorMessage(listOutcome.errorType, listOutcome.diagnosticCode, resources = resources),
-            )
         }
     }
-}
 
 internal fun BackupSettingsUiState.applyDrivePickerLoadResult(result: DriveArchivePickerLoadResult): BackupSettingsUiState =
     when (result) {
