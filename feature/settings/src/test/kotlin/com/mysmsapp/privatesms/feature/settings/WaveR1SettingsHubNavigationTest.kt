@@ -1,16 +1,25 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
+import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
+import com.mysmsapp.privatesms.core.notifications.QuietHoursDeliveryMode
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -261,9 +270,9 @@ class WaveR1SettingsHubNavigationTest {
                 subScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
                 uiState = stateWithConditionalCards,
             )
-        assertEquals(2, notificationsKeys.indexOf("np_contacts"))
-        assertEquals(3, notificationsKeys.indexOf("np_root_warning"))
-        assertEquals(5, notificationsKeys.indexOf("np_otp_clipboard"))
+        assertEquals(6, notificationsKeys.indexOf("np_contacts"))
+        assertEquals(7, notificationsKeys.indexOf("np_root_warning"))
+        assertEquals(9, notificationsKeys.indexOf("np_otp_clipboard"))
 
         composeRule.setContent {
             MySmsTheme {
@@ -289,5 +298,129 @@ class WaveR1SettingsHubNavigationTest {
         composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("mms_auto_download")).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_CARD).assertIsDisplayed()
+    }
+
+    @Test
+    fun notificationsPrivacy_drillsDownToNotificationChildSubScreensWithLiveSummariesAndBackStack() {
+        assertNotificationChildSubScreenParents()
+        val stateHolder = mutableStateOf(initialNotificationDrillDownState())
+        setInteractiveNotificationSettingsContent(stateHolder)
+
+        // Core Notifications card no longer embeds the four extracted sections inline
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_QUIET_HOURS_SECTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_SECTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_PER_SIM_NOTIFICATION_CHANNELS_SWITCH).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.repeatUnreadIntervalOption(0)).assertDoesNotExist()
+
+        assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_REPEAT_UNREAD_ALERTS, "Off • No repeat reminders")
+        assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS, "Reply · Mark as read · Delete")
+        assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_QUIET_HOURS, "Quiet hours: Off")
+        assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS, "Per-SIM channels: Off")
+
+        // Repeat Unread Alerts
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_REPEAT_UNREAD_ALERTS).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsTestTags.repeatUnreadIntervalOption(5)).performClick()
+        composeRule.navigateBackSettingsSubScreen()
+        assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_REPEAT_UNREAD_ALERTS, "Every 5 min • Up to 3×")
+
+        // Notification Action Buttons
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_SECTION).assertIsDisplayed()
+        stateHolder.value =
+            stateHolder.value.copy(
+                notificationActionSlots =
+                    NotificationActionSlotsConfig(
+                        slot1 = NotificationActionSlotOption.REPLY,
+                        slot2 = NotificationActionSlotOption.MARK_AS_READ,
+                        slot3 = NotificationActionSlotOption.MUTE,
+                        defaultMuteDuration = NotificationShadeMuteDuration.TWO_HOURS,
+                    ),
+            )
+        composeRule.navigateBackSettingsSubScreen()
+        assertDrillDownCardSummary(
+            SettingsTestTags.SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS,
+            "Reply · Mark as read · Mute • Mute: 2 hours",
+        )
+
+        // Quiet Hours
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_QUIET_HOURS).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_QUIET_HOURS_SWITCH).performClick()
+        stateHolder.value =
+            stateHolder.value.copy(
+                quietHoursConfig = stateHolder.value.quietHoursConfig.copy(deliveryMode = QuietHoursDeliveryMode.SILENT),
+            )
+        composeRule.navigateBackSettingsSubScreen()
+        assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_QUIET_HOURS, "Active 22:00 – 07:00 (Deliver silently)")
+
+        // Per-SIM Notification Channels
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_PER_SIM_NOTIFICATION_CHANNELS_SWITCH).performClick()
+        composeRule.navigateBackSettingsSubScreen()
+        assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS, "On • 1 SIM channel")
+    }
+
+    private fun assertNotificationChildSubScreenParents() {
+        assertEquals(SettingsSubScreen.NOTIFICATIONS_PRIVACY, SettingsSubScreen.REPEAT_UNREAD_ALERTS.defaultParent())
+        assertEquals(SettingsSubScreen.NOTIFICATIONS_PRIVACY, SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS.defaultParent())
+        assertEquals(SettingsSubScreen.NOTIFICATIONS_PRIVACY, SettingsSubScreen.QUIET_HOURS.defaultParent())
+        assertEquals(SettingsSubScreen.NOTIFICATIONS_PRIVACY, SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS.defaultParent())
+    }
+
+    private fun initialNotificationDrillDownState(): SettingsUiState =
+        SettingsUiState(
+            isSmsRoleHeld = true,
+            isNotificationsGranted = true,
+            isContactsGranted = true,
+            installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+            repeatUnreadIntervalMinutes = 0,
+            repeatUnreadMaxCount = 3,
+            notificationActionSlots = NotificationActionSlotsConfig.DEFAULT,
+            quietHoursConfig = QuietHoursConfig(enabled = false),
+            perSimNotificationChannelsEnabled = false,
+            simNotificationChannels =
+                listOf(
+                    NotificationChannelStatus(
+                        channelId = "messages_sim_slot_1",
+                        title = "SIM 1 · Jio",
+                        statusLabel = "Alerting",
+                        isMuted = false,
+                    ),
+                ),
+        )
+
+    private fun setInteractiveNotificationSettingsContent(stateHolder: androidx.compose.runtime.MutableState<SettingsUiState>) {
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsScreen(
+                    uiState = stateHolder.value,
+                    onBackClick = {},
+                    onRestoreDefaultSmsClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onSelectRepeatUnreadIntervalMinutes = { stateHolder.value = stateHolder.value.copy(repeatUnreadIntervalMinutes = it) },
+                    onSelectRepeatUnreadMaxCount = { stateHolder.value = stateHolder.value.copy(repeatUnreadMaxCount = it) },
+                    onTogglePerSimNotificationChannels = {
+                        stateHolder.value = stateHolder.value.copy(perSimNotificationChannelsEnabled = it)
+                    },
+                    onUpdateQuietHours = { stateHolder.value = stateHolder.value.copy(quietHoursConfig = it) },
+                )
+            }
+        }
+    }
+
+    private fun assertDrillDownCardSummary(
+        tag: String,
+        expectedSummary: String,
+    ) {
+        composeRule.scrollToSettingsTag(tag).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedSummary).assertIsDisplayed()
     }
 }

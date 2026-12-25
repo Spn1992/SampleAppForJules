@@ -100,21 +100,17 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
         }
 
     @Test
-    fun `SettingsNotificationsCard hides max repeats when Off and shows them when interval is selected`() {
+    fun `SettingsRepeatUnreadAlertsSection hides max repeats when Off and shows them when interval is selected`() {
         var selectedInterval = 0
         var selectedMaxCount = 3
 
         composeRule.setContent {
             MySmsTheme {
-                SettingsNotificationsCard(
-                    isNotificationsGranted = true,
-                    channels = NotificationChannelStatusReader.defaultChannels(),
-                    onOpenAppNotificationSettings = {},
-                    onOpenChannelSettings = {},
-                    repeatUnreadIntervalMinutes = selectedInterval,
-                    repeatUnreadMaxCount = selectedMaxCount,
-                    onSelectRepeatUnreadIntervalMinutes = { selectedInterval = it },
-                    onSelectRepeatUnreadMaxCount = { selectedMaxCount = it },
+                SettingsRepeatUnreadAlertsSection(
+                    selectedIntervalMinutes = selectedInterval,
+                    selectedMaxCount = selectedMaxCount,
+                    onSelectIntervalMinutes = { selectedInterval = it },
+                    onSelectMaxCount = { selectedMaxCount = it },
                 )
             }
         }
@@ -128,21 +124,17 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
     }
 
     @Test
-    fun `SettingsNotificationsCard invokes max repeat callback when repeat interval is active`() {
+    fun `SettingsRepeatUnreadAlertsSection invokes max repeat callback when repeat interval is active`() {
         var selectedMaxCount = 3
 
         composeRule.setContent {
             MySmsTheme {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    SettingsNotificationsCard(
-                        isNotificationsGranted = true,
-                        channels = NotificationChannelStatusReader.defaultChannels(),
-                        onOpenAppNotificationSettings = {},
-                        onOpenChannelSettings = {},
-                        repeatUnreadIntervalMinutes = 5,
-                        repeatUnreadMaxCount = selectedMaxCount,
-                        onSelectRepeatUnreadIntervalMinutes = {},
-                        onSelectRepeatUnreadMaxCount = { selectedMaxCount = it },
+                    SettingsRepeatUnreadAlertsSection(
+                        selectedIntervalMinutes = 5,
+                        selectedMaxCount = selectedMaxCount,
+                        onSelectIntervalMinutes = {},
+                        onSelectMaxCount = { selectedMaxCount = it },
                     )
                 }
             }

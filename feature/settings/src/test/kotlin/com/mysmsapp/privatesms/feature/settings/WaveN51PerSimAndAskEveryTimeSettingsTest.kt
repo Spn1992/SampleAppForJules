@@ -133,7 +133,7 @@ class WaveN51PerSimAndAskEveryTimeSettingsTest {
     }
 
     @Test
-    fun `SettingsNotificationsCard displays per-SIM slot channels and opens system channel settings on tap`() {
+    fun `SettingsPerSimNotificationChannelsSection displays per-SIM slot channels and opens system channel settings on tap`() {
         var toggledTo: Boolean? = null
         var openedChannelId: String? = null
         val simChannels =
@@ -155,14 +155,11 @@ class WaveN51PerSimAndAskEveryTimeSettingsTest {
         composeRule.setContent {
             MySmsTheme {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    SettingsNotificationsCard(
-                        isNotificationsGranted = true,
-                        channels = NotificationChannelStatusReader.defaultChannels(),
-                        onOpenAppNotificationSettings = {},
+                    SettingsPerSimNotificationChannelsSection(
+                        enabled = true,
+                        simChannels = simChannels,
+                        onToggleEnabled = { toggledTo = it },
                         onOpenChannelSettings = { openedChannelId = it },
-                        perSimNotificationChannelsEnabled = true,
-                        simNotificationChannels = simChannels,
-                        onTogglePerSimNotificationChannels = { toggledTo = it },
                     )
                 }
             }

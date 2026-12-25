@@ -1206,4 +1206,17 @@
     <string name="app_icon_disguise_applying_status">Updating app icon…</string>
     <string name="app_icon_disguise_status_switched_format">App icon switched to %1$s. Your home screen may take a few seconds to refresh.</string>
     <string name="app_icon_disguise_error_switch_failed_format">Couldn\'t switch app icon to %1$s. Your previous icon is still active. Please try again.</string>
+
+    <!-- Notification child sub-screen drill-down summaries -->
+    <string name="settings_subscreen_repeat_unread_summary_off">Off • No repeat reminders</string>
+    <string name="settings_subscreen_repeat_unread_summary_on_format">%1$s • Up to %2$d×</string>
+    <string name="settings_subscreen_notification_actions_separator">" · "</string>
+    <string name="settings_subscreen_notification_actions_summary_with_mute_format">%1$s • Mute: %2$s</string>
+    <string name="settings_subscreen_quiet_hours_summary_off">Quiet hours: Off</string>
+    <string name="settings_subscreen_per_sim_channels_summary_off">Per-SIM channels: Off</string>
+    <string name="settings_subscreen_per_sim_channels_summary_on_empty">On • No active SIM slots detected</string>
+    <plurals name="settings_subscreen_per_sim_channels_summary_on_count">
+        <item quantity="one">On • %1$d SIM channel</item>
+        <item quantity="other">On • %1$d SIM channels</item>
+    </plurals>
 </resources>

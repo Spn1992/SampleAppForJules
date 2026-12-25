@@ -168,6 +168,7 @@ class IncognitoKeyboardSettingsTest {
 
         composeRule.setContent {
             MySmsTheme {
+                val summaries = SettingsHubSummaries(uiState = uiState)
                 LazyColumn(
                     modifier =
                         androidx.compose.ui.Modifier
@@ -175,9 +176,14 @@ class IncognitoKeyboardSettingsTest {
                 ) {
                     notificationsPrivacySubScreenItems(
                         uiState = uiState,
+                        summaries = summaries,
                         onOpenAppNotificationSettings = {},
                         onOpenChannelSettings = {},
                         onToggleHideNotificationPreviews = {},
+                        onOpenRepeatUnreadAlerts = {},
+                        onOpenNotificationActionButtons = {},
+                        onOpenQuietHours = {},
+                        onOpenPerSimNotificationChannels = {},
                         onSelectOemSkin = {},
                         onOpenBatteryOptimizationSettingsClick = {},
                         onRequestContactsPermissionClick = {},
