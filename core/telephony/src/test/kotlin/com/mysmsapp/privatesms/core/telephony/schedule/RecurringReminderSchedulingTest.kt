@@ -489,7 +489,7 @@ class RecurringReminderSchedulingTest {
             ZonedDateTime.of(2026, 3, 31, 9, 0, 0, 0, utc).toInstant().toEpochMilli(),
             ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
                 baseEpochMillis = jan31,
-                recurrenceRule = ReminderRecurrenceCalculator.RULE_BIMONTHLY,
+                recurrenceRule = "FREQ=MONTHLY;INTERVAL=2",
                 nowEpochMillis = jan31 + 1_000L,
                 zoneId = utc,
             ),
@@ -500,7 +500,7 @@ class RecurringReminderSchedulingTest {
             ZonedDateTime.of(2026, 4, 30, 9, 0, 0, 0, utc).toInstant().toEpochMilli(),
             ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
                 baseEpochMillis = jan31,
-                recurrenceRule = ReminderRecurrenceCalculator.RULE_QUARTERLY,
+                recurrenceRule = "FREQ=MONTHLY;INTERVAL=3",
                 nowEpochMillis = jan31 + 1_000L,
                 zoneId = utc,
             ),
@@ -511,7 +511,7 @@ class RecurringReminderSchedulingTest {
             ZonedDateTime.of(2026, 7, 31, 9, 0, 0, 0, utc).toInstant().toEpochMilli(),
             ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
                 baseEpochMillis = jan31,
-                recurrenceRule = ReminderRecurrenceCalculator.RULE_SEMIANNUALLY,
+                recurrenceRule = "FREQ=MONTHLY;INTERVAL=6",
                 nowEpochMillis = jan31 + 1_000L,
                 zoneId = utc,
             ),
@@ -523,7 +523,7 @@ class RecurringReminderSchedulingTest {
             ZonedDateTime.of(2026, 5, 31, 9, 0, 0, 0, utc).toInstant().toEpochMilli(),
             ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
                 baseEpochMillis = jan31,
-                recurrenceRule = ReminderRecurrenceCalculator.RULE_BIMONTHLY,
+                recurrenceRule = "FREQ=MONTHLY;INTERVAL=2",
                 nowEpochMillis = apr15,
                 zoneId = utc,
             ),
@@ -544,7 +544,7 @@ class RecurringReminderSchedulingTest {
                 eventEpochMillis = now + 2L * 3_600_000L,
                 triggerEpochMillis = now + 2L * 3_600_000L,
                 nowEpochMillis = now,
-                recurrenceRule = ReminderRecurrenceCalculator.RULE_QUARTERLY,
+                recurrenceRule = "FREQ=MONTHLY;INTERVAL=3",
             )
 
             val receiver = createNotificationActionReceiver(dispatcher, coordinator)
@@ -602,7 +602,7 @@ class RecurringReminderSchedulingTest {
                 eventEpochMillis = initialEvent,
                 triggerEpochMillis = initialEvent,
                 nowEpochMillis = now,
-                recurrenceRule = ReminderRecurrenceCalculator.RULE_QUARTERLY,
+                recurrenceRule = "FREQ=MONTHLY;INTERVAL=3",
             )
 
             val receiver = createNotificationActionReceiver(dispatcher, coordinator)
@@ -616,7 +616,7 @@ class RecurringReminderSchedulingTest {
             receiver.lastAsyncJob?.join()
             val afterPaid = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!
             assertEquals(ReminderStatus.ACTIVE.name, afterPaid.reminder.status)
-            assertEquals(ReminderRecurrenceCalculator.RULE_QUARTERLY, afterPaid.reminder.recurrenceRule)
+            assertEquals("FREQ=MONTHLY;INTERVAL=3", afterPaid.reminder.recurrenceRule)
             assertTrue(afterPaid.reminder.eventEpochMillis > initialEvent)
 
             receiver.onReceive(

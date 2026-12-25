@@ -18,9 +18,6 @@ object ReminderRecurrenceCalculator {
     const val RULE_DAILY = "FREQ=DAILY;INTERVAL=1"
     const val RULE_WEEKLY = "FREQ=WEEKLY;INTERVAL=1"
     const val RULE_MONTHLY = "FREQ=MONTHLY;INTERVAL=1"
-    const val RULE_BIMONTHLY = "FREQ=MONTHLY;INTERVAL=2"
-    const val RULE_QUARTERLY = "FREQ=MONTHLY;INTERVAL=3"
-    const val RULE_SEMIANNUALLY = "FREQ=MONTHLY;INTERVAL=6"
     const val RULE_YEARLY = "FREQ=YEARLY;INTERVAL=1"
     const val MAX_MONTHLY_INTERVAL = 120
 
@@ -45,8 +42,6 @@ object ReminderRecurrenceCalculator {
      * up to [MAX_MONTHLY_INTERVAL]), or `null` for null, blank, or unsupported rules.
      */
     fun normalizeSupportedRule(rawRule: String?): String? = parseSupportedRule(rawRule)?.canonicalRule
-
-    fun isRecurring(rawRule: String?): Boolean = parseSupportedRule(rawRule) != null
 
     /**
      * Computes the next occurrence strictly after [nowEpochMillis] (and at least one recurrence
