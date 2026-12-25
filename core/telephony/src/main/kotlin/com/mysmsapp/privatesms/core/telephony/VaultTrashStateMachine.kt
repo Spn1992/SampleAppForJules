@@ -518,7 +518,7 @@ class VaultTrashStateMachine(
     suspend fun emptyRecycleBin(specificMessageIds: List<Long>? = null): Int {
         val candidateIds =
             if (specificMessageIds == null) {
-                dao.getMessagesByState(MessageStorageState.TRASH_OWNED).map { it.messageMetaId }
+                dao.getMessageIdsByState(MessageStorageState.TRASH_OWNED)
             } else {
                 specificMessageIds
             }

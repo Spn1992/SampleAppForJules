@@ -108,6 +108,9 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis DESC")
     suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity>
 
+    @Query("SELECT message_meta_id FROM message_meta WHERE storage_state = :state ORDER BY message_meta_id ASC")
+    suspend fun getMessageIdsByState(state: MessageStorageState): List<Long>
+
     @Query(
         """
         SELECT * FROM message_meta

@@ -159,6 +159,68 @@ class WaveAt1CoreTelephonyFixesTest {
         }
 
     @Test
+    fun `emptyRecycleBin queries only message IDs without calling getMessagesByState on populated and empty bins`() =
+        runTest {
+            val countingDao = CountingVaultTrashDao(database.vaultTrashDao())
+            val provider = AospSimulatingTelephonyProvider(tempFolder.newFolder("provider_mms_empty_bin"))
+            val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("vault_files_empty_bin"), EphemeralAesGcmKeyWrapper())
+            val stateMachine =
+                VaultTrashStateMachine(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    attachmentCrypto = crypto,
+                    clockMillis = { 1_750_000_000_000L },
+                )
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { 1_750_000_000_000L },
+                )
+
+            // Empty Recycle Bin case: returns 0 without calling getMessagesByState or batch row fetch.
+            countingDao.resetCounters()
+            val emptyBinPurged = stateMachine.emptyRecycleBin()
+            assertEquals(0, emptyBinPurged)
+            assertEquals(0, countingDao.getMessagesByStateCalls)
+            assertEquals(1, countingDao.getMessageIdsByStateCalls)
+            assertEquals(0, countingDao.batchMetaCalls)
+
+            // Populate inbox, vault, and trash messages.
+            provider.seedSms(address = "+919800001001", body = "Keep in inbox")
+            provider.seedSms(address = "+919800001002", body = "Keep in vault")
+            provider.seedSms(address = "+919800001003", body = "Trash message 1")
+            provider.seedSms(address = "+919800001004", body = "Trash message 2")
+            reconciler.reconcileWithProvider()
+
+            val activeMetas = database.vaultTrashDao().getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+            assertEquals(4, activeMetas.size)
+            val vaultId = stateMachine.lockToVault(listOf(activeMetas[1].messageMetaId)).single().messageMetaId
+            val trashIds = stateMachine.moveToTrash(activeMetas.drop(2).map { it.messageMetaId }).map { it.messageMetaId }
+            assertEquals(2, trashIds.size)
+
+            // Populated Recycle Bin case: purges all trashed rows via ID-only query, never getMessagesByState.
+            countingDao.resetCounters()
+            val purgedCount = stateMachine.emptyRecycleBin()
+            assertEquals(2, purgedCount)
+            assertEquals(0, countingDao.getMessagesByStateCalls)
+            assertEquals(1, countingDao.getMessageIdsByStateCalls)
+            assertTrue(countingDao.batchMetaCalls > 0)
+            assertEquals(emptyList<Long>(), database.vaultTrashDao().getMessageIdsByState(MessageStorageState.TRASH_OWNED))
+            assertEquals(listOf(vaultId), database.vaultTrashDao().getMessageIdsByState(MessageStorageState.VAULT_OWNED))
+            assertEquals(1, database.vaultTrashDao().getMessageIdsByState(MessageStorageState.PROVIDER_BACKED).size)
+
+            // Calling emptyRecycleBin again on the now-empty bin returns 0 and avoids getMessagesByState.
+            countingDao.resetCounters()
+            val secondPurgedCount = stateMachine.emptyRecycleBin()
+            assertEquals(0, secondPurgedCount)
+            assertEquals(0, countingDao.getMessagesByStateCalls)
+            assertEquals(1, countingDao.getMessageIdsByStateCalls)
+            assertEquals(0, countingDao.batchMetaCalls)
+        }
+
+    @Test
     fun `inbound SMS, MMS, and MMS transfer hooks flag phishing and propagate phishingBanner`() =
         runTest {
             val dispatcher = WaveAt1RecordingDispatcher()
@@ -698,6 +760,8 @@ private class CountingVaultTrashDao(
     var singleDeleteFtsCalls = 0
     var existsVaultCalls = 0
     var fullVaultStateScans = 0
+    var getMessagesByStateCalls = 0
+    var getMessageIdsByStateCalls = 0
 
     fun resetCounters() {
         batchMetaCalls = 0
@@ -712,6 +776,8 @@ private class CountingVaultTrashDao(
         singleDeleteFtsCalls = 0
         existsVaultCalls = 0
         fullVaultStateScans = 0
+        getMessagesByStateCalls = 0
+        getMessageIdsByStateCalls = 0
     }
 
     override suspend fun getMessageMetaById(messageMetaId: Long): MessageMetaEntity? {
@@ -781,8 +847,14 @@ private class CountingVaultTrashDao(
     }
 
     override suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity> {
+        getMessagesByStateCalls += 1
         if (state == MessageStorageState.VAULT_OWNED) fullVaultStateScans += 1
         return delegate.getMessagesByState(state)
+    }
+
+    override suspend fun getMessageIdsByState(state: MessageStorageState): List<Long> {
+        getMessageIdsByStateCalls += 1
+        return delegate.getMessageIdsByState(state)
     }
 }
 
