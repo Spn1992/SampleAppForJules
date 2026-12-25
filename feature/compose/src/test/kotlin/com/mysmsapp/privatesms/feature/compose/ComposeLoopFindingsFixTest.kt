@@ -227,7 +227,7 @@ class ComposeLoopFindingsFixTest {
                 createdAtEpochMillis = 1L,
                 updatedAtEpochMillis = 2L,
             )
-        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, viewModel.uiState.value.quickReplyTemplates)
+        assertEquals(emptyList<String>(), viewModel.uiState.value.quickReplyTemplates)
 
         quickRepliesFlow.value =
             AppMetadataEntity(

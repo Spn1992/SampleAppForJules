@@ -89,6 +89,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -270,6 +271,7 @@ import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
 import com.mysmsapp.privatesms.feature.search.OfflineSearchRoute
 import com.mysmsapp.privatesms.feature.settings.AppIconDisguiseRoute
 import com.mysmsapp.privatesms.feature.settings.LauncherIconSwitchResult
+import com.mysmsapp.privatesms.feature.settings.LocalSettingsQuickReplyReorderHandler
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.OtpClipboardAutoClearPreferencesStore
 import com.mysmsapp.privatesms.feature.settings.SettingsExperiencePreferences
@@ -2555,51 +2557,55 @@ class MainActivity : FragmentActivity() {
 
                                 composable<AppRoutes.Settings> {
                                     val vm: SettingsViewModel = hiltViewModel()
-                                    SettingsRoute(
-                                        viewModel = vm,
-                                        onBackClick = { navController.popBackStack() },
-                                        onOpenVaultAndRecycleBinClick =
-                                            if (hideVaultEntryPoints) {
-                                                null
-                                            } else {
-                                                {
-                                                    navController.navigate(AppRoutes.VaultAndRecycleBin) {
-                                                        launchSingleTop = true
+                                    CompositionLocalProvider(
+                                        LocalSettingsQuickReplyReorderHandler provides vm::onReorderQuickReply,
+                                    ) {
+                                        SettingsRoute(
+                                            viewModel = vm,
+                                            onBackClick = { navController.popBackStack() },
+                                            onOpenVaultAndRecycleBinClick =
+                                                if (hideVaultEntryPoints) {
+                                                    null
+                                                } else {
+                                                    {
+                                                        navController.navigate(AppRoutes.VaultAndRecycleBin) {
+                                                            launchSingleTop = true
+                                                        }
                                                     }
+                                                },
+                                            onOpenBackupClick = {
+                                                navController.navigate(AppRoutes.Backup) {
+                                                    launchSingleTop = true
                                                 }
                                             },
-                                        onOpenBackupClick = {
-                                            navController.navigate(AppRoutes.Backup) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onOpenAppLockClick = {
-                                            navController.navigate(ApplockDestination) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onOpenAppIconDisguiseClick = {
-                                            navController.navigate(AppRoutes.AppIconDisguise) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onOpenSpamAndBlockedClick = {
-                                            navController.navigate(BlockingDestination()) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onWholeAppFlagSecureChanged = { enabled ->
-                                            securityPreferencesStore.setWholeAppFlagSecureEnabled(enabled)
-                                        },
-                                        onIncognitoKeyboardChanged = { enabled ->
-                                            securityPreferencesStore.setIncognitoKeyboardEnabled(enabled)
-                                        },
-                                        onOtpClipboardAutoClearSecondsChanged = { seconds ->
-                                            securityPreferencesStore.setOtpClipboardAutoClearSeconds(seconds)
-                                        },
-                                        authSessionManager = authSessionManager,
-                                        biometricAuthenticator = vaultBiometricAuthenticator,
-                                    )
+                                            onOpenAppLockClick = {
+                                                navController.navigate(ApplockDestination) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onOpenAppIconDisguiseClick = {
+                                                navController.navigate(AppRoutes.AppIconDisguise) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onOpenSpamAndBlockedClick = {
+                                                navController.navigate(BlockingDestination()) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onWholeAppFlagSecureChanged = { enabled ->
+                                                securityPreferencesStore.setWholeAppFlagSecureEnabled(enabled)
+                                            },
+                                            onIncognitoKeyboardChanged = { enabled ->
+                                                securityPreferencesStore.setIncognitoKeyboardEnabled(enabled)
+                                            },
+                                            onOtpClipboardAutoClearSecondsChanged = { seconds ->
+                                                securityPreferencesStore.setOtpClipboardAutoClearSeconds(seconds)
+                                            },
+                                            authSessionManager = authSessionManager,
+                                            biometricAuthenticator = vaultBiometricAuthenticator,
+                                        )
+                                    }
                                 }
 
                                 composable<ApplockDestination> {

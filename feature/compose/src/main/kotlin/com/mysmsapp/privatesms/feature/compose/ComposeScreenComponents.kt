@@ -70,6 +70,39 @@ internal val ComposeAttachPickerMenuTestTags =
         contactText = ComposeTestTags.ATTACH_MENU_CONTACT_TEXT,
     )
 
+private object ComposeQuickReplyToggle {
+    @Composable
+    fun Button(
+        visible: Boolean,
+        enabled: Boolean,
+        expanded: Boolean,
+        onClick: () -> Unit,
+    ) {
+        if (!visible) return
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics {
+                        toggleableState = if (expanded) ToggleableState.On else ToggleableState.Off
+                    }.testTag(ComposeTestTags.QUICK_REPLY_TOGGLE_BUTTON),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Bolt,
+                contentDescription = stringResource(R.string.compose_templates_toggle_cd),
+                tint =
+                    if (expanded) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+            )
+        }
+    }
+}
+
 @Composable
 internal fun ComposeControlsAndCounterRow(
     uiState: ComposeUiState,
@@ -82,6 +115,7 @@ internal fun ComposeControlsAndCounterRow(
     onInsertContactTextClick: (() -> Unit)? = null,
     showQuickReplyTemplates: Boolean = false,
     onToggleQuickReplyTemplates: (() -> Unit)? = null,
+    canManageQuickReplies: Boolean = false,
     onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
 ) {
     var attachMenuExpanded by remember { mutableStateOf(false) }
@@ -144,30 +178,14 @@ internal fun ComposeControlsAndCounterRow(
                 onAttachDocumentClick = onAttachDocumentClick,
             )
 
-            if (onToggleQuickReplyTemplates != null && uiState.quickReplyTemplates.isNotEmpty()) {
-                IconButton(
-                    onClick = onToggleQuickReplyTemplates,
-                    enabled = !controlsLocked,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics {
-                                toggleableState =
-                                    if (showQuickReplyTemplates) ToggleableState.On else ToggleableState.Off
-                            }.testTag(ComposeTestTags.QUICK_REPLY_TOGGLE_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Bolt,
-                        contentDescription = stringResource(R.string.compose_templates_toggle_cd),
-                        tint =
-                            if (showQuickReplyTemplates) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                    )
-                }
-            }
+            ComposeQuickReplyToggle.Button(
+                visible =
+                    onToggleQuickReplyTemplates != null &&
+                        (uiState.quickReplyTemplates.isNotEmpty() || canManageQuickReplies),
+                enabled = !controlsLocked,
+                expanded = showQuickReplyTemplates,
+                onClick = { onToggleQuickReplyTemplates?.invoke() },
+            )
 
             if (showSimpleCharsChip) {
                 val simpleCharsCd = stringResource(R.string.compose_simple_chars_cd)

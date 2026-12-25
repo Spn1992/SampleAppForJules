@@ -197,6 +197,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SampledLocalImageThumbnail
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
@@ -413,6 +414,11 @@ class ConversationActionBridge(
     val onJumpToPinnedMessage: (() -> Unit)? = null,
     val onJumpToDateEpochDay: ((Long) -> Unit)? = null,
     val onDismissDateJumpStatus: (() -> Unit)? = null,
+    val onAddQuickReplyTemplate: ((String) -> Unit)? = null,
+    val onEditQuickReplyTemplate: ((Int, String) -> Unit)? = null,
+    val onDeleteQuickReplyTemplate: ((Int) -> Unit)? = null,
+    val onReorderQuickReplyTemplate: ((Int, Int) -> Unit)? = null,
+    val onResetQuickReplyTemplates: (() -> Unit)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -2972,6 +2978,11 @@ fun ConversationMoveRuleScreen(
                 onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
                 quotedReplyTarget = effectiveQuotedReply,
                 onDismissQuotedReply = handleDismissQuotedReply,
+                onAddQuickReplyTemplate = state.actionBridge?.onAddQuickReplyTemplate,
+                onEditQuickReplyTemplate = state.actionBridge?.onEditQuickReplyTemplate,
+                onDeleteQuickReplyTemplate = state.actionBridge?.onDeleteQuickReplyTemplate,
+                onReorderQuickReplyTemplate = state.actionBridge?.onReorderQuickReplyTemplate,
+                onResetQuickReplyTemplates = state.actionBridge?.onResetQuickReplyTemplates,
             )
         }
 
@@ -7728,9 +7739,21 @@ private fun ConversationReplyBar(
     onForceSmsForLongDraft: (() -> Unit)? = null,
     quotedReplyTarget: QuotedReplyTarget? = null,
     onDismissQuotedReply: (() -> Unit)? = null,
+    onAddQuickReplyTemplate: ((String) -> Unit)? = null,
+    onEditQuickReplyTemplate: ((Int, String) -> Unit)? = null,
+    onDeleteQuickReplyTemplate: ((Int) -> Unit)? = null,
+    onReorderQuickReplyTemplate: ((Int, Int) -> Unit)? = null,
+    onResetQuickReplyTemplates: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var showQuickReplyStrip by remember(threadKey) { mutableStateOf(false) }
+    var showQuickReplyManagerSheet by remember(threadKey) { mutableStateOf(false) }
+    val canManageQuickReplies =
+        onAddQuickReplyTemplate != null &&
+            onEditQuickReplyTemplate != null &&
+            onDeleteQuickReplyTemplate != null &&
+            onReorderQuickReplyTemplate != null &&
+            onResetQuickReplyTemplates != null
     val (draft, isDraftSaved, updateLocalDraft) =
         rememberIsolatedReplyDraft(
             threadKey = threadKey,
@@ -7843,7 +7866,7 @@ private fun ConversationReplyBar(
                             onRequestSimPermissionRationale = onRequestSimPermissionRationale,
                         )
                         ConversationQuickReplyToggleButton(
-                            visible = quickReplyTemplates.isNotEmpty(),
+                            visible = quickReplyTemplates.isNotEmpty() || canManageQuickReplies,
                             expanded = showQuickReplyStrip,
                             onClick = { showQuickReplyStrip = !showQuickReplyStrip },
                         )
@@ -7893,6 +7916,12 @@ private fun ConversationReplyBar(
                     showQuickReplyStrip = showQuickReplyStrip,
                     quickReplyTemplates = quickReplyTemplates,
                     onSelectTemplate = applySuggestedText,
+                    onManageTemplates =
+                        if (canManageQuickReplies && !isSendingReply) {
+                            { showQuickReplyManagerSheet = true }
+                        } else {
+                            null
+                        },
                     contextualSmartReplies = visibleSmartReplies,
                     onSelectSmartReply = applySuggestedText,
                     quotedReplyTarget = quotedReplyTarget,
@@ -7992,6 +8021,18 @@ private fun ConversationReplyBar(
                 }
             }
         }
+    }
+
+    if (showQuickReplyManagerSheet && canManageQuickReplies) {
+        QuickReplyManagerBottomSheet(
+            templates = quickReplyTemplates,
+            onDismissRequest = { showQuickReplyManagerSheet = false },
+            onAddTemplate = onAddQuickReplyTemplate!!,
+            onEditTemplate = onEditQuickReplyTemplate!!,
+            onDeleteTemplate = onDeleteQuickReplyTemplate!!,
+            onReorderTemplate = onReorderQuickReplyTemplate!!,
+            onResetToDefaults = onResetQuickReplyTemplates!!,
+        )
     }
 }
 

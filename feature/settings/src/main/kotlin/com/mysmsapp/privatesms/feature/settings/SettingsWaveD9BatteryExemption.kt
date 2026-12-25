@@ -71,6 +71,10 @@ object SettingsWaveD9TestTags {
 
     fun batteryOemOption(skin: OemSkin): String = "settings_battery_oem_${skin.name.lowercase()}"
 
+    fun quickReplyMoveUpButton(index: Int): String = "settings_quick_reply_move_up_$index"
+
+    fun quickReplyMoveDownButton(index: Int): String = "settings_quick_reply_move_down_$index"
+
     fun quickReplyEditButton(index: Int): String = "settings_quick_reply_edit_$index"
 
     fun quickReplyDeleteButton(index: Int): String = "settings_quick_reply_delete_$index"

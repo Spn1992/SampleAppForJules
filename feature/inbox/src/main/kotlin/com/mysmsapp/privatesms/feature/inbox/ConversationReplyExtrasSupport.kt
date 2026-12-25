@@ -71,12 +71,14 @@ internal fun ConversationQuickReplyToggleButton(
 }
 
 @Composable
+@Suppress("LongParameterList")
 internal fun ConversationReplyExtrasSection(
     activeSignature: String?,
     onDisableSignatureClick: (() -> Unit)?,
     showQuickReplyStrip: Boolean,
     quickReplyTemplates: List<String>,
     onSelectTemplate: (String) -> Unit,
+    onManageTemplates: (() -> Unit)? = null,
     contextualSmartReplies: List<String> = emptyList(),
     onSelectSmartReply: ((String) -> Unit)? = null,
     quotedReplyTarget: QuotedReplyTarget? = null,
@@ -123,12 +125,14 @@ internal fun ConversationReplyExtrasSection(
             }
         }
     }
-    if (showQuickReplyStrip && quickReplyTemplates.isNotEmpty()) {
+    if (showQuickReplyStrip && (quickReplyTemplates.isNotEmpty() || onManageTemplates != null)) {
         QuickReplyTemplateStrip(
             templates = quickReplyTemplates,
             onSelectTemplate = onSelectTemplate,
             stripTestTag = "conversation_quick_reply_strip",
             chipTestTag = { index -> "conversation_quick_reply_chip_$index" },
+            onManageTemplates = onManageTemplates,
+            manageChipTestTag = "conversation_quick_reply_manage_chip",
         )
     }
 }

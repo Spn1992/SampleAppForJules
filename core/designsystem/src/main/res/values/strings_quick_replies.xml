@@ -1,0 +1,35 @@
+<resources>
+    <!-- Wave N643: Shared inline quick-reply strip & manager strings -->
+    <string name="quick_reply_manage_chip_label">Manage</string>
+    <string name="quick_reply_manage_chip_cd">Manage quick replies</string>
+    <string name="quick_reply_manager_title">Manage quick replies</string>
+    <string name="quick_reply_manager_subtitle">Add, edit, reorder, or reset your one-tap reply templates.</string>
+    <plurals name="quick_reply_manager_count_format">
+        <item quantity="one">%1$d of %2$d template saved</item>
+        <item quantity="other">%1$d of %2$d templates saved</item>
+    </plurals>
+    <string name="quick_reply_manager_empty">No quick replies saved yet. Add a template or reset to defaults.</string>
+    <string name="quick_reply_manager_add_cta">Add quick reply</string>
+    <string name="quick_reply_manager_reset_cta">Reset to defaults</string>
+    <string name="quick_reply_manager_done_cta">Done</string>
+    <string name="quick_reply_manager_add_dialog_title">Add quick reply</string>
+    <string name="quick_reply_manager_edit_dialog_title">Edit quick reply</string>
+    <string name="quick_reply_manager_input_label">Quick reply text</string>
+    <string name="quick_reply_manager_input_placeholder">e.g. I will call you back soon</string>
+    <string name="quick_reply_manager_save_cta">Save</string>
+    <string name="quick_reply_manager_cancel_cta">Cancel</string>
+    <string name="quick_reply_move_up_cd">Move quick reply %1$s up</string>
+    <string name="quick_reply_move_down_cd">Move quick reply %1$s down</string>
+    <string name="quick_reply_edit_cd">Edit quick reply %1$s</string>
+    <string name="quick_reply_delete_cd">Delete quick reply %1$s</string>
+    <string name="quick_reply_error_empty">Enter quick reply text before saving.</string>
+    <string name="quick_reply_error_duplicate">This quick reply already exists.</string>
+    <string name="quick_reply_error_too_long">Quick reply must be %1$d characters or fewer.</string>
+    <string name="quick_reply_error_limit">You can save up to %1$d quick replies.</string>
+    <string name="quick_reply_delete_confirm_title">Delete quick reply?</string>
+    <string name="quick_reply_delete_confirm_body">Delete \"%1$s\" from your quick reply templates?</string>
+    <string name="quick_reply_delete_confirm_cta">Delete</string>
+    <string name="quick_reply_reset_confirm_title">Reset quick replies?</string>
+    <string name="quick_reply_reset_confirm_body">Resetting restores the default quick reply templates and replaces your custom quick replies.</string>
+    <string name="quick_reply_reset_confirm_cta">Reset to defaults</string>
+</resources>

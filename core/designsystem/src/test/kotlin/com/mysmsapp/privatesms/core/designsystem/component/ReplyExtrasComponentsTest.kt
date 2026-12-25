@@ -4,12 +4,19 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -125,5 +132,95 @@ class ReplyExtrasComponentsTest {
         }
 
         composeRule.onNodeWithTag("quick_strip_tag").assertDoesNotExist()
+    }
+
+    @Test
+    fun quickReplyTemplateStrip_rendersManageChipEvenWhenEmpty() {
+        var manageClicked = 0
+        composeRule.setContent {
+            MySmsTheme {
+                QuickReplyTemplateStrip(
+                    templates = emptyList(),
+                    onSelectTemplate = {},
+                    stripTestTag = "quick_strip_tag",
+                    chipTestTag = { index -> "quick_chip_$index" },
+                    onManageTemplates = { manageClicked++ },
+                    manageChipTestTag = "quick_manage_chip",
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("quick_strip_tag").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_manage_chip")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, manageClicked)
+    }
+
+    @Test
+    fun quickReplyManagerBottomSheet_supportsReorderTalkBackLabelsAndCrud() {
+        var templates by mutableStateOf(listOf("First reply", "Second reply"))
+        var dismissed = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                QuickReplyManagerBottomSheet(
+                    templates = templates,
+                    onAddTemplate = { text -> templates = templates + text },
+                    onEditTemplate = { index, text ->
+                        templates = templates.mapIndexed { i, v -> if (i == index) text else v }
+                    },
+                    onDeleteTemplate = { index ->
+                        templates = templates.filterIndexed { i, _ -> i != index }
+                    },
+                    onReorderTemplate = { from, to ->
+                        val mutable = templates.toMutableList()
+                        val item = mutable.removeAt(from)
+                        mutable.add(to, item)
+                        templates = mutable
+                    },
+                    onResetToDefaults = { templates = listOf("Default one", "Default two") },
+                    onDismissRequest = { dismissed = true },
+                )
+            }
+        }
+
+        // Boundary disabling & TalkBack labels
+        composeRule
+            .onNodeWithTag(QuickReplyManagerTestTags.moveUpButton(0))
+            .assertIsNotEnabled()
+            .assertContentDescriptionEquals("Move quick reply First reply up")
+        composeRule
+            .onNodeWithTag(QuickReplyManagerTestTags.moveDownButton(0))
+            .assertIsEnabled()
+            .assertContentDescriptionEquals("Move quick reply First reply down")
+            .performClick()
+        assertEquals(listOf("Second reply", "First reply"), templates)
+
+        composeRule
+            .onNodeWithTag(QuickReplyManagerTestTags.moveDownButton(1))
+            .assertIsNotEnabled()
+            .assertContentDescriptionEquals("Move quick reply First reply down")
+
+        // Add template
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ADD_BUTTON).performClick()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DIALOG_INPUT).performTextInput("Third reply")
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DIALOG_SAVE_BUTTON).performClick()
+        assertEquals(listOf("Second reply", "First reply", "Third reply"), templates)
+
+        // Delete template via confirmation dialog
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.deleteButton(2)).performClick()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DELETE_CONFIRM_BUTTON).performClick()
+        assertEquals(listOf("Second reply", "First reply"), templates)
+
+        // Reset defaults via confirmation dialog
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.RESET_BUTTON).performClick()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.RESET_CONFIRM_BUTTON).performClick()
+        assertEquals(listOf("Default one", "Default two"), templates)
+
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DONE_BUTTON).performClick()
+        assertEquals(true, dismissed)
     }
 }

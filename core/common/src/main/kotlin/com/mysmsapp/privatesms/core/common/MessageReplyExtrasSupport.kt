@@ -100,6 +100,9 @@ object SmsSignatureResolver {
 }
 
 object QuickReplyDefaults {
+    const val MAX_TEMPLATE_LENGTH: Int = 160
+    const val MAX_TEMPLATES_COUNT: Int = 20
+
     val DEFAULT_TEMPLATES: List<String> =
         listOf(
             "On my way",

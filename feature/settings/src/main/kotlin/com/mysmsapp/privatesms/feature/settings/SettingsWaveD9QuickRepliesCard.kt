@@ -12,6 +12,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -37,6 +40,14 @@ import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
+
+/**
+ * Optional composition-local handler allowing hosts (such as [SettingsRoute] via `MainActivity`)
+ * to wire quick-reply template reordering into [SettingsCustomQuickRepliesCard].
+ */
+val LocalSettingsQuickReplyReorderHandler =
+    staticCompositionLocalOf<((fromIndex: Int, toIndex: Int) -> Unit)?> { null }
 
 @Composable
 @Suppress("LongParameterList")
@@ -50,7 +61,9 @@ internal fun SettingsCustomQuickRepliesCard(
     initialExpanded: Boolean = false,
     showCollapseToggle: Boolean = !initialExpanded,
     showTitle: Boolean = true,
+    onReorderQuickReply: ((fromIndex: Int, toIndex: Int) -> Unit)? = null,
 ) {
+    val effectiveOnReorderQuickReply = onReorderQuickReply ?: LocalSettingsQuickReplyReorderHandler.current
     var isManagerExpanded by remember(initialExpanded) { mutableStateOf(initialExpanded) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
@@ -124,59 +137,14 @@ internal fun SettingsCustomQuickRepliesCard(
                     )
                 } else {
                     templates.forEachIndexed { index, template ->
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = template,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { editingIndex = index },
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(SettingsWaveD9TestTags.quickReplyEditButton(index)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Edit,
-                                        contentDescription =
-                                            stringResource(
-                                                R.string.settings_quick_replies_edit_cd,
-                                                template,
-                                            ),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { pendingDeleteIndex = index },
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(SettingsWaveD9TestTags.quickReplyDeleteButton(index)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription =
-                                            stringResource(
-                                                R.string.settings_quick_replies_delete_cd,
-                                                template,
-                                            ),
-                                        tint = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
-                        }
+                        SettingsQuickReplyTemplateRow(
+                            template = template,
+                            index = index,
+                            lastIndex = templates.lastIndex,
+                            onReorderQuickReply = effectiveOnReorderQuickReply,
+                            onEdit = { editingIndex = index },
+                            onDelete = { pendingDeleteIndex = index },
+                        )
                     }
                 }
 
@@ -279,6 +247,119 @@ internal fun SettingsCustomQuickRepliesCard(
             },
             onDismiss = { showResetConfirm = false },
         )
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun SettingsQuickReplyTemplateRow(
+    template: String,
+    index: Int,
+    lastIndex: Int,
+    onReorderQuickReply: ((fromIndex: Int, toIndex: Int) -> Unit)?,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = template,
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onReorderQuickReply != null) {
+                IconButton(
+                    onClick = { onReorderQuickReply(index, index - 1) },
+                    enabled = index > 0,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(SettingsWaveD9TestTags.quickReplyMoveUpButton(index)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowUp,
+                        contentDescription =
+                            stringResource(
+                                DesignSystemR.string.quick_reply_move_up_cd,
+                                template,
+                            ),
+                        tint =
+                            if (index > 0) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            },
+                    )
+                }
+                IconButton(
+                    onClick = { onReorderQuickReply(index, index + 1) },
+                    enabled = index < lastIndex,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(SettingsWaveD9TestTags.quickReplyMoveDownButton(index)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription =
+                            stringResource(
+                                DesignSystemR.string.quick_reply_move_down_cd,
+                                template,
+                            ),
+                        tint =
+                            if (index < lastIndex) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            },
+                    )
+                }
+            }
+            IconButton(
+                onClick = onEdit,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag(SettingsWaveD9TestTags.quickReplyEditButton(index)),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription =
+                        stringResource(
+                            R.string.settings_quick_replies_edit_cd,
+                            template,
+                        ),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag(SettingsWaveD9TestTags.quickReplyDeleteButton(index)),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription =
+                        stringResource(
+                            R.string.settings_quick_replies_delete_cd,
+                            template,
+                        ),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
     }
 }
 
