@@ -907,9 +907,10 @@ class PassbookDerivedCache {
                 SmsDateFormatter.financialCycleEpochBounds(ym, trendStartDay)
             } ?: activePeriodBounds(state)
         val trimmedQuery = state.searchQuery.trim()
-        val settled =
+
+        fun filterFor(source: List<FinancialTransaction>): List<FinancialTransaction> =
             filterList(
-                source = state.summary.settledActivity,
+                source = source,
                 summary = state.summary,
                 periodBounds = periodBounds,
                 selectedAccountId = state.selectedAccountId,
@@ -928,27 +929,8 @@ class PassbookDerivedCache {
                 customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
             )
-        val mandateCaps =
-            filterList(
-                source = state.summary.mandateRegistrations,
-                summary = state.summary,
-                periodBounds = periodBounds,
-                selectedAccountId = state.selectedAccountId,
-                directionFilter = state.directionFilter,
-                selectedCurrencyCode = state.selectedCurrencyCode,
-                selectedTag = state.selectedTag,
-                selectedCategoryKey = key.selectedCategoryKey,
-                selectedMerchantKey = state.selectedMerchantKey,
-                selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
-                minAmountPaise = state.minAmountPaise,
-                maxAmountPaise = state.maxAmountPaise,
-                trimmedQuery = trimmedQuery,
-                categoryKeyOverrides = key.categoryKeyOverrides,
-                manualCategories = key.manualCategories,
-                merchantCategoryRules = state.merchantCategoryRules,
-                customCategories = state.customCategories,
-                transactionAnnotations = state.transactionAnnotations,
-            )
+        val settled = filterFor(state.summary.settledActivity)
+        val mandateCaps = filterFor(state.summary.mandateRegistrations)
         return FilteredResult(key = key, settled = settled, mandateCaps = mandateCaps).also {
             cachedFilteredResult = it
         }
@@ -3699,14 +3681,7 @@ class PassbookViewModel(
         lifecycleState: PassbookCommitmentLifecycleState,
     ) {
         recurringCommitmentStore.setLifecycleState(merchantKey, lifecycleState)
-        val latest = recurringCommitmentStore.overrides.value
-        _uiState.update { current ->
-            if (current.recurringCommitmentOverrides == latest) {
-                current
-            } else {
-                current.copy(recurringCommitmentOverrides = latest)
-            }
-        }
+        syncRecurringCommitmentOverrides()
     }
 
     fun setRecurringCommitmentRemainingInstallments(
@@ -3714,14 +3689,7 @@ class PassbookViewModel(
         remainingInstallments: Int?,
     ) {
         recurringCommitmentStore.setRemainingInstallments(merchantKey, remainingInstallments)
-        val latest = recurringCommitmentStore.overrides.value
-        _uiState.update { current ->
-            if (current.recurringCommitmentOverrides == latest) {
-                current
-            } else {
-                current.copy(recurringCommitmentOverrides = latest)
-            }
-        }
+        syncRecurringCommitmentOverrides()
     }
 
     fun setCadenceOverride(
@@ -3729,14 +3697,7 @@ class PassbookViewModel(
         cadenceOverride: PassbookRecurringCadence?,
     ) {
         recurringCommitmentStore.setCadenceOverride(merchantKey, cadenceOverride)
-        val latest = recurringCommitmentStore.overrides.value
-        _uiState.update { current ->
-            if (current.recurringCommitmentOverrides == latest) {
-                current
-            } else {
-                current.copy(recurringCommitmentOverrides = latest)
-            }
-        }
+        syncRecurringCommitmentOverrides()
     }
 
     fun updateRecurringCommitmentOverride(
@@ -3749,14 +3710,7 @@ class PassbookViewModel(
             lifecycleState = lifecycleState,
             remainingInstallments = remainingInstallments,
         )
-        val latest = recurringCommitmentStore.overrides.value
-        _uiState.update { current ->
-            if (current.recurringCommitmentOverrides == latest) {
-                current
-            } else {
-                current.copy(recurringCommitmentOverrides = latest)
-            }
-        }
+        syncRecurringCommitmentOverrides()
     }
 
     fun updateRecurringCommitmentOverride(
@@ -3771,18 +3725,15 @@ class PassbookViewModel(
             remainingInstallments = remainingInstallments,
             cadenceOverride = cadenceOverride,
         )
-        val latest = recurringCommitmentStore.overrides.value
-        _uiState.update { current ->
-            if (current.recurringCommitmentOverrides == latest) {
-                current
-            } else {
-                current.copy(recurringCommitmentOverrides = latest)
-            }
-        }
+        syncRecurringCommitmentOverrides()
     }
 
     fun clearRecurringCommitmentOverride(merchantKey: String) {
         recurringCommitmentStore.clearOverride(merchantKey)
+        syncRecurringCommitmentOverrides()
+    }
+
+    private fun syncRecurringCommitmentOverrides() {
         val latest = recurringCommitmentStore.overrides.value
         _uiState.update { current ->
             if (current.recurringCommitmentOverrides == latest) {
@@ -3838,40 +3789,24 @@ class PassbookViewModel(
         limitPaise: Long,
         monthOnly: Boolean,
     ) {
-        val scopeKey =
-            categoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
-                ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
-        val ym =
-            if (monthOnly) {
-                _uiState.value.selectedYearMonth
-                    ?.toString()
-                    .orEmpty()
-            } else {
-                PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
-            }
-        budgetStore.setBudget(scopeKey = scopeKey, yearMonth = ym, limitPaise = limitPaise)
-        val latestBudgets = budgetStore.budgets.value
-        _uiState.update { current ->
-            val updatedDismissals =
-                current.filteredDismissedBudgetAlerts
-                    .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
-                    .toSet()
-            if (current.budgetConfigs == latestBudgets &&
-                current.filteredDismissedBudgetAlerts == updatedDismissals
-            ) {
-                current
-            } else {
-                current.copy(
-                    budgetConfigs = latestBudgets,
-                    filteredDismissedBudgetAlerts = updatedDismissals,
-                )
-            }
+        mutateBudgetForCategoryKey(categoryKey = categoryKey, monthOnly = monthOnly) { scopeKey, yearMonth ->
+            budgetStore.setBudget(scopeKey = scopeKey, yearMonth = yearMonth, limitPaise = limitPaise)
         }
     }
 
     fun clearBudgetForCategoryKey(
         categoryKey: PassbookCategoryKey?,
         monthOnly: Boolean,
+    ) {
+        mutateBudgetForCategoryKey(categoryKey = categoryKey, monthOnly = monthOnly) { scopeKey, yearMonth ->
+            budgetStore.clearBudget(scopeKey = scopeKey, yearMonth = yearMonth)
+        }
+    }
+
+    private fun mutateBudgetForCategoryKey(
+        categoryKey: PassbookCategoryKey?,
+        monthOnly: Boolean,
+        mutate: (scopeKey: String, yearMonth: String) -> Unit,
     ) {
         val scopeKey =
             categoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
@@ -3884,7 +3819,7 @@ class PassbookViewModel(
             } else {
                 PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
             }
-        budgetStore.clearBudget(scopeKey = scopeKey, yearMonth = ym)
+        mutate(scopeKey, ym)
         val latestBudgets = budgetStore.budgets.value
         _uiState.update { current ->
             val updatedDismissals =
