@@ -2,12 +2,10 @@ package com.mysmsapp.privatesms.core.telephony.mms.carrier
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import android.media.ExifInterface
+import com.mysmsapp.privatesms.core.common.ExifOrientationHelper
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -76,7 +74,7 @@ class MmsAttachmentPreparer
                 return attachment
             }
 
-            val orientation = readExifOrientation(attachment.bytes)
+            val orientation = ExifOrientationHelper.readExifOrientation(attachment.bytes)
             val (orientedWidth, orientedHeight) =
                 if (orientation in SWAPPED_DIMENSION_ORIENTATIONS) {
                     srcHeight to srcWidth
@@ -99,7 +97,7 @@ class MmsAttachmentPreparer
             var oriented: Bitmap? = null
             var working: Bitmap? = null
             try {
-                oriented = applyExifOrientation(decoded, orientation)
+                oriented = ExifOrientationHelper.applyExifOrientation(decoded, orientation)
                 if (oriented !== decoded) {
                     decoded.recycle()
                 }
@@ -123,48 +121,6 @@ class MmsAttachmentPreparer
                     .filterNot(Bitmap::isRecycled)
                     .forEach(Bitmap::recycle)
             }
-        }
-
-        private fun readExifOrientation(bytes: ByteArray): Int =
-            try {
-                val rawOrientation =
-                    ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
-                        ExifInterface.TAG_ORIENTATION,
-                        ExifInterface.ORIENTATION_NORMAL,
-                    )
-                if (rawOrientation in TRANSFORMABLE_ORIENTATIONS) {
-                    rawOrientation
-                } else {
-                    ExifInterface.ORIENTATION_NORMAL
-                }
-            } catch (_: IOException) {
-                ExifInterface.ORIENTATION_NORMAL
-            } catch (_: IllegalArgumentException) {
-                ExifInterface.ORIENTATION_NORMAL
-            }
-
-        private fun applyExifOrientation(
-            bitmap: Bitmap,
-            orientation: Int,
-        ): Bitmap {
-            val matrix = Matrix()
-            when (orientation) {
-                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
-                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
-                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
-                ExifInterface.ORIENTATION_TRANSPOSE -> {
-                    matrix.setRotate(90f)
-                    matrix.postScale(-1f, 1f)
-                }
-                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
-                ExifInterface.ORIENTATION_TRANSVERSE -> {
-                    matrix.setRotate(270f)
-                    matrix.postScale(-1f, 1f)
-                }
-                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
-                else -> return bitmap
-            }
-            return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         }
 
         private fun compressToTargetCap(
@@ -285,16 +241,6 @@ class MmsAttachmentPreparer
                     ExifInterface.ORIENTATION_ROTATE_270,
                     ExifInterface.ORIENTATION_TRANSPOSE,
                     ExifInterface.ORIENTATION_TRANSVERSE,
-                )
-            private val TRANSFORMABLE_ORIENTATIONS =
-                intArrayOf(
-                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL,
-                    ExifInterface.ORIENTATION_ROTATE_180,
-                    ExifInterface.ORIENTATION_FLIP_VERTICAL,
-                    ExifInterface.ORIENTATION_TRANSPOSE,
-                    ExifInterface.ORIENTATION_ROTATE_90,
-                    ExifInterface.ORIENTATION_TRANSVERSE,
-                    ExifInterface.ORIENTATION_ROTATE_270,
                 )
         }
     }
