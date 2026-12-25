@@ -301,35 +301,105 @@ class WaveN500ArchiveViewerSummaryTablesTest {
     @Test
     fun benchmark_multiThousandMessageArchive_summaryReadsSignificantlyOutperformFullTableScans() {
         val cacheRoot = tempFolder.newFolder("benchmark_cache")
+        val recordedQueries = CopyOnWriteArrayList<String>()
         val dbRef = AtomicReference<SupportSQLiteDatabase?>()
-        val captureFactoryProvider = createDbCapturingFactoryProvider(dbRef)
+        val captureFactoryProvider = createQueryRecordingFactoryProvider(recordedQueries, dbRef)
 
         EphemeralArchiveViewerStore.open(context, cacheRoot, captureFactoryProvider).use { store ->
             val rows = buildLargeArchiveRows(conversationCount = 200, messagesPerConversation = 20)
             assertEquals(4_000, rows.size)
             store.insertMessageBatch(rows)
 
-            // Trigger one-time lazy materialization.
+            // Trigger one-time lazy materialization before recording summary read queries.
             val warmPage = store.getConversationsPage(includeProtected = true, offset = 0, limit = 20)
             assertEquals(200, warmPage.totalCount)
             val db = checkNotNull(dbRef.get())
 
+            recordedQueries.clear()
             val summaryElapsedNs = measureSummaryReadsNs(store)
+            val summaryQueries = recordedQueries.toList()
             val legacyElapsedNs = measureLegacyFullScansNs(db)
 
             val summaryMs = summaryElapsedNs / 1_000_000.0
             val legacyMs = legacyElapsedNs / 1_000_000.0
             println(
                 "Wave N500 benchmark (4,000 msgs / 200 convs / 10 pages): " +
-                    "summary=${"%.2f".format(summaryMs)}ms vs legacyFullScan=${"%.2f".format(legacyMs)}ms",
+                    "summary=${"%.2f".format(summaryMs)}ms (${summaryQueries.size} queries) " +
+                    "vs legacyFullScan=${"%.2f".format(legacyMs)}ms",
+            )
+
+            assertEquals(
+                "Expected 23 summary queries (20 for 10 pages, 1 for stats, 2 for restore preview)",
+                EXPECTED_BENCHMARK_SUMMARY_QUERIES,
+                summaryQueries.size,
             )
             assertTrue(
-                "Expected summary-backed reads (${"%.2f".format(
-                    summaryMs,
-                )}ms) to be faster than full-table scans (${"%.2f".format(legacyMs)}ms)",
-                summaryElapsedNs < legacyElapsedNs,
+                "Summary reads must not query viewer_messages: $summaryQueries",
+                summaryQueries.none { it.contains("viewer_messages", ignoreCase = true) },
             )
+            assertTrue(
+                "Summary reads must not reference attachments_json: $summaryQueries",
+                summaryQueries.none { it.contains("attachments_json", ignoreCase = true) },
+            )
+            assertBenchmarkExplainPlans(store, db)
         }
+    }
+
+    private fun assertBenchmarkExplainPlans(
+        store: EphemeralArchiveViewerStore,
+        db: SupportSQLiteDatabase,
+    ) {
+        val pagePlan =
+            store
+                .explainQueryPlanForTesting(
+                    EphemeralArchiveViewerStore.SELECT_CONVERSATIONS_PAGE_SQL,
+                    arrayOf<Any>(1, 21, 0),
+                ).joinToString(" | ")
+        assertTrue(
+            "Expected index scan on idx_viewer_conv_summaries_page, got: $pagePlan",
+            pagePlan.contains("idx_viewer_conv_summaries_page"),
+        )
+        assertFalse("Page query must not use TEMP B-TREE: $pagePlan", pagePlan.contains("TEMP B-TREE", ignoreCase = true))
+        assertFalse("Page query must not scan viewer_messages: $pagePlan", pagePlan.contains("viewer_messages", ignoreCase = true))
+
+        val statsPlan = store.explainQueryPlanForTesting(EphemeralArchiveViewerStore.SELECT_ARCHIVE_STATS_SQL).joinToString(" | ")
+        assertTrue("Expected lookup on viewer_archive_stats, got: $statsPlan", statsPlan.contains("viewer_archive_stats"))
+        assertFalse("Stats query must not scan viewer_messages: $statsPlan", statsPlan.contains("viewer_messages", ignoreCase = true))
+
+        val countPlan =
+            store.explainQueryPlanForTesting(EphemeralArchiveViewerStore.SELECT_UNLOCKED_TOTAL_CONVERSATIONS_SQL).joinToString(" | ")
+        assertFalse(
+            "Summary count query must not scan viewer_messages: $countPlan",
+            countPlan.contains("viewer_messages", ignoreCase = true),
+        )
+
+        assertExplainPlanForUnlockedPreview(store)
+
+        val legacyPagePlan = explainQueryPlan(db, LEGACY_PAGE_SQL, arrayOf<Any>(21, 0))
+        assertTrue(
+            "Expected legacy page query to scan viewer_messages, got: $legacyPagePlan",
+            legacyPagePlan.contains("viewer_messages", ignoreCase = true),
+        )
+        val legacyCountPlan = explainQueryPlan(db, LEGACY_COUNT_SQL)
+        assertTrue(
+            "Expected legacy count query to scan viewer_messages, got: $legacyCountPlan",
+            legacyCountPlan.contains("viewer_messages", ignoreCase = true),
+        )
+    }
+
+    private fun explainQueryPlan(
+        db: SupportSQLiteDatabase,
+        sql: String,
+        bindArgs: Array<Any> = emptyArray(),
+    ): String {
+        val details = mutableListOf<String>()
+        db.query("EXPLAIN QUERY PLAN $sql", bindArgs).use { cursor ->
+            val detailColumn = cursor.getColumnIndex("detail").takeIf { it >= 0 } ?: (cursor.columnCount - 1)
+            while (cursor.moveToNext()) {
+                details += cursor.getString(detailColumn)
+            }
+        }
+        return details.joinToString(" | ")
     }
 
     private fun measureSummaryReadsNs(store: EphemeralArchiveViewerStore): Long {
@@ -352,7 +422,7 @@ class WaveN500ArchiveViewerSummaryTablesTest {
     private fun measureLegacyFullScansNs(db: SupportSQLiteDatabase): Long {
         val startNs = System.nanoTime()
         for (pageIdx in 0 until 10) {
-            db.query("SELECT COUNT(DISTINCT conversation_key) FROM viewer_messages").use { cursor ->
+            db.query(LEGACY_COUNT_SQL).use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals(200, cursor.getInt(0))
             }
@@ -504,6 +574,8 @@ class WaveN500ArchiveViewerSummaryTablesTest {
     }
 
     companion object {
+        private const val EXPECTED_BENCHMARK_SUMMARY_QUERIES = 23
+        private const val LEGACY_COUNT_SQL = "SELECT COUNT(DISTINCT conversation_key) FROM viewer_messages"
         private const val LEGACY_PAGE_SQL =
             """
             SELECT
@@ -542,26 +614,21 @@ class WaveN500ArchiveViewerSummaryTablesTest {
     }
 }
 
-private fun createDbCapturingFactoryProvider(dbRef: AtomicReference<SupportSQLiteDatabase?>): ArchiveViewerOpenHelperFactoryProvider =
+private fun createQueryRecordingFactoryProvider(
+    recordedQueries: MutableList<String>,
+    dbRef: AtomicReference<SupportSQLiteDatabase?>? = null,
+): ArchiveViewerOpenHelperFactoryProvider =
     ArchiveViewerOpenHelperFactoryProvider {
         val delegateFactory = FrameworkSQLiteOpenHelperFactory()
         SupportSQLiteOpenHelper.Factory { config ->
             val delegateHelper = delegateFactory.create(config)
             object : SupportSQLiteOpenHelper by delegateHelper {
                 override val readableDatabase: SupportSQLiteDatabase
-                    get() = delegateHelper.readableDatabase.also { dbRef.set(it) }
-            }
-        }
-    }
-
-private fun createQueryRecordingFactoryProvider(recordedQueries: MutableList<String>): ArchiveViewerOpenHelperFactoryProvider =
-    ArchiveViewerOpenHelperFactoryProvider {
-        val delegateFactory = FrameworkSQLiteOpenHelperFactory()
-        SupportSQLiteOpenHelper.Factory { config ->
-            val delegateHelper = delegateFactory.create(config)
-            object : SupportSQLiteOpenHelper by delegateHelper {
-                override val readableDatabase: SupportSQLiteDatabase
-                    get() = RecordingSupportSQLiteDatabase(delegateHelper.readableDatabase, recordedQueries)
+                    get() {
+                        val db = delegateHelper.readableDatabase
+                        dbRef?.set(db)
+                        return RecordingSupportSQLiteDatabase(db, recordedQueries)
+                    }
             }
         }
     }
