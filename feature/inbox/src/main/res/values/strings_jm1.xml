@@ -128,6 +128,22 @@
     <string name="inbox_wallpaper_dim_percent_format">%1$d%%</string>
     <string name="inbox_all_messages_sim_filter_all">All SIMs</string>
     <string name="inbox_all_messages_delete_unavailable">Delete isn\'t available from this view.</string>
+    <plurals name="inbox_all_messages_deleting_status">
+        <item quantity="one">Moving 1 message to Recycle Bin…</item>
+        <item quantity="other">Moving %1$d messages to Recycle Bin…</item>
+    </plurals>
+    <string name="inbox_all_messages_delete_failed">Could not move messages to Recycle Bin.</string>
+    <plurals name="inbox_all_messages_partial_delete_failed">
+        <item quantity="one">1 message could not be moved to Recycle Bin.</item>
+        <item quantity="other">%1$d messages could not be moved to Recycle Bin.</item>
+    </plurals>
+    <string name="inbox_all_messages_delete_retry_cta">Retry</string>
+    <string name="inbox_all_messages_notice_dismiss_cta">Dismiss</string>
+    <string name="inbox_all_messages_selection_hint">Select messages to delete</string>
+    <plurals name="inbox_all_messages_selected_count">
+        <item quantity="one">1 message selected</item>
+        <item quantity="other">%1$d messages selected</item>
+    </plurals>
     <string name="inbox_thread_search_scanning_history">Searching conversation history…</string>
     <string name="inbox_thread_search_jumping_to_match">Loading older match…</string>
     <string name="inbox_thread_search_scan_truncated">Showing recent matches. Older messages were not scanned yet.</string>

@@ -152,6 +152,10 @@
     <string name="inbox_feedback_restore_failed">Could not restore from Recycle Bin.</string>
     <string name="inbox_feedback_lock_vault_failed">Could not lock messages into Private Vault.</string>
     <string name="inbox_feedback_move_trash_failed">Could not move conversations to Recycle Bin.</string>
+    <plurals name="inbox_feedback_move_trash_partial_failed">
+        <item quantity="one">1 message could not be moved to Recycle Bin.</item>
+        <item quantity="other">%1$d messages could not be moved to Recycle Bin.</item>
+    </plurals>
     <string name="inbox_feedback_update_conversations_failed">Could not update conversations. Try again.</string>
     <string name="inbox_feedback_move_rule_failed">Could not move conversations. Try again.</string>
     <string name="inbox_feedback_read_role_required">Restore Default SMS access in Settings to change read status.</string>

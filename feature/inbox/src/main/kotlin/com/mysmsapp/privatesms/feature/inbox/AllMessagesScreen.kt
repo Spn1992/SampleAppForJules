@@ -27,16 +27,21 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -50,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
@@ -60,6 +67,27 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+/**
+ * Outcome returned by host persistence callbacks when moving messages from [AllMessagesScreen] to Recycle Bin.
+ */
+data class AllMessagesDeleteResult(
+    val movedSmsIds: Set<String> = emptySet(),
+    val failedSmsIds: Set<String> = emptySet(),
+    val errorMessage: String? = null,
+)
+
+private enum class AllMessagesDeleteSource {
+    EMPTY_SPAM,
+    BULK_DELETE,
+}
+
+private data class AllMessagesRetryableDelete(
+    val records: List<PassbookSmsRecord>,
+    val source: AllMessagesDeleteSource,
+)
 
 private fun isOrderedDescendingByTimestamp(messages: List<PassbookSmsRecord>): Boolean {
     for (index in 1 until messages.size) {
@@ -127,7 +155,7 @@ internal fun filterMessagesForCustomFolder(
  * Every message stays reachable in All Messages, and Passbook deep-links directly to its source SMS.
  */
 @Composable
-@Suppress("LongParameterList", "CyclomaticComplexMethod")
+@Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")
 fun AllMessagesScreen(
     messages: List<PassbookSmsRecord>,
     highlightedSmsId: String?,
@@ -135,8 +163,8 @@ fun AllMessagesScreen(
     resolvedDisplayNamesByAddress: Map<String, String> = emptyMap(),
     onMessageClick: (PassbookSmsRecord) -> Unit = {},
     selectedCustomFolderFilter: String? = null,
-    onEmptySpam: ((List<PassbookSmsRecord>) -> Unit)? = null,
-    onBulkDeleteMessages: ((List<PassbookSmsRecord>) -> Unit)? = null,
+    onEmptySpam: (suspend (List<PassbookSmsRecord>) -> AllMessagesDeleteResult)? = null,
+    onBulkDeleteMessages: (suspend (List<PassbookSmsRecord>) -> AllMessagesDeleteResult)? = null,
     availableSims: List<ActiveSimSlot> = emptyList(),
     messageSubIdBySmsId: Map<String, Int> = emptyMap(),
     selectedSimSubscriptionId: Int? = null,
@@ -144,6 +172,8 @@ fun AllMessagesScreen(
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
     onClearCustomFolderFilter: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val surfaceColor = MaterialTheme.colorScheme.surface
     val isDarkTheme = surfaceColor.luminance() < 0.5f
     val simColorsBySubscriptionId =
@@ -166,8 +196,12 @@ fun AllMessagesScreen(
     val hasMappedSimMessages = messageSubIdBySmsId.isNotEmpty()
     var localSelectedSimId by remember(availableSims, hasMappedSimMessages) { mutableStateOf<Int?>(null) }
     val activeSimFilterId = if (onSelectSimFilter != null) selectedSimSubscriptionId else localSelectedSimId
-    var clearedSmsIds by remember(messages) { mutableStateOf<Set<String>>(emptySet()) }
-    var persistenceNotice by remember(messages) { mutableStateOf<String?>(null) }
+    var confirmedDeletedSmsIds by remember(messages) { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingDeleteSmsIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isDeletePending = pendingDeleteSmsIds.isNotEmpty()
+    var persistenceNotice by remember { mutableStateOf<String?>(null) }
+    var persistenceNoticeIsError by remember { mutableStateOf(false) }
+    var retryableDelete by remember { mutableStateOf<AllMessagesRetryableDelete?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     val selectedSmsIdsState = remember { mutableStateOf<Set<String>>(emptySet()) }
     val selectionState = rememberSelectionStateHolder(selectedSmsIdsState)
@@ -181,6 +215,7 @@ fun AllMessagesScreen(
     var showEmptySpamDialog by remember { mutableStateOf(false) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
     val deleteUnavailableText = stringResource(R.string.inbox_all_messages_delete_unavailable)
+    val genericDeleteFailedText = stringResource(R.string.inbox_all_messages_delete_failed)
 
     BackHandler(enabled = isSelectionMode) {
         isSelectionMode = false
@@ -188,8 +223,13 @@ fun AllMessagesScreen(
     }
 
     val visibleMessages =
-        remember(messages, clearedSmsIds, selectedCustomFolderFilter, activeSimFilterId, messageSubIdBySmsId) {
-            val remaining = if (clearedSmsIds.isEmpty()) messages else messages.filterNot { it.smsId in clearedSmsIds }
+        remember(messages, confirmedDeletedSmsIds, selectedCustomFolderFilter, activeSimFilterId, messageSubIdBySmsId) {
+            val remaining =
+                if (confirmedDeletedSmsIds.isEmpty()) {
+                    messages
+                } else {
+                    messages.filterNot { it.smsId in confirmedDeletedSmsIds }
+                }
             val folderFiltered = filterMessagesForCustomFolder(remaining, selectedCustomFolderFilter)
             if (activeSimFilterId == null) {
                 folderFiltered
@@ -206,41 +246,121 @@ fun AllMessagesScreen(
             orderAllMessagesForDisplay(visibleMessages, highlightedSmsId)
         }
 
-    if (showEmptySpamDialog && spamMessages.isNotEmpty()) {
+    LaunchedEffect(visibleMessages) {
+        if (visibleMessages.isEmpty()) {
+            if (isSelectionMode) {
+                isSelectionMode = false
+            }
+            if (selectedSmsIdsState.value.isNotEmpty()) {
+                selectedSmsIdsState.value = emptySet()
+            }
+        } else if (selectedSmsIdsState.value.isNotEmpty()) {
+            val visibleIds = visibleMessages.mapTo(HashSet()) { it.smsId }
+            val pruned = selectedSmsIdsState.value.intersect(visibleIds)
+            if (pruned.size != selectedSmsIdsState.value.size) {
+                selectedSmsIdsState.value = pruned
+            }
+        }
+    }
+
+    fun submitDeleteBatch(
+        targetRecords: List<PassbookSmsRecord>,
+        source: AllMessagesDeleteSource,
+    ) {
+        if (isDeletePending || targetRecords.isEmpty()) return
+        val handler =
+            when (source) {
+                AllMessagesDeleteSource.EMPTY_SPAM -> onEmptySpam
+                AllMessagesDeleteSource.BULK_DELETE -> onBulkDeleteMessages
+            }
+        if (handler == null) {
+            persistenceNotice = deleteUnavailableText
+            persistenceNoticeIsError = false
+            retryableDelete = null
+            return
+        }
+        val targetIds = targetRecords.mapTo(LinkedHashSet()) { it.smsId }
+        pendingDeleteSmsIds = targetIds
+        persistenceNotice = null
+        persistenceNoticeIsError = false
+        retryableDelete = null
+        coroutineScope.launch {
+            val result =
+                try {
+                    handler(targetRecords)
+                } catch (cancelled: CancellationException) {
+                    pendingDeleteSmsIds = emptySet()
+                    throw cancelled
+                } catch (_: Throwable) {
+                    AllMessagesDeleteResult(
+                        movedSmsIds = emptySet(),
+                        failedSmsIds = targetIds,
+                        errorMessage = genericDeleteFailedText,
+                    )
+                }
+            pendingDeleteSmsIds = emptySet()
+            val confirmedIds = result.movedSmsIds.intersect(targetIds)
+            if (confirmedIds.isNotEmpty()) {
+                confirmedDeletedSmsIds = confirmedDeletedSmsIds + confirmedIds
+                selectedSmsIdsState.value = selectedSmsIdsState.value - confirmedIds
+            }
+            val failedIds =
+                result.failedSmsIds.intersect(targetIds).ifEmpty {
+                    targetIds - confirmedIds
+                }
+            if (confirmedIds.size == targetIds.size && failedIds.isEmpty() && result.errorMessage.isNullOrBlank()) {
+                if (source == AllMessagesDeleteSource.BULK_DELETE) {
+                    isSelectionMode = false
+                    selectedSmsIdsState.value = emptySet()
+                }
+                persistenceNotice = null
+                persistenceNoticeIsError = false
+                retryableDelete = null
+            } else {
+                val failedRecords = targetRecords.filter { it.smsId in failedIds }.ifEmpty { targetRecords }
+                val message =
+                    result.errorMessage?.takeIf { it.isNotBlank() }
+                        ?: if (confirmedIds.isNotEmpty() && failedIds.isNotEmpty()) {
+                            context.resources.getQuantityString(
+                                R.plurals.inbox_all_messages_partial_delete_failed,
+                                failedIds.size,
+                                failedIds.size,
+                            )
+                        } else {
+                            genericDeleteFailedText
+                        }
+                persistenceNotice = message
+                persistenceNoticeIsError = true
+                retryableDelete = AllMessagesRetryableDelete(records = failedRecords, source = source)
+            }
+        }
+    }
+
+    if (showEmptySpamDialog && spamMessages.isNotEmpty() && !isDeletePending) {
         EmptySpamConfirmationDialog(
             spamCount = spamMessages.size,
             onConfirm = {
                 showEmptySpamDialog = false
-                val targetSpam = spamMessages
-                if (onEmptySpam != null) {
-                    clearedSmsIds = clearedSmsIds + targetSpam.map { it.smsId }
-                    selectedSmsIdsState.value = selectedSmsIdsState.value - targetSpam.mapTo(HashSet()) { it.smsId }
-                    persistenceNotice = null
-                    onEmptySpam(targetSpam)
-                } else {
-                    persistenceNotice = deleteUnavailableText
-                }
+                submitDeleteBatch(
+                    targetRecords = spamMessages,
+                    source = AllMessagesDeleteSource.EMPTY_SPAM,
+                )
             },
             onDismiss = { showEmptySpamDialog = false },
         )
     }
 
-    if (showBulkDeleteDialog && selectedSmsIdsState.value.isNotEmpty()) {
+    if (showBulkDeleteDialog && selectedSmsIdsState.value.isNotEmpty() && !isDeletePending) {
         val currentSelectedIds = selectedSmsIdsState.value
         val selectedRecords = visibleMessages.filter { it.smsId in currentSelectedIds }
         AllMessagesBulkDeleteDialog(
             selectedCount = selectedRecords.size,
             onConfirm = {
                 showBulkDeleteDialog = false
-                if (onBulkDeleteMessages != null) {
-                    clearedSmsIds = clearedSmsIds + selectedRecords.map { it.smsId }
-                    selectedSmsIdsState.value = emptySet()
-                    isSelectionMode = false
-                    persistenceNotice = null
-                    onBulkDeleteMessages(selectedRecords)
-                } else {
-                    persistenceNotice = deleteUnavailableText
-                }
+                submitDeleteBatch(
+                    targetRecords = selectedRecords,
+                    source = AllMessagesDeleteSource.BULK_DELETE,
+                )
             },
             onDismiss = { showBulkDeleteDialog = false },
         )
@@ -257,6 +377,39 @@ fun AllMessagesScreen(
             title = stringResource(R.string.all_messages_title, visibleMessages.size),
             subtitle = stringResource(R.string.all_messages_subtitle),
             titleSubtitleSpacing = 2.dp,
+            trailingActions =
+                if (visibleMessages.isNotEmpty()) {
+                    {
+                        TextButton(
+                            onClick = {
+                                if (isSelectionMode) {
+                                    isSelectionMode = false
+                                    selectedSmsIdsState.value = emptySet()
+                                } else {
+                                    isSelectionMode = true
+                                }
+                            },
+                            enabled = !isDeletePending,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("all_messages_select_btn"),
+                        ) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        if (isSelectionMode) {
+                                            R.string.inbox_all_messages_select_cancel_cta
+                                        } else {
+                                            R.string.inbox_spam_cleanup_select_cta
+                                        },
+                                    ),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
         )
 
         if (availableSims.size > 1 && hasMappedSimMessages) {
@@ -277,41 +430,74 @@ fun AllMessagesScreen(
             )
         }
 
+        if (isDeletePending) {
+            AccessibleStatusBanner(
+                message =
+                    pluralStringResource(
+                        R.plurals.inbox_all_messages_deleting_status,
+                        pendingDeleteSmsIds.size,
+                        pendingDeleteSmsIds.size,
+                    ),
+                severity = AccessibleStatusBannerSeverity.Progress,
+                liveRegionMode = LiveRegionMode.Polite,
+                modifier = Modifier.testTag("all_messages_delete_pending_banner"),
+            )
+        }
+
         if (!persistenceNotice.isNullOrBlank()) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("all_messages_persistence_notice"),
-            ) {
-                Text(
-                    text = persistenceNotice.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
+            AllMessagesPersistenceNoticeBanner(
+                message = persistenceNotice.orEmpty(),
+                isError = persistenceNoticeIsError,
+                canRetry = retryableDelete != null,
+                isBusy = isDeletePending,
+                onRetry = {
+                    val pendingRetry = retryableDelete ?: return@AllMessagesPersistenceNoticeBanner
+                    val visibleIds = visibleMessages.mapTo(HashSet()) { it.smsId }
+                    val stillVisible = pendingRetry.records.filter { it.smsId in visibleIds }
+                    if (stillVisible.isNotEmpty()) {
+                        submitDeleteBatch(
+                            targetRecords = stillVisible,
+                            source = pendingRetry.source,
+                        )
+                    } else {
+                        persistenceNotice = null
+                        persistenceNoticeIsError = false
+                        retryableDelete = null
+                    }
+                },
+                onDismiss = {
+                    persistenceNotice = null
+                    persistenceNoticeIsError = false
+                    retryableDelete = null
+                },
+            )
+        }
+
+        if (isSelectionMode && visibleMessages.isNotEmpty()) {
+            AllMessagesSelectionActionBar(
+                selectedSmsIdsState = selectedSmsIdsState,
+                isBusy = isDeletePending,
+                onBulkDeleteSelected = {
+                    if (!isDeletePending && selectedSmsIdsState.value.isNotEmpty()) {
+                        showBulkDeleteDialog = true
+                    }
+                },
+                onExitSelectionMode = {
+                    isSelectionMode = false
+                    selectedSmsIdsState.value = emptySet()
+                },
+            )
         }
 
         if (spamMessages.isNotEmpty()) {
-            AllMessagesSpamCleanupBannerSlot(
+            SpamCleanupBanner(
                 spamCount = spamMessages.size,
-                isSelectionMode = isSelectionMode,
-                selectedSmsIdsState = selectedSmsIdsState,
-                onToggleSelectionMode = {
-                    if (isSelectionMode) {
-                        isSelectionMode = false
-                        selectedSmsIdsState.value = emptySet()
-                    } else {
-                        isSelectionMode = true
+                isBusy = isDeletePending,
+                onRequestEmptySpam = {
+                    if (!isDeletePending) {
+                        showEmptySpamDialog = true
                     }
                 },
-                onBulkDeleteSelected = { showBulkDeleteDialog = true },
-                onRequestEmptySpam = { showEmptySpamDialog = true },
             )
         }
 
@@ -411,6 +597,7 @@ fun AllMessagesScreen(
                         resolvedDisplayNamesByAddress = resolvedDisplayNamesByAddress,
                         isHighlighted = sms.smsId == highlightedSmsId,
                         isSelectionMode = isSelectionMode,
+                        isPendingDelete = sms.smsId in pendingDeleteSmsIds,
                         selectionState = selectionState,
                         previewMaxLines = previewDensity.maxLines,
                         onToggleSmsSelection = onToggleSmsSelection,
@@ -527,6 +714,7 @@ private fun AllMessagesListCard(
     isHighlighted: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    isPendingDelete: Boolean,
     onToggleSelection: (Boolean) -> Unit,
     onClick: () -> Unit,
     simLabel: String? = null,
@@ -550,11 +738,13 @@ private fun AllMessagesListCard(
         if (isSelectionMode) {
             Modifier.toggleable(
                 value = isSelected,
+                enabled = !isPendingDelete,
                 role = Role.Checkbox,
                 onValueChange = onToggleSelection,
             )
         } else {
             Modifier.clickable(
+                enabled = !isPendingDelete,
                 role = Role.Button,
                 onClickLabel = stringResource(R.string.all_messages_open_conversation_action, displayTitle),
                 onClick = onClick,
@@ -582,6 +772,7 @@ private fun AllMessagesListCard(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .alpha(if (isPendingDelete) 0.55f else 1f)
                 .then(interactionModifier)
                 .testTag("all_messages_card_${sms.smsId}"),
     ) {
@@ -603,6 +794,7 @@ private fun AllMessagesListCard(
                         Checkbox(
                             checked = isSelected,
                             onCheckedChange = null,
+                            enabled = !isPendingDelete,
                             modifier = Modifier.testTag("all_messages_checkbox_${sms.smsId}"),
                         )
                     }
@@ -694,21 +886,112 @@ private fun AllMessagesBulkDeleteDialog(
 internal var onAllMessagesCardComposedForTest: ((String) -> Unit)? = null
 
 @Composable
-private fun AllMessagesSpamCleanupBannerSlot(
-    spamCount: Int,
-    isSelectionMode: Boolean,
-    selectedSmsIdsState: State<Set<String>>,
-    onToggleSelectionMode: () -> Unit,
-    onBulkDeleteSelected: () -> Unit,
-    onRequestEmptySpam: () -> Unit,
+private fun AllMessagesPersistenceNoticeBanner(
+    message: String,
+    isError: Boolean,
+    canRetry: Boolean,
+    isBusy: Boolean,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    SpamCleanupBanner(
-        spamCount = spamCount,
-        isSelectionMode = isSelectionMode,
-        selectedCount = selectedSmsIdsState.value.size,
-        onToggleSelectionMode = onToggleSelectionMode,
-        onBulkDeleteSelected = onBulkDeleteSelected,
-        onRequestEmptySpam = onRequestEmptySpam,
+    AccessibleStatusBanner(
+        message = message,
+        severity =
+            if (isError) {
+                AccessibleStatusBannerSeverity.Error
+            } else {
+                AccessibleStatusBannerSeverity.Info
+            },
+        liveRegionMode = LiveRegionMode.Polite,
+        actionsContent =
+            if (canRetry) {
+                {
+                    TextButton(
+                        onClick = onRetry,
+                        enabled = !isBusy,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("all_messages_delete_retry_btn"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.inbox_all_messages_delete_retry_cta),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !isBusy,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("all_messages_notice_dismiss_btn"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.inbox_all_messages_notice_dismiss_cta),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+        modifier = Modifier.testTag("all_messages_persistence_notice"),
+    )
+}
+
+@Composable
+private fun AllMessagesSelectionActionBar(
+    selectedSmsIdsState: State<Set<String>>,
+    isBusy: Boolean,
+    onBulkDeleteSelected: () -> Unit,
+    onExitSelectionMode: () -> Unit,
+) {
+    val selectedCount = selectedSmsIdsState.value.size
+    val statusMessage =
+        if (selectedCount > 0) {
+            pluralStringResource(
+                R.plurals.inbox_all_messages_selected_count,
+                selectedCount,
+                selectedCount,
+            )
+        } else {
+            stringResource(R.string.inbox_all_messages_selection_hint)
+        }
+    AccessibleStatusBanner(
+        message = statusMessage,
+        severity = AccessibleStatusBannerSeverity.Info,
+        liveRegionMode = LiveRegionMode.Polite,
+        actionsContent = {
+            if (selectedCount > 0) {
+                TextButton(
+                    onClick = onBulkDeleteSelected,
+                    enabled = !isBusy,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("all_messages_bulk_delete_btn"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.inbox_spam_cleanup_delete_selected_cta, selectedCount),
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            TextButton(
+                onClick = onExitSelectionMode,
+                enabled = !isBusy,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("all_messages_selection_done_btn"),
+            ) {
+                Text(text = stringResource(R.string.inbox_all_messages_select_cancel_cta))
+            }
+        },
+        modifier = Modifier.testTag("all_messages_selection_bar"),
     )
 }
 
@@ -726,6 +1009,7 @@ private fun AllMessagesRowSelectionSlot(
     resolvedDisplayNamesByAddress: Map<String, String>,
     isHighlighted: Boolean,
     isSelectionMode: Boolean,
+    isPendingDelete: Boolean,
     selectionState: SelectionStateHolder<String>,
     previewMaxLines: Int,
     onToggleSmsSelection: (String, Boolean) -> Unit,
@@ -770,6 +1054,7 @@ private fun AllMessagesRowSelectionSlot(
         isHighlighted = isHighlighted,
         isSelectionMode = isSelectionMode,
         isSelected = isSelected,
+        isPendingDelete = isPendingDelete,
         simLabel = simSlot?.chipLabel,
         simBadgeColors = simColors,
         previewMaxLines = previewMaxLines,
