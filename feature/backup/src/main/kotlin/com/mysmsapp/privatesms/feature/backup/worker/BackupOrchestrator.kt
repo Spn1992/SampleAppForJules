@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.model.MmsPartRecord
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
+import com.mysmsapp.privatesms.core.security.DriveOAuthTokenSnapshot
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
@@ -108,6 +109,13 @@ interface BackupConfigRepository {
     fun getDriveRefreshToken(): String? = null
 
     fun getDriveAccessTokenExpiresAtEpochMs(): Long? = null
+
+    fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot =
+        DriveOAuthTokenSnapshot(
+            accessToken = getDriveAccessToken(),
+            refreshToken = getDriveRefreshToken(),
+            expiresAtEpochMs = getDriveAccessTokenExpiresAtEpochMs(),
+        )
 
     fun updateDriveOAuthTokens(
         accessToken: String?,

@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.BackupCredentialsSnapshot
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.DriveOAuthTokenSnapshot
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.PendingDriveOAuthRequestSnapshot
 import com.mysmsapp.privatesms.core.security.RecoveryKey
@@ -24,6 +25,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.ui.sanitizeBackupErrorMessage
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Suppress("LongParameterList")
 class SharedPrefsBackupConfigRepository(
@@ -46,7 +48,9 @@ class SharedPrefsBackupConfigRepository(
             ignoreUnknownKeys = true
             encodeDefaults = true
         }
-    private val secretLock = Any()
+    private val migrationLock = Any()
+    private val legacySecretsMigrated = AtomicBoolean(false)
+    private val secretGenerationLock = Any()
     private val historyLock = Any()
     private val erasureListener: () -> Unit = {
         clearAll()
@@ -65,8 +69,9 @@ class SharedPrefsBackupConfigRepository(
 
     override fun clearAll() {
         val configuredTreeUri = getSafFolderConfig()?.treeUri
-        synchronized(secretLock) {
+        synchronized(migrationLock) {
             resolvedPrefs.edit { clear() }
+            legacySecretsMigrated.set(false)
         }
         SafBackupFolderManager.releasePersistedTreeUriPermissions(
             contentResolver = context.contentResolver,
@@ -150,59 +155,63 @@ class SharedPrefsBackupConfigRepository(
         }
     }
 
-    override fun getPassphraseChars(): CharArray =
-        synchronized(secretLock) {
-            migrateLegacySecretsIfNeeded()
+    override fun getPassphraseChars(): CharArray {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.getPassphraseChars()?.let { return it }
+        return synchronized(secretGenerationLock) {
             credentialStore.getPassphraseChars()?.let { return it }
             val generated = RecoveryKey.generate().printableCode.toCharArray()
             credentialStore.setPassphraseChars(generated)
             generated
         }
+    }
 
-    override fun updatePassphraseChars(passphrase: CharArray) =
-        synchronized(secretLock) {
-            migrateLegacySecretsIfNeeded()
-            credentialStore.setPassphraseChars(passphrase)
-        }
+    override fun updatePassphraseChars(passphrase: CharArray) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.setPassphraseChars(passphrase)
+    }
 
-    override fun getPrintableRecoveryKey(): String =
-        synchronized(secretLock) {
-            migrateLegacySecretsIfNeeded()
+    override fun getPrintableRecoveryKey(): String {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.getPrintableRecoveryKey()?.let { return it }
+        return synchronized(secretGenerationLock) {
             credentialStore.getPrintableRecoveryKey()?.let { return it }
             val generated = RecoveryKey.generate().printableCode
             credentialStore.setPrintableRecoveryKey(generated)
             generated
         }
+    }
 
-    override fun getDriveAccessToken(): String? =
-        synchronized(secretLock) {
-            migrateLegacySecretsIfNeeded()
-            credentialStore.getDriveAccessToken()
-        }
+    override fun getDriveAccessToken(): String? {
+        migrateLegacySecretsIfNeeded()
+        return credentialStore.getDriveAccessToken()
+    }
 
-    override fun updateDriveAccessToken(token: String?) =
-        synchronized(secretLock) {
-            migrateLegacySecretsIfNeeded()
-            credentialStore.setDriveAccessToken(token)
-        }
+    override fun updateDriveAccessToken(token: String?) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.setDriveAccessToken(token)
+    }
 
-    override fun getDriveRefreshToken(): String? =
-        synchronized(secretLock) {
-            migrateLegacySecretsIfNeeded()
-            credentialStore.getDriveOAuthTokens().refreshToken
-        }
+    override fun getDriveRefreshToken(): String? {
+        migrateLegacySecretsIfNeeded()
+        return credentialStore.getDriveOAuthTokens().refreshToken
+    }
 
-    override fun getDriveAccessTokenExpiresAtEpochMs(): Long? =
-        synchronized(secretLock) {
-            migrateLegacySecretsIfNeeded()
-            credentialStore.getDriveOAuthTokens().expiresAtEpochMs
-        }
+    override fun getDriveAccessTokenExpiresAtEpochMs(): Long? {
+        migrateLegacySecretsIfNeeded()
+        return credentialStore.getDriveOAuthTokens().expiresAtEpochMs
+    }
+
+    override fun getDriveOAuthTokens(): DriveOAuthTokenSnapshot {
+        migrateLegacySecretsIfNeeded()
+        return credentialStore.getDriveOAuthTokens()
+    }
 
     override fun updateDriveOAuthTokens(
         accessToken: String?,
         refreshToken: String?,
         expiresAtEpochMs: Long?,
-    ) = synchronized(secretLock) {
+    ) {
         migrateLegacySecretsIfNeeded()
         credentialStore.setDriveOAuthTokens(
             accessToken = accessToken,
@@ -211,66 +220,71 @@ class SharedPrefsBackupConfigRepository(
         )
     }
 
-    override fun getPendingDriveOAuthRequest(): PendingDriveOAuthRequest? =
-        synchronized(secretLock) {
-            migrateLegacySecretsIfNeeded()
-            val snapshot = credentialStore.getPendingDriveOAuthRequest() ?: return null
-            val scopeMode =
-                DriveSyncScopeMode.entries.firstOrNull { it.name == snapshot.scopeModeName }
-                    ?: return null
-            PendingDriveOAuthRequest(
-                state = snapshot.state,
-                codeVerifier = snapshot.codeVerifier,
-                redirectUri = snapshot.redirectUri,
-                scopeMode = scopeMode,
-                createdAtEpochMs = snapshot.createdAtEpochMs,
-            )
-        }
+    override fun getPendingDriveOAuthRequest(): PendingDriveOAuthRequest? {
+        migrateLegacySecretsIfNeeded()
+        val snapshot = credentialStore.getPendingDriveOAuthRequest() ?: return null
+        val scopeMode =
+            DriveSyncScopeMode.entries.firstOrNull { it.name == snapshot.scopeModeName }
+                ?: return null
+        return PendingDriveOAuthRequest(
+            state = snapshot.state,
+            codeVerifier = snapshot.codeVerifier,
+            redirectUri = snapshot.redirectUri,
+            scopeMode = scopeMode,
+            createdAtEpochMs = snapshot.createdAtEpochMs,
+        )
+    }
 
-    override fun setPendingDriveOAuthRequest(request: PendingDriveOAuthRequest?) =
-        synchronized(secretLock) {
-            migrateLegacySecretsIfNeeded()
-            credentialStore.setPendingDriveOAuthRequest(
-                request?.let {
-                    PendingDriveOAuthRequestSnapshot(
-                        state = it.state,
-                        codeVerifier = it.codeVerifier,
-                        redirectUri = it.redirectUri,
-                        scopeModeName = it.scopeMode.name,
-                        createdAtEpochMs = it.createdAtEpochMs,
-                    )
-                },
-            )
-        }
+    override fun setPendingDriveOAuthRequest(request: PendingDriveOAuthRequest?) {
+        migrateLegacySecretsIfNeeded()
+        credentialStore.setPendingDriveOAuthRequest(
+            request?.let {
+                PendingDriveOAuthRequestSnapshot(
+                    state = it.state,
+                    codeVerifier = it.codeVerifier,
+                    redirectUri = it.redirectUri,
+                    scopeModeName = it.scopeMode.name,
+                    createdAtEpochMs = it.createdAtEpochMs,
+                )
+            },
+        )
+    }
 
     override fun consumePendingDriveOAuthRedirectUri(): String? = DriveOAuthRedirectBridge.consumePendingRedirect(context)
 
     override fun hasPendingDriveOAuthRedirectUri(): Boolean = DriveOAuthRedirectBridge.hasPendingRedirect(context)
 
-    override fun consumeCredentialRecoveryNotice(): Boolean =
-        synchronized(secretLock) {
-            credentialStore.consumeCredentialRecoverySignal()
-        }
+    override fun consumeCredentialRecoveryNotice(): Boolean = credentialStore.consumeCredentialRecoverySignal()
 
     private fun migrateLegacySecretsIfNeeded() {
-        val hasLegacyPassphrase = resolvedPrefs.contains(KEY_DEFAULT_PASSPHRASE)
-        val hasLegacyRecoveryKey = resolvedPrefs.contains(KEY_RECOVERY_KEY)
-        val hasLegacyOAuthToken = resolvedPrefs.contains(KEY_OAUTH_ACCESS_TOKEN)
-        if (!hasLegacyPassphrase && !hasLegacyRecoveryKey && !hasLegacyOAuthToken) {
+        if (legacySecretsMigrated.get()) {
             return
         }
+        synchronized(migrationLock) {
+            if (legacySecretsMigrated.get()) {
+                return
+            }
+            val hasLegacyPassphrase = resolvedPrefs.contains(KEY_DEFAULT_PASSPHRASE)
+            val hasLegacyRecoveryKey = resolvedPrefs.contains(KEY_RECOVERY_KEY)
+            val hasLegacyOAuthToken = resolvedPrefs.contains(KEY_OAUTH_ACCESS_TOKEN)
+            if (!hasLegacyPassphrase && !hasLegacyRecoveryKey && !hasLegacyOAuthToken) {
+                legacySecretsMigrated.set(true)
+                return
+            }
 
-        val snapshot =
-            BackupCredentialsSnapshot(
-                passphrase = resolvedPrefs.getString(KEY_DEFAULT_PASSPHRASE, null),
-                printableRecoveryKey = resolvedPrefs.getString(KEY_RECOVERY_KEY, null),
-                driveAccessToken = resolvedPrefs.getString(KEY_OAUTH_ACCESS_TOKEN, null),
-            )
-        credentialStore.migrateIfAbsent(snapshot)
-        resolvedPrefs.edit(commit = true) {
-            remove(KEY_DEFAULT_PASSPHRASE)
-            remove(KEY_RECOVERY_KEY)
-            remove(KEY_OAUTH_ACCESS_TOKEN)
+            val snapshot =
+                BackupCredentialsSnapshot(
+                    passphrase = resolvedPrefs.getString(KEY_DEFAULT_PASSPHRASE, null),
+                    printableRecoveryKey = resolvedPrefs.getString(KEY_RECOVERY_KEY, null),
+                    driveAccessToken = resolvedPrefs.getString(KEY_OAUTH_ACCESS_TOKEN, null),
+                )
+            credentialStore.migrateIfAbsent(snapshot)
+            resolvedPrefs.edit(commit = true) {
+                remove(KEY_DEFAULT_PASSPHRASE)
+                remove(KEY_RECOVERY_KEY)
+                remove(KEY_OAUTH_ACCESS_TOKEN)
+            }
+            legacySecretsMigrated.set(true)
         }
     }
 
