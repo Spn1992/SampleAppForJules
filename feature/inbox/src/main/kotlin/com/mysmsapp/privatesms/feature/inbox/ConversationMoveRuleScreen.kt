@@ -3512,6 +3512,7 @@ private fun ConversationMessageTimelineViewport(
                                         }
                                     }
                                 },
+                                // Requirement 2: Phishing banner when OTP or banking text arrives on -P
                                 phishingBannerContent = {
                                     PromotionalPhishingWarningBanner(
                                         banner = checkNotNull(activePhishingBanner),
