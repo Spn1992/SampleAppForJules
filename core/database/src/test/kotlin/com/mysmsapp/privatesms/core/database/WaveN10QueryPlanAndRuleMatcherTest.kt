@@ -272,6 +272,167 @@ class WaveN10QueryPlanAndRuleMatcherTest {
         }
 
     @Test
+    fun `EXPLAIN QUERY PLAN uses covering indexes without temp B-tree sort for thread and batched address ID projections`() =
+        runTest {
+            seedPopulatedMessageMeta(count = 60)
+
+            val sqliteDb = db.openHelper.readableDatabase
+            assertSqliteStat1Empty(sqliteDb)
+
+            val byThreadIdsPlan =
+                explainQueryPlan(
+                    sqliteDb,
+                    BoundedMessageQueryDao.GET_PROVIDER_BACKED_IDS_BY_THREAD_IDS_SQL
+                        .replace(":threadIds", "5, 6"),
+                )
+            assertTrue(
+                "Expected covering index on {storage_state, thread_id}, got: $byThreadIdsPlan",
+                byThreadIdsPlan.contains("COVERING INDEX", ignoreCase = true) &&
+                    (
+                        byThreadIdsPlan.contains("index_message_meta_storage_state_thread_id") ||
+                            byThreadIdsPlan.contains("index_message_meta_thread_id_storage_state")
+                    ),
+            )
+            assertFalse(
+                "Must not use TEMP B-TREE FOR ORDER BY, got: $byThreadIdsPlan",
+                byThreadIdsPlan.contains("USE TEMP B-TREE FOR ORDER BY", ignoreCase = true),
+            )
+            assertFalse(
+                "Must not scan index_message_meta_storage_state_timestamp_millis, got: $byThreadIdsPlan",
+                byThreadIdsPlan.contains("index_message_meta_storage_state_timestamp_millis"),
+            )
+
+            val byAddressesPlan =
+                explainQueryPlan(
+                    sqliteDb,
+                    BoundedMessageQueryDao.GET_PROVIDER_BACKED_IDS_BY_ADDRESSES_SQL
+                        .replace(":addresses", "'vm-bank-1', 'vm-bank-2'"),
+                )
+            assertTrue(
+                "Expected covering index_message_meta_storage_state_address, got: $byAddressesPlan",
+                byAddressesPlan.contains("COVERING INDEX", ignoreCase = true) &&
+                    byAddressesPlan.contains("index_message_meta_storage_state_address"),
+            )
+            assertFalse(
+                "Must not use TEMP B-TREE FOR ORDER BY, got: $byAddressesPlan",
+                byAddressesPlan.contains("USE TEMP B-TREE FOR ORDER BY", ignoreCase = true),
+            )
+            assertFalse(
+                "Must not scan index_message_meta_storage_state_timestamp_millis, got: $byAddressesPlan",
+                byAddressesPlan.contains("index_message_meta_storage_state_timestamp_millis"),
+            )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `covering-index ID projection queries preserve PROVIDER_BACKED isolation and case-insensitive batched address matching`() =
+        runTest {
+            val baseTime = 1_766_100_000_000L
+            val vaultTrashDao = db.vaultTrashDao()
+            val boundedDao = db.boundedMessageQueryDao()
+
+            val id1 =
+                vaultTrashDao.insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 100L,
+                        address = "AD-HDFCBK-T",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 2001L,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = baseTime + 1_000L,
+                        isRead = true,
+                        displayTitle = "HDFC",
+                        previewSummary = "Alert 1",
+                        createdAtMillis = baseTime,
+                        updatedAtMillis = baseTime,
+                    ),
+                )
+            val id2 =
+                vaultTrashDao.insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 200L,
+                        address = "ad-hdfcbk-t",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 2002L,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = baseTime + 2_000L,
+                        isRead = true,
+                        displayTitle = "HDFC",
+                        previewSummary = "Alert 2",
+                        createdAtMillis = baseTime,
+                        updatedAtMillis = baseTime,
+                    ),
+                )
+            val id3 =
+                vaultTrashDao.insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 300L,
+                        address = "VM-ICICIB-S",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 2003L,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = baseTime + 3_000L,
+                        isRead = false,
+                        displayTitle = "ICICI",
+                        previewSummary = "Alert 3",
+                        createdAtMillis = baseTime,
+                        updatedAtMillis = baseTime,
+                    ),
+                )
+            // Hidden VAULT_OWNED and TRASH_OWNED rows must never be returned.
+            vaultTrashDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 100L,
+                    address = "AD-HDFCBK-T",
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = 2004L,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    timestampMillis = baseTime + 4_000L,
+                    isRead = true,
+                    displayTitle = "HDFC",
+                    previewSummary = "Vault row",
+                    createdAtMillis = baseTime,
+                    updatedAtMillis = baseTime,
+                ),
+            )
+            vaultTrashDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 300L,
+                    address = "VM-ICICIB-S",
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = 2005L,
+                    storageState = MessageStorageState.TRASH_OWNED,
+                    timestampMillis = baseTime + 5_000L,
+                    isRead = true,
+                    displayTitle = "ICICI",
+                    previewSummary = "Trash row",
+                    createdAtMillis = baseTime,
+                    updatedAtMillis = baseTime,
+                ),
+            )
+
+            val threadProjections = boundedDao.getProviderBackedIdsByThreadIds(listOf(100L, 300L))
+            assertEquals(
+                setOf(
+                    ProviderBackedThreadIdProjection(messageMetaId = id1, threadId = 100L),
+                    ProviderBackedThreadIdProjection(messageMetaId = id3, threadId = 300L),
+                ),
+                threadProjections.toSet(),
+            )
+
+            val addressProjections =
+                boundedDao.getProviderBackedIdsByAddresses(listOf("aD-hDfCbK-t", "vm-icicib-s"))
+            assertEquals(
+                setOf(
+                    ProviderBackedAddressIdProjection(messageMetaId = id1, address = "AD-HDFCBK-T"),
+                    ProviderBackedAddressIdProjection(messageMetaId = id2, address = "ad-hdfcbk-t"),
+                    ProviderBackedAddressIdProjection(messageMetaId = id3, address = "VM-ICICIB-S"),
+                ),
+                addressProjections.toSet(),
+            )
+        }
+
+    @Test
     @Suppress("LongMethod")
     fun `MIGRATION_21_22 preserves message_meta and all cascading FK tables while enabling NOCASE address index`() =
         runTest {
