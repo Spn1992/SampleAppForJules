@@ -386,7 +386,7 @@ internal fun FinancePassbookSection(
             onClearAllFilters = passbookViewModel::clearActivityFilters,
             onRequestExportCsv = passbookViewModel::openExportCsvDialog,
             onDismissExportCsvDialog = passbookViewModel::dismissExportCsvDialog,
-            onConfirmExportCsvToStream = passbookViewModel::exportCsvToStream,
+            onConfirmExportToStream = passbookViewModel::exportStatementToStream,
             onRetryLoad = passbookViewModel::retryLoad,
             onDismissCsvExportFeedback = passbookViewModel::dismissCsvExportFeedback,
             onSetCategoryOverride = passbookViewModel::setCategoryOverride,
