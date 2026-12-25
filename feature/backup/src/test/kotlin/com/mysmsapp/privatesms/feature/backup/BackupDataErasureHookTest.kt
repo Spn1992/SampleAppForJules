@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import android.content.Context
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
@@ -12,6 +13,7 @@ import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -66,7 +68,12 @@ class BackupDataErasureHookTest {
         try {
             seedBackupAndDirectBootState(repository, triggerStore, context)
 
-            assertTrue(repository.hasPendingDriveOAuthRedirectUri())
+            assertEquals(
+                "app:/oauth2redirect?code=abc&state=oauth-state-1",
+                context
+                    .getSharedPreferences("privatesms_drive_oauth_redirect", Context.MODE_PRIVATE)
+                    .getString("pending_redirect_uri", null),
+            )
             assertEquals(1, triggerStore.readEntries().size)
 
             DatabaseDataErasureNotifier.notifyAllAppDataErased()
@@ -78,7 +85,7 @@ class BackupDataErasureHookTest {
             assertNull(repository.getDriveAccessToken())
             assertNull(repository.getDriveRefreshToken())
             assertNull(repository.getPendingDriveOAuthRequest())
-            assertFalse(repository.hasPendingDriveOAuthRedirectUri())
+            assertNull(repository.consumePendingDriveOAuthRedirectUri())
             assertTrue(triggerStore.readEntries().isEmpty())
         } finally {
             repository.unregisterErasureHook()
@@ -120,7 +127,11 @@ class BackupDataErasureHookTest {
                 createdAtEpochMs = 1_765_000_000_000L,
             ),
         )
-        DriveOAuthRedirectBridge.deliverRedirect("app:/oauth2redirect?code=abc&state=oauth-state-1", context)
+        DriveOAuthRedirectBridge.deliverRedirect(
+            uriString = "app:/oauth2redirect?code=abc&state=oauth-state-1",
+            context = context,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
         triggerStore.upsertEntry(
             DirectBootTriggerEntry(
                 itemType = DirectBootItemType.SCHEDULED_SMS,

@@ -290,16 +290,6 @@ object DriveOAuthRedirectBridge {
         }
     }
 
-    fun hasPendingRedirect(context: Context? = null): Boolean {
-        if (!inMemoryPendingRedirectUri.isNullOrBlank()) return true
-        val prefs = resolvePrefs(context)
-        return synchronized(lock) {
-            if (!inMemoryPendingRedirectUri.isNullOrBlank()) return true
-            val persisted = prefs?.getString(KEY_PENDING_REDIRECT_URI, null)
-            !persisted.isNullOrBlank()
-        }
-    }
-
     fun consumePendingRedirect(context: Context? = null): String? {
         val prefs = resolvePrefs(context)
         return synchronized(lock) {

@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -64,20 +67,33 @@ class DriveOAuthRedirectActivityOffloadTest {
         val redirectUri = "${app.packageName}:/oauth2redirect?code=act-code&state=act-state"
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(redirectUri))
         val callerThreadName = Thread.currentThread().name
+        val emittedRedirects = CopyOnWriteArrayList<String>()
+        val collectJob =
+            CoroutineScope(Dispatchers.Unconfined).launch {
+                DriveOAuthRedirectBridge.redirectUris.collect { emittedRedirects.add(it) }
+            }
 
-        val controller = Robolectric.buildActivity(DriveOAuthRedirectActivity::class.java, intent).create()
-        val activity = controller.get()
+        try {
+            val controller = Robolectric.buildActivity(DriveOAuthRedirectActivity::class.java, intent).create()
+            val activity = controller.get()
 
-        assertTrue("Activity should finish immediately", activity.isFinishing)
-        assertTrue("In-memory redirect should be immediately available", DriveOAuthRedirectBridge.hasPendingRedirect())
-        assertTrue("Background persistence should complete on IO dispatcher", persistedLatch.await(5, TimeUnit.SECONDS))
-        assertTrue(
-            "Persistence must run on IO thread, not caller thread ($callerThreadName): $persistenceThreads",
-            persistenceThreads.isNotEmpty() && persistenceThreads.all { it.startsWith(ioThreadName) },
-        )
+            assertTrue("Activity should finish immediately", activity.isFinishing)
+            assertEquals(
+                "In-memory redirect should be immediately available",
+                listOf(redirectUri),
+                emittedRedirects,
+            )
+            assertTrue("Background persistence should complete on IO dispatcher", persistedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "Persistence must run on IO thread, not caller thread ($callerThreadName): $persistenceThreads",
+                persistenceThreads.isNotEmpty() && persistenceThreads.all { it.startsWith(ioThreadName) },
+            )
 
-        DriveOAuthRedirectBridge.clearInMemoryForTest(awaitPendingPersistence = true)
-        assertEquals(redirectUri, DriveOAuthRedirectBridge.consumePendingRedirect(app))
+            DriveOAuthRedirectBridge.clearInMemoryForTest(awaitPendingPersistence = true)
+            assertEquals(redirectUri, DriveOAuthRedirectBridge.consumePendingRedirect(app))
+        } finally {
+            collectJob.cancel()
+        }
     }
 
     companion object {

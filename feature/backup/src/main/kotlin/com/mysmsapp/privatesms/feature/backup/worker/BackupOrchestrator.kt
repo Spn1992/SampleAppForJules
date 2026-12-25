@@ -131,8 +131,6 @@ interface BackupConfigRepository {
 
     fun consumePendingDriveOAuthRedirectUri(): String? = DriveOAuthRedirectBridge.consumePendingRedirect()
 
-    fun hasPendingDriveOAuthRedirectUri(): Boolean = DriveOAuthRedirectBridge.hasPendingRedirect()
-
     fun consumeCredentialRecoveryNotice(): Boolean = false
 
     fun clearAll() {}
