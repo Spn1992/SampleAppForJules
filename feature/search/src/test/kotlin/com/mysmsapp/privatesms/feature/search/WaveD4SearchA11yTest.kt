@@ -1,17 +1,24 @@
 package com.mysmsapp.privatesms.feature.search
 
+import android.app.Application
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,15 +83,8 @@ class WaveD4SearchA11yTest {
         composeRule.onNodeWithTag("search_filters_trigger").performClick()
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag("search_sender_type_permission_guidance")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule
-            .onNodeWithTag("search_sender_type_grant_contacts_button")
-            .performScrollTo()
-            .assertIsDisplayed()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        assertContactsGuidanceLiveRegion(app.getString(R.string.offline_search_sender_type_contacts_guidance))
 
         composeRule.onAllNodesWithText("Done").assertCountEquals(1)
 
@@ -99,5 +99,44 @@ class WaveD4SearchA11yTest {
         composeRule.onNodeWithTag("search_custom_date_picker_cancel").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertDoesNotExist()
+    }
+
+    private fun assertContactsGuidanceLiveRegion(guidanceText: String) {
+        val outerGuidanceNode =
+            composeRule
+                .onNodeWithTag("search_sender_type_permission_guidance")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertNull(
+            "Outer ContactsPermissionGuidanceNote Surface must not carry LiveRegion when action button is present",
+            outerGuidanceNode.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+
+        val guidanceBodyNode =
+            composeRule
+                .onNodeWithText(guidanceText)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        guidanceBodyNode.children.forEach { child ->
+            assertNull(
+                "ContactsPermissionGuidanceNote must not nest duplicate LiveRegion nodes",
+                child.config.getOrNull(SemanticsProperties.LiveRegion),
+            )
+        }
+
+        val grantButtonNode =
+            composeRule
+                .onNodeWithTag("search_sender_type_grant_contacts_button")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+        assertNull(
+            "Grant Contacts button must stay outside LiveRegion",
+            grantButtonNode.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
     }
 }

@@ -8,7 +8,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -96,7 +95,12 @@ class WaveQ3ComposeA11yTest {
 
         composeRule
             .onNodeWithTag(ComposeTestTags.STATUS_BANNER)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+            .assertIsDisplayed()
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(ComposeTestTags.STATUS_BANNER)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive),
+            ).assertIsDisplayed()
 
         composeRule.onNodeWithTag(ComposeTestTags.STATUS_RETRY_BUTTON).performClick()
         assertEquals(1, retryClicks)

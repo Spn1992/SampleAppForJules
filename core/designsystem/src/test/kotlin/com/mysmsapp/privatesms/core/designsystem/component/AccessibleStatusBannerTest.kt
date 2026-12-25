@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
@@ -38,12 +39,14 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -166,33 +169,91 @@ class AccessibleStatusBannerTest {
                             Text("Dismiss")
                         }
                     },
+                    statusTextTestTag = "banner_error_status",
                     modifier = Modifier.testTag("banner_error"),
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag("banner_error")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        assertTagHasNoLiveRegion("banner_error", "Outer banner Surface must not carry LiveRegion when actionsContent is present")
 
-        composeRule
-            .onNodeWithTag("banner_retry_btn")
-            .assertIsDisplayed()
-            .assertHasClickAction()
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
+        val statusBodyNode =
+            composeRule
+                .onNodeWithTag("banner_error_status")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+                .fetchSemanticsNode()
+        val statusTexts = statusBodyNode.config[SemanticsProperties.Text].map { it.text }
+        assertTrue("Expected title merged in status body", statusTexts.contains("Message failed to send"))
+        assertTrue(
+            "Expected message merged in status body",
+            statusTexts.contains("Check your SIM connection and retry."),
+        )
 
-        composeRule
-            .onNodeWithTag("banner_dismiss_btn")
-            .assertIsDisplayed()
-            .assertHasClickAction()
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
+        assertActionButtonOutsideLiveRegionAndClick("banner_retry_btn")
+        assertActionButtonOutsideLiveRegionAndClick("banner_dismiss_btn")
 
         assertEquals(1, retryClicks)
         assertEquals(1, dismissClicks)
+    }
+
+    @Test
+    fun interactiveTrailingContentScopesLiveRegionToStatusTextOnly() {
+        var trailingClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                AccessibleStatusBanner(
+                    message = "Default SMS access is required to send messages.",
+                    severity = AccessibleStatusBannerSeverity.Warning,
+                    hasInteractiveTrailingContent = true,
+                    statusTextTestTag = "banner_trailing_status",
+                    trailingContent = {
+                        Button(
+                            onClick = { trailingClicks += 1 },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("banner_trailing_btn"),
+                        ) {
+                            Text("Enable")
+                        }
+                    },
+                    modifier = Modifier.testTag("banner_interactive_trailing"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val outerNode =
+            composeRule
+                .onNodeWithTag("banner_interactive_trailing")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertNull(
+            "Outer Surface must not carry LiveRegion when hasInteractiveTrailingContent is true",
+            outerNode.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+
+        composeRule
+            .onNodeWithTag("banner_trailing_status")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        val trailingBtnNode =
+            composeRule
+                .onNodeWithTag("banner_trailing_btn")
+                .assertIsDisplayed()
+                .assertHasClickAction()
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+        assertNull(
+            "Interactive trailing button must not carry LiveRegion",
+            trailingBtnNode.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        composeRule.onNodeWithTag("banner_trailing_btn").performClick()
+        assertEquals(1, trailingClicks)
     }
 
     @Test
@@ -218,26 +279,17 @@ class AccessibleStatusBannerTest {
         }
         composeRule.waitForIdle()
 
+        assertTagHasNoLiveRegion(
+            "shared_error_banner",
+            "Outer RetryDismissErrorBanner Surface must not carry LiveRegion when actions exist",
+        )
         composeRule
-            .onNodeWithTag("shared_error_banner")
+            .onNodeWithText("Unable to complete action right now.")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
 
-        composeRule
-            .onNodeWithTag("shared_error_retry")
-            .assertIsDisplayed()
-            .assertHasClickAction()
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
-
-        composeRule
-            .onNodeWithTag("shared_error_dismiss")
-            .assertIsDisplayed()
-            .assertHasClickAction()
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
+        assertActionButtonOutsideLiveRegionAndClick("shared_error_retry", requireMinWidth = true)
+        assertActionButtonOutsideLiveRegionAndClick("shared_error_dismiss", requireMinWidth = true)
 
         assertEquals(1, retryClicks)
         assertEquals(1, dismissClicks)
@@ -251,6 +303,32 @@ class AccessibleStatusBannerTest {
             .assertIsDisplayed()
             .performClick()
         assertEquals(2, dismissClicks)
+    }
+
+    private fun assertTagHasNoLiveRegion(
+        tag: String,
+        message: String,
+    ) {
+        val node = composeRule.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
+        assertNull(message, node.config.getOrNull(SemanticsProperties.LiveRegion))
+    }
+
+    private fun assertActionButtonOutsideLiveRegionAndClick(
+        tag: String,
+        requireMinWidth: Boolean = false,
+    ) {
+        val interaction =
+            composeRule
+                .onNodeWithTag(tag)
+                .assertIsDisplayed()
+                .assertHasClickAction()
+                .assertHeightIsAtLeast(48.dp)
+        if (requireMinWidth) {
+            interaction.assertWidthIsAtLeast(48.dp)
+        }
+        val node = interaction.fetchSemanticsNode()
+        assertNull("Action button $tag must not carry LiveRegion", node.config.getOrNull(SemanticsProperties.LiveRegion))
+        interaction.performClick()
     }
 
     @Test
