@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -344,11 +345,23 @@ object SmsDateFormatter {
         )
     private val DD_MM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH)
     private val D_M_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d-M-yyyy", Locale.ENGLISH)
-    private val DD_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH)
-    private val D_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH)
-    private val DD_SPACE_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)
-    private val D_SPACE_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+    private val DD_MM_YY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yy", Locale.ENGLISH)
+    private val D_M_YY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d-M-yy", Locale.ENGLISH)
+    private val DD_MMM_YYYY_FMT: DateTimeFormatter = caseInsensitiveFormatter("dd-MMM-yyyy")
+    private val D_MMM_YYYY_FMT: DateTimeFormatter = caseInsensitiveFormatter("d-MMM-yyyy")
+    private val DD_MMM_YY_FMT: DateTimeFormatter = caseInsensitiveFormatter("dd-MMM-yy")
+    private val D_MMM_YY_FMT: DateTimeFormatter = caseInsensitiveFormatter("d-MMM-yy")
+    private val DD_SPACE_MMM_YYYY_FMT: DateTimeFormatter = caseInsensitiveFormatter("dd MMM yyyy")
+    private val D_SPACE_MMM_YYYY_FMT: DateTimeFormatter = caseInsensitiveFormatter("d MMM yyyy")
+    private val DD_SPACE_MMM_YY_FMT: DateTimeFormatter = caseInsensitiveFormatter("dd MMM yy")
+    private val D_SPACE_MMM_YY_FMT: DateTimeFormatter = caseInsensitiveFormatter("d MMM yy")
     private val YYYY_MM_DD_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ENGLISH)
+
+    private fun caseInsensitiveFormatter(pattern: String): DateTimeFormatter =
+        DateTimeFormatterBuilder()
+            .parseCaseInsensitive()
+            .appendPattern(pattern)
+            .toFormatter(Locale.ENGLISH)
 
     fun formatDayMonth(epochMillis: Long): String =
         Instant
@@ -441,6 +454,7 @@ object SmsDateFormatter {
     fun parseIndianDateToEpochMillis(
         dateToken: String,
         defaultYear: Int = 2026,
+        referenceEpochMillis: Long? = null,
     ): Long? {
         val cleaned =
             dateToken
@@ -450,7 +464,11 @@ object SmsDateFormatter {
                 .replace(MULTI_SPACE, " ")
         if (cleaned.isEmpty()) return null
 
-        val localDate = parseIndianLocalDate(cleaned, defaultYear) ?: return null
+        val referenceDate =
+            referenceEpochMillis?.let {
+                Instant.ofEpochMilli(it).atZone(INDIA_ZONE).toLocalDate()
+            }
+        val localDate = parseIndianLocalDate(cleaned, defaultYear, referenceDate) ?: return null
         return localDate
             .atTime(9, 0)
             .atZone(INDIA_ZONE)
@@ -461,14 +479,15 @@ object SmsDateFormatter {
     private fun parseIndianLocalDate(
         cleaned: String,
         defaultYear: Int,
+        referenceDate: LocalDate?,
     ): LocalDate? {
         val hasDash = '-' in cleaned
         val hasSpace = ' ' in cleaned
         if (hasDash && !hasSpace) {
-            return parseDashDate(cleaned, defaultYear)
+            return parseDashDate(cleaned, defaultYear, referenceDate)
         }
         if (hasSpace && !hasDash) {
-            return parseSpaceDate(cleaned, defaultYear)
+            return parseSpaceDate(cleaned, defaultYear, referenceDate)
         }
         return null
     }
@@ -476,49 +495,85 @@ object SmsDateFormatter {
     private fun parseDashDate(
         cleaned: String,
         defaultYear: Int,
+        referenceDate: LocalDate?,
     ): LocalDate? {
         val parts = cleaned.split('-')
         return when (parts.size) {
             3 -> {
-                val first = parts[0]
-                val second = parts[1]
-                val fmt =
-                    when {
-                        first.length == 4 -> YYYY_MM_DD_FMT
-                        second.isNotEmpty() && second.all { it in '0'..'9' } ->
-                            if (first.length == 2 && second.length == 2) DD_MM_YYYY_FMT else D_M_YYYY_FMT
-                        first.length == 2 -> DD_MMM_YYYY_FMT
-                        else -> D_MMM_YYYY_FMT
-                    }
+                val fmt = selectDashThreePartFormatter(parts[0], parts[1], parts[2])
                 runCatching { LocalDate.parse(cleaned, fmt) }.getOrNull()
             }
 
             2 -> {
                 val fmt = if (parts[0].length == 2) DD_MMM_YYYY_FMT else D_MMM_YYYY_FMT
-                runCatching { LocalDate.parse("$cleaned-$defaultYear", fmt) }.getOrNull()
+                parseYearLessDate(cleaned, '-', defaultYear, referenceDate, fmt)
             }
 
             else -> null
         }
     }
 
+    private fun selectDashThreePartFormatter(
+        first: String,
+        second: String,
+        third: String,
+    ): DateTimeFormatter {
+        if (first.length == 4) return YYYY_MM_DD_FMT
+        val isShortYear = third.length == 2
+        val isNumericMonth = second.isNotEmpty() && second.all { it in '0'..'9' }
+        return when {
+            isNumericMonth && isShortYear ->
+                if (first.length == 2 && second.length == 2) DD_MM_YY_FMT else D_M_YY_FMT
+            isNumericMonth ->
+                if (first.length == 2 && second.length == 2) DD_MM_YYYY_FMT else D_M_YYYY_FMT
+            isShortYear ->
+                if (first.length == 2) DD_MMM_YY_FMT else D_MMM_YY_FMT
+            else ->
+                if (first.length == 2) DD_MMM_YYYY_FMT else D_MMM_YYYY_FMT
+        }
+    }
+
     private fun parseSpaceDate(
         cleaned: String,
         defaultYear: Int,
+        referenceDate: LocalDate?,
     ): LocalDate? {
         val parts = cleaned.split(' ')
         return when (parts.size) {
             3 -> {
-                val fmt = if (parts[0].length == 2) DD_SPACE_MMM_YYYY_FMT else D_SPACE_MMM_YYYY_FMT
+                val isShortYear = parts[2].length == 2
+                val fmt =
+                    when {
+                        isShortYear && parts[0].length == 2 -> DD_SPACE_MMM_YY_FMT
+                        isShortYear -> D_SPACE_MMM_YY_FMT
+                        parts[0].length == 2 -> DD_SPACE_MMM_YYYY_FMT
+                        else -> D_SPACE_MMM_YYYY_FMT
+                    }
                 runCatching { LocalDate.parse(cleaned, fmt) }.getOrNull()
             }
 
             2 -> {
                 val fmt = if (parts[0].length == 2) DD_SPACE_MMM_YYYY_FMT else D_SPACE_MMM_YYYY_FMT
-                runCatching { LocalDate.parse("$cleaned $defaultYear", fmt) }.getOrNull()
+                parseYearLessDate(cleaned, ' ', defaultYear, referenceDate, fmt)
             }
 
             else -> null
         }
+    }
+
+    private fun parseYearLessDate(
+        cleaned: String,
+        separator: Char,
+        defaultYear: Int,
+        referenceDate: LocalDate?,
+        formatter: DateTimeFormatter,
+    ): LocalDate? {
+        val candidate =
+            runCatching { LocalDate.parse("$cleaned$separator$defaultYear", formatter) }.getOrNull()
+                ?: return null
+        if (referenceDate != null && candidate.isBefore(referenceDate)) {
+            return runCatching { LocalDate.parse("$cleaned$separator${defaultYear + 1}", formatter) }.getOrNull()
+        }
+        return candidate
     }
 }
