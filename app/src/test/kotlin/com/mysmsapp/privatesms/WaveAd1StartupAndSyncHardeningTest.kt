@@ -13,8 +13,11 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ProviderBackedAddressIdProjection
+import com.mysmsapp.privatesms.core.database.ProviderBackedThreadIdProjection
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -175,6 +178,170 @@ class WaveAd1StartupAndSyncHardeningTest {
                 )
             assertTrue(missingThread.isEmpty())
             assertEquals(1, fullReconcileCalls.get())
+        }
+
+    @Test
+    fun resolveThreadsMetaIdsBounded_batchesCaseInsensitiveFallbackAddresses_preservesThreadIsolation_andAvoidsFullRowQueries() =
+        runBlocking {
+            val vaultDao = database.vaultTrashDao()
+            val thread10Id =
+                vaultDao.insertMessageMeta(
+                    sampleMeta(providerId = 101L, threadId = 10L, address = "+15550100"),
+                )
+            // Same sender on a different thread must remain isolated when threadId = 10L is requested.
+            vaultDao.insertMessageMeta(
+                sampleMeta(providerId = 102L, threadId = 20L, address = "+15550100"),
+            )
+            val hdfcUpperId =
+                vaultDao.insertMessageMeta(
+                    sampleMeta(providerId = 103L, threadId = 30L, address = "AD-HDFCBK-T"),
+                )
+            val hdfcLowerId =
+                vaultDao.insertMessageMeta(
+                    sampleMeta(providerId = 104L, threadId = 31L, address = "ad-hdfcbk-t"),
+                )
+            val iciciId =
+                vaultDao.insertMessageMeta(
+                    sampleMeta(providerId = 105L, threadId = 40L, address = "VM-ICICIB-S"),
+                )
+            // VAULT_OWNED and TRASH_OWNED rows must never be returned.
+            vaultDao.insertMessageMeta(
+                sampleMeta(
+                    providerId = 106L,
+                    threadId = 10L,
+                    address = "+15550100",
+                    storageState = MessageStorageState.VAULT_OWNED,
+                ),
+            )
+            vaultDao.insertMessageMeta(
+                sampleMeta(
+                    providerId = 107L,
+                    threadId = 40L,
+                    address = "VM-ICICIB-S",
+                    storageState = MessageStorageState.TRASH_OWNED,
+                ),
+            )
+
+            val countingDao = CountingBoundedMessageQueryDao(database.boundedMessageQueryDao())
+            val fullReconcileCalls = AtomicInteger(0)
+            val resolved =
+                resolveThreadsMetaIdsBounded(
+                    boundedMessageQueryDao = countingDao,
+                    threads =
+                        listOf(
+                            sampleThreadSummary(threadId = 10L, address = "+15550100"),
+                            sampleThreadSummary(threadId = -1L, address = " aD-hDfCbK-t "),
+                            sampleThreadSummary(threadId = -1L, address = "vm-icicib-s"),
+                            sampleThreadSummary(threadId = -1L, address = "AD-HDFCBK-T"),
+                        ),
+                    reconcileFull = { fullReconcileCalls.incrementAndGet() },
+                )
+
+            assertEquals(setOf(thread10Id, hdfcUpperId, hdfcLowerId, iciciId), resolved.toSet())
+            assertEquals(0, fullReconcileCalls.get())
+            assertEquals(listOf(listOf(10L)), countingDao.threadIdQueryBatches)
+            assertEquals(1, countingDao.addressQueryBatches.size)
+            assertEquals(2, countingDao.addressQueryBatches.single().size)
+            assertEquals(0, countingDao.legacyFullRowQueries)
+        }
+
+    @Test
+    fun resolveThreadsMetaIdsBounded_chunksThreadIdsAndFallbackAddressesAt500() =
+        runBlocking {
+            val vaultDao = database.vaultTrashDao()
+            val expectedIds = HashSet<Long>(1010)
+            val threads = ArrayList<InboxThreadSummary>(1010)
+
+            for (i in 1..505) {
+                val threadId = i.toLong()
+                val address = "+1555${i.toString().padStart(6, '0')}"
+                expectedIds +=
+                    vaultDao.insertMessageMeta(
+                        sampleMeta(providerId = i.toLong(), threadId = threadId, address = address),
+                    )
+                threads += sampleThreadSummary(threadId = threadId, address = address)
+            }
+            for (i in 1..505) {
+                val address = "VM-BATCH-${i.toString().padStart(4, '0')}"
+                expectedIds +=
+                    vaultDao.insertMessageMeta(
+                        sampleMeta(
+                            providerId = 10_000L + i,
+                            threadId = 10_000L + i,
+                            address = address,
+                        ),
+                    )
+                threads += sampleThreadSummary(threadId = -1L, address = address.lowercase())
+            }
+
+            val countingDao = CountingBoundedMessageQueryDao(database.boundedMessageQueryDao())
+            val fullReconcileCalls = AtomicInteger(0)
+            val resolved =
+                resolveThreadsMetaIdsBounded(
+                    boundedMessageQueryDao = countingDao,
+                    threads = threads,
+                    reconcileFull = { fullReconcileCalls.incrementAndGet() },
+                )
+
+            assertEquals(expectedIds, resolved.toSet())
+            assertEquals(0, fullReconcileCalls.get())
+            assertEquals(listOf(500, 5), countingDao.threadIdQueryBatches.map { it.size })
+            assertEquals(listOf(500, 5), countingDao.addressQueryBatches.map { it.size })
+            assertEquals(0, countingDao.legacyFullRowQueries)
+        }
+
+    @Test
+    fun resolveThreadsMetaIdsBounded_reQueriesOnlyMissingTargetsAfterSingleReconcile() =
+        runBlocking {
+            val vaultDao = database.vaultTrashDao()
+            val presentThreadId =
+                vaultDao.insertMessageMeta(
+                    sampleMeta(providerId = 201L, threadId = 10L, address = "+15550100"),
+                )
+            val presentAddressId =
+                vaultDao.insertMessageMeta(
+                    sampleMeta(providerId = 202L, threadId = 30L, address = "VM-PRESENT-1"),
+                )
+
+            var syncedThreadId = -1L
+            var syncedAddressId = -1L
+            val fullReconcileCalls = AtomicInteger(0)
+            val countingDao = CountingBoundedMessageQueryDao(database.boundedMessageQueryDao())
+
+            val resolved =
+                resolveThreadsMetaIdsBounded(
+                    boundedMessageQueryDao = countingDao,
+                    threads =
+                        listOf(
+                            sampleThreadSummary(threadId = 10L, address = "+15550100"),
+                            sampleThreadSummary(threadId = 99L, address = "+15550099"),
+                            sampleThreadSummary(threadId = -1L, address = "vm-present-1"),
+                            sampleThreadSummary(threadId = -1L, address = "vm-missing-2"),
+                        ),
+                    reconcileFull = {
+                        fullReconcileCalls.incrementAndGet()
+                        syncedThreadId =
+                            vaultDao.insertMessageMeta(
+                                sampleMeta(providerId = 203L, threadId = 99L, address = "+15550099"),
+                            )
+                        syncedAddressId =
+                            vaultDao.insertMessageMeta(
+                                sampleMeta(providerId = 204L, threadId = 40L, address = "VM-MISSING-2"),
+                            )
+                    },
+                )
+
+            assertEquals(1, fullReconcileCalls.get())
+            assertEquals(
+                setOf(presentThreadId, presentAddressId, syncedThreadId, syncedAddressId),
+                resolved.toSet(),
+            )
+            assertEquals(listOf(listOf(10L, 99L), listOf(99L)), countingDao.threadIdQueryBatches)
+            assertEquals(
+                listOf(listOf("vm-present-1", "vm-missing-2"), listOf("vm-missing-2")),
+                countingDao.addressQueryBatches,
+            )
+            assertEquals(0, countingDao.legacyFullRowQueries)
         }
 
     @Test
@@ -433,14 +600,44 @@ class WaveAd1StartupAndSyncHardeningTest {
         )
     }
 
+    private class CountingBoundedMessageQueryDao(
+        private val delegate: BoundedMessageQueryDao,
+    ) : BoundedMessageQueryDao by delegate {
+        val threadIdQueryBatches = mutableListOf<List<Long>>()
+        val addressQueryBatches = mutableListOf<List<String>>()
+        var legacyFullRowQueries: Int = 0
+            private set
+
+        override suspend fun getProviderBackedIdsByThreadIds(threadIds: List<Long>): List<ProviderBackedThreadIdProjection> {
+            threadIdQueryBatches += threadIds.toList()
+            return delegate.getProviderBackedIdsByThreadIds(threadIds)
+        }
+
+        override suspend fun getProviderBackedIdsByAddresses(addresses: List<String>): List<ProviderBackedAddressIdProjection> {
+            addressQueryBatches += addresses.toList()
+            return delegate.getProviderBackedIdsByAddresses(addresses)
+        }
+
+        override suspend fun getProviderBackedByThreadIds(threadIds: List<Long>): List<MessageMetaEntity> {
+            legacyFullRowQueries++
+            return delegate.getProviderBackedByThreadIds(threadIds)
+        }
+
+        override suspend fun getProviderBackedByAddress(address: String): List<MessageMetaEntity> {
+            legacyFullRowQueries++
+            return delegate.getProviderBackedByAddress(address)
+        }
+    }
+
     private fun sampleMeta(
         providerId: Long,
         protocol: MessageProtocol = MessageProtocol.SMS,
         threadId: Long,
         address: String,
+        storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
     ): MessageMetaEntity =
         MessageMetaEntity(
-            storageState = MessageStorageState.PROVIDER_BACKED,
+            storageState = storageState,
             protocol = protocol,
             providerMessageId = providerId,
             threadId = threadId,

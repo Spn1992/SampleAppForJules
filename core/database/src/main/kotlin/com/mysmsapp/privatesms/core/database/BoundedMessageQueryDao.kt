@@ -16,6 +16,20 @@ data class ProviderBackedSearchRow(
     val searchableBody: String? = null,
 )
 
+data class ProviderBackedThreadIdProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+)
+
+data class ProviderBackedAddressIdProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "address")
+    val address: String,
+)
+
 /**
  * Bounded 100k-scale SQLite queries for `message_meta` and `message_search_fts`.
  *
@@ -333,6 +347,12 @@ interface BoundedMessageQueryDao {
     @Query(GET_PROVIDER_BACKED_BY_ADDRESS_SQL)
     suspend fun getProviderBackedByAddress(address: String): List<MessageMetaEntity>
 
+    @Query(GET_PROVIDER_BACKED_IDS_BY_THREAD_IDS_SQL)
+    suspend fun getProviderBackedIdsByThreadIds(threadIds: List<Long>): List<ProviderBackedThreadIdProjection>
+
+    @Query(GET_PROVIDER_BACKED_IDS_BY_ADDRESSES_SQL)
+    suspend fun getProviderBackedIdsByAddresses(addresses: List<String>): List<ProviderBackedAddressIdProjection>
+
     @Query(
         """
         SELECT * FROM inbox_thread_summaries
@@ -430,6 +450,20 @@ interface BoundedMessageQueryDao {
         WHERE storage_state = 'PROVIDER_BACKED'
           AND address = :address COLLATE NOCASE
         ORDER BY +timestamp_millis DESC, message_meta_id DESC
+        """
+
+        internal const val GET_PROVIDER_BACKED_IDS_BY_THREAD_IDS_SQL =
+            """
+        SELECT message_meta_id, thread_id FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND thread_id IN (:threadIds)
+        """
+
+        internal const val GET_PROVIDER_BACKED_IDS_BY_ADDRESSES_SQL =
+            """
+        SELECT message_meta_id, address FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND address IN (:addresses)
         """
 
         internal const val HAS_PROVIDER_BACKED_OLDER_THAN_FOR_THREAD_ID_SQL =
