@@ -69,16 +69,16 @@ internal object TravelAndEventSmartCardRules {
     }
 
     private fun extractFlight(ctx: ExtractionContext): ExtractedSmartCard? {
-        val airline = SmartCardParsingSupport.matchProvider(AIRLINE_MATCHERS, ctx.lower, ctx.entityCode)
+        val hasFlightKeyword = ctx.lower.contains("flight") || ctx.lower.contains("boarding")
         val flightCode =
             FLIGHT_CODE_REGEX
                 .find(ctx.body)
                 ?.value
                 ?.uppercase(Locale.ROOT)
                 ?.replace(" ", "-")
-        val hasAirlineOrCode = airline != null || flightCode != null
-        val hasFlightCue = ctx.lower.contains("flight") || ctx.lower.contains("boarding") || flightCode != null
-        if (!hasAirlineOrCode || !hasFlightCue) return null
+        if (!hasFlightKeyword && flightCode == null) return null
+        val airline = SmartCardParsingSupport.matchProvider(AIRLINE_MATCHERS, ctx.lower, ctx.entityCode)
+        if (airline == null && flightCode == null) return null
 
         val eventMillis =
             SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 7, 30, ctx.zoneId) ?: return null
@@ -107,8 +107,14 @@ internal object TravelAndEventSmartCardRules {
     }
 
     private fun extractBus(ctx: ExtractionContext): ExtractedSmartCard? {
-        val provider = SmartCardParsingSupport.matchProvider(BUS_MATCHERS, ctx.lower, ctx.entityCode)
-        if (provider == null && BUS_KEYWORDS.none { ctx.lower.contains(it) }) return null
+        val hasBusKeyword = BUS_KEYWORDS.any { ctx.lower.contains(it) }
+        val provider =
+            if (hasBusKeyword) {
+                null
+            } else {
+                SmartCardParsingSupport.matchProvider(BUS_MATCHERS, ctx.lower, ctx.entityCode)
+                    ?: return null
+            }
 
         val eventMillis =
             SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 8, 0, ctx.zoneId) ?: return null
@@ -119,7 +125,10 @@ internal object TravelAndEventSmartCardRules {
                 ?.get(1)
                 ?.uppercase(Locale.ROOT)
         val route = SmartCardParsingSupport.ROUTE_TO_REGEX.find(ctx.body)?.let { "${it.groupValues[1]} to ${it.groupValues[2]}" }
-        val resolvedProvider = provider ?: "Bus Operator"
+        val resolvedProvider =
+            provider
+                ?: SmartCardParsingSupport.matchProvider(BUS_MATCHERS, ctx.lower, ctx.entityCode)
+                ?: "Bus Operator"
         val title = route?.let { "$resolvedProvider Bus · $it" } ?: "$resolvedProvider Bus Trip"
         val confidence =
             if (ref != null || ctx.lower.contains("confirmed") || ctx.lower.contains("ticket")) {
@@ -170,10 +179,11 @@ internal object TravelAndEventSmartCardRules {
     }
 
     private fun extractMovie(ctx: ExtractionContext): ExtractedSmartCard? {
-        val provider = SmartCardParsingSupport.matchProvider(MOVIE_MATCHERS, ctx.lower, ctx.entityCode)
         val hasMovieSignal = MOVIE_SIGNALS.any { ctx.lower.contains(it) }
         val hasTicketSignal = hasMovieSignal || ctx.lower.contains("ticket") || ctx.lower.contains("seat")
-        if ((provider == null && !hasMovieSignal) || !hasTicketSignal) return null
+        if (!hasTicketSignal) return null
+        val provider = SmartCardParsingSupport.matchProvider(MOVIE_MATCHERS, ctx.lower, ctx.entityCode)
+        if (provider == null && !hasMovieSignal) return null
 
         val eventMillis =
             SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 18, 0, ctx.zoneId) ?: return null
