@@ -3,8 +3,9 @@ package com.mysmsapp.privatesms.feature.backup
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -44,7 +45,11 @@ class WaveQ4BackupA11yTest {
         composeRule
             .onNodeWithTag("status_feedback_text")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("status_feedback_text")) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive),
+            ).assertIsDisplayed()
     }
 
     @Test
@@ -62,7 +67,11 @@ class WaveQ4BackupA11yTest {
         composeRule
             .onNodeWithTag("recovery_auth_error_banner")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("recovery_auth_error_banner")) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive),
+            ).assertIsDisplayed()
     }
 
     @Test
@@ -88,7 +97,11 @@ class WaveQ4BackupA11yTest {
         composeRule
             .onNodeWithTag("drive_restore_error_box")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("drive_restore_error_box")) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive),
+            ).assertIsDisplayed()
     }
 
     @Test
@@ -111,6 +124,10 @@ class WaveQ4BackupA11yTest {
         composeRule
             .onNodeWithTag("drive_restore_empty_box")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("drive_restore_empty_box")) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
     }
 }

@@ -19,17 +19,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialog
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogCopy
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogTags
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConversationSummary
@@ -86,6 +90,7 @@ internal fun PreBackupEstimateSection(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val calculatingLabel = stringResource(R.string.backup_estimate_calculating)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -95,10 +100,11 @@ internal fun PreBackupEstimateSection(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
                 )
-                if (isCalculating) {
+                if (isCalculating && estimate != null) {
                     AccessibleProgressIndicator(
-                        contentDescription = stringResource(R.string.backup_estimate_calculating),
+                        contentDescription = calculatingLabel,
                         variant = AccessibleProgressIndicatorVariant.Circular,
                         strokeWidth = 2.dp,
                         modifier =
@@ -110,60 +116,87 @@ internal fun PreBackupEstimateSection(
             }
             when {
                 isCalculating && estimate == null -> {
-                    Text(
-                        text = stringResource(R.string.backup_estimate_calculating),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                estimate != null -> {
-                    val attachmentBytesLabel = formatBackupEstimateBytes(estimate.estimatedAttachmentBytes, locale)
-                    val totalSizeLabel = formatBackupEstimateBytes(estimate.estimatedTotalArchiveBytes, locale)
-                    Text(
-                        text =
-                            stringResource(
-                                R.string.backup_estimate_counts_summary,
-                                estimate.smsCount,
-                                estimate.mmsCount,
-                                estimate.mmsAttachmentCount,
-                                attachmentBytesLabel,
-                            ),
+                    Row(
                         modifier =
                             Modifier
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag(BackupScopeTestTags.ESTIMATE_COUNTS_TEXT),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.backup_estimate_total_size, totalSizeLabel),
-                        modifier = Modifier.testTag(BackupScopeTestTags.ESTIMATE_TOTAL_SIZE_TEXT),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    if (estimate.isScopeFiltered) {
+                                .fillMaxWidth()
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                }.testTag(BackupScopeTestTags.ESTIMATE_LOADING),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AccessibleProgressIndicator(
+                            contentDescription = calculatingLabel,
+                            variant = AccessibleProgressIndicatorVariant.Circular,
+                            strokeWidth = 2.dp,
+                            modifier =
+                                Modifier
+                                    .size(14.dp)
+                                    .decorativeSemantics(),
+                        )
                         Text(
-                            text = stringResource(R.string.backup_estimate_scoped_datasets_note),
-                            modifier = Modifier.testTag(BackupScopeTestTags.ESTIMATE_SCOPE_NOTE),
+                            text = calculatingLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+                estimate != null -> {
+                    val attachmentBytesLabel = formatBackupEstimateBytes(estimate.estimatedAttachmentBytes, locale)
+                    val totalSizeLabel = formatBackupEstimateBytes(estimate.estimatedTotalArchiveBytes, locale)
                     val availableBytes = estimate.availableStorageBytes
-                    if (availableBytes != null) {
-                        val availableLabel = formatBackupEstimateBytes(availableBytes, locale)
+                    val availableLabel = availableBytes?.let { formatBackupEstimateBytes(it, locale) }
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                },
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Text(
-                            text = stringResource(R.string.backup_estimate_available_space, availableLabel),
+                            text =
+                                stringResource(
+                                    R.string.backup_estimate_counts_summary,
+                                    estimate.smsCount,
+                                    estimate.mmsCount,
+                                    estimate.mmsAttachmentCount,
+                                    attachmentBytesLabel,
+                                ),
+                            modifier = Modifier.testTag(BackupScopeTestTags.ESTIMATE_COUNTS_TEXT),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
-                        if (estimate.isLowStorageWarning) {
-                            LowStorageWarningBanner(
-                                estimatedSizeLabel = totalSizeLabel,
-                                availableSizeLabel = availableLabel,
+                        Text(
+                            text = stringResource(R.string.backup_estimate_total_size, totalSizeLabel),
+                            modifier = Modifier.testTag(BackupScopeTestTags.ESTIMATE_TOTAL_SIZE_TEXT),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (estimate.isScopeFiltered) {
+                            Text(
+                                text = stringResource(R.string.backup_estimate_scoped_datasets_note),
+                                modifier = Modifier.testTag(BackupScopeTestTags.ESTIMATE_SCOPE_NOTE),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (availableLabel != null) {
+                            Text(
+                                text = stringResource(R.string.backup_estimate_available_space, availableLabel),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (availableLabel != null && estimate.isLowStorageWarning) {
+                        LowStorageWarningBanner(
+                            estimatedSizeLabel = totalSizeLabel,
+                            availableSizeLabel = availableLabel,
+                        )
                     }
                 }
                 hasError -> {
@@ -187,38 +220,20 @@ private fun LowStorageWarningBanner(
     estimatedSizeLabel: String,
     availableSizeLabel: String,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        shape = MaterialTheme.shapes.small,
+    AccessibleStatusBanner(
+        title = stringResource(R.string.backup_estimate_low_storage_title),
+        message =
+            stringResource(
+                R.string.backup_estimate_low_storage_body,
+                estimatedSizeLabel,
+                availableSizeLabel,
+            ),
+        severity = AccessibleStatusBannerSeverity.Warning,
         modifier =
             Modifier
-                .fillMaxWidth()
                 .padding(top = 4.dp)
                 .testTag(BackupScopeTestTags.ESTIMATE_LOW_STORAGE_WARNING),
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.backup_estimate_low_storage_title),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            Text(
-                text =
-                    stringResource(
-                        R.string.backup_estimate_low_storage_body,
-                        estimatedSizeLabel,
-                        availableSizeLabel,
-                    ),
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-        }
-    }
+    )
 }
 
 @Composable

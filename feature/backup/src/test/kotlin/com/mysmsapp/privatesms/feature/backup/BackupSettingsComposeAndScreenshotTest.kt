@@ -541,6 +541,10 @@ class BackupSettingsComposeAndScreenshotTest {
             .onNodeWithTag("status_feedback_text")
             .performScrollTo()
             .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Encrypted backup completed cleanly.")
+            .performScrollTo()
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 

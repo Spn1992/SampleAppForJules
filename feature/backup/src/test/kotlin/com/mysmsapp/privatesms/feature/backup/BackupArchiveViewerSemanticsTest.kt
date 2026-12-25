@@ -147,13 +147,22 @@ class BackupArchiveViewerSemanticsTest {
             composeRule
                 .onNodeWithTag(BackupArchiveViewerTestTags.VAULT_LOCKED_BANNER)
                 .assertIsDisplayed()
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
                 .fetchSemanticsNode()
 
+        assertNull(
+            "Outer vault-locked banner must not carry LiveRegion when Unlock Vault action button is present",
+            bannerNode.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
         assertNull(
             "Outer vault-locked banner must not absorb Unlock Vault button click semantics",
             bannerNode.config.getOrNull(SemanticsActions.OnClick),
         )
+
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(BackupArchiveViewerTestTags.VAULT_LOCKED_BANNER)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
 
         composeRule
             .onNode(

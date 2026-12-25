@@ -20,6 +20,8 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -151,7 +153,12 @@ class WaveR5AppUxPolishA11yL10nTest {
 
             composeRule
                 .onNodeWithTag(InboxTestTags.VAULT_STATUS_BANNER)
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+                .assertIsDisplayed()
+            composeRule
+                .onNode(
+                    hasAnyAncestor(hasTestTag(InboxTestTags.VAULT_STATUS_BANNER)) and
+                        SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive),
+                ).assertIsDisplayed()
             composeRule
                 .onNodeWithContentDescription("Sorting messages in the background")
                 .assertIsDisplayed()
