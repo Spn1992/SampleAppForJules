@@ -11,11 +11,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -210,6 +213,8 @@ class AwayModeSettingsUiAndViewModelTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag(AwayModeTestTags.CARD).assertIsDisplayed()
             composeRule.onNodeWithTag(AwayModeTestTags.ENABLE_SWITCH).assertIsOff()
+            composeRule.onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE).assertIsDisplayed()
+            composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).assertDoesNotExist()
 
             // Toggling ON before cost confirmation opens the carrier SMS cost confirmation dialog
             composeRule.onNodeWithTag(AwayModeTestTags.ENABLE_SWITCH).performClick()
@@ -217,7 +222,7 @@ class AwayModeSettingsUiAndViewModelTest {
             composeRule.onNodeWithTag(AwayModeTestTags.COST_DIALOG).assertIsDisplayed()
             assertFalse(viewModel.uiState.value.awayModeSettings.isEnabled)
 
-            // Confirming enables Away Mode, records cost acknowledgment, and notifies status bar
+            // Confirming enables Away Mode, records cost acknowledgment, notifies status bar, and auto-expands sections
             composeRule.onNodeWithTag(AwayModeTestTags.COST_DIALOG_CONFIRM).performClick()
             advanceUntilIdle()
             composeRule.waitForIdle()
@@ -225,6 +230,7 @@ class AwayModeSettingsUiAndViewModelTest {
             assertTrue(viewModel.uiState.value.awayModeSettings.carrierCostAcknowledged)
             assertEquals(true, statusNotifier.lastShown?.isEnabled)
             composeRule.onNodeWithTag(AwayModeTestTags.ENABLE_SWITCH).assertIsOn()
+            composeRule.onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE).assertDoesNotExist()
 
             // Switch to Vacation preset and save custom message
             composeRule
@@ -487,5 +493,270 @@ class AwayModeSettingsUiAndViewModelTest {
         override suspend fun deleteByKey(key: String) {
             state.value = state.value - key
         }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AwayModeDiscardAndDisclosureTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun `disabled away mode hides secondary sections until disclosure toggle or enable`() {
+        var settingsState by mutableStateOf(
+            AwayModeSettings(
+                isEnabled = false,
+                carrierCostAcknowledged = true,
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsAwayModeCard(
+                        settings = settingsState,
+                        activeSims = emptyList(),
+                        onToggleEnabled = { enabled -> settingsState = settingsState.copy(isEnabled = enabled) },
+                        onConfirmCarrierCostAndEnable = {},
+                        onSelectPreset = {},
+                        onSavePresetMessage = { _, _ -> },
+                        onSetExpiryDurationMinutes = {},
+                        onSelectAudienceScope = {},
+                        onAddDoNotReplyExclusion = {},
+                        onRemoveDoNotReplyExclusion = {},
+                        onSelectCooldownMinutes = {},
+                        onTogglePauseWhileRoaming = {},
+                        onToggleSimEnabled = { _, _ -> },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AwayModeTestTags.ENABLE_SWITCH).assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.COST_NOTICE).assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE).assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).assertDoesNotExist()
+        composeRule.onNodeWithTag(AwayModeTestTags.EXPIRY_MANUAL).assertDoesNotExist()
+        composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_INPUT).assertDoesNotExist()
+        composeRule.onNodeWithTag(AwayModeTestTags.ROAMING_SWITCH).assertDoesNotExist()
+        composeRule.onNodeWithTag(AwayModeTestTags.SAFETY_SUMMARY).assertDoesNotExist()
+
+        // Tapping disclosure toggle expands sections while still disabled
+        composeRule.onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.SAFETY_SUMMARY).performScrollTo().assertIsDisplayed()
+
+        // Tapping disclosure toggle again collapses sections
+        composeRule.onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).assertDoesNotExist()
+
+        // Enabling Away Mode automatically expands all sections
+        composeRule.onNodeWithTag(AwayModeTestTags.ENABLE_SWITCH).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE).assertDoesNotExist()
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.SAFETY_SUMMARY).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `switching presets with unsaved message prompts discard and preserves exclusion draft`() {
+        var settingsState by mutableStateOf(
+            AwayModeSettings(
+                isEnabled = true,
+                carrierCostAcknowledged = true,
+                activePreset = AwayModePreset.DRIVING,
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsAwayModeCard(
+                        settings = settingsState,
+                        activeSims = emptyList(),
+                        onToggleEnabled = {},
+                        onConfirmCarrierCostAndEnable = {},
+                        onSelectPreset = { preset -> settingsState = settingsState.copy(activePreset = preset) },
+                        onSavePresetMessage = { _, _ -> },
+                        onSetExpiryDurationMinutes = {},
+                        onSelectAudienceScope = {},
+                        onAddDoNotReplyExclusion = {},
+                        onRemoveDoNotReplyExclusion = {},
+                        onSelectCooldownMinutes = {},
+                        onTogglePauseWhileRoaming = {},
+                        onToggleSimEnabled = { _, _ -> },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Enter unsaved message draft and unsaved exclusion draft
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).performTextInput("Unsaved driving reply")
+        composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_INPUT).performScrollTo().performTextInput("+14155550123")
+        composeRule.waitForIdle()
+
+        // Tapping Vacation preset opens discard dialog
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.presetOption(AwayModePreset.VACATION))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.PRESET_DISCARD_DIALOG).assertIsDisplayed()
+        assertEquals(AwayModePreset.DRIVING, settingsState.activePreset)
+
+        // Keep editing preserves draft and active preset
+        composeRule.onNodeWithTag(AwayModeTestTags.PRESET_DISCARD_KEEP_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.PRESET_DISCARD_DIALOG).assertDoesNotExist()
+        assertEquals(AwayModePreset.DRIVING, settingsState.activePreset)
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT)
+            .performScrollTo()
+            .assertTextContains("Unsaved driving reply")
+
+        // Confirming discard switches preset without clearing exclusion draft
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.presetOption(AwayModePreset.VACATION))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.PRESET_DISCARD_CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(AwayModePreset.VACATION, settingsState.activePreset)
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.presetOption(AwayModePreset.VACATION))
+            .performScrollTo()
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.EXCLUSION_INPUT)
+            .performScrollTo()
+            .assertTextContains("+14155550123")
+    }
+
+    @Test
+    fun `auto reply subscreen guards back navigation for unsaved drafts and clears after save or add`() {
+        var awayState by mutableStateOf(
+            AwayModeSettings(
+                isEnabled = true,
+                carrierCostAcknowledged = true,
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsScreen(
+                    uiState =
+                        SettingsUiState(
+                            installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+                            isSmsRoleHeld = true,
+                            isNotificationsGranted = true,
+                            awayModeSettings = awayState,
+                        ),
+                    onBackClick = {},
+                    onRestoreDefaultSmsClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onSaveAwayModePresetMessage = { preset, text ->
+                        awayState = awayState.copy(presetMessages = awayState.presetMessages + (preset to text.trim()))
+                    },
+                    onAddAwayModeDoNotReplyExclusion = { number ->
+                        awayState = awayState.copy(doNotReplyExclusions = awayState.doNotReplyExclusions + number)
+                    },
+                )
+            }
+        }
+
+        // Open Messaging -> Auto-Reply
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_REPLY).performClick()
+        composeRule.waitForIdle()
+
+        // Clean state navigates back without dialog
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SUBSCREEN_BACK_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_DIALOG).assertDoesNotExist()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_REPLY).performClick()
+        composeRule.waitForIdle()
+
+        // Dirty message draft blocks top-bar Back and system Back until saved
+        composeRule.scrollToSettingsTag(AwayModeTestTags.MESSAGE_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).performTextInput("Custom away message")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SUBSCREEN_BACK_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_KEEP_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_KEEP_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // Saving clears dirty flag so Back succeeds without prompt
+        composeRule.scrollToSettingsTag(AwayModeTestTags.MESSAGE_SAVE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SUBSCREEN_BACK_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_DIALOG).assertDoesNotExist()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_REPLY).performClick()
+        composeRule.waitForIdle()
+
+        // Dirty exclusion draft blocks Back until added, and Discard exits cleanly
+        composeRule.scrollToSettingsTag(AwayModeTestTags.EXCLUSION_INPUT).performTextInput("+14155550188")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SUBSCREEN_BACK_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_KEEP_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.scrollToSettingsTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SUBSCREEN_BACK_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_DIALOG).assertDoesNotExist()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_REPLY).performClick()
+        composeRule.waitForIdle()
+
+        // Confirming discard on system Back returns to Messaging sub-screen
+        composeRule.scrollToSettingsTag(AwayModeTestTags.EXCLUSION_INPUT).performTextInput("+14155550177")
+        composeRule.waitForIdle()
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.CARD).assertDoesNotExist()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_REPLY).assertIsDisplayed()
     }
 }

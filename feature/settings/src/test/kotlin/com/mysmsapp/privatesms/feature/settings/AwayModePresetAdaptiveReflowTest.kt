@@ -72,7 +72,7 @@ class AwayModePresetAdaptiveReflowTest {
                     Box(modifier = Modifier.width(containerWidthDp).testTag("away_card_container")) {
                         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                             SettingsAwayModeCard(
-                                settings = AwayModeSettings(),
+                                settings = AwayModeSettings(isEnabled = true),
                                 activeSims = emptyList(),
                                 onToggleEnabled = {},
                                 onConfirmCarrierCostAndEnable = {},

@@ -24,10 +24,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,13 +41,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
@@ -56,6 +61,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 private val AWAY_MODE_EXPIRY_DATE_TIME_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
@@ -98,6 +104,13 @@ object AwayModeTestTags {
     const val EXCLUSION_ADD_BUTTON = "settings_away_mode_exclusion_add_button"
     const val ROAMING_SWITCH = "settings_away_mode_roaming_switch"
     const val SAFETY_SUMMARY = "settings_away_mode_safety_summary"
+    const val CONFIG_DISCLOSURE_TOGGLE = "settings_away_mode_config_disclosure_toggle"
+    const val PRESET_DISCARD_DIALOG = "settings_away_mode_preset_discard_dialog"
+    const val PRESET_DISCARD_CONFIRM_BUTTON = "settings_away_mode_preset_discard_confirm_button"
+    const val PRESET_DISCARD_KEEP_BUTTON = "settings_away_mode_preset_discard_keep_button"
+    const val BACK_DISCARD_DIALOG = "settings_away_mode_back_discard_dialog"
+    const val BACK_DISCARD_CONFIRM_BUTTON = "settings_away_mode_back_discard_confirm_button"
+    const val BACK_DISCARD_KEEP_BUTTON = "settings_away_mode_back_discard_keep_button"
 
     fun presetOption(preset: AwayModePreset): String = "settings_away_mode_preset_${preset.storageKey}"
 
@@ -129,34 +142,32 @@ internal fun SettingsAwayModeCard(
     onTogglePauseWhileRoaming: (Boolean) -> Unit,
     onToggleSimEnabled: (subscriptionId: Int, enabled: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onUnsavedChangesChanged: (Boolean) -> Unit = {},
 ) {
     var showCarrierCostDialog by remember { mutableStateOf(false) }
     var showCustomExpiryDialog by remember { mutableStateOf(false) }
-    var selectedExpiryChoice by remember {
-        mutableStateOf<AwayModeExpiryChoice>(
-            if (settings.expiresAtEpochMillis == null) {
-                AwayModeExpiryChoice.Manual
-            } else {
-                AwayModeExpiryChoice.Custom
-            },
-        )
-    }
-    LaunchedEffect(settings.expiresAtEpochMillis) {
-        if (settings.expiresAtEpochMillis == null) {
-            selectedExpiryChoice = AwayModeExpiryChoice.Manual
-        } else if (selectedExpiryChoice is AwayModeExpiryChoice.Manual) {
-            selectedExpiryChoice = AwayModeExpiryChoice.Custom
+    var pendingPresetSwitch by remember { mutableStateOf<AwayModePreset?>(null) }
+    var isConfigurationExpanded by remember { mutableStateOf(settings.isEnabled) }
+    LaunchedEffect(settings.isEnabled) {
+        if (settings.isEnabled) {
+            isConfigurationExpanded = true
         }
     }
-    val activeExpiryChoice =
-        when {
-            settings.expiresAtEpochMillis == null -> AwayModeExpiryChoice.Manual
-            selectedExpiryChoice is AwayModeExpiryChoice.Manual -> AwayModeExpiryChoice.Custom
-            else -> selectedExpiryChoice
-        }
+    val expiryChoiceState = rememberAwayModeExpiryChoiceState(settings.expiresAtEpochMillis)
+    val activeExpiryChoice = expiryChoiceState.activeChoiceFor(settings.expiresAtEpochMillis)
     val persistedMessage = settings.messageForPreset(settings.activePreset)
     var messageDraft by remember(settings.activePreset, persistedMessage) { mutableStateOf(persistedMessage) }
     var exclusionDraft by remember { mutableStateOf("") }
+    val isMessageDraftDirty = messageDraft.trim() != persistedMessage.trim()
+    val hasUnsavedChanges = isMessageDraftDirty || exclusionDraft.trim().isNotEmpty()
+    val latestOnUnsavedChangesChanged by rememberUpdatedState(onUnsavedChangesChanged)
+
+    LaunchedEffect(hasUnsavedChanges) {
+        latestOnUnsavedChangesChanged(hasUnsavedChanges)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnUnsavedChangesChanged(false) }
+    }
 
     SettingsCardSurface(
         modifier = modifier.testTag(AwayModeTestTags.CARD),
@@ -199,114 +210,334 @@ internal fun SettingsAwayModeCard(
                 )
             }
 
-            HorizontalDivider()
-            AwayModePresetSection(
-                activePreset = settings.activePreset,
-                messageDraft = messageDraft,
-                persistedMessage = persistedMessage,
-                onSelectPreset = onSelectPreset,
-                onMessageDraftChange = { updated ->
-                    messageDraft = updated.take(AwayModeSettings.MAX_REPLY_MESSAGE_LENGTH)
-                },
-                onSaveMessage = { onSavePresetMessage(settings.activePreset, messageDraft) },
-                onResetDefault = {
-                    val defaultText = settings.activePreset.defaultReplyText
-                    messageDraft = defaultText
-                    onSavePresetMessage(settings.activePreset, defaultText)
-                },
-            )
-
-            HorizontalDivider()
-            AwayModeExpirySection(
-                expiresAtEpochMillis = settings.expiresAtEpochMillis,
-                activeExpiryChoice = activeExpiryChoice,
-                onSetExpiryDurationMinutes = { minutes ->
-                    selectedExpiryChoice =
-                        if (minutes == null) {
-                            AwayModeExpiryChoice.Manual
-                        } else {
-                            AwayModeExpiryChoice.Preset(minutes)
-                        }
-                    onSetExpiryDurationMinutes(minutes)
-                },
-                onOpenCustomExpiryDialog = { showCustomExpiryDialog = true },
-            )
-
-            HorizontalDivider()
-            AwayModeAudienceAndExclusionsSection(
-                audienceScope = settings.audienceScope,
-                exclusions = settings.doNotReplyExclusions,
-                exclusionDraft = exclusionDraft,
-                onSelectAudienceScope = onSelectAudienceScope,
-                onExclusionDraftChange = { exclusionDraft = it },
-                onAddExclusion = {
-                    val trimmed = exclusionDraft.trim()
-                    if (trimmed.isNotEmpty()) {
-                        onAddDoNotReplyExclusion(trimmed)
-                        exclusionDraft = ""
-                    }
-                },
-                onRemoveExclusion = onRemoveDoNotReplyExclusion,
-            )
-
-            HorizontalDivider()
-            AwayModeCooldownSection(
-                cooldownMinutes = settings.cooldownMinutes,
-                onSelectCooldownMinutes = onSelectCooldownMinutes,
-            )
-
-            HorizontalDivider()
-            val roamingSwitchCd = stringResource(R.string.settings_auto_reply_roaming_switch_cd)
-            SettingsToggleRow(
-                title = stringResource(R.string.settings_auto_reply_roaming_title),
-                subtitle = stringResource(R.string.settings_auto_reply_roaming_subtitle),
-                checked = settings.pauseWhileRoaming,
-                onCheckedChange = onTogglePauseWhileRoaming,
-                modifier =
-                    Modifier
-                        .testTag(AwayModeTestTags.ROAMING_SWITCH)
-                        .semantics { contentDescription = roamingSwitchCd },
-            )
-
-            if (activeSims.size > 1) {
-                HorizontalDivider()
-                AwayModeDualSimSection(
-                    activeSims = activeSims,
-                    settings = settings,
-                    onToggleSimEnabled = onToggleSimEnabled,
+            if (!settings.isEnabled) {
+                AwayModeConfigDisclosureButton(
+                    isExpanded = isConfigurationExpanded,
+                    onToggle = { isConfigurationExpanded = !isConfigurationExpanded },
                 )
             }
 
-            HorizontalDivider()
-            Text(
-                text = stringResource(R.string.settings_auto_reply_safety_summary),
-                modifier = Modifier.testTag(AwayModeTestTags.SAFETY_SUMMARY),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (settings.isEnabled || isConfigurationExpanded) {
+                AwayModeConfigurationSections(
+                    settings = settings,
+                    activeSims = activeSims,
+                    activeExpiryChoice = activeExpiryChoice,
+                    persistedMessage = persistedMessage,
+                    messageDraft = messageDraft,
+                    exclusionDraft = exclusionDraft,
+                    onSelectPreset = { targetPreset ->
+                        handlePresetSelection(
+                            activePreset = settings.activePreset,
+                            targetPreset = targetPreset,
+                            isMessageDraftDirty = isMessageDraftDirty,
+                            onSelectPreset = onSelectPreset,
+                            onRequestDiscardConfirm = { pendingPresetSwitch = it },
+                        )
+                    },
+                    onMessageDraftChange = { updated ->
+                        messageDraft = updated.take(AwayModeSettings.MAX_REPLY_MESSAGE_LENGTH)
+                    },
+                    onSavePresetMessage = { onSavePresetMessage(settings.activePreset, messageDraft) },
+                    onResetDefault = {
+                        val defaultText = settings.activePreset.defaultReplyText
+                        messageDraft = defaultText
+                        onSavePresetMessage(settings.activePreset, defaultText)
+                    },
+                    onSetExpiryDurationMinutes = { minutes ->
+                        expiryChoiceState.selectDuration(minutes)
+                        onSetExpiryDurationMinutes(minutes)
+                    },
+                    onOpenCustomExpiryDialog = { showCustomExpiryDialog = true },
+                    onSelectAudienceScope = onSelectAudienceScope,
+                    onExclusionDraftChange = { exclusionDraft = it },
+                    onAddExclusion = {
+                        val trimmed = exclusionDraft.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onAddDoNotReplyExclusion(trimmed)
+                            exclusionDraft = ""
+                        }
+                    },
+                    onRemoveExclusion = onRemoveDoNotReplyExclusion,
+                    onSelectCooldownMinutes = onSelectCooldownMinutes,
+                    onTogglePauseWhileRoaming = onTogglePauseWhileRoaming,
+                    onToggleSimEnabled = onToggleSimEnabled,
+                )
+            }
         }
     }
 
+    AwayModeDialogs(
+        showCarrierCostDialog = showCarrierCostDialog,
+        showCustomExpiryDialog = showCustomExpiryDialog,
+        pendingPresetSwitch = pendingPresetSwitch,
+        onConfirmCarrierCost = {
+            showCarrierCostDialog = false
+            onConfirmCarrierCostAndEnable()
+        },
+        onDismissCarrierCost = { showCarrierCostDialog = false },
+        onConfirmCustomExpiryMinutes = { minutes ->
+            showCustomExpiryDialog = false
+            expiryChoiceState.selectCustom()
+            onSetExpiryDurationMinutes(minutes)
+        },
+        onDismissCustomExpiry = { showCustomExpiryDialog = false },
+        onConfirmPresetSwitch = { targetPreset ->
+            pendingPresetSwitch = null
+            onSelectPreset(targetPreset)
+        },
+        onKeepEditingPreset = { pendingPresetSwitch = null },
+    )
+}
+
+private fun handlePresetSelection(
+    activePreset: AwayModePreset,
+    targetPreset: AwayModePreset,
+    isMessageDraftDirty: Boolean,
+    onSelectPreset: (AwayModePreset) -> Unit,
+    onRequestDiscardConfirm: (AwayModePreset) -> Unit,
+) {
+    when {
+        targetPreset == activePreset -> Unit
+        isMessageDraftDirty -> onRequestDiscardConfirm(targetPreset)
+        else -> onSelectPreset(targetPreset)
+    }
+}
+
+private class AwayModeExpiryChoiceState(
+    initialChoice: AwayModeExpiryChoice,
+) {
+    var selectedChoice by mutableStateOf(initialChoice)
+        private set
+
+    fun syncWithPersisted(expiresAtEpochMillis: Long?) {
+        if (expiresAtEpochMillis == null) {
+            selectedChoice = AwayModeExpiryChoice.Manual
+        } else if (selectedChoice is AwayModeExpiryChoice.Manual) {
+            selectedChoice = AwayModeExpiryChoice.Custom
+        }
+    }
+
+    fun activeChoiceFor(expiresAtEpochMillis: Long?): AwayModeExpiryChoice =
+        when {
+            expiresAtEpochMillis == null -> AwayModeExpiryChoice.Manual
+            selectedChoice is AwayModeExpiryChoice.Manual -> AwayModeExpiryChoice.Custom
+            else -> selectedChoice
+        }
+
+    fun selectDuration(minutes: Int?) {
+        selectedChoice =
+            if (minutes == null) {
+                AwayModeExpiryChoice.Manual
+            } else {
+                AwayModeExpiryChoice.Preset(minutes)
+            }
+    }
+
+    fun selectCustom() {
+        selectedChoice = AwayModeExpiryChoice.Custom
+    }
+}
+
+@Composable
+private fun rememberAwayModeExpiryChoiceState(expiresAtEpochMillis: Long?): AwayModeExpiryChoiceState {
+    val state =
+        remember {
+            AwayModeExpiryChoiceState(
+                initialChoice =
+                    if (expiresAtEpochMillis == null) {
+                        AwayModeExpiryChoice.Manual
+                    } else {
+                        AwayModeExpiryChoice.Custom
+                    },
+            )
+        }
+    LaunchedEffect(expiresAtEpochMillis) {
+        state.syncWithPersisted(expiresAtEpochMillis)
+    }
+    return state
+}
+
+@Composable
+private fun AwayModeConfigDisclosureButton(
+    isExpanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val disclosureStateDescription =
+        stringResource(
+            if (isExpanded) {
+                DesignSystemR.string.unlock_state_expanded
+            } else {
+                DesignSystemR.string.unlock_state_collapsed
+            },
+        )
+    PrivateSmsOutlinedButton(
+        onClick = onToggle,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .semantics { stateDescription = disclosureStateDescription }
+                .testTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE),
+    ) {
+        Text(
+            text =
+                stringResource(
+                    if (isExpanded) {
+                        R.string.settings_auto_reply_config_collapse_cta
+                    } else {
+                        R.string.settings_auto_reply_config_expand_cta
+                    },
+                ),
+        )
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun AwayModeDialogs(
+    showCarrierCostDialog: Boolean,
+    showCustomExpiryDialog: Boolean,
+    pendingPresetSwitch: AwayModePreset?,
+    onConfirmCarrierCost: () -> Unit,
+    onDismissCarrierCost: () -> Unit,
+    onConfirmCustomExpiryMinutes: (Int) -> Unit,
+    onDismissCustomExpiry: () -> Unit,
+    onConfirmPresetSwitch: (AwayModePreset) -> Unit,
+    onKeepEditingPreset: () -> Unit,
+) {
     if (showCarrierCostDialog) {
         AwayModeCarrierCostDialog(
-            onConfirm = {
-                showCarrierCostDialog = false
-                onConfirmCarrierCostAndEnable()
-            },
-            onDismiss = { showCarrierCostDialog = false },
+            onConfirm = onConfirmCarrierCost,
+            onDismiss = onDismissCarrierCost,
         )
     }
 
     if (showCustomExpiryDialog) {
         AwayModeCustomExpiryDialog(
-            onConfirmMinutes = { minutes ->
-                showCustomExpiryDialog = false
-                selectedExpiryChoice = AwayModeExpiryChoice.Custom
-                onSetExpiryDurationMinutes(minutes)
-            },
-            onDismiss = { showCustomExpiryDialog = false },
+            onConfirmMinutes = onConfirmCustomExpiryMinutes,
+            onDismiss = onDismissCustomExpiry,
         )
     }
+
+    pendingPresetSwitch?.let { targetPreset ->
+        AwayModePresetDiscardDialog(
+            targetPreset = targetPreset,
+            onConfirmDiscard = { onConfirmPresetSwitch(targetPreset) },
+            onKeepEditing = onKeepEditingPreset,
+        )
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun AwayModeConfigurationSections(
+    settings: AwayModeSettings,
+    activeSims: List<ActiveSimSlot>,
+    activeExpiryChoice: AwayModeExpiryChoice,
+    persistedMessage: String,
+    messageDraft: String,
+    exclusionDraft: String,
+    onSelectPreset: (AwayModePreset) -> Unit,
+    onMessageDraftChange: (String) -> Unit,
+    onSavePresetMessage: () -> Unit,
+    onResetDefault: () -> Unit,
+    onSetExpiryDurationMinutes: (Int?) -> Unit,
+    onOpenCustomExpiryDialog: () -> Unit,
+    onSelectAudienceScope: (AwayModeAudienceScope) -> Unit,
+    onExclusionDraftChange: (String) -> Unit,
+    onAddExclusion: () -> Unit,
+    onRemoveExclusion: (String) -> Unit,
+    onSelectCooldownMinutes: (Int) -> Unit,
+    onTogglePauseWhileRoaming: (Boolean) -> Unit,
+    onToggleSimEnabled: (subscriptionId: Int, enabled: Boolean) -> Unit,
+) {
+    HorizontalDivider()
+    AwayModePresetSection(
+        activePreset = settings.activePreset,
+        messageDraft = messageDraft,
+        persistedMessage = persistedMessage,
+        onSelectPreset = onSelectPreset,
+        onMessageDraftChange = onMessageDraftChange,
+        onSaveMessage = onSavePresetMessage,
+        onResetDefault = onResetDefault,
+    )
+
+    HorizontalDivider()
+    AwayModeExpirySection(
+        expiresAtEpochMillis = settings.expiresAtEpochMillis,
+        activeExpiryChoice = activeExpiryChoice,
+        onSetExpiryDurationMinutes = onSetExpiryDurationMinutes,
+        onOpenCustomExpiryDialog = onOpenCustomExpiryDialog,
+    )
+
+    HorizontalDivider()
+    AwayModeAudienceAndExclusionsSection(
+        audienceScope = settings.audienceScope,
+        exclusions = settings.doNotReplyExclusions,
+        exclusionDraft = exclusionDraft,
+        onSelectAudienceScope = onSelectAudienceScope,
+        onExclusionDraftChange = onExclusionDraftChange,
+        onAddExclusion = onAddExclusion,
+        onRemoveExclusion = onRemoveExclusion,
+    )
+
+    HorizontalDivider()
+    AwayModeCooldownSection(
+        cooldownMinutes = settings.cooldownMinutes,
+        onSelectCooldownMinutes = onSelectCooldownMinutes,
+    )
+
+    HorizontalDivider()
+    val roamingSwitchCd = stringResource(R.string.settings_auto_reply_roaming_switch_cd)
+    SettingsToggleRow(
+        title = stringResource(R.string.settings_auto_reply_roaming_title),
+        subtitle = stringResource(R.string.settings_auto_reply_roaming_subtitle),
+        checked = settings.pauseWhileRoaming,
+        onCheckedChange = onTogglePauseWhileRoaming,
+        modifier =
+            Modifier
+                .testTag(AwayModeTestTags.ROAMING_SWITCH)
+                .semantics { contentDescription = roamingSwitchCd },
+    )
+
+    if (activeSims.size > 1) {
+        HorizontalDivider()
+        AwayModeDualSimSection(
+            activeSims = activeSims,
+            settings = settings,
+            onToggleSimEnabled = onToggleSimEnabled,
+        )
+    }
+
+    HorizontalDivider()
+    Text(
+        text = stringResource(R.string.settings_auto_reply_safety_summary),
+        modifier = Modifier.testTag(AwayModeTestTags.SAFETY_SUMMARY),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun AwayModePresetDiscardDialog(
+    targetPreset: AwayModePreset,
+    onConfirmDiscard: () -> Unit,
+    onKeepEditing: () -> Unit,
+) {
+    UnsavedChangesDiscardDialog(
+        title = stringResource(R.string.settings_auto_reply_preset_discard_dialog_title),
+        body =
+            stringResource(
+                R.string.settings_auto_reply_preset_discard_dialog_body,
+                awayModePresetLabel(targetPreset),
+            ),
+        confirmLabel = stringResource(R.string.settings_discard_changes_confirm_cta),
+        keepEditingLabel = stringResource(R.string.settings_discard_changes_keep_cta),
+        dialogTestTag = AwayModeTestTags.PRESET_DISCARD_DIALOG,
+        confirmTestTag = AwayModeTestTags.PRESET_DISCARD_CONFIRM_BUTTON,
+        dismissTestTag = AwayModeTestTags.PRESET_DISCARD_KEEP_BUTTON,
+        onConfirmDiscard = onConfirmDiscard,
+        onKeepEditing = onKeepEditing,
+    )
 }
 
 @Composable

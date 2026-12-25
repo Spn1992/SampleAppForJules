@@ -1047,6 +1047,10 @@
     <string name="settings_auto_reply_cost_dialog_body">Away Mode sends real SMS messages through your mobile carrier to eligible incoming texts. Standard carrier SMS rates or plan limits may apply. Replies never go to short codes, OTPs, bank headers, blocked or quarantined senders, self numbers, or group MMS.</string>
     <string name="settings_auto_reply_cost_dialog_confirm">Confirm &amp; turn on</string>
     <string name="settings_auto_reply_cost_dialog_cancel">Cancel</string>
+    <string name="settings_auto_reply_config_expand_cta">Configure reply settings</string>
+    <string name="settings_auto_reply_config_collapse_cta">Hide reply settings</string>
+    <string name="settings_auto_reply_preset_discard_dialog_title">Discard unsaved reply?</string>
+    <string name="settings_auto_reply_preset_discard_dialog_body">Switching to %1$s will discard your unsaved auto-reply edits.</string>
     <string name="settings_auto_reply_preset_header">Away preset</string>
     <string name="settings_auto_reply_preset_driving">Driving</string>
     <string name="settings_auto_reply_preset_meeting">Meeting</string>
