@@ -253,6 +253,18 @@ internal object RestoreStatusFormatter {
                 "smart reminder",
                 "smart reminders",
             ),
+            RestoredPluralSpec(
+                counts.passbookSavingsGoalsRestored,
+                R.plurals.backup_restore_org_savings_goals,
+                "savings goal",
+                "savings goals",
+            ),
+            RestoredPluralSpec(
+                counts.passbookSavingsGoalContributionsRestored,
+                R.plurals.backup_restore_org_savings_goal_contributions,
+                "goal contribution",
+                "goal contributions",
+            ),
         )
 }
 
