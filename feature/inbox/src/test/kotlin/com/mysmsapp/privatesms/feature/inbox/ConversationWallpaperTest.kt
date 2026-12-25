@@ -6,16 +6,20 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Telephony
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -24,12 +28,17 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -558,5 +567,215 @@ class ConversationWallpaperTest {
         val lighter = max(l1, l2)
         val darker = min(l1, l2)
         return (lighter + 0.05) / (darker + 0.05)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w320dp-h900dp-xxhdpi")
+class ChatThemeColorPickerSheetAdaptiveScaleTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h900dp-xxhdpi", fontScale = 2.0f)
+    fun `theme picker tabs and wallpaper action buttons stack cleanly without clipping at 200 percent scale and 320dp`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        renderWallpaperSheet(fontScale = 2.0f)
+
+        val bubbleTab =
+            composeRule
+                .onNodeWithTag("chat_appearance_tab_bubble_color")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        val wallpaperTab =
+            composeRule
+                .onNodeWithTag("chat_appearance_tab_wallpaper")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        val bubbleTabBounds = bubbleTab.getUnclippedBoundsInRoot()
+        val wallpaperTabBounds = wallpaperTab.getUnclippedBoundsInRoot()
+        assertTrue("Expected Bubble color tab height >= 48dp, got ${bubbleTabBounds.height}", bubbleTabBounds.height >= 48.dp)
+        assertTrue("Expected Wallpaper tab height >= 48dp, got ${wallpaperTabBounds.height}", wallpaperTabBounds.height >= 48.dp)
+        assertTrue("Expected tabs to stack vertically at 200% scale / 320dp", wallpaperTabBounds.top >= bubbleTabBounds.bottom)
+
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_chat_appearance_tab_bubble_color), useUnmergedTree = true)
+            .assertNoVisualTextOverflow("Bubble color tab")
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_chat_appearance_tab_wallpaper), useUnmergedTree = true)
+            .assertNoVisualTextOverflow("Wallpaper tab")
+
+        val choosePhotoBtn =
+            composeRule
+                .onNodeWithTag("chat_wallpaper_choose_photo_button")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription))
+        val resetBtn =
+            composeRule
+                .onNodeWithTag("chat_wallpaper_reset_button")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription))
+        val choosePhotoBounds = choosePhotoBtn.getUnclippedBoundsInRoot()
+        val resetBounds = resetBtn.getUnclippedBoundsInRoot()
+        assertTrue("Expected Choose photo button height >= 48dp, got ${choosePhotoBounds.height}", choosePhotoBounds.height >= 48.dp)
+        assertTrue("Expected Reset button height >= 48dp, got ${resetBounds.height}", resetBounds.height >= 48.dp)
+        assertTrue("Expected wallpaper action buttons to stack vertically", resetBounds.top >= choosePhotoBounds.bottom)
+
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_wallpaper_choose_photo), useUnmergedTree = true)
+            .assertNoVisualTextOverflow("Choose photo button")
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_wallpaper_reset_default), useUnmergedTree = true)
+            .assertNoVisualTextOverflow("Reset to default button")
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h900dp-xxhdpi", fontScale = 2.0f)
+    fun `theme picker live preview grows and swatch grids reflow without clipping at 200 percent scale and 320dp`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        renderWallpaperSheet(fontScale = 2.0f)
+
+        val previewBounds =
+            composeRule
+                .onNodeWithTag("chat_wallpaper_preview")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+        assertTrue("Expected preview to grow beyond 148dp at 200% scale, got ${previewBounds.height}", previewBounds.height > 148.dp)
+
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_wallpaper_preview_incoming), useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertNoVisualTextOverflow("Preview incoming bubble")
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_wallpaper_preview_outgoing), useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertNoVisualTextOverflow("Preview outgoing bubble")
+
+        assertStackedSwatches(
+            firstTag = "chat_wallpaper_solid_SAND",
+            secondTag = "chat_wallpaper_solid_SAGE",
+            labelToVerify = context.getString(R.string.inbox_wallpaper_solid_lavender),
+            labelTag = "chat_wallpaper_solid_LAVENDER",
+        )
+        assertStackedSwatches(
+            firstTag = "chat_wallpaper_gradient_DAWN",
+            secondTag = "chat_wallpaper_gradient_SEAFOAM",
+            labelToVerify = context.getString(R.string.inbox_wallpaper_gradient_twilight),
+            labelTag = "chat_wallpaper_gradient_TWILIGHT",
+        )
+        assertStackedSwatches(
+            firstTag = "chat_wallpaper_pattern_DOTS",
+            secondTag = "chat_wallpaper_pattern_DIAGONAL_LINES",
+            labelToVerify = context.getString(R.string.inbox_wallpaper_pattern_diamonds),
+            labelTag = "chat_wallpaper_pattern_DIAMONDS",
+        )
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h900dp-xxhdpi")
+    fun `theme picker preserves inline tabs action row and multi-column swatch grids at 100 percent scale and 360dp`() {
+        renderWallpaperSheet(fontScale = 1.0f)
+
+        val bubbleTabBounds = composeRule.onNodeWithTag("chat_appearance_tab_bubble_color").getUnclippedBoundsInRoot()
+        val wallpaperTabBounds = composeRule.onNodeWithTag("chat_appearance_tab_wallpaper").getUnclippedBoundsInRoot()
+        assertTrue("Expected side-by-side tabs at 360dp / 1.0x", wallpaperTabBounds.left >= bubbleTabBounds.right)
+
+        val choosePhotoBounds = composeRule.onNodeWithTag("chat_wallpaper_choose_photo_button").getUnclippedBoundsInRoot()
+        val resetBounds = composeRule.onNodeWithTag("chat_wallpaper_reset_button").getUnclippedBoundsInRoot()
+        assertTrue("Expected side-by-side action buttons at 360dp / 1.0x", resetBounds.left >= choosePhotoBounds.right)
+
+        val sandBounds = composeRule.onNodeWithTag("chat_wallpaper_solid_SAND").performScrollTo().getUnclippedBoundsInRoot()
+        val sageBounds = composeRule.onNodeWithTag("chat_wallpaper_solid_SAGE").performScrollTo().getUnclippedBoundsInRoot()
+        val mistBounds = composeRule.onNodeWithTag("chat_wallpaper_solid_MIST").performScrollTo().getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected 3-column solid swatches at 360dp / 1.0x",
+            sageBounds.left >= sandBounds.right && mistBounds.left >= sageBounds.right,
+        )
+
+        val dawnBounds = composeRule.onNodeWithTag("chat_wallpaper_gradient_DAWN").performScrollTo().getUnclippedBoundsInRoot()
+        val seafoamBounds = composeRule.onNodeWithTag("chat_wallpaper_gradient_SEAFOAM").performScrollTo().getUnclippedBoundsInRoot()
+        assertTrue("Expected 2-column gradient swatches at 360dp / 1.0x", seafoamBounds.left >= dawnBounds.right)
+
+        val dotsBounds = composeRule.onNodeWithTag("chat_wallpaper_pattern_DOTS").performScrollTo().getUnclippedBoundsInRoot()
+        val linesBounds = composeRule.onNodeWithTag("chat_wallpaper_pattern_DIAGONAL_LINES").performScrollTo().getUnclippedBoundsInRoot()
+        assertTrue("Expected 2-column pattern swatches at 360dp / 1.0x", linesBounds.left >= dotsBounds.right)
+    }
+
+    private fun renderWallpaperSheet(fontScale: Float) {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = fontScale),
+            ) {
+                MySmsTheme(themePreference = ThemePreference.DARK) {
+                    ChatThemeColorPickerSheet(
+                        selectedThemeColor = ChatThemeColor.OCEAN,
+                        onSelectThemeColor = {},
+                        onDismiss = {},
+                        selectedWallpaper = ChatWallpaperConfig.solid(ChatWallpaperSolidPreset.LAVENDER),
+                        onSelectWallpaper = {},
+                        onChooseWallpaperPhoto = {},
+                        onResetWallpaper = {},
+                        initialSection = ChatAppearanceSection.WALLPAPER,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun assertStackedSwatches(
+        firstTag: String,
+        secondTag: String,
+        labelToVerify: String,
+        labelTag: String,
+    ) {
+        val firstNode =
+            composeRule
+                .onNodeWithTag(firstTag)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        val secondNode =
+            composeRule
+                .onNodeWithTag(secondTag)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        val firstBounds = firstNode.getUnclippedBoundsInRoot()
+        val secondBounds = secondNode.getUnclippedBoundsInRoot()
+        assertTrue("Expected $secondTag to stack below $firstTag during reflow", secondBounds.top >= firstBounds.bottom)
+        assertTrue("Expected $firstTag height > 56dp at 200% scale, got ${firstBounds.height}", firstBounds.height > 56.dp)
+
+        val labelCardBounds =
+            composeRule
+                .onNodeWithTag(labelTag)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .getUnclippedBoundsInRoot()
+        assertTrue("Expected $labelTag height > 56dp at 200% scale, got ${labelCardBounds.height}", labelCardBounds.height > 56.dp)
+        composeRule
+            .onNodeWithText(labelToVerify, useUnmergedTree = true)
+            .assertNoVisualTextOverflow(labelTag)
+    }
+
+    private fun SemanticsNodeInteraction.assertNoVisualTextOverflow(label: String) {
+        val node = fetchSemanticsNode()
+        val action = node.config[SemanticsActions.GetTextLayoutResult].action
+        val results = mutableListOf<TextLayoutResult>()
+        action?.invoke(results)
+        assertTrue("Expected text layout result for $label", results.isNotEmpty())
+        val hasClipping =
+            results.any { result ->
+                result.didOverflowHeight ||
+                    (0 until result.lineCount).any { line ->
+                        result.isLineEllipsized(line) || result.getLineRight(line) > result.size.width + 1f
+                    }
+            }
+        assertFalse("$label must not clip or ellipsize text at 200% fontScale / 320dp width", hasClipping)
     }
 }

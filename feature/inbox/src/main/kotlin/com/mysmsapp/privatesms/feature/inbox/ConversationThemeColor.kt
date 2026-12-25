@@ -6,13 +6,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -48,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -56,12 +56,18 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlin.math.roundToInt
+
+private val SHEET_HORIZONTAL_PADDING = 20.dp
+private val SHEET_CONTENT_MIN_INLINE_WIDTH =
+    AdaptiveLayoutDefaults.REFLOW_MIN_WIDTH - (SHEET_HORIZONTAL_PADDING * 2)
 
 /**
  * Per-conversation bubble color theme presets persisted on device in encrypted `AppMetadataDao`.
@@ -223,7 +229,7 @@ internal fun ChatThemeColorPickerSheet(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = SHEET_HORIZONTAL_PADDING)
                     .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -277,63 +283,71 @@ private fun ChatAppearanceSectionTabs(
     onSelectSection: (ChatAppearanceSection) -> Unit,
     controlBorder: Color,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        val tabs =
-            listOf(
-                Triple(
-                    ChatAppearanceSection.BUBBLE_COLOR,
-                    stringResource(R.string.inbox_chat_appearance_tab_bubble_color),
-                    "chat_appearance_tab_bubble_color",
-                ),
-                Triple(
-                    ChatAppearanceSection.WALLPAPER,
-                    stringResource(R.string.inbox_chat_appearance_tab_wallpaper),
-                    "chat_appearance_tab_wallpaper",
-                ),
+    AdaptiveEqualButtonRow(
+        modifier = Modifier.selectableGroup(),
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 8.dp,
+        minWidthForInline = SHEET_CONTENT_MIN_INLINE_WIDTH,
+        maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+        firstButton = { buttonModifier, _ ->
+            ChatAppearanceSectionTab(
+                label = stringResource(R.string.inbox_chat_appearance_tab_bubble_color),
+                isSelected = activeSection == ChatAppearanceSection.BUBBLE_COLOR,
+                controlBorder = controlBorder,
+                onClick = { onSelectSection(ChatAppearanceSection.BUBBLE_COLOR) },
+                modifier = buttonModifier.testTag("chat_appearance_tab_bubble_color"),
             )
-        tabs.forEach { (section, label, tag) ->
-            val isSelected = activeSection == section
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
-                border =
-                    BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) colors.primary else controlBorder,
-                    ),
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .selectable(
-                            selected = isSelected,
-                            role = Role.Tab,
-                            onClick = { onSelectSection(section) },
-                        ).testTag(tag),
-            ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+        },
+        secondButton = { buttonModifier, _ ->
+            ChatAppearanceSectionTab(
+                label = stringResource(R.string.inbox_chat_appearance_tab_wallpaper),
+                isSelected = activeSection == ChatAppearanceSection.WALLPAPER,
+                controlBorder = controlBorder,
+                onClick = { onSelectSection(ChatAppearanceSection.WALLPAPER) },
+                modifier = buttonModifier.testTag("chat_appearance_tab_wallpaper"),
+            )
+        },
+    )
+}
+
+@Composable
+private fun ChatAppearanceSectionTab(
+    label: String,
+    isSelected: Boolean,
+    controlBorder: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
+        border =
+            BorderStroke(
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = if (isSelected) colors.primary else controlBorder,
+            ),
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .selectable(
+                    selected = isSelected,
+                    role = Role.Tab,
+                    onClick = onClick,
+                ),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
+            )
         }
     }
 }
@@ -444,60 +458,54 @@ private fun ChatWallpaperPickerSection(
             controlBorder = controlBorder,
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val choosePhotoCd = stringResource(R.string.inbox_wallpaper_choose_photo_cd)
-            PrivateSmsTonalButton(
-                onClick = { onChooseWallpaperPhoto?.invoke() },
-                enabled = onChooseWallpaperPhoto != null,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = choosePhotoCd }
-                        .testTag("chat_wallpaper_choose_photo_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Image,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.inbox_wallpaper_choose_photo),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            val resetCd = stringResource(R.string.inbox_wallpaper_reset_default_cd)
-            OutlinedButton(
-                onClick = onResetWallpaper,
-                enabled = !selectedWallpaper.isDefault,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = resetCd }
-                        .testTag("chat_wallpaper_reset_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.RestartAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.inbox_wallpaper_reset_default),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        val choosePhotoCd = stringResource(R.string.inbox_wallpaper_choose_photo_cd)
+        val resetCd = stringResource(R.string.inbox_wallpaper_reset_default_cd)
+        AdaptiveEqualButtonRow(
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+            minWidthForInline = SHEET_CONTENT_MIN_INLINE_WIDTH,
+            maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+            firstButton = { buttonModifier, _ ->
+                PrivateSmsTonalButton(
+                    onClick = { onChooseWallpaperPhoto?.invoke() },
+                    enabled = onChooseWallpaperPhoto != null,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier =
+                        buttonModifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = choosePhotoCd }
+                            .testTag("chat_wallpaper_choose_photo_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = stringResource(R.string.inbox_wallpaper_choose_photo))
+                }
+            },
+            secondButton = { buttonModifier, _ ->
+                OutlinedButton(
+                    onClick = onResetWallpaper,
+                    enabled = !selectedWallpaper.isDefault,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier =
+                        buttonModifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = resetCd }
+                            .testTag("chat_wallpaper_reset_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = stringResource(R.string.inbox_wallpaper_reset_default))
+                }
+            },
+        )
 
         ChatWallpaperDarkDimControls(
             wallpaper = selectedWallpaper,
@@ -526,127 +534,149 @@ private fun ChatWallpaperPickerSection(
                         .testTag("chat_wallpaper_default"),
             )
 
-            Text(
-                text = stringResource(R.string.inbox_wallpaper_section_solids),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            ChatWallpaperSolidPreset.entries.chunked(3).forEach { rowPresets ->
-                Row(
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val reflow =
+                    shouldReflowAdaptiveLayout(
+                        maxWidth = maxWidth,
+                        fontScale = LocalDensity.current.fontScale,
+                        minWidthForInline = SHEET_CONTENT_MIN_INLINE_WIDTH,
+                        maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+                    )
+                val solidColumns = if (reflow) 1 else 3
+                val dualColumns = if (reflow) 1 else 2
+
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    rowPresets.forEach { preset ->
-                        val label = stringResource(preset.labelRes)
-                        val isSelected =
+                    Text(
+                        text = stringResource(R.string.inbox_wallpaper_section_solids),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    ChatWallpaperSwatchGrid(
+                        presets = ChatWallpaperSolidPreset.entries,
+                        columns = solidColumns,
+                        labelResProvider = { it.labelRes },
+                        isSelectedProvider = { preset ->
                             selectedWallpaper.kind == ChatWallpaperKind.SOLID &&
                                 selectedWallpaper.presetId == preset.storageId
-                        ChatWallpaperSwatchCard(
-                            label = label,
-                            accessibilityLabel = stringResource(R.string.inbox_wallpaper_swatch_cd_format, label),
-                            isSelected = isSelected,
-                            previewWallpaper = ChatWallpaperConfig.solid(preset, dimInDarkTheme = false),
-                            controlBorder = controlBorder,
-                            onClick = {
-                                onSelectWallpaper(
-                                    ChatWallpaperConfig.solid(
-                                        preset = preset,
-                                        dimInDarkTheme = selectedWallpaper.dimInDarkTheme,
-                                        dimAmount = selectedWallpaper.sanitizedDimAmount,
-                                    ),
-                                )
-                            },
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .testTag("chat_wallpaper_solid_${preset.name}"),
-                        )
-                    }
-                    repeat(3 - rowPresets.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
+                        },
+                        previewWallpaperProvider = { preset ->
+                            ChatWallpaperConfig.solid(preset, dimInDarkTheme = false)
+                        },
+                        testTagProvider = { preset -> "chat_wallpaper_solid_${preset.name}" },
+                        controlBorder = controlBorder,
+                        onSelectPreset = { preset ->
+                            onSelectWallpaper(
+                                ChatWallpaperConfig.solid(
+                                    preset = preset,
+                                    dimInDarkTheme = selectedWallpaper.dimInDarkTheme,
+                                    dimAmount = selectedWallpaper.sanitizedDimAmount,
+                                ),
+                            )
+                        },
+                    )
 
-            Text(
-                text = stringResource(R.string.inbox_wallpaper_section_gradients),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            ChatWallpaperGradientPreset.entries.chunked(2).forEach { rowPresets ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    rowPresets.forEach { preset ->
-                        val label = stringResource(preset.labelRes)
-                        val isSelected =
+                    Text(
+                        text = stringResource(R.string.inbox_wallpaper_section_gradients),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    ChatWallpaperSwatchGrid(
+                        presets = ChatWallpaperGradientPreset.entries,
+                        columns = dualColumns,
+                        labelResProvider = { it.labelRes },
+                        isSelectedProvider = { preset ->
                             selectedWallpaper.kind == ChatWallpaperKind.GRADIENT &&
                                 selectedWallpaper.presetId == preset.storageId
-                        ChatWallpaperSwatchCard(
-                            label = label,
-                            accessibilityLabel = stringResource(R.string.inbox_wallpaper_swatch_cd_format, label),
-                            isSelected = isSelected,
-                            previewWallpaper = ChatWallpaperConfig.gradient(preset, dimInDarkTheme = false),
-                            controlBorder = controlBorder,
-                            onClick = {
-                                onSelectWallpaper(
-                                    ChatWallpaperConfig.gradient(
-                                        preset = preset,
-                                        dimInDarkTheme = selectedWallpaper.dimInDarkTheme,
-                                        dimAmount = selectedWallpaper.sanitizedDimAmount,
-                                    ),
-                                )
-                            },
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .testTag("chat_wallpaper_gradient_${preset.name}"),
-                        )
-                    }
-                }
-            }
+                        },
+                        previewWallpaperProvider = { preset ->
+                            ChatWallpaperConfig.gradient(preset, dimInDarkTheme = false)
+                        },
+                        testTagProvider = { preset -> "chat_wallpaper_gradient_${preset.name}" },
+                        controlBorder = controlBorder,
+                        onSelectPreset = { preset ->
+                            onSelectWallpaper(
+                                ChatWallpaperConfig.gradient(
+                                    preset = preset,
+                                    dimInDarkTheme = selectedWallpaper.dimInDarkTheme,
+                                    dimAmount = selectedWallpaper.sanitizedDimAmount,
+                                ),
+                            )
+                        },
+                    )
 
-            Text(
-                text = stringResource(R.string.inbox_wallpaper_section_patterns),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            ChatWallpaperPatternPreset.entries.chunked(2).forEach { rowPresets ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    rowPresets.forEach { preset ->
-                        val label = stringResource(preset.labelRes)
-                        val isSelected =
+                    Text(
+                        text = stringResource(R.string.inbox_wallpaper_section_patterns),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    ChatWallpaperSwatchGrid(
+                        presets = ChatWallpaperPatternPreset.entries,
+                        columns = dualColumns,
+                        labelResProvider = { it.labelRes },
+                        isSelectedProvider = { preset ->
                             selectedWallpaper.kind == ChatWallpaperKind.PATTERN &&
                                 selectedWallpaper.presetId == preset.storageId
-                        ChatWallpaperSwatchCard(
-                            label = label,
-                            accessibilityLabel = stringResource(R.string.inbox_wallpaper_swatch_cd_format, label),
-                            isSelected = isSelected,
-                            previewWallpaper = ChatWallpaperConfig.pattern(preset, dimInDarkTheme = false),
-                            controlBorder = controlBorder,
-                            onClick = {
-                                onSelectWallpaper(
-                                    ChatWallpaperConfig.pattern(
-                                        preset = preset,
-                                        dimInDarkTheme = selectedWallpaper.dimInDarkTheme,
-                                        dimAmount = selectedWallpaper.sanitizedDimAmount,
-                                    ),
-                                )
-                            },
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .testTag("chat_wallpaper_pattern_${preset.name}"),
-                        )
-                    }
+                        },
+                        previewWallpaperProvider = { preset ->
+                            ChatWallpaperConfig.pattern(preset, dimInDarkTheme = false)
+                        },
+                        testTagProvider = { preset -> "chat_wallpaper_pattern_${preset.name}" },
+                        controlBorder = controlBorder,
+                        onSelectPreset = { preset ->
+                            onSelectWallpaper(
+                                ChatWallpaperConfig.pattern(
+                                    preset = preset,
+                                    dimInDarkTheme = selectedWallpaper.dimInDarkTheme,
+                                    dimAmount = selectedWallpaper.sanitizedDimAmount,
+                                ),
+                            )
+                        },
+                    )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> ChatWallpaperSwatchGrid(
+    presets: List<T>,
+    columns: Int,
+    labelResProvider: (T) -> Int,
+    isSelectedProvider: (T) -> Boolean,
+    previewWallpaperProvider: (T) -> ChatWallpaperConfig,
+    testTagProvider: (T) -> String,
+    controlBorder: Color,
+    onSelectPreset: (T) -> Unit,
+) {
+    presets.chunked(columns).forEach { rowPresets ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            rowPresets.forEach { preset ->
+                val label = stringResource(labelResProvider(preset))
+                ChatWallpaperSwatchCard(
+                    label = label,
+                    accessibilityLabel = stringResource(R.string.inbox_wallpaper_swatch_cd_format, label),
+                    isSelected = isSelectedProvider(preset),
+                    previewWallpaper = previewWallpaperProvider(preset),
+                    controlBorder = controlBorder,
+                    onClick = { onSelectPreset(preset) },
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag(testTagProvider(preset)),
+                )
+            }
+            repeat(columns - rowPresets.size) {
+                Spacer(modifier = Modifier.weight(1f))
             }
         }
     }
@@ -667,19 +697,25 @@ private fun ChatWallpaperLivePreview(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(148.dp)
+                .heightIn(min = 148.dp)
                 .semantics(mergeDescendants = true) { contentDescription = previewCd }
                 .testTag("chat_wallpaper_preview"),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 148.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             ConversationWallpaperLayer(
                 wallpaper = wallpaper,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.matchParentSize(),
             )
             Column(
                 modifier =
                     Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             ) {
@@ -713,8 +749,6 @@ private fun ChatWallpaperLivePreview(
                             text = stringResource(R.string.inbox_wallpaper_preview_incoming),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
                     }
@@ -731,8 +765,6 @@ private fun ChatWallpaperLivePreview(
                             text = stringResource(R.string.inbox_wallpaper_preview_outgoing),
                             style = MaterialTheme.typography.bodySmall,
                             color = bubblePalette.outboundContent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
                     }
@@ -878,22 +910,23 @@ private fun ChatWallpaperSwatchCard(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(56.dp),
+                    .heightIn(min = 56.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (!previewWallpaper.isDefault) {
                 ConversationWallpaperLayer(
                     wallpaper = previewWallpaper,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.matchParentSize(),
                 )
             }
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(16.dp),
                 color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerHigh,
                 border = BorderStroke(1.dp, if (isSelected) colors.primary else controlBorder),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -909,8 +942,6 @@ private fun ChatWallpaperSwatchCard(
                         text = label,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
