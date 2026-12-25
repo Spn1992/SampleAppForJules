@@ -9,6 +9,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsNode
@@ -256,6 +259,84 @@ class ExportMatchCountBannerTest {
         val screenshotFile = File("/tmp/export_match_count_banner_states.png")
         saveRootScreenshot(screenshotFile)
         assertTrue("Banner states screenshot must be non-empty", screenshotFile.exists() && screenshotFile.length() > 1024)
+    }
+
+    @Test
+    fun defaultStringsAndTags_coverIdleCountingAndZeroMatchStates() {
+        var counting by mutableStateOf(false)
+        var count by mutableStateOf<Int?>(null)
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                ExportMatchCountBanner(
+                    matchedMessageCount = count,
+                    isCountingMatches = counting,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ExportMatchCountBannerTestTags.LOADING).assertDoesNotExist()
+        composeRule.onNodeWithTag(ExportMatchCountBannerTestTags.ZERO_MATCH).assertDoesNotExist()
+        composeRule.onNodeWithTag(ExportMatchCountBannerTestTags.MATCH_COUNT).assertDoesNotExist()
+
+        composeRule.runOnIdle { counting = true }
+        composeRule.waitForIdle()
+        val countingNode =
+            composeRule
+                .onNodeWithTag(ExportMatchCountBannerTestTags.LOADING)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Checking matching messages…"),
+            countingNode.config[SemanticsProperties.Text].map { it.text },
+        )
+
+        composeRule.runOnIdle {
+            counting = false
+            count = 0
+        }
+        composeRule.waitForIdle()
+        val zeroMatchNode =
+            composeRule
+                .onNodeWithTag(ExportMatchCountBannerTestTags.ZERO_MATCH)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("No messages match this date range. Choose a wider range to export."),
+            zeroMatchNode.config[SemanticsProperties.Text].map { it.text },
+        )
+    }
+
+    @Test
+    fun defaultStringsAndTags_formatSingularAndPluralMatchCounts() {
+        var count by mutableStateOf<Int?>(1)
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                ExportMatchCountBanner(
+                    matchedMessageCount = count,
+                    isCountingMatches = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val singularNode =
+            composeRule
+                .onNodeWithTag(ExportMatchCountBannerTestTags.MATCH_COUNT)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals(listOf("1 message matches"), singularNode.config[SemanticsProperties.Text].map { it.text })
+
+        composeRule.runOnIdle { count = 7 }
+        composeRule.waitForIdle()
+        val pluralNode =
+            composeRule
+                .onNodeWithTag(ExportMatchCountBannerTestTags.MATCH_COUNT)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals(listOf("7 messages match"), pluralNode.config[SemanticsProperties.Text].map { it.text })
     }
 
     private fun collectDescendants(node: SemanticsNode): List<SemanticsNode> =

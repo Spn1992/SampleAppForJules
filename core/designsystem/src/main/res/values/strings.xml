@@ -281,4 +281,12 @@
     <string name="export_date_range_valid_hint">Tap a date chip to clear that bound.</string>
     <string name="export_date_range_apply">Apply</string>
     <string name="export_date_range_cancel">Cancel</string>
+
+    <!-- ExportMatchCountBanner -->
+    <string name="export_match_count_counting">Checking matching messages…</string>
+    <plurals name="export_match_count_matches">
+        <item quantity="one">1 message matches</item>
+        <item quantity="other">%1$d messages match</item>
+    </plurals>
+    <string name="export_match_count_zero_notice">No messages match this date range. Choose a wider range to export.</string>
 </resources>
