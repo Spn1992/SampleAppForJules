@@ -368,6 +368,8 @@ fun PassbookScreen(
         }
     val effectiveOnDismissBudgetAlert: (String, String, BudgetAlertLevel) -> Unit =
         onDismissBudgetAlert ?: { scopeKey, yearMonth, level ->
+            val resolvedDismissedYearMonth =
+                yearMonth.takeIf { it.isNotBlank() } ?: activeYearMonth.takeIf { it.isNotBlank() }
             val activeAccountId = state.selectedAccountId
             if (activeAccountId != null) {
                 localFilteredDismissedBudgetAlerts =
@@ -377,13 +379,14 @@ fun PassbookScreen(
                         scopeKey = scopeKey,
                         yearMonth = yearMonth,
                         alertLevel = level,
+                        dismissedYearMonth = resolvedDismissedYearMonth.orEmpty(),
                     )
             } else {
                 PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(
                     scopeKey = scopeKey,
                     yearMonth = yearMonth,
                     level = level,
-                    dismissedYearMonth = activeYearMonth,
+                    dismissedYearMonth = resolvedDismissedYearMonth,
                 )
             }
         }

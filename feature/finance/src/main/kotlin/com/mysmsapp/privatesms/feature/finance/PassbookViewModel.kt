@@ -1217,6 +1217,7 @@ class PassbookDerivedCache {
                     scopeKey = scopeKey,
                     yearMonth = yearMonth,
                     alertLevel = alertLevel,
+                    dismissedYearMonth = yearMonth.takeIf { it.isNotBlank() } ?: summary.activeYearMonth,
                 ) in dismissals
 
         val updatedOverall =
@@ -3844,7 +3845,11 @@ class PassbookViewModel(
         yearMonth: String,
         level: BudgetAlertLevel,
     ) {
-        val activeAccountId = _uiState.value.selectedAccountId
+        val currentState = _uiState.value
+        val activeYearMonth = currentState.selectedYearMonth?.toString().orEmpty()
+        val resolvedDismissedYearMonth =
+            yearMonth.takeIf { it.isNotBlank() } ?: activeYearMonth.takeIf { it.isNotBlank() }
+        val activeAccountId = currentState.selectedAccountId
         if (activeAccountId != null) {
             val dismissalKey =
                 FilteredBudgetAlertDismissalKey(
@@ -3852,6 +3857,7 @@ class PassbookViewModel(
                     scopeKey = scopeKey,
                     yearMonth = yearMonth,
                     alertLevel = level,
+                    dismissedYearMonth = resolvedDismissedYearMonth.orEmpty(),
                 )
             _uiState.update { current ->
                 if (dismissalKey in current.filteredDismissedBudgetAlerts) {
@@ -3864,7 +3870,12 @@ class PassbookViewModel(
             }
             return
         }
-        budgetStore.dismissAlert(scopeKey = scopeKey, yearMonth = yearMonth, level = level)
+        budgetStore.dismissAlert(
+            scopeKey = scopeKey,
+            yearMonth = yearMonth,
+            level = level,
+            dismissedYearMonth = resolvedDismissedYearMonth,
+        )
         val latestBudgets = budgetStore.budgets.value
         _uiState.update { current ->
             if (current.budgetConfigs == latestBudgets) current else current.copy(budgetConfigs = latestBudgets)
