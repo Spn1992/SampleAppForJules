@@ -165,6 +165,7 @@ fun DecorativeInitialsCircle(
                 color = contentColor,
                 maxLines = 1,
                 softWrap = false,
+                modifier = Modifier.decorativeSemantics(),
             )
         }
     }
