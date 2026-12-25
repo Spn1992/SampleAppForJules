@@ -55,6 +55,7 @@ class CoreModelsTest {
         assertNull(finance.merchantOrPayee)
         assertNull(finance.availableBalancePaise)
         assertNull(finance.referenceId)
+        assertNull(finance.parsedAmountPaise)
         assertEquals(150_000L, finance.amountMinorUnits)
     }
 

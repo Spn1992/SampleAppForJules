@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,61 +33,64 @@ class ScheduleNotificationHelperVaultIsolationTest {
     }
 
     @Test
-    fun postScheduledSmsOutcomeAlert_suppressesVaultedConversationEvenWhenAppUnlocked() {
-        val scheduleUuid = "11111111-1111-4111-8111-111111111111"
-        val posted =
-            helper.postScheduledSmsOutcomeAlert(
-                scheduleUuid = scheduleUuid,
-                succeeded = false,
-                summaryText = "Failed to send to +15550100123",
-                isVaultedConversation = true,
-            )
+    fun postScheduledSmsOutcomeAlert_suppressesVaultedConversationEvenWhenAppUnlocked() =
+        runTest {
+            val scheduleUuid = "11111111-1111-4111-8111-111111111111"
+            val posted =
+                helper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = scheduleUuid,
+                    succeeded = false,
+                    summaryText = "Failed to send to +15550100123",
+                    isVaultedConversation = true,
+                )
 
-        assertFalse("Vaulted conversation must never post an outcome alert", posted)
-        assertTrue(
-            "No notification should be posted for vaulted conversation",
-            shadowOf(notificationManager).allNotifications.isEmpty(),
-        )
-    }
+            assertFalse("Vaulted conversation must never post an outcome alert", posted)
+            assertTrue(
+                "No notification should be posted for vaulted conversation",
+                shadowOf(notificationManager).allNotifications.isEmpty(),
+            )
+        }
 
     @Test
-    fun postScheduledSmsOutcomeAlert_cancelsExistingNotificationWhenConversationBecomesVaulted() {
-        val scheduleUuid = "22222222-2222-4222-8222-222222222222"
-        val firstPosted =
-            helper.postScheduledSmsOutcomeAlert(
-                scheduleUuid = scheduleUuid,
-                succeeded = false,
-                summaryText = "Needs attention",
-                isVaultedConversation = false,
-            )
-        assertTrue(firstPosted)
-        assertEquals(1, shadowOf(notificationManager).allNotifications.size)
+    fun postScheduledSmsOutcomeAlert_cancelsExistingNotificationWhenConversationBecomesVaulted() =
+        runTest {
+            val scheduleUuid = "22222222-2222-4222-8222-222222222222"
+            val firstPosted =
+                helper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = scheduleUuid,
+                    succeeded = false,
+                    summaryText = "Needs attention",
+                    isVaultedConversation = false,
+                )
+            assertTrue(firstPosted)
+            assertEquals(1, shadowOf(notificationManager).allNotifications.size)
 
-        val secondPosted =
-            helper.postScheduledSmsOutcomeAlert(
-                scheduleUuid = scheduleUuid,
-                succeeded = false,
-                summaryText = "Needs attention",
-                isVaultedConversation = true,
+            val secondPosted =
+                helper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = scheduleUuid,
+                    succeeded = false,
+                    summaryText = "Needs attention",
+                    isVaultedConversation = true,
+                )
+            assertFalse(secondPosted)
+            assertTrue(
+                "Existing notification should be cancelled when marked vaulted",
+                shadowOf(notificationManager).allNotifications.isEmpty(),
             )
-        assertFalse(secondPosted)
-        assertTrue(
-            "Existing notification should be cancelled when marked vaulted",
-            shadowOf(notificationManager).allNotifications.isEmpty(),
-        )
-    }
+        }
 
     @Test
-    fun postScheduledSmsOutcomeAlert_postsNormallyForPublicControlConversation() {
-        val posted =
-            helper.postScheduledSmsOutcomeAlert(
-                scheduleUuid = "33333333-3333-4333-8333-333333333333",
-                succeeded = true,
-                summaryText = "Scheduled message sent",
-                isVaultedConversation = false,
-            )
+    fun postScheduledSmsOutcomeAlert_postsNormallyForPublicControlConversation() =
+        runTest {
+            val posted =
+                helper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = "33333333-3333-4333-8333-333333333333",
+                    succeeded = true,
+                    summaryText = "Scheduled message sent",
+                    isVaultedConversation = false,
+                )
 
-        assertTrue("Public control conversation should still post outcome alert", posted)
-        assertEquals(1, shadowOf(notificationManager).allNotifications.size)
-    }
+            assertTrue("Public control conversation should still post outcome alert", posted)
+            assertEquals(1, shadowOf(notificationManager).allNotifications.size)
+        }
 }

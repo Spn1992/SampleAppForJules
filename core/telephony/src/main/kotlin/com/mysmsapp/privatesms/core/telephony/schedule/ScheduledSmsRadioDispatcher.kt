@@ -2457,7 +2457,7 @@ class ScheduledSmsRadioDispatcher(
     }
 
     @Suppress("LongParameterList")
-    private fun notifyAggregateStateOutcome(
+    private suspend fun notifyAggregateStateOutcome(
         canonicalUuid: String,
         message: ScheduledMessageEntity,
         parts: List<ScheduledMessagePartEntity>,

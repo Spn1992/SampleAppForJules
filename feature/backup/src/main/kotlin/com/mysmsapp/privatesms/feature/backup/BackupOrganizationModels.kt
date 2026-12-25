@@ -8,6 +8,15 @@ import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlin.math.roundToInt
 
 /**
  * Explicit allowlist of non-sensitive `app_metadata` keys eligible for `PSMSBK01` backup export and
@@ -18,6 +27,7 @@ object BackupSettingsAllowlist {
     const val SIM_SIGNATURE_KEY_PREFIX: String = "sms_signature_sim_"
     const val GROUP_CUSTOM_NAME_KEY_PREFIX: String = "group_custom_name:"
     const val CHAT_THEME_COLOR_KEY_PREFIX: String = "chat_theme_color:"
+    const val CHAT_WALLPAPER_KEY_PREFIX: String = "chat_wallpaper:"
     const val CHAT_REPEAT_INTERVAL_KEY_PREFIX: String = "chat_repeat_interval_minutes:"
     const val VAULT_DISCREET_NOTIFICATION_LABEL_KEY: String = "vault_discreet_notification_label"
     const val NOTIFICATION_REPEAT_UNREAD_INTERVAL_MINUTES_KEY: String = "notification_repeat_unread_interval_minutes"
@@ -190,6 +200,58 @@ object BackupSettingsAllowlist {
     ): String? {
         val parsed = value.trim().toIntOrNull() ?: return null
         return if (parsed in validRange) parsed.toString() else null
+    }
+
+    private val BACKUP_ELIGIBLE_WALLPAPER_KINDS: Set<String> = setOf("SOLID", "GRADIENT", "PATTERN")
+    private val SAFE_WALLPAPER_PRESET_ID_REGEX = Regex("^[A-Z0-9_]{1,40}$")
+    private const val MIN_WALLPAPER_DIM_AMOUNT: Double = 0.0
+    private const val MAX_WALLPAPER_DIM_AMOUNT: Double = 0.75
+    private const val DEFAULT_WALLPAPER_DIM_AMOUNT: Double = 0.35
+
+    /**
+     * Validates and normalizes a per-thread `chat_wallpaper:<key>` JSON value for backup export or
+     * restore. Only offline preset kinds (`SOLID`, `GRADIENT`, `PATTERN`) are eligible; device-local
+     * custom `PHOTO` paths and malformed payloads return `null` and are excluded.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    fun normalizeBackupWallpaperValue(value: String): String? {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            val obj = Json.parseToJsonElement(trimmed).jsonObject
+            val kind =
+                obj["kind"]
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                    ?.trim()
+                    ?.uppercase() ?: return null
+            if (kind !in BACKUP_ELIGIBLE_WALLPAPER_KINDS) return null
+            val presetId =
+                obj["presetId"]
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                    ?.trim()
+                    ?.uppercase() ?: return null
+            if (!SAFE_WALLPAPER_PRESET_ID_REGEX.matches(presetId)) return null
+            val dimInDark = obj["dimInDarkTheme"]?.jsonPrimitive?.booleanOrNull ?: true
+            val rawDim = obj["dimAmount"]?.jsonPrimitive?.doubleOrNull ?: DEFAULT_WALLPAPER_DIM_AMOUNT
+            val clampedDim =
+                if (rawDim.isFinite()) {
+                    rawDim.coerceIn(MIN_WALLPAPER_DIM_AMOUNT, MAX_WALLPAPER_DIM_AMOUNT)
+                } else {
+                    DEFAULT_WALLPAPER_DIM_AMOUNT
+                }
+            val roundedDim = (clampedDim * 100.0).roundToInt() / 100.0
+            buildJsonObject {
+                put("v", 1)
+                put("kind", kind)
+                put("presetId", presetId)
+                put("dimInDarkTheme", dimInDark)
+                put("dimAmount", roundedDim)
+            }.toString()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun filterAllowed(entries: Map<String, String>): Map<String, String> =
@@ -470,6 +532,7 @@ data class ThreadCustomizationBackupRecord(
     val updatedAtEpochMillis: Long = 0L,
     val normalizedAddressKey: String? = null,
     val repeatUnreadIntervalMinutes: Int? = null,
+    val chatWallpaper: String? = null,
 )
 
 @Serializable
