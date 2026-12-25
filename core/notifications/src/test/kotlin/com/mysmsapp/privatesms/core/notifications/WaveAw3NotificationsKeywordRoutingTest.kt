@@ -14,10 +14,14 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
+import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -340,4 +344,146 @@ class WaveAw3NotificationsKeywordRoutingTest {
             assertEquals(firstRecord.createdAtEpochMillis, updatedRecord.createdAtEpochMillis)
             assertTrue(updatedRecord.updatedAtEpochMillis >= firstRecord.updatedAtEpochMillis)
         }
+
+    @Test
+    fun `scoped rules do not demote protected debit mandate or security alerts while non-protected promos obey`() =
+        runBlocking {
+            val debitBody = "Rs. 1,250.00 debited from HDFC A/c XX4821 at SWIGGY on 05-Dec-2026."
+            val mandateBody =
+                "AutoPay pre-debit alert: Rs. 499.00 will be debited from HDFC A/c XX4821 on 28-Dec-2026 for Netflix Mandate Ref UMN12345."
+            val securityBody = "Security alert: Unauthorized login attempt detected on your NetBanking account."
+            val promoBody = "Exclusive festive offer: Get 10% cashback on HDFC credit card spends this weekend."
+            val scorer = JointSmsScorer()
+            val debitLabels = scorer.classify(IncomingSms("m-debit", "AX-HDFCBK-S", debitBody)).labels
+
+            db.scopedMoveRuleDao().upsertRule(allNonOtpScopedRule("sc-all-promo", "AX-HDFCBK-S", SmsCategory.PROMOTIONS))
+            db.scopedMoveRuleDao().upsertRule(
+                similarMessagesScopedRule(
+                    ruleId = "sc-sim-debit",
+                    sender = "AX-HDFCBK-S",
+                    category = SmsCategory.PROMOTIONS,
+                    templateHash = SmsTemplateNormalizer.computeTemplateHash(debitBody),
+                    intentLabels = debitLabels,
+                ),
+            )
+            db.scopedMoveRuleDao().upsertRule(allNonOtpScopedRule("sc-all-spam", "VM-ICICIB-T", SmsCategory.SPAM))
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8201"),
+                sender = "AX-HDFCBK-S",
+                body = debitBody,
+                threadId = 831L,
+                senderDisplayName = "HDFC Bank",
+                category = SmsCategory.TRANSACTIONS,
+            )
+            assertEquals(NotificationChannelRouter.CHANNEL_TRANSACTIONS, notificationForThread(831L, "AX-HDFCBK-S").channelId)
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8202"),
+                sender = "AX-HDFCBK-S",
+                body = mandateBody,
+                threadId = 832L,
+                senderDisplayName = "HDFC Bank",
+                category = SmsCategory.TRANSACTIONS,
+            )
+            assertEquals(NotificationChannelRouter.CHANNEL_TRANSACTIONS, notificationForThread(832L, "AX-HDFCBK-S").channelId)
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8203"),
+                sender = "VM-ICICIB-T",
+                body = securityBody,
+                threadId = 833L,
+                senderDisplayName = "ICICI Bank",
+                category = SmsCategory.TRANSACTIONS,
+            )
+            assertEquals(NotificationChannelRouter.CHANNEL_TRANSACTIONS, notificationForThread(833L, "VM-ICICIB-T").channelId)
+
+            // Non-protected promotional message from the same bank sender still obeys the scoped move rule
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8204"),
+                sender = "AX-HDFCBK-S",
+                body = promoBody,
+                threadId = 834L,
+                senderDisplayName = "HDFC Bank",
+                category = SmsCategory.TRANSACTIONS,
+            )
+            assertEquals(NotificationChannelRouter.CHANNEL_PROMOTIONS, notificationForThread(834L, "AX-HDFCBK-S").channelId)
+        }
+
+    @Test
+    fun `scoped rules enforce TRAI promotional hard-cap and SIMILAR_MESSAGES intentLabels matching`() =
+        runBlocking {
+            db.scopedMoveRuleDao().upsertRule(allNonOtpScopedRule("sc-trai-p", "VM-SHOP-P", SmsCategory.TRANSACTIONS))
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8205"),
+                sender = "VM-SHOP-P",
+                body = "Mega sale ends tonight!",
+                threadId = 835L,
+                senderDisplayName = "Shop",
+                category = SmsCategory.PROMOTIONS,
+            )
+            assertEquals(NotificationChannelRouter.CHANNEL_PROMOTIONS, notificationForThread(835L, "VM-SHOP-P").channelId)
+
+            val statementBody = "Your monthly statement is ready for viewing."
+            db.scopedMoveRuleDao().upsertRule(
+                similarMessagesScopedRule(
+                    ruleId = "sc-sim-mismatch",
+                    sender = "AD-ACMEBK-S",
+                    category = SmsCategory.PROMOTIONS,
+                    templateHash = SmsTemplateNormalizer.computeTemplateHash(statementBody),
+                    intentLabels = setOf(MessageLabel.SECURITY_ALERT),
+                ),
+            )
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8206"),
+                sender = "AD-ACMEBK-S",
+                body = statementBody,
+                threadId = 836L,
+                senderDisplayName = "Acme Bank",
+                category = SmsCategory.TRANSACTIONS,
+            )
+            assertEquals(NotificationChannelRouter.CHANNEL_TRANSACTIONS, notificationForThread(836L, "AD-ACMEBK-S").channelId)
+        }
 }
+
+private fun allNonOtpScopedRule(
+    ruleId: String,
+    sender: String,
+    category: SmsCategory,
+): ScopedMoveRuleEntity =
+    ScopedMoveRuleEntity.fromModel(
+        ScopedMoveRule(
+            ruleId = ruleId,
+            normalizedSender = sender,
+            displaySender = sender,
+            scope = RuleScope.ALL_NON_OTP,
+            targetCategory = category,
+            customFolderName = null,
+            normalizedTemplateHash = "",
+            intentLabels = emptySet(),
+            createdAtEpochMs = 1_000L,
+            updatedAtEpochMs = 1_000L,
+        ),
+    )
+
+private fun similarMessagesScopedRule(
+    ruleId: String,
+    sender: String,
+    category: SmsCategory,
+    templateHash: String,
+    intentLabels: Set<MessageLabel>,
+): ScopedMoveRuleEntity =
+    ScopedMoveRuleEntity.fromModel(
+        ScopedMoveRule(
+            ruleId = ruleId,
+            normalizedSender = sender,
+            displaySender = sender,
+            scope = RuleScope.SIMILAR_MESSAGES,
+            targetCategory = category,
+            customFolderName = null,
+            normalizedTemplateHash = templateHash,
+            intentLabels = intentLabels,
+            createdAtEpochMs = 1_000L,
+            updatedAtEpochMs = 1_000L,
+        ),
+    )

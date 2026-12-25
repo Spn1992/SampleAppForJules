@@ -11,7 +11,9 @@ import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
@@ -343,6 +345,38 @@ internal object NotificationSafetyAndRoutingResolver {
     ): SmsCategory? {
         val dao = stores.scopedMoveRuleDaoOrNull() ?: return null
         if (sender.isBlank() || NotificationChannelRouter.isOtpMessage(body)) return null
+        if (TraiHeaderParser.parse(sender.trim()).suffix == TraiSuffix.P) return null
+        val rules = loadScopedRulesForSender(dao, sender)
+        if (rules.isEmpty()) return null
+        var baselineEvaluated = false
+        var baselineDecision: ClassificationDecision? = null
+        val getBaselineDecision: () -> ClassificationDecision? = {
+            if (!baselineEvaluated) {
+                baselineEvaluated = true
+                baselineDecision = classifyBaselineSafely("notif-scoped-safety", sender, body)
+            }
+            baselineDecision
+        }
+        val contentIntentLabels =
+            if (rules.any { it.scope == RuleScope.SIMILAR_MESSAGES }) {
+                getBaselineDecision()?.labels
+            } else {
+                null
+            }
+        val matchedRule = matchScopedRule(rules, body, contentIntentLabels) ?: return null
+        if (matchedRule.targetCategory != SmsCategory.TRANSACTIONS) {
+            val decision = getBaselineDecision() ?: return null
+            if (decision.verifiedAnchor?.isProtectedFromScopedDemotion == true) {
+                return SmsCategory.TRANSACTIONS
+            }
+        }
+        return matchedRule.targetCategory
+    }
+
+    private suspend fun loadScopedRulesForSender(
+        dao: ScopedMoveRuleDao,
+        sender: String,
+    ): List<ScopedMoveRule> {
         val traiNormalized = TraiHeaderParser.parse(sender).normalizedSender
         val addressNormalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
         val lookupKeys =
@@ -352,33 +386,55 @@ internal object NotificationSafetyAndRoutingResolver {
                     add(addressNormalized)
                 }
             }
-        if (lookupKeys.isEmpty()) return null
-        val rules =
-            runCatching {
-                val rulesBySender = dao.getRulesForSenders(lookupKeys).groupBy { it.normalizedSender }
-                lookupKeys.firstNotNullOfOrNull { key ->
-                    rulesBySender[key]?.takeIf { it.isNotEmpty() }?.map { it.toModel() }
-                }
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-            }.getOrNull()
-                .orEmpty()
-        if (rules.isEmpty()) return null
-        return matchScopedRule(rules, body)?.targetCategory
+        if (lookupKeys.isEmpty()) return emptyList()
+        return runCatching {
+            val rulesBySender = dao.getRulesForSenders(lookupKeys).groupBy { it.normalizedSender }
+            lookupKeys.firstNotNullOfOrNull { key ->
+                rulesBySender[key]?.takeIf { it.isNotEmpty() }?.map { it.toModel() }
+            }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }.getOrNull()
+            .orEmpty()
     }
 
     private fun matchScopedRule(
         rules: List<ScopedMoveRule>,
         body: String,
+        contentIntentLabels: Set<MessageLabel>?,
     ): ScopedMoveRule? {
-        val templateHash = SmsTemplateNormalizer.computeTemplateHash(body)
         val similarMatch =
-            rules.firstOrNull { rule ->
-                rule.scope == RuleScope.SIMILAR_MESSAGES &&
-                    rule.normalizedTemplateHash == templateHash
+            if (contentIntentLabels != null) {
+                val templateHash = SmsTemplateNormalizer.computeTemplateHash(body)
+                rules.firstOrNull { rule ->
+                    rule.scope == RuleScope.SIMILAR_MESSAGES &&
+                        rule.intentLabels == contentIntentLabels &&
+                        rule.normalizedTemplateHash == templateHash
+                }
+            } else {
+                null
             }
         return similarMatch ?: rules.firstOrNull { it.scope == RuleScope.ALL_NON_OTP }
     }
+
+    private fun classifyBaselineSafely(
+        messageId: String,
+        sender: String,
+        body: String,
+    ): ClassificationDecision? =
+        runCatching {
+            baselineScorer.classify(
+                sms =
+                    IncomingSms(
+                        messageId = messageId,
+                        sender = sender,
+                        body = body,
+                    ),
+                includeTemplateHash = false,
+            )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }.getOrNull()
 
     private suspend fun findMatchingKeywordRuleCategory(
         sender: String,
@@ -400,18 +456,7 @@ internal object NotificationSafetyAndRoutingResolver {
             KeywordSortingRuleMatcher.compile(specs).findFirstMatch(body)?.targetCategory
                 ?: return null
         if (matchedCategory != SmsCategory.TRANSACTIONS) {
-            val baselineDecision =
-                runCatching {
-                    baselineScorer.classify(
-                        sms =
-                            IncomingSms(
-                                messageId = "notif-keyword-safety",
-                                sender = sender,
-                                body = body,
-                            ),
-                        includeTemplateHash = false,
-                    )
-                }.getOrNull()
+            val baselineDecision = classifyBaselineSafely("notif-keyword-safety", sender, body)
             if (baselineDecision?.verifiedAnchor?.isProtectedFromScopedDemotion == true) {
                 return SmsCategory.TRANSACTIONS
             }
