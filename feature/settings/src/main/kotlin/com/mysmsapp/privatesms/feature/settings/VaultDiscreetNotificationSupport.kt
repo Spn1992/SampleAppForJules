@@ -36,8 +36,12 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
@@ -50,7 +54,7 @@ internal interface VaultDiscreetNotificationEntryPoint {
 internal data class DiscreetVaultNotificationControls(
     val store: DiscreetVaultNotificationPreferencesStore?,
     val preferences: DiscreetVaultNotificationPreferences,
-    val clearNotificationAction: () -> Unit,
+    val clearNotificationAction: suspend () -> Unit,
 )
 
 @Composable
@@ -59,6 +63,7 @@ internal fun rememberDiscreetVaultNotificationControls(
     onClearDiscreetVaultNotification: (() -> Unit)?,
     destination: VaultSettingsDestination,
     vaultSessionMode: VaultSessionMode,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): DiscreetVaultNotificationControls {
     val context = LocalContext.current
     val discreetEntryPoint =
@@ -92,18 +97,21 @@ internal fun rememberDiscreetVaultNotificationControls(
         } else {
             DiscreetVaultNotificationPreferences()
         }
-    val clearDiscreetNotificationAction: () -> Unit =
-        remember(context, onClearDiscreetVaultNotification, discreetEntryPoint) {
+    val clearDiscreetNotificationAction: suspend () -> Unit =
+        remember(context, onClearDiscreetVaultNotification, discreetEntryPoint, ioDispatcher) {
             {
-                when {
-                    onClearDiscreetVaultNotification != null -> onClearDiscreetVaultNotification()
-                    discreetEntryPoint != null ->
-                        discreetEntryPoint.smsNotificationDispatcher().clearDiscreetVaultNotification()
-                    else -> {
-                        runCatching {
-                            context
-                                .getSystemService(NotificationManager::class.java)
-                                ?.cancel(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID)
+                if (onClearDiscreetVaultNotification != null) {
+                    onClearDiscreetVaultNotification()
+                } else {
+                    withContext(ioDispatcher) {
+                        runVaultGuarded {
+                            if (discreetEntryPoint != null) {
+                                discreetEntryPoint.smsNotificationDispatcher().clearDiscreetVaultNotification()
+                            } else {
+                                context
+                                    .getSystemService(NotificationManager::class.java)
+                                    ?.cancel(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID)
+                            }
                         }
                     }
                 }
@@ -185,7 +193,7 @@ internal fun DiscreetVaultNotificationsCard(
 internal fun toggleDiscreetVaultNotifications(
     enabled: Boolean,
     store: DiscreetVaultNotificationPreferencesStore?,
-    clearDiscreetNotificationAction: () -> Unit,
+    clearDiscreetNotificationAction: suspend () -> Unit,
     scope: CoroutineScope,
     feedback: VaultRouteFeedbackCoordinator,
     enabledStatusMsg: String,
@@ -211,7 +219,11 @@ internal fun toggleDiscreetVaultNotifications(
         mutation = { store.setEnabled(enabled) },
         onSuccess = {
             if (!enabled) {
-                clearDiscreetNotificationAction()
+                scope.launch {
+                    runVaultGuarded {
+                        clearDiscreetNotificationAction()
+                    }
+                }
             }
             feedback.showTransientFeedback(
                 if (enabled) enabledStatusMsg else disabledStatusMsg,
