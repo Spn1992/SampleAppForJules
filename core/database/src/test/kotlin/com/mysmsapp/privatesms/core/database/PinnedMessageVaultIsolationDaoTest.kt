@@ -77,11 +77,29 @@ class PinnedMessageVaultIsolationDaoTest {
             assertNotNull(pinnedDao.getPinnedMessage(30L))
 
             val meta = insertProviderBackedMeta(threadId = 30L, providerId = 301L, protocol = MessageProtocol.SMS, now = now)
-            vaultTrashDao.commitSmsSnapshotAndSuppressBeforeProviderDelete(
-                updatedMeta = meta.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
-                smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId = 30L, providerId = 301L, now = now),
-                tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.SMS, 301L, MessageStorageState.VAULT_OWNED, now),
-                vaultThreadRule = VaultedThreadEntity(threadId = 30L, normalizedAddressKey = "+15550100030", lockedAtMillis = now),
+            vaultTrashDao.commitHideSnapshotsBatchBeforeProviderDelete(
+                smsItems =
+                    listOf(
+                        SmsHideSnapshotBatchItem(
+                            updatedMeta = meta.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
+                            smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId = 30L, providerId = 301L, now = now),
+                            tombstone =
+                                sampleTombstone(
+                                    meta.messageMetaId,
+                                    MessageProtocol.SMS,
+                                    301L,
+                                    MessageStorageState.VAULT_OWNED,
+                                    now,
+                                ),
+                            vaultThreadRule =
+                                VaultedThreadEntity(
+                                    threadId = 30L,
+                                    normalizedAddressKey = "+15550100030",
+                                    lockedAtMillis = now,
+                                ),
+                        ),
+                    ),
+                mmsItems = emptyList(),
             )
 
             assertNull(pinnedDao.getPinnedMessage(30L))
@@ -140,11 +158,17 @@ class PinnedMessageVaultIsolationDaoTest {
         pinnedDao.pinMessage(samplePin(threadId = threadId, messageId = "sms:$providerId", now = now))
         val meta = insertProviderBackedMeta(threadId = threadId, providerId = providerId, protocol = MessageProtocol.SMS, now = now)
 
-        vaultTrashDao.commitSmsSnapshotAndSuppressBeforeProviderDelete(
-            updatedMeta = meta.copy(storageState = targetState, providerMessageId = null),
-            smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId = threadId, providerId = providerId, now = now),
-            tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.SMS, providerId, targetState, now),
-            vaultThreadRule = vaultThreadRule,
+        vaultTrashDao.commitHideSnapshotsBatchBeforeProviderDelete(
+            smsItems =
+                listOf(
+                    SmsHideSnapshotBatchItem(
+                        updatedMeta = meta.copy(storageState = targetState, providerMessageId = null),
+                        smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId = threadId, providerId = providerId, now = now),
+                        tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.SMS, providerId, targetState, now),
+                        vaultThreadRule = vaultThreadRule,
+                    ),
+                ),
+            mmsItems = emptyList(),
         )
 
         assertNull(pinnedDao.getPinnedMessage(threadId))
@@ -164,13 +188,19 @@ class PinnedMessageVaultIsolationDaoTest {
         pinnedDao.pinMessage(samplePin(threadId = threadId, messageId = "mms:$providerId", now = now))
         val meta = insertProviderBackedMeta(threadId = threadId, providerId = providerId, protocol = MessageProtocol.MMS, now = now)
 
-        vaultTrashDao.commitMmsSnapshotAndSuppressBeforeProviderDelete(
-            updatedMeta = meta.copy(storageState = targetState, providerMessageId = null),
-            pdu = sampleArchivedMmsPdu(meta.messageMetaId, threadId = threadId, providerId = providerId, now = now),
-            addrs = emptyList(),
-            parts = emptyList(),
-            tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.MMS, providerId, targetState, now),
-            vaultThreadRule = vaultThreadRule,
+        vaultTrashDao.commitHideSnapshotsBatchBeforeProviderDelete(
+            smsItems = emptyList(),
+            mmsItems =
+                listOf(
+                    MmsHideSnapshotBatchItem(
+                        updatedMeta = meta.copy(storageState = targetState, providerMessageId = null),
+                        pdu = sampleArchivedMmsPdu(meta.messageMetaId, threadId = threadId, providerId = providerId, now = now),
+                        addrs = emptyList(),
+                        parts = emptyList(),
+                        tombstone = sampleTombstone(meta.messageMetaId, MessageProtocol.MMS, providerId, targetState, now),
+                        vaultThreadRule = vaultThreadRule,
+                    ),
+                ),
         )
 
         assertNull(pinnedDao.getPinnedMessage(threadId))

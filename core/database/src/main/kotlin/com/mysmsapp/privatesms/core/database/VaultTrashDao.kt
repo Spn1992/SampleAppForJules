@@ -880,20 +880,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
 
     @Query(
         """
-        UPDATE message_meta
-        SET display_title = :displayTitle, updated_at_millis = :updatedAtMillis
-        WHERE message_meta_id = :messageMetaId
-          AND storage_state = 'PROVIDER_BACKED'
-        """,
-    )
-    suspend fun updateProviderBackedDisplayTitle(
-        messageMetaId: Long,
-        displayTitle: String,
-        updatedAtMillis: Long,
-    ): Int
-
-    @Query(
-        """
         SELECT message_meta_id
         FROM message_meta
         WHERE message_meta_id IN (:messageMetaIds)
@@ -1025,12 +1011,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
             )
         }
 
-    @Query("UPDATE message_search_fts SET display_title = :displayTitle WHERE rowid = :messageMetaId")
-    suspend fun updateFtsDisplayTitle(
-        messageMetaId: Long,
-        displayTitle: String,
-    )
-
     @Query("UPDATE message_search_fts SET display_title = :displayTitle WHERE rowid IN (:messageMetaIds)")
     suspend fun updateFtsDisplayTitlesChunk(
         messageMetaIds: List<Long>,
@@ -1058,12 +1038,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
 
     // --- Atomic SQLCipher State Machine Transactions ---
 
-    @Query("DELETE FROM pinned_messages WHERE message_id = ('sms:' || :providerId)")
-    suspend fun deletePinnedSmsMessageByProviderId(providerId: Long)
-
-    @Query("DELETE FROM pinned_messages WHERE message_id = ('mms:' || :providerId)")
-    suspend fun deletePinnedMmsMessageByProviderId(providerId: Long)
-
     @Query("DELETE FROM pinned_messages WHERE thread_id = :threadId")
     suspend fun deletePinnedMessagesByThreadId(threadId: Long)
 
@@ -1084,47 +1058,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         if (threadIds.isEmpty()) return
         for (chunk in threadIds.distinct().chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
             deletePinnedMessagesByThreadIdsChunk(chunk)
-        }
-    }
-
-    @Transaction
-    suspend fun commitSmsSnapshotAndSuppressBeforeProviderDelete(
-        updatedMeta: MessageMetaEntity,
-        smsEnvelope: ArchivedSmsEnvelopeEntity,
-        tombstone: SuppressionTombstoneEntity,
-        vaultThreadRule: VaultedThreadEntity?,
-    ) {
-        updateMessageMeta(updatedMeta)
-        upsertArchivedSms(smsEnvelope)
-        upsertSuppressionTombstone(tombstone)
-        deleteFtsEntry(updatedMeta.messageMetaId)
-        deletePinnedSmsMessageByProviderId(tombstone.suppressedProviderId)
-        if (vaultThreadRule != null) {
-            upsertVaultedThread(vaultThreadRule)
-            deletePinnedMessagesByThreadId(vaultThreadRule.threadId)
-        }
-    }
-
-    @Transaction
-    suspend fun commitMmsSnapshotAndSuppressBeforeProviderDelete(
-        updatedMeta: MessageMetaEntity,
-        pdu: ArchivedMmsPduEntity,
-        addrs: List<ArchivedMmsAddrEntity>,
-        parts: List<ArchivedMmsPartEntity>,
-        tombstone: SuppressionTombstoneEntity,
-        vaultThreadRule: VaultedThreadEntity?,
-    ) {
-        updateMessageMeta(updatedMeta)
-        deleteArchivedMmsCascade(updatedMeta.messageMetaId)
-        upsertArchivedMmsPdu(pdu)
-        insertArchivedMmsAddrs(addrs)
-        insertArchivedMmsParts(parts)
-        upsertSuppressionTombstone(tombstone)
-        deleteFtsEntry(updatedMeta.messageMetaId)
-        deletePinnedMmsMessageByProviderId(tombstone.suppressedProviderId)
-        if (vaultThreadRule != null) {
-            upsertVaultedThread(vaultThreadRule)
-            deletePinnedMessagesByThreadId(vaultThreadRule.threadId)
         }
     }
 
@@ -1179,20 +1112,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         if (vaultRulesByThreadId.isNotEmpty()) {
             upsertVaultedThreads(vaultRulesByThreadId.values.toList())
             deletePinnedMessagesByThreadIds(vaultRulesByThreadId.keys.toList())
-        }
-    }
-
-    @Transaction
-    suspend fun rollbackToProviderBackedAfterProviderDeleteFailure(
-        restoredMeta: MessageMetaEntity,
-        restoredFts: MessageSearchFtsEntity?,
-    ) {
-        deleteArchivedSms(restoredMeta.messageMetaId)
-        deleteArchivedMmsCascade(restoredMeta.messageMetaId)
-        deleteTombstoneForMessage(restoredMeta.messageMetaId)
-        updateMessageMeta(restoredMeta)
-        if (restoredFts != null) {
-            upsertFtsEntry(restoredFts)
         }
     }
 
