@@ -107,16 +107,20 @@ class SettingsWaveU2Test {
     }
 
     @Test
-    fun `privacy policy explicitly documents system SMS provider and offline operation`() {
+    fun `privacy policy explicitly documents standard phone message storage and offline operation`() {
         val fullText =
             SettingsLegalContent
                 .privacyPolicySections(
                     ApplicationProvider.getApplicationContext(),
                 ).joinToString("\n") { "${it.first}\n${it.second}" }
         assertTrue(
-            "Privacy policy must state app does not encrypt Android system SMS provider",
+            "Privacy policy must state app does not encrypt standard SMS/MMS storage",
             fullText.contains("does NOT encrypt", ignoreCase = true) &&
-                fullText.contains("TelephonyProvider", ignoreCase = true),
+                fullText.contains("standard SMS/MMS storage", ignoreCase = true),
+        )
+        assertFalse(
+            "Privacy policy must not expose internal TelephonyProvider API name",
+            fullText.contains("TelephonyProvider", ignoreCase = true),
         )
         assertTrue(
             "Privacy policy must state 100% offline operation for both offline and standard flavors",

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
+import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
+import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -78,15 +82,21 @@ private val VAULT_TOKEN_SPLIT = Regex("\\s+")
 internal const val VAULT_SEARCH_DEBOUNCE_MS = 200L
 internal const val VAULT_SEARCH_STREAM_CHUNK_SIZE = 200
 private const val ASCII_UPPER_BOUND = 128
-private const val BYTES_PER_KB = 1024L
-private const val BYTES_PER_MB = 1024L * 1024L
-private val VAULT_MEDIUM_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
-private val VAULT_TIME_24H_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
-private val VAULT_TIME_12H_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+private const val TIME_SKELETON_24H = "Hm"
+private const val TIME_SKELETON_12H = "hm"
 
-private fun formatVaultReaderTimestamp(
+private data class VaultTimeFormatterKey(
+    val locale: Locale,
+    val is24Hour: Boolean,
+)
+
+private val VAULT_MEDIUM_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+private val VAULT_TIME_FORMATTERS = ConcurrentHashMap<VaultTimeFormatterKey, DateTimeFormatter>()
+
+internal fun formatVaultReaderTimestamp(
+    context: Context,
     timestampMillis: Long,
-    is24Hour: Boolean,
+    is24Hour: Boolean = DateFormat.is24HourFormat(context),
     locale: Locale = Locale.getDefault(),
     zoneId: ZoneId = ZoneId.systemDefault(),
 ): String {
@@ -96,16 +106,20 @@ private fun formatVaultReaderTimestamp(
             DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(targetLocale)
         }
     val timeFormatter =
-        if (is24Hour) {
-            VAULT_TIME_24H_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
-                DateTimeFormatter.ofPattern("HH:mm", targetLocale)
-            }
-        } else {
-            VAULT_TIME_12H_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
-                DateTimeFormatter.ofPattern("h:mm a", targetLocale)
+        VAULT_TIME_FORMATTERS.computeIfAbsent(VaultTimeFormatterKey(locale, is24Hour)) { key ->
+            val skeleton = if (key.is24Hour) TIME_SKELETON_24H else TIME_SKELETON_12H
+            runCatching {
+                val pattern = DateFormat.getBestDateTimePattern(key.locale, skeleton)
+                DateTimeFormatter.ofPattern(pattern, key.locale)
+            }.getOrElse {
+                DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(key.locale)
             }
         }
-    return "${zonedDateTime.format(dateFormatter)} • ${zonedDateTime.format(timeFormatter)}"
+    return context.getString(
+        R.string.private_vault_reader_date_time_format,
+        zonedDateTime.format(dateFormatter),
+        zonedDateTime.format(timeFormatter),
+    )
 }
 
 /**
@@ -384,15 +398,6 @@ private object PrivateVaultSearchEngine {
             sms.body.contains(token, ignoreCase = true)
 }
 
-internal fun formatVaultAttachmentSize(byteSize: Long?): String? {
-    if (byteSize == null || byteSize < 0L) return null
-    return when {
-        byteSize < BYTES_PER_KB -> "$byteSize B"
-        byteSize < BYTES_PER_MB -> "${byteSize / BYTES_PER_KB} KB"
-        else -> String.format(java.util.Locale.US, "%.1f MB", byteSize.toDouble() / BYTES_PER_MB)
-    }
-}
-
 @Composable
 internal fun PrivateVaultSearchBar(
     searchQuery: String,
@@ -533,12 +538,20 @@ internal fun PrivateVaultMessageReaderSheet(
                     val locale = LocalLocale.current.platformLocale
                     val formattedTime =
                         formatVaultReaderTimestamp(
+                            context = context,
                             timestampMillis = timestampMillis,
                             is24Hour = DateFormat.is24HourFormat(context),
                             locale = locale,
                         )
+                    val protocolLabel = item.protocol.localizedLabel()
                     Text(
-                        text = "${item.protocol.name} • $senderAddress • $formattedTime",
+                        text =
+                            stringResource(
+                                R.string.private_vault_reader_metadata_format,
+                                protocolLabel,
+                                senderAddress,
+                                formattedTime,
+                            ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("vault_reader_metadata"),
@@ -597,15 +610,16 @@ internal fun PrivateVaultMessageReaderSheet(
                         val name =
                             attachment.displayName
                                 ?: stringResource(R.string.private_vault_reader_attachment_unnamed)
+                        val mediaLabel = localizedAttachmentMediaLabel(attachment.mimeType)
                         val sizeText =
-                            formatVaultAttachmentSize(attachment.byteSize)
+                            localizedAttachmentSize(attachment.byteSize)
                                 ?: stringResource(R.string.private_vault_reader_attachment_size_unknown)
                         Text(
                             text =
                                 stringResource(
                                     R.string.private_vault_reader_attachment_item_format,
                                     name,
-                                    attachment.mimeType,
+                                    mediaLabel,
                                     sizeText,
                                 ),
                             style = MaterialTheme.typography.bodySmall,

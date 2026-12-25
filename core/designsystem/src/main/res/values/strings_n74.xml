@@ -25,4 +25,8 @@
     <string name="retention_window_7_days">7 days</string>
     <string name="retention_window_30_days">30 days</string>
     <string name="retention_window_1_year">1 year</string>
+
+    <!-- MessageProtocol -->
+    <string name="message_protocol_sms">SMS</string>
+    <string name="message_protocol_mms">MMS</string>
 </resources>

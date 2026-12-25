@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import android.text.format.DateFormat
+import android.text.format.Formatter
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -128,7 +130,11 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
         composeRule.onNodeWithTag("private_vault_reader_sheet").assertIsDisplayed()
         composeRule.onNodeWithText("Confidential NDA", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Full decrypted body for Legal Counsel", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("nda_final.pdf", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_reader_attachment_0").assertTextEquals(
+            "nda_final.pdf • PDF document • ${Formatter.formatShortFileSize(ApplicationProvider.getApplicationContext(), 2048L)}",
+        )
+        composeRule.onNodeWithText("application/pdf", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("SMS provider", substring = true).assertDoesNotExist()
 
         // 3. Direct Move to Trash from reader sheet invokes callback and closes sheet
         composeRule.onNodeWithTag("vault_reader_trash_btn").performClick()
@@ -187,13 +193,16 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
 
             composeRule.waitForIdle()
             val expectedUsDate = zoned.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.US))
-            val expectedUs12h = zoned.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+            val expectedUs12h =
+                zoned.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.US, "hm"), Locale.US))
             composeRule.onNodeWithTag("vault_reader_metadata").assertTextEquals("SMS • +15551112222 • $expectedUsDate • $expectedUs12h")
 
             Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
             recomposeTick += 1
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("vault_reader_metadata").assertTextEquals("SMS • +15551112222 • $expectedUsDate • 14:05")
+            val expectedUs24h =
+                zoned.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.US, "Hm"), Locale.US))
+            composeRule.onNodeWithTag("vault_reader_metadata").assertTextEquals("SMS • +15551112222 • $expectedUsDate • $expectedUs24h")
         } finally {
             Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalTime1224)
             TimeZone.setDefault(originalTimeZone)
@@ -202,7 +211,7 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
 
     @Test
     @Config(qualifiers = "fr-rFR-w411dp-h891dp-xxhdpi")
-    fun privateVaultMessageReaderSheet_formatsLocalizedMediumDateInFrenchLocale() {
+    fun privateVaultMessageReaderSheet_formatsLocalizedMediumDateAndAttachmentsInFrenchLocale() {
         val originalTimeZone = TimeZone.getDefault()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val originalTime1224 = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
@@ -210,7 +219,7 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
         try {
             TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
             val zoned = ZonedDateTime.of(2026, 5, 15, 14, 5, 0, 0, utc)
-            val item = smsVaultItem.copy(timestampMillis = zoned.toInstant().toEpochMilli())
+            val item = mmsVaultItem.copy(timestampMillis = zoned.toInstant().toEpochMilli())
             val content = buildFakeVaultReaderContent(item)
             Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
 
@@ -229,7 +238,16 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
 
             composeRule.waitForIdle()
             val expectedFrDate = zoned.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.FRANCE))
-            composeRule.onNodeWithTag("vault_reader_metadata").assertTextEquals("SMS • +15551112222 • $expectedFrDate • 14:05")
+            val expectedFr24h =
+                zoned.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.FRANCE, "Hm"), Locale.FRANCE))
+            composeRule
+                .onNodeWithTag("vault_reader_metadata")
+                .assertTextEquals("MMS • +15553334444 • $expectedFrDate • $expectedFr24h")
+            val expectedFrSize = Formatter.formatShortFileSize(context, 2048L)
+            composeRule
+                .onNodeWithTag("vault_reader_attachment_0")
+                .assertTextEquals("nda_final.pdf • PDF document • $expectedFrSize")
+            composeRule.onNodeWithText("application/pdf", substring = true).assertDoesNotExist()
         } finally {
             Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalTime1224)
             TimeZone.setDefault(originalTimeZone)
