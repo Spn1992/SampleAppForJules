@@ -900,6 +900,8 @@ class SemanticModifierHelpersTest {
 
         composeRule.onAllNodesWithText("JD").assertCountEquals(0)
         composeRule.onAllNodesWithText("AK").assertCountEquals(0)
+        composeRule.onAllNodesWithText("JD", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("AK", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test
