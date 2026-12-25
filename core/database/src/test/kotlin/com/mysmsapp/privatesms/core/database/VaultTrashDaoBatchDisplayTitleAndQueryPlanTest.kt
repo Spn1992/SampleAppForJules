@@ -153,6 +153,66 @@ class VaultTrashDaoBatchDisplayTitleAndQueryPlanTest {
             assertFalse(ftsMatches.any { it.messageMetaId == hiddenId })
         }
 
+    @Test
+    fun `getMessageIdsByState returns matching IDs in ascending order and empty list when none`() =
+        runTest {
+            assertEquals(emptyList<Long>(), dao.getMessageIdsByState(MessageStorageState.TRASH_OWNED))
+
+            val now = 1_766_300_000_000L
+            val providerId = dao.insertMessageMeta(buildMeta(1L, MessageStorageState.PROVIDER_BACKED, "Inbox", now))
+            val trashId1 = dao.insertMessageMeta(buildMeta(2L, MessageStorageState.TRASH_OWNED, "Trash 1", now + 20L))
+            val vaultId = dao.insertMessageMeta(buildMeta(3L, MessageStorageState.VAULT_OWNED, "Vault", now + 10L))
+            val trashId2 = dao.insertMessageMeta(buildMeta(4L, MessageStorageState.TRASH_OWNED, "Trash 2", now))
+
+            assertEquals(listOf(trashId1, trashId2).sorted(), dao.getMessageIdsByState(MessageStorageState.TRASH_OWNED))
+            assertEquals(listOf(vaultId), dao.getMessageIdsByState(MessageStorageState.VAULT_OWNED))
+            assertEquals(listOf(providerId), dao.getMessageIdsByState(MessageStorageState.PROVIDER_BACKED))
+        }
+
+    @Test
+    fun `EXPLAIN QUERY PLAN on getMessageIdsByState uses covering composite index`() =
+        runTest {
+            val now = 1_766_300_000_000L
+            dao.insertMessageMetas(
+                (1..50).map { index ->
+                    val state =
+                        when (index % 3) {
+                            0 -> MessageStorageState.TRASH_OWNED
+                            1 -> MessageStorageState.VAULT_OWNED
+                            else -> MessageStorageState.PROVIDER_BACKED
+                        }
+                    buildMeta(index.toLong(), state, "Item $index", now + index)
+                },
+            )
+
+            val plan =
+                explainQueryPlan(
+                    db.openHelper.readableDatabase,
+                    """
+                    SELECT message_meta_id FROM message_meta
+                    WHERE storage_state = 'TRASH_OWNED'
+                    ORDER BY message_meta_id ASC
+                    """.trimIndent(),
+                )
+
+            assertTrue(
+                "Expected covering index search on message_meta, got: $plan",
+                plan.contains("USING COVERING INDEX"),
+            )
+            assertTrue(
+                "Expected composite index on (storage_state, message_meta_id), got: $plan",
+                plan.contains("index_message_meta_storage_state_message_meta_id"),
+            )
+            assertFalse(
+                "Must not use temp B-tree for ORDER BY, got: $plan",
+                plan.contains("USE TEMP B-TREE"),
+            )
+            assertFalse(
+                "Must not full-scan message_meta, got: $plan",
+                plan.contains("SCAN message_meta") || plan.contains("SCAN TABLE message_meta"),
+            )
+        }
+
     private fun buildMeta(
         providerId: Long,
         storageState: MessageStorageState,
