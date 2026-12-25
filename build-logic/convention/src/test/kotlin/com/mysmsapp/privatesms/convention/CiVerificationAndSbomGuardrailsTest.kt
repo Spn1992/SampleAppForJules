@@ -174,13 +174,9 @@ class CiVerificationAndSbomGuardrailsTest {
         }
         listOf(
             "KSP_VERSION",
-            "KSP_KOTLIN_BASE_VERSION",
-            "KSP_COROUTINES_VERSION",
             "com.google.devtools.ksp:symbol-processing-api:",
             "com.google.devtools.ksp:symbol-processing-common-deps:",
             "com.google.devtools.ksp:symbol-processing-aa-embeddable:",
-            "org.jetbrains.kotlin:kotlin-stdlib:",
-            "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:",
         ).forEach { expectedToken ->
             assertTrue(
                 rootGradle.contains(expectedToken),

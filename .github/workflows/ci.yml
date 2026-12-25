@@ -181,8 +181,8 @@ jobs:
       - name: Verify standard release APK signature, 16 KB alignment, metadata stripping, and R8 seeds
         run: |
           STANDARD_APK="app/build/outputs/apk/standard/release/app-standard-release.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$STANDARD_APK"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$STANDARD_APK"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$STANDARD_APK"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$STANDARD_APK"
           if unzip -l "$STANDARD_APK" | grep -E "sdkDependencyData\.pb|META-INF/version-control-info\.textproto"; then
             echo "Forbidden Play dependency or VCS metadata found in $STANDARD_APK" >&2
             exit 1
@@ -266,13 +266,13 @@ jobs:
       - name: Verify offline release APK signature, 16 KB alignment, metadata stripping, offline permissions, and R8 seeds
         run: |
           OFFLINE_APK="app/build/outputs/apk/offline/release/app-offline-release.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$OFFLINE_APK"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$OFFLINE_APK"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$OFFLINE_APK"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$OFFLINE_APK"
           if unzip -l "$OFFLINE_APK" | grep -E "sdkDependencyData\.pb|META-INF/version-control-info\.textproto"; then
             echo "Forbidden Play dependency or VCS metadata found in $OFFLINE_APK" >&2
             exit 1
           fi
-          OFFLINE_PERMS="$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$OFFLINE_APK")"
+          OFFLINE_PERMS="$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump permissions "$OFFLINE_APK")"
           echo "$OFFLINE_PERMS"
           if echo "$OFFLINE_PERMS" | grep -E "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"; then
             echo "Offline release APK must contain zero network permissions!" >&2

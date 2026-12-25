@@ -449,7 +449,7 @@ class ContactsResolverTest {
                     ),
                 )
             for (row in groupRows) {
-                cursor.addRow(arrayOf(row.groupId, row.title, row.deleted, row.autoAdd))
+                cursor.addRow(arrayOf<Any?>(row.groupId, row.title, row.deleted, row.autoAdd))
             }
             return cursor
         }
@@ -470,7 +470,7 @@ class ContactsResolverTest {
                     .orEmpty()
             for (row in groupMemberships) {
                 if (wantedGroupIds.isEmpty() || row.groupId in wantedGroupIds) {
-                    cursor.addRow(arrayOf(row.contactId, row.groupId))
+                    cursor.addRow(arrayOf<Any?>(row.contactId, row.groupId))
                 }
             }
             return cursor
@@ -491,7 +491,7 @@ class ContactsResolverTest {
                     ),
                 )
             phoneLookupEntries[digits]?.let { row ->
-                cursor.addRow(arrayOf(row.displayName, row.number, row.photoUri, row.lookupKey, row.type, null))
+                cursor.addRow(arrayOf<Any?>(row.displayName, row.number, row.photoUri, row.lookupKey, row.type, null))
             }
             return cursor
         }
@@ -539,7 +539,7 @@ class ContactsResolverTest {
                 }
             for (row in filtered) {
                 cursor.addRow(
-                    arrayOf(
+                    arrayOf<Any?>(
                         row.contactId,
                         row.displayName,
                         row.number,

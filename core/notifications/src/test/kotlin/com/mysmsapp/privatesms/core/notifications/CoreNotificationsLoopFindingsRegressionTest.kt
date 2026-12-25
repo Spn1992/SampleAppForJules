@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.core.notifications
 
+import android.Manifest
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -35,6 +37,7 @@ class CoreNotificationsLoopFindingsRegressionTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        Shadows.shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         db =
             Room
                 .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)

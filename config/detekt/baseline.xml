@@ -118,7 +118,7 @@
     <ID>LongMethod:IsolationVerificationConventionPlugin.kt$IsolationVerificationConventionPlugin$private fun configureAndroidModuleVerification( sub: Project, verifyResolvedDependencies: TaskProvider&lt;Task&gt;, verifyBytecodeIsolation: TaskProvider&lt;Task&gt;, )</ID>
     <ID>LongMethod:JointSmsScorerGoldenTest.kt$JointSmsScorerGoldenTest$@Test @Suppress("ktlint:standard:max-line-length") fun `requirements 8, 9, 10 - Move to Promotions rules from AX-HDFCBK-S loan offer protect OTPs, security, balance, debits, and mandates`()</ID>
     <ID>LongMethod:JointSmsScorerGoldenTest.kt$JointSmsScorerGoldenTest$@Test fun `golden-file DLT dataset achieves over 95 percent transaction precision and recall under 20ms per message`()</ID>
-    <ID>LongMethod:KotlinAndroid.kt$internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension&lt;*, *, *, *, *, *&gt;)</ID>
+    <ID>LongMethod:KotlinAndroid.kt$internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension)</ID>
     <ID>LongMethod:LegacyDatabaseImporter.kt$LegacyDatabaseImporter$private fun readLegacySnapshots( rupeeVaultFile: File?, intelligenceFile: File?, ): LegacyImportSnapshot</ID>
     <ID>LongMethod:LegacyDatabaseImporter.kt$LegacyDatabaseImporter$suspend fun importIfNeeded(): LegacyImportResult</ID>
     <ID>LongMethod:LegacyDatabaseImporterTest.kt$LegacyDatabaseImporterTest$private fun seedLegacyIntelligenceDb(dbFile: File)</ID>

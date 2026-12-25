@@ -377,9 +377,9 @@ jobs:
           STANDARD_APK="app/build/outputs/apk/standard/release/app-standard-release.apk"
           OFFLINE_APK="app/build/outputs/apk/offline/release/app-offline-release.apk"
 
-          STANDARD_SIG="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$STANDARD_APK")"
+          STANDARD_SIG="$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$STANDARD_APK")"
           echo "$STANDARD_SIG"
-          OFFLINE_SIG="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$OFFLINE_APK")"
+          OFFLINE_SIG="$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$OFFLINE_APK")"
           echo "$OFFLINE_SIG"
 
           STANDARD_CERT_HEX="$(printf '%s\n' "$STANDARD_SIG" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}')"
@@ -390,8 +390,8 @@ jobs:
           fi
           CERT_SHA256_COLON="$(printf '%s' "$STANDARD_CERT_HEX" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//')"
 
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$STANDARD_APK"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$OFFLINE_APK"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$STANDARD_APK"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$OFFLINE_APK"
 
           for apk in "$STANDARD_APK" "$OFFLINE_APK"; do
             if unzip -l "$apk" | grep -E "sdkDependencyData\.pb|META-INF/version-control-info\.textproto"; then
@@ -400,7 +400,7 @@ jobs:
             fi
           done
 
-          OFFLINE_PERMS="$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$OFFLINE_APK")"
+          OFFLINE_PERMS="$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump permissions "$OFFLINE_APK")"
           echo "$OFFLINE_PERMS"
           if echo "$OFFLINE_PERMS" | grep -E "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"; then
             echo "Offline release APK must contain zero network permissions!" >&2
@@ -553,7 +553,7 @@ jobs:
              \`\`\`
           3. Verify APK signature and compare the SHA-256 certificate digest above:
              \`\`\`bash
-             \$ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose --print-certs app-standard-release.apk
+             \$ANDROID_HOME/build-tools/37.0.0/apksigner verify --verbose --print-certs app-standard-release.apk
              \`\`\`
           EOF
 

@@ -457,7 +457,7 @@ class CountingThreadSmsProvider : ContentProvider() {
                 ),
             )
         for (r in resultRows) {
-            cursor.addRow(arrayOf(r.id, r.threadId, r.address, r.body, r.dateMs, r.dateMs, Telephony.Sms.MESSAGE_TYPE_INBOX, 1, 1))
+            cursor.addRow(arrayOf<Any?>(r.id, r.threadId, r.address, r.body, r.dateMs, r.dateMs, Telephony.Sms.MESSAGE_TYPE_INBOX, 1, 1))
         }
         return cursor
     }
@@ -552,7 +552,7 @@ class CountingThreadMmsProvider : ContentProvider() {
             perMessageAddrQueryCount.incrementAndGet()
             val mmsId = segments[0].toLongOrNull()
             val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS))
-            rows.firstOrNull { it.id == mmsId }?.let { cursor.addRow(arrayOf(137, it.address)) }
+            rows.firstOrNull { it.id == mmsId }?.let { cursor.addRow(arrayOf<Any?>(137, it.address)) }
             return cursor
         }
         if (segments.size == 2 && segments[1] == "part") {
@@ -571,8 +571,8 @@ class CountingThreadMmsProvider : ContentProvider() {
                     ),
                 )
             rows.firstOrNull { it.id == mmsId }?.let { r ->
-                cursor.addRow(arrayOf(r.id * 10 + 1, 0, "text/plain", r.caption, null, null, null))
-                cursor.addRow(arrayOf(r.id * 10 + 2, 1, "image/jpeg", null, r.filename, r.filename, r.filename))
+                cursor.addRow(arrayOf<Any?>(r.id * 10 + 1, 0, "text/plain", r.caption, null, null, null))
+                cursor.addRow(arrayOf<Any?>(r.id * 10 + 2, 1, "image/jpeg", null, r.filename, r.filename, r.filename))
             }
             return cursor
         }
@@ -589,13 +589,13 @@ class CountingThreadMmsProvider : ContentProvider() {
         if (selection?.contains("${Telephony.Mms.Addr.ADDRESS} = ?") == true && !selectionArgs.isNullOrEmpty()) {
             val targetAddr = selectionArgs[0]
             rows.filter { it.address.equals(targetAddr, ignoreCase = true) }.forEach { r ->
-                cursor.addRow(arrayOf(r.id, 137, r.address))
+                cursor.addRow(arrayOf<Any?>(r.id, 137, r.address))
             }
             return cursor
         }
         val idSet = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toHashSet().orEmpty()
         rows.filter { idSet.isEmpty() || it.id in idSet }.forEach { r ->
-            cursor.addRow(arrayOf(r.id, 137, r.address))
+            cursor.addRow(arrayOf<Any?>(r.id, 137, r.address))
         }
         return cursor
     }
@@ -616,8 +616,8 @@ class CountingThreadMmsProvider : ContentProvider() {
                 ),
             )
         rows.filter { idSet.isEmpty() || it.id in idSet }.forEach { r ->
-            cursor.addRow(arrayOf(r.id * 10 + 1, r.id, 0, "text/plain", r.caption, null, null, null))
-            cursor.addRow(arrayOf(r.id * 10 + 2, r.id, 1, "image/jpeg", null, r.filename, r.filename, r.filename))
+            cursor.addRow(arrayOf<Any?>(r.id * 10 + 1, r.id, 0, "text/plain", r.caption, null, null, null))
+            cursor.addRow(arrayOf<Any?>(r.id * 10 + 2, r.id, 1, "image/jpeg", null, r.filename, r.filename, r.filename))
         }
         return cursor
     }
@@ -686,7 +686,7 @@ class CountingThreadMmsProvider : ContentProvider() {
             )
         for (r in resultRows) {
             cursor.addRow(
-                arrayOf(
+                arrayOf<Any?>(
                     r.id,
                     r.threadId,
                     r.dateSeconds,

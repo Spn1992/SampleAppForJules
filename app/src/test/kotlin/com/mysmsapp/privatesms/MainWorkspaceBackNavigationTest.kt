@@ -3,18 +3,17 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -60,16 +59,15 @@ class MainWorkspaceBackNavigationTest {
         var activeSection by mutableStateOf(PrimarySectionTab.REMINDERS)
         val selectedSections = mutableListOf<PrimarySectionTab>()
         var fallbackInvokedCount = 0
-        val backDispatcher = OnBackPressedDispatcher { fallbackInvokedCount += 1 }
+        val backDispatcher = NavigationEventDispatcher { fallbackInvokedCount += 1 }
+        val backInput = DirectNavigationEventInput().also { backDispatcher.addInput(it) }
+        val owner =
+            object : NavigationEventDispatcherOwner {
+                override val navigationEventDispatcher: NavigationEventDispatcher = backDispatcher
+            }
 
         composeRule.setContent {
-            val lifecycleOwner = LocalLifecycleOwner.current
-            val owner =
-                object : OnBackPressedDispatcherOwner {
-                    override val lifecycle: Lifecycle = lifecycleOwner.lifecycle
-                    override val onBackPressedDispatcher: OnBackPressedDispatcher = backDispatcher
-                }
-            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner) {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
                 MySmsTheme {
                     MainWorkspaceShell(
                         appName = "MySMSApp",
@@ -94,7 +92,7 @@ class MainWorkspaceBackNavigationTest {
             composeRule.runOnIdle { activeSection = secondaryTab }
             composeRule.waitForIdle()
 
-            composeRule.runOnIdle { backDispatcher.onBackPressed() }
+            composeRule.runOnIdle { backInput.backCompleted() }
             composeRule.waitForIdle()
 
             assertEquals(
@@ -107,7 +105,7 @@ class MainWorkspaceBackNavigationTest {
         }
 
         selectedSections.clear()
-        composeRule.runOnIdle { backDispatcher.onBackPressed() }
+        composeRule.runOnIdle { backInput.backCompleted() }
         composeRule.waitForIdle()
 
         assertTrue("Back on MESSAGES must not invoke onSelectSection", selectedSections.isEmpty())
@@ -120,16 +118,15 @@ class MainWorkspaceBackNavigationTest {
         var childIntercepted by mutableStateOf(false)
         var fallbackInvoked = false
         val selectedSections = mutableListOf<PrimarySectionTab>()
-        val backDispatcher = OnBackPressedDispatcher { fallbackInvoked = true }
+        val backDispatcher = NavigationEventDispatcher { fallbackInvoked = true }
+        val backInput = DirectNavigationEventInput().also { backDispatcher.addInput(it) }
+        val owner =
+            object : NavigationEventDispatcherOwner {
+                override val navigationEventDispatcher: NavigationEventDispatcher = backDispatcher
+            }
 
         composeRule.setContent {
-            val lifecycleOwner = LocalLifecycleOwner.current
-            val owner =
-                object : OnBackPressedDispatcherOwner {
-                    override val lifecycle: Lifecycle = lifecycleOwner.lifecycle
-                    override val onBackPressedDispatcher: OnBackPressedDispatcher = backDispatcher
-                }
-            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner) {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
                 MySmsTheme {
                     MainWorkspaceShell(
                         appName = "MySMSApp",
@@ -155,7 +152,7 @@ class MainWorkspaceBackNavigationTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.runOnIdle { backDispatcher.onBackPressed() }
+        composeRule.runOnIdle { backInput.backCompleted() }
         composeRule.waitForIdle()
 
         assertTrue("Child BackHandler should intercept first via LIFO dispatch", childIntercepted)
@@ -163,7 +160,7 @@ class MainWorkspaceBackNavigationTest {
         assertEquals(PrimarySectionTab.FINANCE, activeSection)
         assertFalse(fallbackInvoked)
 
-        composeRule.runOnIdle { backDispatcher.onBackPressed() }
+        composeRule.runOnIdle { backInput.backCompleted() }
         composeRule.waitForIdle()
 
         assertEquals(listOf(PrimarySectionTab.MESSAGES), selectedSections)

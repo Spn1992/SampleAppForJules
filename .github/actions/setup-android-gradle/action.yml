@@ -1,5 +1,5 @@
 name: Setup Android SDK and Gradle
-description: Configures JDK 21, Android SDK (API 35), Gradle caching, and executable permissions for gradlew.
+description: Configures JDK 21, Android SDK (API 37.1), Gradle caching, and executable permissions for gradlew.
 
 inputs:
   cache-read-only:
@@ -16,10 +16,10 @@ runs:
         distribution: temurin
         java-version: "21"
 
-    - name: Set up Android SDK (API 35)
+    - name: Set up Android SDK (API 37.1)
       uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       with:
-        packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+        packages: "platform-tools platforms;android-37.1 build-tools;37.0.0"
         log-accepted-android-sdk-licenses: false
 
     - name: Set up Gradle

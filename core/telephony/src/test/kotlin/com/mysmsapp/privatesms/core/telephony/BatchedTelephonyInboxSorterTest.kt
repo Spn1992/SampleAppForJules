@@ -212,7 +212,7 @@ class BatchFakeSmsProvider : ContentProvider() {
                             Telephony.Sms.SUBSCRIPTION_ID -> 1
                             else -> null
                         }
-                    }.toTypedArray(),
+                    }.toTypedArray<Any?>(),
             )
         }
         return cursor

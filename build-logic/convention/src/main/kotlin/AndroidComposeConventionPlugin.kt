@@ -14,9 +14,7 @@ class AndroidComposeConventionPlugin : Plugin<Project> {
                     ?: error("privatesms.android.compose requires an Android plugin to be applied first")
 
             commonExtension.apply {
-                buildFeatures {
-                    compose = true
-                }
+                buildFeatures.compose = true
             }
 
             dependencies {

@@ -842,7 +842,7 @@ class WaveAr3TelephonyArchitectureTest {
                             ),
                         )
                     contactsById.values.firstOrNull { it.number.filter { c -> c.isDigit() }.takeLast(10) == digits }?.let { row ->
-                        cursor.addRow(arrayOf(row.displayName, row.number, null, row.lookupKey, 2, null))
+                        cursor.addRow(arrayOf<Any?>(row.displayName, row.number, null, row.lookupKey, 2, null))
                     }
                     cursor
                 }
@@ -870,7 +870,7 @@ class WaveAr3TelephonyArchitectureTest {
                     for (row in contactsById.values) {
                         val rowDigits = row.number.filter { it.isDigit() }.takeLast(10)
                         if (argDigits.isEmpty() || rowDigits in argDigits) {
-                            cursor.addRow(arrayOf(row.displayName, row.number, null, 2, null, row.lookupKey))
+                            cursor.addRow(arrayOf<Any?>(row.displayName, row.number, null, 2, null, row.lookupKey))
                         }
                     }
                     cursor

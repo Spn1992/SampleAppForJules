@@ -376,7 +376,7 @@ class TelephonyThreadRepositoryMmsUnionTest {
                 )
             val cursor = MatrixCursor(cols)
             for (r in rows) {
-                cursor.addRow(arrayOf(r.id, r.threadId, r.address, r.body, r.dateMs, r.dateMs, r.type, 1, r.read))
+                cursor.addRow(arrayOf<Any?>(r.id, r.threadId, r.address, r.body, r.dateMs, r.dateMs, r.type, 1, r.read))
             }
             return cursor
         }
@@ -500,7 +500,7 @@ class TelephonyThreadRepositoryMmsUnionTest {
                 val mmsId = segments[0].toLongOrNull()
                 val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS))
                 rows.firstOrNull { it.id == mmsId }?.let { row ->
-                    cursor.addRow(arrayOf(137, row.fromAddress))
+                    cursor.addRow(arrayOf<Any?>(137, row.fromAddress))
                 }
                 return cursor
             }
@@ -520,7 +520,7 @@ class TelephonyThreadRepositoryMmsUnionTest {
                         ),
                     )
                 rows.firstOrNull { it.id == mmsId }?.parts?.forEach { p ->
-                    cursor.addRow(arrayOf(p.partId, p.seq, p.contentType, p.text, p.filename, p.filename, p.filename))
+                    cursor.addRow(arrayOf<Any?>(p.partId, p.seq, p.contentType, p.text, p.filename, p.filename, p.filename))
                 }
                 return cursor
             }
@@ -545,7 +545,7 @@ class TelephonyThreadRepositoryMmsUnionTest {
                 )
             for (r in rows) {
                 cursor.addRow(
-                    arrayOf(
+                    arrayOf<Any?>(
                         r.id,
                         r.threadId,
                         r.dateSeconds,

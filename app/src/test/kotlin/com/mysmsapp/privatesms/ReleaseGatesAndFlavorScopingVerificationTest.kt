@@ -67,7 +67,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
                 "build-logic/convention/src/main/kotlin/com/mysmsapp/privatesms/convention/KotlinAndroid.kt",
             ).readText()
         assertTrue(
-            kotlinAndroid.contains("fun CommonExtension<*, *, *, *, *, *>.configureDistributionFlavors()"),
+            kotlinAndroid.contains("fun CommonExtension.configureDistributionFlavors()"),
             "KotlinAndroid.kt must expose configureDistributionFlavors() helper",
         )
         assertTrue(

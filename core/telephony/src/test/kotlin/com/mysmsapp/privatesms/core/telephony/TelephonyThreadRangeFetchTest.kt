@@ -432,7 +432,7 @@ class RangeCountingSmsProvider : ContentProvider() {
             )
         for (row in finalRows) {
             cursor.addRow(
-                arrayOf(
+                arrayOf<Any?>(
                     row.id,
                     row.threadId,
                     row.address,
@@ -553,7 +553,7 @@ class RangeCountingMmsProvider : ContentProvider() {
         val idSet = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toHashSet().orEmpty()
         val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS))
         rows.filter { idSet.isEmpty() || it.id in idSet }.forEach { r ->
-            cursor.addRow(arrayOf(r.id, 137, r.address))
+            cursor.addRow(arrayOf<Any?>(r.id, 137, r.address))
         }
         return cursor
     }
@@ -574,8 +574,8 @@ class RangeCountingMmsProvider : ContentProvider() {
                 ),
             )
         rows.filter { idSet.isEmpty() || it.id in idSet }.forEach { r ->
-            cursor.addRow(arrayOf(r.id * 10 + 1, r.id, 0, "text/plain", r.caption, null, null, null))
-            cursor.addRow(arrayOf(r.id * 10 + 2, r.id, 1, "image/jpeg", null, r.filename, r.filename, r.filename))
+            cursor.addRow(arrayOf<Any?>(r.id * 10 + 1, r.id, 0, "text/plain", r.caption, null, null, null))
+            cursor.addRow(arrayOf<Any?>(r.id * 10 + 2, r.id, 1, "image/jpeg", null, r.filename, r.filename, r.filename))
         }
         return cursor
     }
@@ -656,7 +656,7 @@ class RangeCountingMmsProvider : ContentProvider() {
             )
         for (row in finalRows) {
             cursor.addRow(
-                arrayOf(
+                arrayOf<Any?>(
                     row.id,
                     row.threadId,
                     row.dateSeconds,

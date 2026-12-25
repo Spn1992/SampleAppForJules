@@ -609,7 +609,7 @@ class ThreadEdgeCaseFakeMmsProvider : ContentProvider() {
                 continue
             }
             cursor.addRow(
-                arrayOf(
+                arrayOf<Any?>(
                     mms.id,
                     mms.threadId,
                     mms.dateSeconds,

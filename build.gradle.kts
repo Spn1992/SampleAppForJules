@@ -1,8 +1,6 @@
 import com.android.SdkConstants
 import com.android.Version
 import com.android.build.gradle.BasePlugin
-import com.google.devtools.ksp.gradle.KSP_COROUTINES_VERSION
-import com.google.devtools.ksp.gradle.KSP_KOTLIN_BASE_VERSION
 import com.google.devtools.ksp.gradle.KSP_VERSION
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
@@ -199,7 +197,6 @@ val kspVerificationAudit: Configuration =
     configurations.create("kspVerificationAudit") {
         isCanBeConsumed = false
         isCanBeResolved = true
-        isTransitive = false
         attributes {
             attribute(
                 Usage.USAGE_ATTRIBUTE,
@@ -257,8 +254,6 @@ dependencies {
     kspVerificationAudit("com.google.devtools.ksp:symbol-processing-api:$KSP_VERSION")
     kspVerificationAudit("com.google.devtools.ksp:symbol-processing-common-deps:$KSP_VERSION")
     kspVerificationAudit("com.google.devtools.ksp:symbol-processing-aa-embeddable:$KSP_VERSION")
-    kspVerificationAudit("org.jetbrains.kotlin:kotlin-stdlib:$KSP_KOTLIN_BASE_VERSION")
-    kspVerificationAudit("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:$KSP_COROUTINES_VERSION")
 }
 
 @CacheableTask

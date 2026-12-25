@@ -15,7 +15,6 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
         with(target) {
             with(pluginManager) {
                 apply("com.android.application")
-                apply("org.jetbrains.kotlin.android")
             }
 
             val appNameVal = resolveBrandingProperty("appName")
@@ -87,6 +86,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
 
                 buildFeatures {
                     buildConfig = true
+                    resValues = true
                 }
 
                 dependenciesInfo {

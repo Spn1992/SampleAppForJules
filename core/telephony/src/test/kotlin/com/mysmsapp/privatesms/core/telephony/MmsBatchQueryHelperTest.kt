@@ -546,7 +546,7 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
         batchAddrChunkSizes += ids.size
         if (omitAddrAddressColumn) {
             val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.TYPE))
-            ids.forEach { id -> cursor.addRow(arrayOf(id, MMS_ADDR_TYPE_FROM)) }
+            ids.forEach { id -> cursor.addRow(arrayOf<Any?>(id, MMS_ADDR_TYPE_FROM)) }
             return cursor
         }
         val cursor =
@@ -555,7 +555,7 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
             )
         if (!returnEmptyBatchAddr) {
             ids.forEach { id ->
-                resolveAddrRowsFor(id).forEach { (type, addr) -> cursor.addRow(arrayOf(id, type, addr)) }
+                resolveAddrRowsFor(id).forEach { (type, addr) -> cursor.addRow(arrayOf<Any?>(id, type, addr)) }
             }
         }
         return cursor
@@ -571,7 +571,7 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
         require(!throwOnBatchPart) { "Collection /part URI unsupported" }
         if (omitPartContentTypeColumn) {
             val cursor = MatrixCursor(arrayOf(BaseColumns._ID, Telephony.Mms.Part.MSG_ID, Telephony.Mms.Part.TEXT))
-            ids.forEach { id -> cursor.addRow(arrayOf(id * 10, id, partCaptionById[id])) }
+            ids.forEach { id -> cursor.addRow(arrayOf<Any?>(id * 10, id, partCaptionById[id])) }
             return cursor
         }
         val cursor =
@@ -590,7 +590,7 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
         if (!returnEmptyBatchPart) {
             ids.forEach { id ->
                 partCaptionById[id]?.let { caption ->
-                    cursor.addRow(arrayOf(id * 10, id, 0, "text/plain", caption, null, null, null))
+                    cursor.addRow(arrayOf<Any?>(id * 10, id, 0, "text/plain", caption, null, null, null))
                 }
             }
         }
@@ -601,7 +601,7 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
         perMessageAddrQueryCount.incrementAndGet()
         perMessageAddrFailure?.let { throw it }
         val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS))
-        resolveAddrRowsFor(mmsId).forEach { (type, addr) -> cursor.addRow(arrayOf(type, addr)) }
+        resolveAddrRowsFor(mmsId).forEach { (type, addr) -> cursor.addRow(arrayOf<Any?>(type, addr)) }
         return cursor
     }
 
@@ -620,7 +620,7 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
                 ),
             )
         partCaptionById[mmsId]?.let { caption ->
-            cursor.addRow(arrayOf(mmsId * 10, 0, "text/plain", caption, null, null, null))
+            cursor.addRow(arrayOf<Any?>(mmsId * 10, 0, "text/plain", caption, null, null, null))
         }
         return cursor
     }
@@ -656,7 +656,7 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
             .sorted()
             .forEach { id ->
                 cursor.addRow(
-                    arrayOf(
+                    arrayOf<Any?>(
                         id,
                         1000L + id,
                         1_740_000_000L + id,

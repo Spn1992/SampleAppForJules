@@ -1,9 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import android.content.Context
-import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.OnBackPressedDispatcherOwner
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -20,9 +17,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -110,7 +108,7 @@ class BackupHubNavigationTest {
         var exitCount = 0
 
         composeRule.setContent {
-            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides dispatcherOwner) {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides dispatcherOwner) {
                 MySmsTheme {
                     BackupSettingsScreen(
                         state = BackupSettingsTestFixtures.previewMockupState(),
@@ -130,7 +128,7 @@ class BackupHubNavigationTest {
         composeRule.onNodeWithTag("retention_row").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_BACKUPS_BTN).performScrollTo().assertIsDisplayed()
 
-        composeRule.runOnUiThread { dispatcherOwner.onBackPressedDispatcher.onBackPressed() }
+        composeRule.runOnUiThread { dispatcherOwner.dispatchBack() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_TITLE).assertTextEquals("Backup & restore")
         assertEquals(0, exitCount)
@@ -153,7 +151,7 @@ class BackupHubNavigationTest {
         composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_TITLE).assertTextEquals("Backup content")
         composeRule.onNodeWithTag(BackupWaveU2TestTags.CONTENT_SELECTION_CARD).assertIsDisplayed()
 
-        composeRule.runOnUiThread { dispatcherOwner.onBackPressedDispatcher.onBackPressed() }
+        composeRule.runOnUiThread { dispatcherOwner.dispatchBack() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_TITLE).assertTextEquals("Backup & restore")
 
@@ -283,14 +281,13 @@ class BackupHubNavigationTest {
         }
     }
 
-    private class TestBackDispatcherOwner :
-        OnBackPressedDispatcherOwner,
-        LifecycleOwner {
-        private val registry =
-            LifecycleRegistry(this).apply {
-                currentState = Lifecycle.State.RESUMED
-            }
-        override val lifecycle: Lifecycle = registry
-        override val onBackPressedDispatcher = OnBackPressedDispatcher()
+    private class TestBackDispatcherOwner : NavigationEventDispatcherOwner {
+        override val navigationEventDispatcher = NavigationEventDispatcher()
+        private val navigationEventInput =
+            DirectNavigationEventInput().also { navigationEventDispatcher.addInput(it) }
+
+        fun dispatchBack() {
+            navigationEventInput.backCompleted()
+        }
     }
 }
