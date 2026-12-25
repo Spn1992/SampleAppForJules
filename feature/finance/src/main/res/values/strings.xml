@@ -107,6 +107,17 @@
     <string name="passbook_export_csv_scope_filtered">Active filtered view (%1$d transactions)</string>
     <string name="passbook_export_csv_scope_full">All settled transactions (%1$d transactions)</string>
     <string name="passbook_export_csv_confirm">Export unencrypted CSV</string>
+    <string name="passbook_export_dialog_title">Export passbook statement?</string>
+    <string name="passbook_export_warning">Warning: Exported files are NOT encrypted. Anyone with access to the saved file can read your exported transactions. Only masked last-4 account digits are included.</string>
+    <string name="passbook_export_format_label">Format</string>
+    <string name="passbook_export_scope_label">Transactions to include</string>
+    <string name="passbook_export_format_csv">CSV spreadsheet</string>
+    <string name="passbook_export_format_pdf">PDF statement</string>
+    <string name="passbook_export_format_csv_cd">CSV spreadsheet format</string>
+    <string name="passbook_export_format_pdf_cd">PDF statement format with summary and transaction ledger</string>
+    <string name="passbook_export_scope_filtered_cd">Active filtered view, %1$d transactions</string>
+    <string name="passbook_export_scope_full_cd">All settled transactions, %1$d transactions</string>
+    <string name="passbook_export_pdf_confirm">Export unencrypted PDF</string>
     <string name="passbook_cancel">Cancel</string>
     <string name="passbook_spend_breakdown_prefix">Spend breakdown: </string>
     <string name="passbook_budget_set_cta">Set budget</string>
@@ -174,6 +185,12 @@
         <item quantity="other">Exported %1$d settled transactions to unencrypted CSV (%2$s).</item>
     </plurals>
     <string name="passbook_csv_export_failed">CSV export failed</string>
+    <string name="passbook_pdf_export_open_error">Could not open PDF statement file</string>
+    <plurals name="passbook_pdf_export_success_plural">
+        <item quantity="one">Exported %1$d settled transaction to unencrypted PDF statement (%2$s).</item>
+        <item quantity="other">Exported %1$d settled transactions to unencrypted PDF statement (%2$s).</item>
+    </plurals>
+    <string name="passbook_pdf_export_failed">PDF statement export failed</string>
     <string name="passbook_error_load">Could not load passbook transactions. Tap Retry to try again.</string>
     <string name="passbook_subtitle_transfer_to">%1$s ··%2$s to ··%3$s</string>
     <string name="passbook_subtitle_excluded_from_spend">%1$s ··%2$s · Excluded from spend</string>
@@ -209,6 +226,7 @@
     <string name="passbook_detail_tags_label">Tags (optional, comma-separated)</string>
     <string name="passbook_detail_tags_placeholder">e.g. work, reimburse, cash</string>
     <string name="passbook_csv_exporting">Exporting CSV…</string>
+    <string name="passbook_pdf_exporting">Exporting PDF statement…</string>
     <string name="passbook_insights_category_title">Spend by Category</string>
     <string name="passbook_insights_category_empty">No settled expenses in this period to break down by category.</string>
     <string name="passbook_insights_category_row_cd">%1$s: %2$s, %3$d percent of spend, %4$d transactions</string>
