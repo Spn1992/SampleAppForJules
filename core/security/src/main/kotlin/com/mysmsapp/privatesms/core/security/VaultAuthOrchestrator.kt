@@ -82,12 +82,6 @@ class VaultAuthOrchestrator(
         return resolved
     }
 
-    fun isBiometricAvailable(allowDeviceCredentialFallback: Boolean = true): Boolean =
-        biometricAuthenticator.checkAvailability(
-            context = context,
-            allowDeviceCredentialFallback = allowDeviceCredentialFallback,
-        ) == VaultBiometricAvailability.AVAILABLE
-
     fun refreshThrottleSeconds(): Long {
         val remainingMs = authSessionManager.remainingThrottleMillis(clockMillis())
         remainingThrottleSeconds = computeThrottleSeconds(remainingMs)
