@@ -501,6 +501,7 @@ data class ConversationMoveUiState(
     val threadId: Long = -1L,
     val chatThemeColor: ChatThemeColor = ChatThemeColor.DEFAULT,
     val chatWallpaper: ChatWallpaperConfig = ChatWallpaperConfig.DEFAULT,
+    val isImportingWallpaperPhoto: Boolean = false,
     val threadAutoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
     val recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
     val showIphoneReactionsAsEmoji: Boolean = true,
@@ -1202,6 +1203,7 @@ fun ConversationMoveRuleScreen(
             stateWallpaper = state.chatWallpaper,
             bridge = bridge,
             reportActionFeedback = reportActionFeedback,
+            stateIsImportingWallpaperPhoto = state.isImportingWallpaperPhoto,
         )
     val resolvedOnSelectThreadAutoDeleteWindow = state.actionBridge?.onSelectThreadAutoDeleteWindow
     val effectiveAutoDeleteWindow =
@@ -2521,6 +2523,7 @@ fun ConversationMoveRuleScreen(
             onSelectWallpaper = wallpaperController.onSelectWallpaper,
             onChooseWallpaperPhoto = wallpaperController.onChoosePhoto,
             onResetWallpaper = wallpaperController.onResetWallpaper,
+            isImportingWallpaperPhoto = wallpaperController.isImportingWallpaperPhoto,
         )
     }
 

@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.max
@@ -487,46 +490,29 @@ object ConversationWallpaperStorage {
         }
     }
 
-    private fun openUriInputStream(
-        context: Context,
-        sourceUri: Uri,
-    ) = if (sourceUri.scheme.equals("file", ignoreCase = true)) {
-        sourceUri.path
-            ?.let { File(it) }
-            ?.takeIf { it.isFile && it.canRead() }
-            ?.inputStream()
-    } else {
-        context.contentResolver.openInputStream(sourceUri)
-    }
-
     @Suppress("TooGenericExceptionCaught")
     private fun decodeBoundedBitmap(
         context: Context,
         sourceUri: Uri,
     ): Bitmap? {
+        var sampled: Bitmap? = null
+        var oriented: Bitmap? = null
+        var scaled: Bitmap? = null
+        var result: Bitmap? = null
         return try {
-            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            val boundsStream = openUriInputStream(context, sourceUri) ?: return null
-            boundsStream.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOptions)
-            }
-            val rawWidth = boundsOptions.outWidth
-            val rawHeight = boundsOptions.outHeight
-            if (rawWidth <= 0 || rawHeight <= 0) return null
-
-            val sampleSize = computeInSampleSize(rawWidth, rawHeight, MAX_WALLPAPER_DIMENSION_PX)
-            val decodeOptions =
-                BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-            val sampled =
-                openUriInputStream(context, sourceUri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, decodeOptions)
-                } ?: return null
-            scaleDownIfNeeded(sampled, MAX_WALLPAPER_DIMENSION_PX)
+            val sampleSize = WallpaperExifHelper.computeSampleSizeForUri(context, sourceUri, MAX_WALLPAPER_DIMENSION_PX) ?: return null
+            val orientation = WallpaperExifHelper.readExifOrientation(context, sourceUri)
+            sampled = WallpaperExifHelper.decodeSampledBitmap(context, sourceUri, sampleSize) ?: return null
+            oriented = WallpaperExifHelper.applyExifOrientation(sampled, orientation)
+            WallpaperExifHelper.recycleIfReplaced(previous = sampled, replacement = oriented)
+            scaled = scaleDownIfNeeded(oriented, MAX_WALLPAPER_DIMENSION_PX)
+            WallpaperExifHelper.recycleIfReplaced(previous = oriented, replacement = scaled)
+            result = scaled
+            result
         } catch (_: Exception) {
             null
+        } finally {
+            WallpaperExifHelper.recycleExcept(result, scaled, oriented, sampled)
         }
     }
 
@@ -557,6 +543,129 @@ object ConversationWallpaperStorage {
             bitmap.recycle()
         }
         return scaled
+    }
+}
+
+private object WallpaperExifHelper {
+    private val TRANSFORMABLE_EXIF_ORIENTATIONS =
+        intArrayOf(
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL,
+            ExifInterface.ORIENTATION_ROTATE_180,
+            ExifInterface.ORIENTATION_FLIP_VERTICAL,
+            ExifInterface.ORIENTATION_TRANSPOSE,
+            ExifInterface.ORIENTATION_ROTATE_90,
+            ExifInterface.ORIENTATION_TRANSVERSE,
+            ExifInterface.ORIENTATION_ROTATE_270,
+        )
+
+    fun openUriInputStream(
+        context: Context,
+        sourceUri: Uri,
+    ) = if (sourceUri.scheme.equals("file", ignoreCase = true)) {
+        sourceUri.path
+            ?.let { File(it) }
+            ?.takeIf { it.isFile && it.canRead() }
+            ?.inputStream()
+    } else {
+        context.contentResolver.openInputStream(sourceUri)
+    }
+
+    fun computeSampleSizeForUri(
+        context: Context,
+        sourceUri: Uri,
+        maxDimensionPx: Int,
+    ): Int? {
+        val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val boundsStream = openUriInputStream(context, sourceUri) ?: return null
+        boundsStream.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOptions)
+        }
+        val rawWidth = boundsOptions.outWidth
+        val rawHeight = boundsOptions.outHeight
+        if (rawWidth <= 0 || rawHeight <= 0) return null
+        return ConversationWallpaperStorage.computeInSampleSize(rawWidth, rawHeight, maxDimensionPx)
+    }
+
+    fun decodeSampledBitmap(
+        context: Context,
+        sourceUri: Uri,
+        sampleSize: Int,
+    ): Bitmap? {
+        val decodeOptions =
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        return openUriInputStream(context, sourceUri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOptions)
+        }
+    }
+
+    fun readExifOrientation(
+        context: Context,
+        sourceUri: Uri,
+    ): Int =
+        try {
+            openUriInputStream(context, sourceUri)?.use { stream ->
+                val rawOrientation =
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )
+                if (rawOrientation in TRANSFORMABLE_EXIF_ORIENTATIONS) {
+                    rawOrientation
+                } else {
+                    ExifInterface.ORIENTATION_NORMAL
+                }
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (_: IOException) {
+            ExifInterface.ORIENTATION_NORMAL
+        } catch (_: IllegalArgumentException) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+
+    fun applyExifOrientation(
+        bitmap: Bitmap,
+        orientation: Int,
+    ): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.setRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.setRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
+            else -> return bitmap
+        }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    fun recycleIfReplaced(
+        previous: Bitmap,
+        replacement: Bitmap,
+    ) {
+        if (replacement !== previous && !previous.isRecycled) {
+            previous.recycle()
+        }
+    }
+
+    fun recycleExcept(
+        keep: Bitmap?,
+        vararg candidates: Bitmap?,
+    ) {
+        candidates
+            .filterNotNull()
+            .distinct()
+            .filter { it !== keep && !it.isRecycled }
+            .forEach(Bitmap::recycle)
     }
 }
 
@@ -591,6 +700,7 @@ internal object ConversationWallpaperBitmapCache {
 
 internal class ConversationWallpaperController(
     val effectiveWallpaper: ChatWallpaperConfig,
+    val isImportingWallpaperPhoto: Boolean = false,
     val onSelectWallpaper: (ChatWallpaperConfig) -> Unit,
     val onChoosePhoto: () -> Unit,
     val onResetWallpaper: () -> Unit,
@@ -602,10 +712,12 @@ internal fun rememberConversationWallpaperController(
     stateWallpaper: ChatWallpaperConfig,
     bridge: ConversationActionBridge?,
     reportActionFeedback: (String) -> Unit,
+    stateIsImportingWallpaperPhoto: Boolean = false,
 ): ConversationWallpaperController {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var localWallpaper by remember(threadKey) { mutableStateOf<ChatWallpaperConfig?>(null) }
+    var localIsImportingWallpaperPhoto by remember(threadKey) { mutableStateOf(false) }
     val updatedFeedback = stringResource(R.string.inbox_feedback_chat_wallpaper_updated)
     val resetFeedback = stringResource(R.string.inbox_feedback_chat_wallpaper_reset)
     val photoErrorFeedback = stringResource(R.string.inbox_feedback_chat_wallpaper_photo_error)
@@ -619,6 +731,12 @@ internal fun rememberConversationWallpaperController(
         } else {
             localWallpaper ?: stateWallpaper
         }
+    val isImportingWallpaperPhoto =
+        if (onPhotoBridge != null) {
+            stateIsImportingWallpaperPhoto
+        } else {
+            localIsImportingWallpaperPhoto
+        }
 
     val photoPickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -626,30 +744,37 @@ internal fun rememberConversationWallpaperController(
             if (onPhotoBridge != null) {
                 onPhotoBridge(uri)
             } else {
+                localIsImportingWallpaperPhoto = true
                 coroutineScope.launch(Dispatchers.IO) {
-                    val previousFile = effectiveWallpaper.photoFileName
-                    val importedFile =
-                        ConversationWallpaperStorage.importWallpaperPhoto(
-                            context = context,
-                            sourceUri = uri,
-                            threadKey = threadKey,
-                        )
-                    withContext(Dispatchers.Main) {
-                        if (importedFile != null) {
-                            localWallpaper =
-                                ChatWallpaperConfig.photo(
-                                    fileName = importedFile,
-                                    dimInDarkTheme = effectiveWallpaper.dimInDarkTheme,
-                                    dimAmount = effectiveWallpaper.sanitizedDimAmount,
-                                )
-                            reportActionFeedback(updatedFeedback)
-                            if (previousFile != null && previousFile != importedFile) {
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    ConversationWallpaperStorage.deletePhotoFile(context, previousFile)
+                    try {
+                        val previousFile = effectiveWallpaper.photoFileName
+                        val importedFile =
+                            ConversationWallpaperStorage.importWallpaperPhoto(
+                                context = context,
+                                sourceUri = uri,
+                                threadKey = threadKey,
+                            )
+                        withContext(Dispatchers.Main) {
+                            if (importedFile != null) {
+                                localWallpaper =
+                                    ChatWallpaperConfig.photo(
+                                        fileName = importedFile,
+                                        dimInDarkTheme = effectiveWallpaper.dimInDarkTheme,
+                                        dimAmount = effectiveWallpaper.sanitizedDimAmount,
+                                    )
+                                reportActionFeedback(updatedFeedback)
+                                if (previousFile != null && previousFile != importedFile) {
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        ConversationWallpaperStorage.deletePhotoFile(context, previousFile)
+                                    }
                                 }
+                            } else {
+                                reportActionFeedback(photoErrorFeedback)
                             }
-                        } else {
-                            reportActionFeedback(photoErrorFeedback)
+                        }
+                    } finally {
+                        withContext(Dispatchers.Main) {
+                            localIsImportingWallpaperPhoto = false
                         }
                     }
                 }
@@ -658,6 +783,7 @@ internal fun rememberConversationWallpaperController(
 
     return ConversationWallpaperController(
         effectiveWallpaper = effectiveWallpaper,
+        isImportingWallpaperPhoto = isImportingWallpaperPhoto,
         onSelectWallpaper = { wallpaper ->
             if (onSelectBridge != null) {
                 onSelectBridge(wallpaper)

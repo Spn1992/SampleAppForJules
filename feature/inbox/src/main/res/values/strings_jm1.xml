@@ -100,6 +100,8 @@
     <string name="inbox_wallpaper_preview_outgoing">Yes, see you at 7 PM!</string>
     <string name="inbox_wallpaper_choose_photo">Choose photo</string>
     <string name="inbox_wallpaper_choose_photo_cd">Choose a custom photo from your device as chat wallpaper</string>
+    <string name="inbox_wallpaper_importing_photo">Importing photo…</string>
+    <string name="inbox_wallpaper_importing_photo_cd">Importing selected photo as chat wallpaper</string>
     <string name="inbox_wallpaper_reset_default">Reset to default</string>
     <string name="inbox_wallpaper_reset_default_cd">Reset conversation wallpaper to default</string>
     <string name="inbox_wallpaper_section_solids">Solids</string>
@@ -126,6 +128,7 @@
     <string name="inbox_wallpaper_dim_dark_subtitle">Reduces brightness in dark and AMOLED modes for readability</string>
     <string name="inbox_wallpaper_dim_slider_label">Dark-theme dim level</string>
     <string name="inbox_wallpaper_dim_percent_format">%1$d%%</string>
+    <string name="inbox_wallpaper_dim_light_theme_note">Dimming applies only in Dark Theme. Your level is saved for when Dark Theme is active.</string>
     <string name="inbox_all_messages_sim_filter_all">All SIMs</string>
     <string name="inbox_all_messages_delete_unavailable">Delete isn\'t available from this view.</string>
     <plurals name="inbox_all_messages_deleting_status">

@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +58,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -211,6 +214,7 @@ internal fun ChatThemeColorPickerSheet(
     onSelectWallpaper: (ChatWallpaperConfig) -> Unit = {},
     onChooseWallpaperPhoto: (() -> Unit)? = null,
     onResetWallpaper: () -> Unit = {},
+    isImportingWallpaperPhoto: Boolean = false,
     initialSection: ChatAppearanceSection = ChatAppearanceSection.BUBBLE_COLOR,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -269,6 +273,7 @@ internal fun ChatThemeColorPickerSheet(
                         onSelectWallpaper = onSelectWallpaper,
                         onChooseWallpaperPhoto = onChooseWallpaperPhoto,
                         onResetWallpaper = onResetWallpaper,
+                        isImportingWallpaperPhoto = isImportingWallpaperPhoto,
                         controlBorder = controlBorder,
                     )
                 }
@@ -443,22 +448,37 @@ private fun ChatWallpaperPickerSection(
     onSelectWallpaper: (ChatWallpaperConfig) -> Unit,
     onChooseWallpaperPhoto: (() -> Unit)?,
     onResetWallpaper: () -> Unit,
+    isImportingWallpaperPhoto: Boolean,
     controlBorder: Color,
 ) {
     val colors = MaterialTheme.colorScheme
     val bubblePalette = resolveChatBubblePalette(selectedThemeColor)
+    var draftDimAmount by remember(selectedWallpaper) { mutableStateOf<Float?>(null) }
+    val previewWallpaper =
+        if (draftDimAmount != null && !selectedWallpaper.isDefault) {
+            selectedWallpaper.copy(dimAmount = ChatWallpaperConfig.sanitizeDimAmount(draftDimAmount!!))
+        } else {
+            selectedWallpaper
+        }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ChatWallpaperLivePreview(
-            wallpaper = selectedWallpaper,
+            wallpaper = previewWallpaper,
             bubblePalette = bubblePalette,
             controlBorder = controlBorder,
         )
 
-        val choosePhotoCd = stringResource(R.string.inbox_wallpaper_choose_photo_cd)
+        val choosePhotoCd =
+            stringResource(
+                if (isImportingWallpaperPhoto) {
+                    R.string.inbox_wallpaper_importing_photo_cd
+                } else {
+                    R.string.inbox_wallpaper_choose_photo_cd
+                },
+            )
         val resetCd = stringResource(R.string.inbox_wallpaper_reset_default_cd)
         AdaptiveEqualButtonRow(
             horizontalSpacing = 8.dp,
@@ -468,7 +488,7 @@ private fun ChatWallpaperPickerSection(
             firstButton = { buttonModifier, _ ->
                 PrivateSmsTonalButton(
                     onClick = { onChooseWallpaperPhoto?.invoke() },
-                    enabled = onChooseWallpaperPhoto != null,
+                    enabled = onChooseWallpaperPhoto != null && !isImportingWallpaperPhoto,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier =
                         buttonModifier
@@ -476,13 +496,34 @@ private fun ChatWallpaperPickerSection(
                             .semantics { contentDescription = choosePhotoCd }
                             .testTag("chat_wallpaper_choose_photo_button"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Image,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (isImportingWallpaperPhoto) {
+                        AccessibleProgressIndicator(
+                            contentDescription = choosePhotoCd,
+                            variant = AccessibleProgressIndicatorVariant.Circular,
+                            strokeWidth = 2.dp,
+                            modifier =
+                                Modifier
+                                    .size(18.dp)
+                                    .testTag("chat_wallpaper_importing_photo_indicator"),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(R.string.inbox_wallpaper_choose_photo))
+                    Text(
+                        text =
+                            stringResource(
+                                if (isImportingWallpaperPhoto) {
+                                    R.string.inbox_wallpaper_importing_photo
+                                } else {
+                                    R.string.inbox_wallpaper_choose_photo
+                                },
+                            ),
+                    )
                 }
             },
             secondButton = { buttonModifier, _ ->
@@ -508,9 +549,20 @@ private fun ChatWallpaperPickerSection(
         )
 
         ChatWallpaperDarkDimControls(
-            wallpaper = selectedWallpaper,
-            onUpdateWallpaper = onSelectWallpaper,
+            wallpaper = previewWallpaper,
+            onUpdateWallpaper = { updated ->
+                draftDimAmount = null
+                onSelectWallpaper(updated)
+            },
             controlBorder = controlBorder,
+            onPreviewDimAmount = { next ->
+                draftDimAmount = ChatWallpaperConfig.sanitizeDimAmount(next)
+            },
+            onCommitDimAmount = {
+                val committed = ChatWallpaperConfig.sanitizeDimAmount(draftDimAmount ?: selectedWallpaper.sanitizedDimAmount)
+                draftDimAmount = null
+                onSelectWallpaper(selectedWallpaper.copy(dimAmount = committed))
+            },
         )
 
         Column(
@@ -775,13 +827,23 @@ private fun ChatWallpaperLivePreview(
 }
 
 @Composable
-private fun ChatWallpaperDarkDimControls(
+internal fun ChatWallpaperDarkDimControls(
     wallpaper: ChatWallpaperConfig,
     onUpdateWallpaper: (ChatWallpaperConfig) -> Unit,
     controlBorder: Color,
+    onPreviewDimAmount: ((Float) -> Unit)? = null,
+    onCommitDimAmount: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val dimPercent = (wallpaper.sanitizedDimAmount * 100f).roundToInt()
+    val isDarkTheme = colors.surface.luminance() < 0.5f
+    var localDraftDimAmount by remember(wallpaper) { mutableStateOf<Float?>(null) }
+    val effectiveDimAmount =
+        if (onPreviewDimAmount != null) {
+            wallpaper.sanitizedDimAmount
+        } else {
+            localDraftDimAmount ?: wallpaper.sanitizedDimAmount
+        }
+    val dimPercent = (effectiveDimAmount * 100f).roundToInt()
     val dimPercentText = stringResource(R.string.inbox_wallpaper_dim_percent_format, dimPercent)
     val dimSliderLabel = stringResource(R.string.inbox_wallpaper_dim_slider_label)
 
@@ -808,6 +870,7 @@ private fun ChatWallpaperDarkDimControls(
                             enabled = !wallpaper.isDefault,
                             role = Role.Switch,
                             onValueChange = { enabled ->
+                                localDraftDimAmount = null
                                 onUpdateWallpaper(wallpaper.copy(dimInDarkTheme = enabled))
                             },
                         ).testTag("chat_wallpaper_dim_toggle"),
@@ -851,13 +914,24 @@ private fun ChatWallpaperDarkDimControls(
                     )
                 }
                 Slider(
-                    value = wallpaper.sanitizedDimAmount,
+                    value = effectiveDimAmount,
                     onValueChange = { next ->
-                        onUpdateWallpaper(
-                            wallpaper.copy(
-                                dimAmount = ChatWallpaperConfig.sanitizeDimAmount(next),
-                            ),
-                        )
+                        val sanitized = ChatWallpaperConfig.sanitizeDimAmount(next)
+                        if (onPreviewDimAmount != null) {
+                            onPreviewDimAmount(sanitized)
+                        } else {
+                            localDraftDimAmount = sanitized
+                        }
+                    },
+                    onValueChangeFinished = {
+                        if (onCommitDimAmount != null) {
+                            onCommitDimAmount()
+                        } else {
+                            val committed =
+                                ChatWallpaperConfig.sanitizeDimAmount(localDraftDimAmount ?: wallpaper.sanitizedDimAmount)
+                            localDraftDimAmount = null
+                            onUpdateWallpaper(wallpaper.copy(dimAmount = committed))
+                        }
                     },
                     valueRange = ChatWallpaperConfig.MIN_DARK_DIM_AMOUNT..ChatWallpaperConfig.MAX_DARK_DIM_AMOUNT,
                     enabled = wallpaper.dimInDarkTheme,
@@ -870,6 +944,14 @@ private fun ChatWallpaperDarkDimControls(
                                 stateDescription = dimPercentText
                             }.testTag("chat_wallpaper_dim_slider"),
                 )
+                if (!isDarkTheme) {
+                    Text(
+                        text = stringResource(R.string.inbox_wallpaper_dim_light_theme_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag("chat_wallpaper_dim_light_theme_caption"),
+                    )
+                }
             }
         }
     }

@@ -960,6 +960,7 @@ class LiveConversationViewModel(
             threadId = -1L,
             chatThemeColor = ChatThemeColor.DEFAULT,
             chatWallpaper = ChatWallpaperConfig.DEFAULT,
+            isImportingWallpaperPhoto = false,
             showIphoneReactionsAsEmoji = true,
             activeUnansweredNudge = null,
             customGroupName = null,
@@ -6869,49 +6870,40 @@ class LiveConversationViewModel(
                 sender = sender,
             ) ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
         val metadataKey = buildChatWallpaperMetadataKey(canonicalKey)
+        _uiState.update { it.copy(isImportingWallpaperPhoto = true) }
         viewModelScope.launch(ioDispatcher) {
-            val importedFileName =
-                ConversationWallpaperStorage.importWallpaperPhoto(
-                    context = context,
-                    sourceUri = sourceUri,
-                    threadKey = canonicalKey,
-                )
-            if (importedFileName == null) {
-                _uiState.update { current ->
-                    current.copy(
-                        actionFeedbackMessage =
-                            resolveText(
-                                R.string.inbox_feedback_chat_wallpaper_photo_error,
-                                "Couldn't load selected photo as wallpaper",
-                            ),
-                    )
+            try {
+                val importedFileName =
+                    ConversationWallpaperStorage.importWallpaperPhoto(context, sourceUri, canonicalKey)
+                if (importedFileName == null) {
+                    val errorMsg =
+                        resolveText(
+                            R.string.inbox_feedback_chat_wallpaper_photo_error,
+                            "Couldn't load selected photo as wallpaper",
+                        )
+                    _uiState.update { it.copy(actionFeedbackMessage = errorMsg) }
+                    return@launch
                 }
-                return@launch
-            }
-            var previousPhotoFile: String? = null
-            lateinit var updatedWallpaper: ChatWallpaperConfig
-            _uiState.update { current ->
-                previousPhotoFile = current.chatWallpaper.photoFileName
-                updatedWallpaper =
-                    ChatWallpaperConfig.photo(
-                        fileName = importedFileName,
-                        dimInDarkTheme = current.chatWallpaper.dimInDarkTheme,
-                        dimAmount = current.chatWallpaper.sanitizedDimAmount,
-                    )
-                current.copy(
-                    chatWallpaper = updatedWallpaper,
-                    actionFeedbackMessage =
-                        resolveText(R.string.inbox_feedback_chat_wallpaper_updated, "Wallpaper updated"),
-                )
-            }
-            appMetadataDao?.upsertValue(
-                key = metadataKey,
-                value = updatedWallpaper.toStorageJson(),
-                nowMillis = nowMillis,
-            )
-            val obsoletePhotoFile = previousPhotoFile?.takeIf { it != importedFileName }
-            if (obsoletePhotoFile != null) {
-                ConversationWallpaperStorage.deletePhotoFile(context, obsoletePhotoFile)
+                var previousPhotoFile: String? = null
+                lateinit var updatedWallpaper: ChatWallpaperConfig
+                val updatedMsg = resolveText(R.string.inbox_feedback_chat_wallpaper_updated, "Wallpaper updated")
+                _uiState.update { current ->
+                    previousPhotoFile = current.chatWallpaper.photoFileName
+                    updatedWallpaper =
+                        ChatWallpaperConfig.photo(
+                            fileName = importedFileName,
+                            dimInDarkTheme = current.chatWallpaper.dimInDarkTheme,
+                            dimAmount = current.chatWallpaper.sanitizedDimAmount,
+                        )
+                    current.copy(chatWallpaper = updatedWallpaper, actionFeedbackMessage = updatedMsg)
+                }
+                appMetadataDao?.upsertValue(metadataKey, updatedWallpaper.toStorageJson(), nowMillis)
+                val obsoletePhotoFile = previousPhotoFile?.takeIf { it != importedFileName }
+                if (obsoletePhotoFile != null) {
+                    ConversationWallpaperStorage.deletePhotoFile(context, obsoletePhotoFile)
+                }
+            } finally {
+                _uiState.update { it.copy(isImportingWallpaperPhoto = false) }
             }
         }
     }
