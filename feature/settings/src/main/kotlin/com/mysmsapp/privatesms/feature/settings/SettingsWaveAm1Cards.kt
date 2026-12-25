@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -210,147 +211,86 @@ internal fun KeywordRuleEditorSheet(
     var selectedCategory by remember(editingRule) { mutableStateOf(initialCategory) }
     var selectedCustomFolder by remember(editingRule) { mutableStateOf(initialCustomFolder) }
     var showValidationError by remember(editingRule) { mutableStateOf(false) }
-    var showDiscardConfirmDialog by remember(editingRule) { mutableStateOf(false) }
 
     val hasUnsavedChanges =
         keywordInput != initialKeyword ||
             selectedStrategy != initialStrategy ||
             selectedCategory != initialCategory ||
             selectedCustomFolder != initialCustomFolder
-    val requestDismiss: () -> Unit = {
-        if (hasUnsavedChanges) {
-            showDiscardConfirmDialog = true
-        } else {
-            onDismiss()
-        }
-    }
-    val sheetState =
-        rememberDiscardGuardedSheetState(
-            hasUnsavedChanges = hasUnsavedChanges,
-            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
-        )
 
-    MySmsModalBottomSheet(
-        onDismissRequest = requestDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+    DiscardGuardedRuleEditorSheet(
+        resetKey = editingRule,
+        title =
+            if (editingRule == null) {
+                stringResource(R.string.settings_keyword_rule_create_title)
+            } else {
+                stringResource(R.string.settings_keyword_rule_edit_title)
+            },
+        hasUnsavedChanges = hasUnsavedChanges,
+        testTags =
+            RuleEditorSheetTestTags(
+                sheet = SettingsWaveAm1TestTags.KEYWORD_RULE_EDITOR_SHEET,
+                cancelButton = SettingsWaveAm1TestTags.KEYWORD_RULE_CANCEL_BUTTON,
+                saveButton = SettingsWaveAm1TestTags.KEYWORD_RULE_SAVE_BUTTON,
+                discardDialog = SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_DIALOG,
+                discardConfirmButton = SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_CONFIRM_BUTTON,
+                discardKeepButton = SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_KEEP_BUTTON,
+            ),
+        onDismiss = onDismiss,
+        onSaveClick = {
+            if (!KeywordSortingRulesStore.isValidKeyword(keywordInput)) {
+                showValidationError = true
+                return@DiscardGuardedRuleEditorSheet
+            }
+            onSave(
+                editingRule?.ruleId,
+                keywordInput.trim(),
+                selectedStrategy,
+                selectedCategory,
+                selectedCustomFolder,
+            )
+        },
     ) {
-        Column(
+        PrivateSmsLabeledTextField(
+            value = keywordInput,
+            onValueChange = {
+                keywordInput = it
+                if (showValidationError && KeywordSortingRulesStore.isValidKeyword(it)) {
+                    showValidationError = false
+                }
+            },
+            label = stringResource(R.string.settings_keyword_rule_input_label),
+            placeholder = stringResource(R.string.settings_keyword_rule_input_placeholder),
+            errorMessage =
+                if (showValidationError) {
+                    stringResource(R.string.settings_keyword_rule_min_length_error)
+                } else {
+                    null
+                },
+            errorTestTag = SettingsWaveAm1TestTags.KEYWORD_RULE_VALIDATION_ERROR,
+            singleLine = true,
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_EDITOR_SHEET),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text(
-                text =
-                    if (editingRule == null) {
-                        stringResource(R.string.settings_keyword_rule_create_title)
-                    } else {
-                        stringResource(R.string.settings_keyword_rule_edit_title)
-                    },
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+                    .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_INPUT),
+        )
 
-            PrivateSmsLabeledTextField(
-                value = keywordInput,
-                onValueChange = {
-                    keywordInput = it
-                    if (showValidationError && KeywordSortingRulesStore.isValidKeyword(it)) {
-                        showValidationError = false
-                    }
-                },
-                label = stringResource(R.string.settings_keyword_rule_input_label),
-                placeholder = stringResource(R.string.settings_keyword_rule_input_placeholder),
-                errorMessage =
-                    if (showValidationError) {
-                        stringResource(R.string.settings_keyword_rule_min_length_error)
-                    } else {
-                        null
-                    },
-                errorTestTag = SettingsWaveAm1TestTags.KEYWORD_RULE_VALIDATION_ERROR,
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_INPUT),
-            )
+        KeywordMatchModeSelector(
+            selectedStrategy = selectedStrategy,
+            onSelectStrategy = { selectedStrategy = it },
+        )
 
-            KeywordMatchModeSelector(
-                selectedStrategy = selectedStrategy,
-                onSelectStrategy = { selectedStrategy = it },
-            )
-
-            RuleDestinationSelector(
-                selectedCategory = selectedCategory,
-                selectedCustomFolder = selectedCustomFolder,
-                customFolders = customFolders,
-                onSelectCategory = { category ->
-                    selectedCategory = category
-                    selectedCustomFolder = null
-                },
-                onSelectCustomFolder = { folderName ->
-                    selectedCustomFolder = folderName
-                },
-            )
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = requestDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_CANCEL_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
-                }
-                PrivateSmsPrimaryButton(
-                    onClick = {
-                        if (!KeywordSortingRulesStore.isValidKeyword(keywordInput)) {
-                            showValidationError = true
-                            return@PrivateSmsPrimaryButton
-                        }
-                        onSave(
-                            editingRule?.ruleId,
-                            keywordInput.trim(),
-                            selectedStrategy,
-                            selectedCategory,
-                            selectedCustomFolder,
-                        )
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_SAVE_BUTTON),
-                    shape = CircleShape,
-                ) {
-                    Text(text = stringResource(R.string.settings_rule_save_cta))
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-    }
-
-    if (showDiscardConfirmDialog) {
-        RuleEditorDiscardDialog(
-            dialogTestTag = SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_DIALOG,
-            confirmTestTag = SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_CONFIRM_BUTTON,
-            dismissTestTag = SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_KEEP_BUTTON,
-            onConfirmDiscard = {
-                showDiscardConfirmDialog = false
-                onDismiss()
+        RuleDestinationSelector(
+            selectedCategory = selectedCategory,
+            selectedCustomFolder = selectedCustomFolder,
+            customFolders = customFolders,
+            onSelectCategory = { category ->
+                selectedCategory = category
+                selectedCustomFolder = null
             },
-            onKeepEditing = { showDiscardConfirmDialog = false },
+            onSelectCustomFolder = { folderName ->
+                selectedCustomFolder = folderName
+            },
         )
     }
 }
@@ -407,12 +347,97 @@ internal fun EditMoveRuleSheet(
     var selectedCategory by remember(rule) { mutableStateOf(rule.destinationCategory) }
     var selectedScope by remember(rule) { mutableStateOf(rule.scope) }
     var selectedCustomFolder by remember(rule) { mutableStateOf(rule.customFolderName) }
-    var showDiscardConfirmDialog by remember(rule) { mutableStateOf(false) }
 
     val hasUnsavedChanges =
         selectedCategory != rule.destinationCategory ||
             selectedScope != rule.scope ||
             selectedCustomFolder != rule.customFolderName
+
+    DiscardGuardedRuleEditorSheet(
+        resetKey = rule,
+        title = stringResource(R.string.settings_move_rule_edit_title, rule.sender),
+        hasUnsavedChanges = hasUnsavedChanges,
+        testTags =
+            RuleEditorSheetTestTags(
+                sheet = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_SHEET,
+                cancelButton = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_CANCEL_BUTTON,
+                saveButton = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_SAVE_BUTTON,
+                discardDialog = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_DIALOG,
+                discardConfirmButton = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_CONFIRM_BUTTON,
+                discardKeepButton = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_KEEP_BUTTON,
+            ),
+        onDismiss = onDismiss,
+        onSaveClick = {
+            onSave(rule.ruleId, selectedCategory, selectedScope, selectedCustomFolder)
+        },
+    ) {
+        RuleDestinationSelector(
+            selectedCategory = selectedCategory,
+            selectedCustomFolder = selectedCustomFolder,
+            customFolders = customFolders,
+            onSelectCategory = { category ->
+                selectedCategory = category
+                selectedCustomFolder = null
+            },
+            onSelectCustomFolder = { folderName ->
+                selectedCustomFolder = folderName
+            },
+        )
+
+        Text(
+            text = stringResource(R.string.settings_move_rule_scope_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            EDITABLE_MOVE_RULE_SCOPES.forEach { scope ->
+                val label =
+                    when (scope) {
+                        RuleScope.SIMILAR_MESSAGES -> stringResource(R.string.settings_rule_scope_similar)
+                        RuleScope.ALL_NON_OTP -> stringResource(R.string.settings_rule_scope_all_non_otp)
+                        RuleScope.JUST_THIS_MESSAGE -> stringResource(R.string.settings_rule_scope_just_this)
+                    }
+                RuleEditorPill(
+                    label = label,
+                    isSelected = selectedScope == scope,
+                    onClick = { selectedScope = scope },
+                    testTag = SettingsWaveAm1TestTags.ruleScopeOption(scope),
+                )
+            }
+        }
+    }
+}
+
+private data class RuleEditorSheetTestTags(
+    val sheet: String,
+    val cancelButton: String,
+    val saveButton: String,
+    val discardDialog: String,
+    val discardConfirmButton: String,
+    val discardKeepButton: String,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+@Suppress("LongParameterList")
+private fun DiscardGuardedRuleEditorSheet(
+    resetKey: Any?,
+    title: String,
+    hasUnsavedChanges: Boolean,
+    testTags: RuleEditorSheetTestTags,
+    onDismiss: () -> Unit,
+    onSaveClick: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var showDiscardConfirmDialog by remember(resetKey) { mutableStateOf(false) }
+
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
             showDiscardConfirmDialog = true
@@ -439,57 +464,17 @@ internal fun EditMoveRuleSheet(
                     .imePadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .testTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_SHEET),
+                    .testTag(testTags.sheet),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = stringResource(R.string.settings_move_rule_edit_title, rule.sender),
+                text = title,
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            RuleDestinationSelector(
-                selectedCategory = selectedCategory,
-                selectedCustomFolder = selectedCustomFolder,
-                customFolders = customFolders,
-                onSelectCategory = { category ->
-                    selectedCategory = category
-                    selectedCustomFolder = null
-                },
-                onSelectCustomFolder = { folderName ->
-                    selectedCustomFolder = folderName
-                },
-            )
-
-            Text(
-                text = stringResource(R.string.settings_move_rule_scope_label),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            FlowRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                EDITABLE_MOVE_RULE_SCOPES.forEach { scope ->
-                    val label =
-                        when (scope) {
-                            RuleScope.SIMILAR_MESSAGES -> stringResource(R.string.settings_rule_scope_similar)
-                            RuleScope.ALL_NON_OTP -> stringResource(R.string.settings_rule_scope_all_non_otp)
-                            RuleScope.JUST_THIS_MESSAGE -> stringResource(R.string.settings_rule_scope_just_this)
-                        }
-                    RuleEditorPill(
-                        label = label,
-                        isSelected = selectedScope == scope,
-                        onClick = { selectedScope = scope },
-                        testTag = SettingsWaveAm1TestTags.ruleScopeOption(scope),
-                    )
-                }
-            }
+            content()
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -501,18 +486,16 @@ internal fun EditMoveRuleSheet(
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_CANCEL_BUTTON),
+                            .testTag(testTags.cancelButton),
                 ) {
                     Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
                 }
                 PrivateSmsPrimaryButton(
-                    onClick = {
-                        onSave(rule.ruleId, selectedCategory, selectedScope, selectedCustomFolder)
-                    },
+                    onClick = onSaveClick,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_SAVE_BUTTON),
+                            .testTag(testTags.saveButton),
                     shape = CircleShape,
                 ) {
                     Text(text = stringResource(R.string.settings_rule_save_cta))
@@ -524,9 +507,9 @@ internal fun EditMoveRuleSheet(
 
     if (showDiscardConfirmDialog) {
         RuleEditorDiscardDialog(
-            dialogTestTag = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_DIALOG,
-            confirmTestTag = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_CONFIRM_BUTTON,
-            dismissTestTag = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_KEEP_BUTTON,
+            dialogTestTag = testTags.discardDialog,
+            confirmTestTag = testTags.discardConfirmButton,
+            dismissTestTag = testTags.discardKeepButton,
             onConfirmDiscard = {
                 showDiscardConfirmDialog = false
                 onDismiss()

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
 import android.os.Build
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
@@ -2850,37 +2851,11 @@ class SettingsViewModel private constructor(
     }
 
     fun onAddQuickReply(rawText: String) {
-        viewModelScope.launch {
-            val result =
-                if (customQuickRepliesStore != null) {
-                    customQuickRepliesStore.addTemplate(rawText)
-                } else {
-                    CustomQuickRepliesStore.validateAndAdd(_uiState.value.quickReplyTemplates, rawText)
-                }
-            val feedbackMessage =
-                when (result.error) {
-                    null -> context.getString(R.string.settings_status_quick_reply_added)
-                    CustomQuickReplyValidationError.EMPTY ->
-                        context.getString(R.string.settings_status_quick_reply_empty)
-                    CustomQuickReplyValidationError.DUPLICATE ->
-                        context.getString(R.string.settings_status_quick_reply_duplicate)
-                    CustomQuickReplyValidationError.TOO_LONG ->
-                        context.getString(
-                            R.string.settings_status_quick_reply_too_long_format,
-                            CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
-                        )
-                    CustomQuickReplyValidationError.LIMIT_REACHED ->
-                        context.getString(
-                            R.string.settings_status_quick_reply_limit_reached_format,
-                            CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
-                        )
-                    CustomQuickReplyValidationError.INVALID_INDEX -> null
-                }
-            _uiState.update { current ->
-                current.copy(
-                    quickReplyTemplates = result.templates,
-                    snackbarEvent = feedbackMessage?.let(::newSnackbarEvent) ?: current.snackbarEvent,
-                )
+        applyQuickReplyMutation(successMessageRes = R.string.settings_status_quick_reply_added) {
+            if (customQuickRepliesStore != null) {
+                customQuickRepliesStore.addTemplate(rawText)
+            } else {
+                CustomQuickRepliesStore.validateAndAdd(_uiState.value.quickReplyTemplates, rawText)
             }
         }
     }
@@ -2889,16 +2864,24 @@ class SettingsViewModel private constructor(
         index: Int,
         newText: String,
     ) {
+        applyQuickReplyMutation(successMessageRes = R.string.settings_status_quick_reply_updated) {
+            if (customQuickRepliesStore != null) {
+                customQuickRepliesStore.updateTemplate(index = index, rawText = newText)
+            } else {
+                CustomQuickRepliesStore.validateAndUpdate(_uiState.value.quickReplyTemplates, index, newText)
+            }
+        }
+    }
+
+    private fun applyQuickReplyMutation(
+        @StringRes successMessageRes: Int,
+        mutate: suspend () -> CustomQuickReplyMutationResult,
+    ) {
         viewModelScope.launch {
-            val result =
-                if (customQuickRepliesStore != null) {
-                    customQuickRepliesStore.updateTemplate(index = index, rawText = newText)
-                } else {
-                    CustomQuickRepliesStore.validateAndUpdate(_uiState.value.quickReplyTemplates, index, newText)
-                }
+            val result = mutate()
             val feedbackMessage =
                 when (result.error) {
-                    null -> context.getString(R.string.settings_status_quick_reply_updated)
+                    null -> context.getString(successMessageRes)
                     CustomQuickReplyValidationError.EMPTY ->
                         context.getString(R.string.settings_status_quick_reply_empty)
                     CustomQuickReplyValidationError.DUPLICATE ->
