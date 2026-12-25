@@ -117,26 +117,28 @@ class SearchPreferencesAndSavedSearchStore private constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ): SavedSearchPreset? {
         val trimmedQuery = query.trim()
-        if (trimmedQuery.isEmpty() && !filters.hasActiveFilters) return null
+        val normalizedFilters = filters.normalizedDestination()
+        if (trimmedQuery.isEmpty() && !normalizedFilters.hasActiveFilters) return null
         val resolvedName =
             name
                 ?.trim()
                 ?.take(MAX_PRESET_NAME_LENGTH)
                 ?.takeIf { it.isNotEmpty() }
-                ?: resources?.let { buildDefaultSavedSearchName(it, trimmedQuery, filters) }
+                ?: resources?.let { buildDefaultSavedSearchName(it, trimmedQuery, normalizedFilters) }
                 ?: trimmedQuery.take(MAX_PRESET_NAME_LENGTH)
         val normalizedQuery = trimmedQuery.lowercase(Locale.ROOT)
         val current = getSavedSearches()
         val existingMatch =
             current.firstOrNull { preset ->
-                preset.query.trim().lowercase(Locale.ROOT) == normalizedQuery && preset.filters == filters
+                preset.query.trim().lowercase(Locale.ROOT) == normalizedQuery &&
+                    preset.filters.normalizedDestination() == normalizedFilters
             }
         val preset =
             SavedSearchPreset(
                 id = existingMatch?.id ?: UUID.randomUUID().toString(),
                 name = resolvedName,
                 query = trimmedQuery,
-                filters = filters,
+                filters = normalizedFilters,
                 createdAtEpochMillis = nowMillis,
             )
         val updated =
@@ -160,9 +162,10 @@ class SearchPreferencesAndSavedSearchStore private constructor(
         preset: SavedSearchPreset,
         nowMillis: Long = System.currentTimeMillis(),
     ) {
+        val normalizedPreset = preset.copy(filters = preset.filters.normalizedDestination())
         val current = getSavedSearches()
         val updated =
-            (listOf(preset) + current.filterNot { it.id == preset.id })
+            (listOf(normalizedPreset) + current.filterNot { it.id == normalizedPreset.id })
                 .sortedByDescending { it.createdAtEpochMillis }
                 .take(MAX_SAVED_SEARCHES)
         persistSavedSearches(updated, nowMillis)
@@ -214,7 +217,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
         }
 
         private fun encodePreset(preset: SavedSearchPreset): JSONObject {
-            val filters = preset.filters
+            val filters = preset.filters.normalizedDestination()
             return JSONObject().apply {
                 put("id", preset.id)
                 put("name", preset.name)
@@ -312,7 +315,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 customFolderName = customFolderName,
                 customStartMillis = customStartMillis,
                 customEndMillis = customEndMillis,
-            )
+            ).normalizedDestination()
         }
     }
 }
@@ -323,9 +326,11 @@ internal fun findMatchingSavedSearch(
     savedSearches: List<SavedSearchPreset>,
 ): SavedSearchPreset? {
     val normalizedQuery = query.trim().lowercase(Locale.ROOT)
-    if (normalizedQuery.isEmpty() && !filters.hasActiveFilters) return null
+    val normalizedFilters = filters.normalizedDestination()
+    if (normalizedQuery.isEmpty() && !normalizedFilters.hasActiveFilters) return null
     return savedSearches.firstOrNull { preset ->
-        preset.query.trim().lowercase(Locale.ROOT) == normalizedQuery && preset.filters == filters
+        preset.query.trim().lowercase(Locale.ROOT) == normalizedQuery &&
+            preset.filters.normalizedDestination() == normalizedFilters
     }
 }
 
@@ -386,11 +391,14 @@ private fun collectSavedSearchFilterTokens(
         SearchDirectionFilter.RECEIVED -> tokens += resources.getString(R.string.offline_search_filter_direction_received)
         SearchDirectionFilter.ANY -> Unit
     }
-    filters.customFolderName?.trim()?.takeIf { it.isNotEmpty() }?.let { folder ->
-        tokens += resources.getString(R.string.offline_search_filter_custom_folder_value, folder)
-    }
-    filters.category?.let { category ->
-        tokens += resources.getString(categoryLabelRes(category))
+    val normalized = filters.normalizedDestination()
+    val customFolder = normalized.normalizedCustomFolderName
+    if (customFolder != null) {
+        tokens += resources.getString(R.string.offline_search_filter_custom_folder_value, customFolder)
+    } else {
+        normalized.category?.let { category ->
+            tokens += resources.getString(categoryLabelRes(category))
+        }
     }
     if (filters.amountOnly) tokens += resources.getString(R.string.offline_search_filter_amounts)
     when (filters.simFilter) {

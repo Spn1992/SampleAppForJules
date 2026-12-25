@@ -42,6 +42,7 @@ interface PassbookBudgetStore {
         scopeKey: String,
         yearMonth: String,
         level: BudgetAlertLevel,
+        dismissedYearMonth: String? = yearMonth.takeIf { it.isNotBlank() },
     )
 
     fun setBudgetAlertNotificationsEnabled(enabled: Boolean)
@@ -71,6 +72,7 @@ class InMemoryPassbookBudgetStore(
                     yearMonth = yearMonth,
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
+                    dismissedYearMonth = null,
                 )
         }
     }
@@ -95,11 +97,18 @@ class InMemoryPassbookBudgetStore(
         scopeKey: String,
         yearMonth: String,
         level: BudgetAlertLevel,
+        dismissedYearMonth: String?,
     ) {
+        val normalizedDismissedYearMonth =
+            dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+                ?: yearMonth.trim().takeIf { it.isNotEmpty() }
         _budgets.update { current ->
             current.map { cfg ->
                 if (cfg.scopeKey == scopeKey && cfg.yearMonth == yearMonth) {
-                    cfg.copy(dismissedAlertLevel = level)
+                    cfg.copy(
+                        dismissedAlertLevel = level,
+                        dismissedYearMonth = normalizedDismissedYearMonth,
+                    )
                 } else {
                     cfg
                 }
@@ -173,6 +182,7 @@ class RoomPassbookBudgetStore(
                     yearMonth = yearMonth,
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
+                    dismissedYearMonth = null,
                 )
             val now = clockMillis()
             val entity =
@@ -182,6 +192,7 @@ class RoomPassbookBudgetStore(
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
                     updatedAtEpochMillis = now,
+                    dismissedYearMonth = null,
                 )
             coordinator.enqueuePersistLocked {
                 dao.upsert(entity)
@@ -215,12 +226,19 @@ class RoomPassbookBudgetStore(
         scopeKey: String,
         yearMonth: String,
         level: BudgetAlertLevel,
+        dismissedYearMonth: String?,
     ) {
+        val normalizedDismissedYearMonth =
+            dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+                ?: yearMonth.trim().takeIf { it.isNotEmpty() }
         coordinator.withLock {
             _budgets.value =
                 _budgets.value.map { cfg ->
                     if (cfg.scopeKey == scopeKey && cfg.yearMonth == yearMonth) {
-                        cfg.copy(dismissedAlertLevel = level)
+                        cfg.copy(
+                            dismissedAlertLevel = level,
+                            dismissedYearMonth = normalizedDismissedYearMonth,
+                        )
                     } else {
                         cfg
                     }
@@ -232,6 +250,7 @@ class RoomPassbookBudgetStore(
                     yearMonth = yearMonth,
                     dismissedAlertLevel = level.name,
                     updatedAtEpochMillis = now,
+                    dismissedYearMonth = normalizedDismissedYearMonth,
                 )
             }
         }
@@ -260,6 +279,7 @@ private fun List<PassbookMonthlyBudgetEntity>.toBudgetConfigs(): List<PassbookBu
             yearMonth = entity.yearMonth,
             limitPaise = entity.limitPaise,
             dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
+            dismissedYearMonth = entity.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 

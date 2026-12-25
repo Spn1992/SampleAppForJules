@@ -235,10 +235,11 @@ class VaultAttachmentToggleAndV15TablesBackupTest {
             sourceDb.passbookMonthlyBudgetDao().upsert(
                 PassbookMonthlyBudgetEntity(
                     scopeKey = "OVERALL",
-                    yearMonth = "2026-12",
+                    yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
                     limitPaise = 5_000_000L,
                     dismissedAlertLevel = "WARNING_80",
                     updatedAtEpochMillis = now,
+                    dismissedYearMonth = "2026-12",
                 ),
             )
             sourceDb.passbookDao().insertSmsMessagesIgnore(
@@ -386,6 +387,26 @@ class VaultAttachmentToggleAndV15TablesBackupTest {
             val restoredBudgets = targetDb.passbookMonthlyBudgetDao().getAllSnapshot()
             assertEquals(1, restoredBudgets.size)
             assertEquals(5_000_000L, restoredBudgets.single().limitPaise)
+            assertEquals("WARNING_80", restoredBudgets.single().dismissedAlertLevel)
+            assertEquals("2026-12", restoredBudgets.single().dismissedYearMonth)
+
+            // Verify legacy backup JSON without dismissedYearMonth restores with null dismissedYearMonth
+            val legacyJson =
+                """{"type":"passbook_monthly_budget","record":""" +
+                    """{"scopeKey":"CATEGORY:TRAVEL","yearMonth":"","limitPaise":300000,""" +
+                    """"dismissedAlertLevel":"EXCEEDED_100","updatedAtEpochMillis":$now}}"""
+            val decodedRecords = mutableListOf<NdjsonArchiveRecord>()
+            BackupArchiveNdjsonCodec.forEachRecord(ByteArrayInputStream("$legacyJson\n".toByteArray())) {
+                decodedRecords.add(it)
+            }
+            val decoded = decodedRecords.single() as NdjsonArchiveRecord.PassbookMonthlyBudget
+            assertNull(decoded.record.dismissedYearMonth)
+            val restoredLegacyCount = restoreStore.restorePassbookMonthlyBudgetsBatch(listOf(decoded.record))
+            assertEquals(1, restoredLegacyCount)
+            val restoredLegacy =
+                targetDb.passbookMonthlyBudgetDao().getAllSnapshot().first { it.scopeKey == "CATEGORY:TRAVEL" }
+            assertEquals("EXCEEDED_100", restoredLegacy.dismissedAlertLevel)
+            assertNull(restoredLegacy.dismissedYearMonth)
 
             val restoredOffers = targetDb.extractedOfferDao().getAllOffersSnapshot()
             assertEquals(1, restoredOffers.size)

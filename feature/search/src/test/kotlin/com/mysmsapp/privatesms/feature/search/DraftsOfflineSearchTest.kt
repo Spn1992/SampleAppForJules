@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -276,6 +277,7 @@ class DraftsOfflineSearchTest {
         composeRule.onNodeWithTag("search_filters_trigger").performClick()
         composeRule
             .onNodeWithTag("search_filter_drafts")
+            .performScrollTo()
             .assertIsDisplayed()
             .assertIsSelected()
             .performClick()

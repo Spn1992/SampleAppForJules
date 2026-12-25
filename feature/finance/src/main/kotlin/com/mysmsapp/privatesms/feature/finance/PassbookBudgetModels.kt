@@ -31,6 +31,7 @@ data class PassbookBudgetConfig(
     val yearMonth: String,
     val limitPaise: Long,
     val dismissedAlertLevel: BudgetAlertLevel? = null,
+    val dismissedYearMonth: String? = null,
 ) {
     val isMonthOverride: Boolean
         get() = yearMonth.isNotBlank()
@@ -212,6 +213,7 @@ object PassbookBudgetCalculator {
             overallConfig?.let { cfg ->
                 buildProgress(
                     config = cfg,
+                    activeYearMonth = activeYearMonth,
                     spentPaise = max(0L, netSpendPaise),
                     resolvedCategoryLabel = null,
                 )
@@ -232,6 +234,7 @@ object PassbookBudgetCalculator {
                     val spent = max(0L, categoryTotalsByKeyPaise[key] ?: 0L)
                     buildProgress(
                         config = cfg,
+                        activeYearMonth = activeYearMonth,
                         spentPaise = spent,
                         resolvedCategoryLabel = label,
                     )
@@ -277,6 +280,7 @@ object PassbookBudgetCalculator {
 
     private fun buildProgress(
         config: PassbookBudgetConfig,
+        activeYearMonth: String,
         spentPaise: Long,
         resolvedCategoryLabel: String?,
     ): PassbookBudgetProgress {
@@ -296,15 +300,7 @@ object PassbookBudgetCalculator {
                 0
             }
         val alertLevel = computeAlertLevel(spentPaise = spentPaise, limitPaise = limit)
-        val isDismissed =
-            when {
-                alertLevel == BudgetAlertLevel.NORMAL -> false
-                config.dismissedAlertLevel == null -> false
-                config.dismissedAlertLevel == BudgetAlertLevel.EXCEEDED_100 -> true
-                config.dismissedAlertLevel == BudgetAlertLevel.WARNING_80 &&
-                    alertLevel == BudgetAlertLevel.WARNING_80 -> true
-                else -> false
-            }
+        val isDismissed = isAlertDismissedForMonth(config, activeYearMonth, alertLevel)
         return PassbookBudgetProgress(
             scopeKey = config.scopeKey,
             yearMonth = config.yearMonth,
@@ -321,6 +317,25 @@ object PassbookBudgetCalculator {
             categoryKey = config.categoryKey,
             categoryLabel = resolvedCategoryLabel ?: config.category?.label,
         )
+    }
+
+    private fun isAlertDismissedForMonth(
+        config: PassbookBudgetConfig,
+        activeYearMonth: String,
+        alertLevel: BudgetAlertLevel,
+    ): Boolean {
+        if (alertLevel == BudgetAlertLevel.NORMAL) return false
+        val dismissedLevel = config.dismissedAlertLevel ?: return false
+        val levelMatches =
+            dismissedLevel == BudgetAlertLevel.EXCEEDED_100 ||
+                (dismissedLevel == BudgetAlertLevel.WARNING_80 && alertLevel == BudgetAlertLevel.WARNING_80)
+        if (!levelMatches) return false
+        val dismissedMonth = config.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+        return if (config.isMonthOverride) {
+            dismissedMonth == null || dismissedMonth == activeYearMonth
+        } else {
+            activeYearMonth.isNotBlank() && dismissedMonth == activeYearMonth
+        }
     }
 
     private fun PassbookBudgetProgress.toBannerIfActive(): PassbookBudgetAlertBanner? {
