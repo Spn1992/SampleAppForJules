@@ -4,8 +4,8 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.PendingIntentCompat
 import androidx.core.app.Person
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -92,18 +92,15 @@ object ConversationBubbleSupport {
                 putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, sender)
                 putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, threadId ?: -1L)
             }
-        val mutabilityFlag =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
-            } else {
-                0
-            }
         val bubblePendingIntent =
-            PendingIntent.getActivity(
-                context,
-                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_BUBBLE),
-                bubbleIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
+            requireNotNull(
+                PendingIntentCompat.getActivity(
+                    context,
+                    NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_BUBBLE),
+                    bubbleIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT,
+                    true,
+                ),
             )
         val icon = IconCompat.createWithResource(context, android.R.drawable.sym_action_chat)
         return NotificationCompat.BubbleMetadata

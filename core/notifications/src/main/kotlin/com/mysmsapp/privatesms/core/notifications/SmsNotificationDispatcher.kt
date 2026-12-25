@@ -10,10 +10,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.telephony.SubscriptionManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.PendingIntentCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
@@ -2594,18 +2594,15 @@ class AndroidSmsNotificationDispatcher private constructor(
                 putExtra(NotificationActionContract.EXTRA_SUB_ID, subId)
                 putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
             }
-        val mutabilityFlag =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
-            } else {
-                0
-            }
         val replyPendingIntent =
-            PendingIntent.getBroadcast(
-                context,
-                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_REPLY),
-                replyIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
+            requireNotNull(
+                PendingIntentCompat.getBroadcast(
+                    context,
+                    NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_REPLY),
+                    replyIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT,
+                    true,
+                ),
             )
         return NotificationCompat.Action
             .Builder(
