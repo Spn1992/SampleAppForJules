@@ -592,6 +592,7 @@
     <string name="backup_scope_conversation_picker_subtitle">Choose specific conversations to include, or select All conversations to back up everything.</string>
     <string name="backup_scope_conversation_search_label">Search conversations</string>
     <string name="backup_scope_conversation_loading">Loading conversations…</string>
+    <string name="backup_scope_conversation_load_error">Couldn\'t load conversations. Try again.</string>
     <string name="backup_scope_conversation_empty">No matching conversations found.</string>
     <string name="backup_scope_conversation_all_btn">All conversations</string>
     <string name="backup_scope_conversation_apply_btn">Apply</string>
