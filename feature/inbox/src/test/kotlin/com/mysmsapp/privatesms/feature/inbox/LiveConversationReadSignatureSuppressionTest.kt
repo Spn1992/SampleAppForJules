@@ -52,7 +52,7 @@ class LiveConversationReadSignatureSuppressionTest {
     }
 
     @Test
-    fun `opening unread thread invokes readThreadSignature once and suppresses self-triggered markThreadAsRead event`() =
+    fun `opening unread thread suppresses self-triggered markThreadAsRead observer reload while checking post-mark signature`() =
         runTest(testDispatcher) {
             val repo =
                 ReadObserverTrackingTelephonyRepo(
@@ -65,7 +65,8 @@ class LiveConversationReadSignatureSuppressionTest {
             advanceUntilIdle()
 
             assertEquals(1, repo.markReadCount.get())
-            assertEquals(1, repo.readSignatureCount.get())
+            assertEquals(2, repo.readSignatureCount.get())
+            assertEquals(1, repo.pageLoadCount.get())
             assertEquals(
                 listOf("Unread hello"),
                 vm.uiState.value.messages
@@ -85,13 +86,15 @@ class LiveConversationReadSignatureSuppressionTest {
 
             vm.bindConversation(senderAddress = "+919876543210", threadId = 42L, allowMarkAsRead = true)
             advanceUntilIdle()
-            assertEquals(1, repo.readSignatureCount.get())
+            assertEquals(2, repo.readSignatureCount.get())
+            assertEquals(1, repo.pageLoadCount.get())
 
             repo.records += sampleUnreadRecord(id = 2L, body = "External reply", timestampMs = 1_750_000_005_000L)
             repo.smsChanges.tryEmit(Unit)
             advanceUntilIdle()
 
-            assertEquals(2, repo.readSignatureCount.get())
+            assertEquals(3, repo.readSignatureCount.get())
+            assertEquals(2, repo.pageLoadCount.get())
             assertEquals(
                 listOf("Initial unread", "External reply"),
                 vm.uiState.value.messages
@@ -178,6 +181,7 @@ private class ReadObserverTrackingTelephonyRepo(
     val smsChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val readSignatureCount = AtomicInteger(0)
     val markReadCount = AtomicInteger(0)
+    val pageLoadCount = AtomicInteger(0)
 
     override suspend fun resolveThreadId(address: String): Long = 42L
 
@@ -192,7 +196,10 @@ private class ReadObserverTrackingTelephonyRepo(
         beforeTimestampEpochMs: Long?,
         pageSize: Int,
         beforeCursor: ThreadMessageCursor?,
-    ): ThreadMessagePage = ThreadMessagePage(records = records.toList(), hasMoreOlder = false)
+    ): ThreadMessagePage {
+        pageLoadCount.incrementAndGet()
+        return ThreadMessagePage(records = records.toList(), hasMoreOlder = false)
+    }
 
     override suspend fun readThreadSignature(
         threadId: Long,

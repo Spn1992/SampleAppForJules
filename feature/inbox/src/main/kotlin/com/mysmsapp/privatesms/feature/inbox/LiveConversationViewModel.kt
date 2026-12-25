@@ -995,16 +995,32 @@ class LiveConversationViewModel(
 
         observePinnedMessage(resolvedThreadId, generation)
         initialBindCompleted = true
-        if (allowMarkAsReadForBind) {
-            markThreadAsReadSuppressingSelfObserver(
-                normalized = normalized,
-                resolvedThreadId = resolvedThreadId,
-                generation = generation,
-            )
+        val shouldMarkReadNow = allowMarkAsReadForBind
+        if (shouldMarkReadNow) {
+            markReadMutationsInFlight.incrementAndGet()
+            try {
+                withContext(ioDispatcher) {
+                    telephonyThreadRepository.markThreadAsRead(
+                        threadId = resolvedThreadId,
+                        fallbackAddress = normalized,
+                    )
+                }
+            } finally {
+                markReadMutationsInFlight.decrementAndGet()
+            }
             if (bindGeneration.get() != generation) return
         }
 
         startObservingLiveThreadUpdates(normalized, generation)
+
+        if (shouldMarkReadNow) {
+            refreshIfThreadSignatureChanged(
+                normalized = normalized,
+                resolvedThreadId = resolvedThreadId,
+                previousSignature = preLoadSignature,
+                generation = generation,
+            )
+        }
     }
 
     private suspend fun loadAndApplyInitialThreadBindIo(
@@ -1093,6 +1109,29 @@ class LiveConversationViewModel(
             }
         } finally {
             markReadMutationsInFlight.decrementAndGet()
+        }
+    }
+
+    private suspend fun refreshIfThreadSignatureChanged(
+        normalized: String,
+        resolvedThreadId: Long,
+        previousSignature: ThreadChangeSignature?,
+        generation: Long,
+    ) {
+        val postMarkSignature =
+            telephonyThreadRepository.readThreadSignature(
+                threadId = resolvedThreadId,
+                fallbackAddress = normalized,
+            )
+        if (bindGeneration.get() != generation) return
+        if (postMarkSignature != null && postMarkSignature != previousSignature) {
+            lastThreadSignature = postMarkSignature
+            refreshThreadFromTelephony(
+                senderAddress = normalized,
+                threadId = resolvedThreadId,
+                preserveOlderPages = true,
+                expectedGeneration = generation,
+            )
         }
     }
 
