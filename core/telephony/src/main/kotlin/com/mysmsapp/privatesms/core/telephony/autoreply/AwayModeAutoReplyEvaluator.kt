@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.model.SenderKind
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.custody.CellularRoamingChecker
@@ -13,6 +14,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.runCatchingNonCancellation
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.resolveActiveSimSelfNumbers
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.sync.Mutex
@@ -259,7 +261,8 @@ class AwayModeAutoReplyEvaluator private constructor(
 
         /**
          * Returns `true` only for personal E.164 phone numbers; strictly rejects empty addresses,
-         * email gateways, alphanumeric / TRAI headers, short codes, and non-numeric symbols.
+         * email gateways, alphanumeric / TRAI headers, short codes, commercial Indian numeric
+         * series (140/160/1800/1860), and non-numeric symbols.
          */
         internal fun isPersonalPhoneAddress(
             rawSender: String,
@@ -271,7 +274,8 @@ class AwayModeAutoReplyEvaluator private constructor(
             if (!normalizedSender.startsWith('+')) return false
             val digits = normalizedSender.substring(1)
             return digits.length in MIN_PERSONAL_E164_DIGITS..MAX_PERSONAL_E164_DIGITS &&
-                digits.all { it in '0'..'9' }
+                digits.all { it in '0'..'9' } &&
+                TraiHeaderParser.parse(normalizedSender).senderKind == SenderKind.PERSONAL_NUMBER
         }
     }
 }

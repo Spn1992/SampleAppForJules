@@ -140,6 +140,56 @@ class TraiHeaderParserTest {
     }
 
     @Test
+    fun `excludes Indian 1800 and 1860 toll-free numbers from personal numbers while preserving landlines and international E164`() {
+        val tollFreeNumbers =
+            listOf(
+                "+911800123456",
+                "+9118001234567",
+                "+91 1800 123 4567",
+                "+911860123456",
+                "+9118601234567",
+                "+91-1860-123-4567",
+                "01800123456",
+                "018001234567",
+                "01860123456",
+                "018601234567",
+                "00911800123456",
+                "009118001234567",
+                "00911860123456",
+                "009118601234567",
+                "1800123456",
+                "18001234567",
+                "1860123456",
+                "18601234567",
+                "911800123456",
+                "9118001234567",
+                "911860123456",
+                "9118601234567",
+            )
+
+        for (raw in tollFreeNumbers) {
+            val parsed = TraiHeaderParser.parse(raw)
+            assertNotEquals("Expected $raw to be excluded from PERSONAL_NUMBER", SenderKind.PERSONAL_NUMBER, parsed.senderKind)
+            assertEquals("Expected $raw to fall through to UNKNOWN", SenderKind.UNKNOWN, parsed.senderKind)
+        }
+
+        val personalNumbers =
+            listOf(
+                "+919876543210",
+                "+912212345678",
+                "022-12345678",
+                "+14085551234",
+                "+16045551234",
+                "+18005551234",
+            )
+
+        for (raw in personalNumbers) {
+            val parsed = TraiHeaderParser.parse(raw)
+            assertEquals("Expected $raw to remain PERSONAL_NUMBER", SenderKind.PERSONAL_NUMBER, parsed.senderKind)
+        }
+    }
+
+    @Test
     fun `preserves shortcodes DLT headers legacy headers and plain alphanumeric headers`() {
         for (raw in listOf("1909", "567676", "567-676", "001234")) {
             val parsed = TraiHeaderParser.parse(raw)
