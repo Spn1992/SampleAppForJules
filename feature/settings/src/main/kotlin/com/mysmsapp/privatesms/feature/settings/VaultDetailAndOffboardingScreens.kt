@@ -1092,74 +1092,81 @@ fun RecycleBinReviewScreen(
             }
         },
         topBar = {
-            VaultTopBar(
-                title = stringResource(R.string.recycle_bin_title),
-                onNavigateBack = onNavigateBack,
-                trailingAction =
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    VaultTopBar(
+                        title = stringResource(R.string.recycle_bin_title),
+                        onNavigateBack = onNavigateBack,
+                        trailingAction = null,
+                    )
                     if (hasAnyTrash) {
-                        {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                if (filteredMessages.isNotEmpty() && !isSelectionMode) {
-                                    TextButton(
-                                        onClick = {
-                                            onUserInteraction()
-                                            isSelectionMode = true
-                                        },
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("recycle_bin_select_btn"),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.recycle_bin_select_cta),
-                                            style = MaterialTheme.typography.labelLarge,
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            onUserInteraction()
-                                            showRestoreAllConfirm = true
-                                        },
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("recycle_bin_restore_all_btn"),
-                                    ) {
-                                        Text(
-                                            text =
-                                                stringResource(
-                                                    if (hasActiveFilters) {
-                                                        R.string.recycle_bin_restore_matching_cta
-                                                    } else {
-                                                        R.string.recycle_bin_restore_all_cta
-                                                    },
-                                                ),
-                                            style = MaterialTheme.typography.labelLarge,
-                                        )
-                                    }
-                                }
+                        FlowRow(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (filteredMessages.isNotEmpty() && !isSelectionMode) {
                                 TextButton(
-                                    onClick = onEmptyBinClick,
+                                    onClick = {
+                                        onUserInteraction()
+                                        isSelectionMode = true
+                                    },
                                     modifier =
                                         Modifier
                                             .heightIn(min = 48.dp)
-                                            .testTag("bin_review_empty_all_btn"),
+                                            .testTag("recycle_bin_select_btn"),
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.bin_detail_empty_action),
+                                        text = stringResource(R.string.recycle_bin_select_cta),
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        onUserInteraction()
+                                        showRestoreAllConfirm = true
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("recycle_bin_restore_all_btn"),
+                                ) {
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                if (hasActiveFilters) {
+                                                    R.string.recycle_bin_restore_matching_cta
+                                                } else {
+                                                    R.string.recycle_bin_restore_all_cta
+                                                },
+                                            ),
+                                        style = MaterialTheme.typography.labelLarge,
                                     )
                                 }
                             }
+                            TextButton(
+                                onClick = onEmptyBinClick,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("bin_review_empty_all_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.bin_detail_empty_action),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
-                    } else {
-                        null
-                    },
-            )
+                    }
+                }
+            }
         },
     ) { innerPadding ->
         if (isLoading) {
