@@ -33,7 +33,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
@@ -1205,25 +1204,18 @@ private fun BlockRulesTabContent(
     onAddTrustedSender: () -> Unit = {},
     onRemoveTrustedSender: (String) -> Unit = {},
 ) {
-    val colors = MaterialTheme.colorScheme
     val resolvedTrustedSenderError =
         state.trustedSenderInputErrorRes?.resolve() ?: state.trustedSenderInputError
 
     when (val content = state.contentState) {
         BlockingContentState.Loading -> {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
+            BlockRulesScrollableStateContainer(
+                state = state,
+                onSelectRuleKindFilter = onSelectRuleKindFilter,
+                onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                onRequestContactsPermission = onRequestContactsPermission,
+                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
             ) {
-                BlockRulesHeaderSection(
-                    state = state,
-                    onSelectRuleKindFilter = onSelectRuleKindFilter,
-                    onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                    onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
-                    onRequestContactsPermission = onRequestContactsPermission,
-                )
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Loading,
                     message = stringResource(R.string.blocking_loading_rules),
@@ -1237,19 +1229,13 @@ private fun BlockRulesTabContent(
         }
 
         is BlockingContentState.Error -> {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
+            BlockRulesScrollableStateContainer(
+                state = state,
+                onSelectRuleKindFilter = onSelectRuleKindFilter,
+                onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                onRequestContactsPermission = onRequestContactsPermission,
+                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
             ) {
-                BlockRulesHeaderSection(
-                    state = state,
-                    onSelectRuleKindFilter = onSelectRuleKindFilter,
-                    onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                    onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
-                    onRequestContactsPermission = onRequestContactsPermission,
-                )
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Error,
                     message = content.messageRes?.resolve() ?: content.message,
@@ -1267,28 +1253,23 @@ private fun BlockRulesTabContent(
         }
 
         BlockingContentState.Empty -> {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(bottom = 96.dp),
+            BlockRulesScrollableStateContainer(
+                state = state,
+                onSelectRuleKindFilter = onSelectRuleKindFilter,
+                onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                onRequestContactsPermission = onRequestContactsPermission,
+                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+                bottomPadding = 96.dp,
             ) {
-                BlockRulesHeaderSection(
+                BlockRulesEmptyStateWithAllowlist(
                     state = state,
-                    onSelectRuleKindFilter = onSelectRuleKindFilter,
-                    onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                    onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
-                    onRequestContactsPermission = onRequestContactsPermission,
-                )
-                AccessibleListEmptyState(
-                    icon = Icons.Outlined.Block,
                     title = stringResource(R.string.blocking_empty_rules_title),
                     message = stringResource(R.string.blocking_empty_rules_body),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("blocking_empty_state"),
+                    emptyStateTestTag = "blocking_empty_state",
+                    resolvedTrustedSenderError = resolvedTrustedSenderError,
+                    onTrustedSenderInputChanged = onTrustedSenderInputChanged,
+                    onAddTrustedSender = onAddTrustedSender,
+                    onRemoveTrustedSender = onRemoveTrustedSender,
                 ) {
                     PrivateSmsOutlinedButton(
                         onClick = onOpenAddRule,
@@ -1297,31 +1278,53 @@ private fun BlockRulesTabContent(
                         Text(stringResource(R.string.blocking_add_rule_cta))
                     }
                 }
-                TrustedSendersAllowlistCard(
-                    trustedSenders = state.trustedSenders,
-                    inputValue = state.trustedSenderInput,
-                    inputError = resolvedTrustedSenderError,
-                    onInputChanged = onTrustedSenderInputChanged,
-                    onAddClick = onAddTrustedSender,
-                    onRemoveClick = onRemoveTrustedSender,
-                )
             }
         }
 
         is BlockingContentState.FilteredEmpty -> {
-            BlockRulesFilteredEmptyContent(
+            val locale = LocalLocale.current.platformLocale
+            val filterLabel = stringResource(content.activeFilter.labelRes).lowercase(locale)
+            BlockRulesScrollableStateContainer(
                 state = state,
-                activeFilter = content.activeFilter,
-                resolvedTrustedSenderError = resolvedTrustedSenderError,
                 onSelectRuleKindFilter = onSelectRuleKindFilter,
-                onOpenAddRule = onOpenAddRule,
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
                 onRequestContactsPermission = onRequestContactsPermission,
-                onTrustedSenderInputChanged = onTrustedSenderInputChanged,
-                onAddTrustedSender = onAddTrustedSender,
-                onRemoveTrustedSender = onRemoveTrustedSender,
-            )
+                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+                bottomPadding = 96.dp,
+            ) {
+                BlockRulesEmptyStateWithAllowlist(
+                    state = state,
+                    title = stringResource(R.string.blocking_filtered_empty_rules_title, filterLabel),
+                    message = stringResource(R.string.blocking_filtered_empty_rules_body, filterLabel),
+                    emptyStateTestTag = "blocking_filtered_empty_state",
+                    resolvedTrustedSenderError = resolvedTrustedSenderError,
+                    onTrustedSenderInputChanged = onTrustedSenderInputChanged,
+                    onAddTrustedSender = onAddTrustedSender,
+                    onRemoveTrustedSender = onRemoveTrustedSender,
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { onSelectRuleKindFilter(null) },
+                            shape = CircleShape,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("blocking_clear_filter_button"),
+                        ) {
+                            Text(stringResource(R.string.blocking_clear_filter_cta))
+                        }
+                        PrivateSmsOutlinedButton(
+                            onClick = onOpenAddRule,
+                            modifier = Modifier.testTag("blocking_filtered_empty_add_button"),
+                        ) {
+                            Text(stringResource(R.string.blocking_add_rule_cta))
+                        }
+                    }
+                }
+            }
         }
 
         is BlockingContentState.Populated -> {
