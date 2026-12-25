@@ -54,7 +54,9 @@ class LauncherIconDisguiseUiTest {
     val composeRule = createAndroidComposeRule<FragmentActivity>()
 
     @Test
-    fun stealthControlsCard_exposesAccessibleTalkBackLabelsAndTouchTargetsForAllPresets() {
+    fun stealthControlsCard_showsAccessibleNavigationRowWithoutInlineSelector() {
+        var openDisguiseClicks = 0
+
         composeRule.setContent {
             MySmsTheme {
                 VaultStealthAndDecoyControlsCard(
@@ -65,11 +67,51 @@ class LauncherIconDisguiseUiTest {
                     onConfigureDecoyPinClick = {},
                     onRemoveDecoyPinClick = {},
                     selectedLauncherIconPreset = LauncherIconPreset.DEFAULT,
-                    onSelectLauncherIconPreset = {},
+                    onOpenAppIconDisguiseClick = { openDisguiseClicks++ },
+                    appName = "AcmeSMS",
                 )
             }
         }
 
+        composeRule.onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_SECTION).assertIsDisplayed()
+
+        val navRow = composeRule.onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_NAV_ROW)
+        navRow
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertContentDescriptionEquals(
+                "App Icon Disguise, currently Default (AcmeSMS). Open App Icon Disguise to change.",
+            )
+        composeRule
+            .onNodeWithText("Current icon: Default (AcmeSMS)", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Inline radio selector options must no longer be embedded inside VaultStealthAndDecoyControlsCard
+        LauncherIconPreset.entries.forEach { preset ->
+            composeRule
+                .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(preset))
+                .assertDoesNotExist()
+        }
+
+        navRow.performClick()
+        assertEquals(1, openDisguiseClicks)
+    }
+
+    @Test
+    fun appIconDisguiseScreen_exposesAccessibleSelectorOptionsAndDynamicAppName() {
+        composeRule.setContent {
+            MySmsTheme {
+                AppIconDisguiseScreen(
+                    selectedPreset = LauncherIconPreset.DEFAULT,
+                    onBackClick = {},
+                    onSelectPreset = { LauncherIconSwitchResult.Success(it) },
+                    appName = "AcmeSMS",
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(AppIconDisguiseTestTags.CURRENT_ICON_CARD).assertIsDisplayed()
         composeRule.onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_SECTION).assertIsDisplayed()
 
         val defaultOption =
@@ -79,7 +121,7 @@ class LauncherIconDisguiseUiTest {
             .assertIsSelected()
             .assertHeightIsAtLeast(48.dp)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
-            .assertContentDescriptionEquals("Default (MySMSApp) app icon, selected")
+            .assertContentDescriptionEquals("Default (AcmeSMS) app icon, selected")
 
         val calculatorOption =
             composeRule.onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.CALCULATOR))
@@ -101,43 +143,15 @@ class LauncherIconDisguiseUiTest {
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertContentDescriptionEquals("Select Weather app icon")
-    }
-
-    @Test
-    fun stealthControlsCard_confirmsLauncherRefreshNoticeBeforeSwitchingPreset() {
-        val selectedHistory = mutableListOf<LauncherIconPreset>()
-
-        composeRule.setContent {
-            MySmsTheme {
-                var currentPreset by remember { mutableStateOf(LauncherIconPreset.DEFAULT) }
-                VaultStealthAndDecoyControlsCard(
-                    hideVaultEntryPoints = false,
-                    isPinConfigured = true,
-                    isDecoyPinConfigured = false,
-                    onToggleHideVaultEntryPoints = {},
-                    onConfigureDecoyPinClick = {},
-                    onRemoveDecoyPinClick = {},
-                    selectedLauncherIconPreset = currentPreset,
-                    onSelectLauncherIconPreset = { next ->
-                        selectedHistory += next
-                        currentPreset = next
-                    },
-                )
-            }
-        }
 
         // Tapping already-selected preset does not open confirmation dialog
-        composeRule
-            .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.DEFAULT))
-            .performClick()
+        defaultOption.performClick()
         composeRule
             .onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_CONFIRM_DIALOG)
             .assertDoesNotExist()
 
         // Tapping Calculator opens confirmation dialog; cancelling makes no switch
-        composeRule
-            .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.CALCULATOR))
-            .performClick()
+        calculatorOption.performClick()
         composeRule
             .onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_CONFIRM_DIALOG)
             .assertIsDisplayed()
@@ -147,21 +161,44 @@ class LauncherIconDisguiseUiTest {
         composeRule
             .onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_CANCEL_BUTTON)
             .performClick()
-        assertEquals(emptyList<LauncherIconPreset>(), selectedHistory)
-
-        // Tapping Notes and confirming updates selection and updates TalkBack label
         composeRule
-            .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.NOTES))
+            .onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_CONFIRM_DIALOG)
+            .assertDoesNotExist()
+        defaultOption.assertIsSelected()
+    }
+
+    @Test
+    fun appIconDisguiseScreen_switchingToDefaultUsesDynamicAppNameInDialogAndSnackbar() {
+        composeRule.setContent {
+            MySmsTheme {
+                var currentPreset by remember { mutableStateOf(LauncherIconPreset.CALCULATOR) }
+                AppIconDisguiseScreen(
+                    selectedPreset = currentPreset,
+                    onBackClick = {},
+                    onSelectPreset = { next ->
+                        currentPreset = next
+                        LauncherIconSwitchResult.Success(next)
+                    },
+                    appName = "AcmeSMS",
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.DEFAULT))
             .performClick()
+        composeRule
+            .onNodeWithText("Switch app icon to Default (AcmeSMS)?")
+            .assertIsDisplayed()
         composeRule
             .onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_CONFIRM_BUTTON)
             .performClick()
+        composeRule.waitForIdle()
 
-        assertEquals(listOf(LauncherIconPreset.NOTES), selectedHistory)
         composeRule
-            .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.NOTES))
-            .assertIsSelected()
-            .assertContentDescriptionEquals("Notes app icon, selected")
+            .onNodeWithText(
+                "App icon switched to Default (AcmeSMS). Your home screen may take a few seconds to refresh.",
+            ).assertIsDisplayed()
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import androidx.annotation.StringRes
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 internal object SettingsItemKeys {
     // Appearance & Inbox
@@ -537,10 +538,10 @@ private val PrivacyDirectActionEntries: List<SettingsRegistryEntry> =
                 listOf(
                     R.string.vault_icon_disguise_title,
                     R.string.vault_icon_disguise_subtitle,
-                    R.string.vault_icon_disguise_preset_default,
-                    R.string.vault_icon_disguise_preset_calculator,
-                    R.string.vault_icon_disguise_preset_notes,
-                    R.string.vault_icon_disguise_preset_weather,
+                    DesignSystemR.string.launcher_icon_preset_default_format,
+                    DesignSystemR.string.launcher_icon_preset_calculator,
+                    DesignSystemR.string.launcher_icon_preset_notes,
+                    DesignSystemR.string.launcher_icon_preset_weather,
                 ),
             directAction = SettingsDirectAction.APP_ICON_DISGUISE,
             isVisible = { _, callbacks -> callbacks.hasAppIconDisguise },

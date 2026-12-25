@@ -88,10 +88,6 @@
 
     <!-- App Icon Disguise shortcut row -->
     <string name="applock_icon_disguise_title">App Icon Disguise</string>
-    <string name="applock_icon_disguise_subtitle_format">Current icon: %1$s · Customize in Private Vault stealth settings</string>
-    <string name="applock_icon_disguise_row_cd_format">App Icon Disguise, currently %1$s. Open Private Vault stealth settings to change.</string>
-    <string name="applock_icon_disguise_preset_default">Default (MySMSApp)</string>
-    <string name="applock_icon_disguise_preset_calculator">Calculator</string>
-    <string name="applock_icon_disguise_preset_notes">Notes</string>
-    <string name="applock_icon_disguise_preset_weather">Weather</string>
+    <string name="applock_icon_disguise_subtitle_format">Current icon: %1$s · Open App Icon Disguise to change</string>
+    <string name="applock_icon_disguise_row_cd_format">App Icon Disguise, currently %1$s. Open App Icon Disguise to change.</string>
 </resources>

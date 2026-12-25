@@ -70,6 +70,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -355,7 +356,8 @@ fun PrivateVaultManagementScreen(
     onToggleDiscreetVaultNotifications: (Boolean) -> Unit = {},
     onSaveDiscreetVaultNotificationLabel: (String) -> Unit = {},
     selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
-    onSelectLauncherIconPreset: (LauncherIconPreset) -> Unit = {},
+    onOpenAppIconDisguiseClick: () -> Unit = {},
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
@@ -720,7 +722,8 @@ fun PrivateVaultManagementScreen(
                             onConfigureDecoyPinClick = onOpenDecoyPinSheet,
                             onRemoveDecoyPinClick = onRemoveDecoyPin,
                             selectedLauncherIconPreset = selectedLauncherIconPreset,
-                            onSelectLauncherIconPreset = onSelectLauncherIconPreset,
+                            onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
+                            appName = appName,
                         )
                     }
                     item(key = "vault_discreet_alerts_controls") {

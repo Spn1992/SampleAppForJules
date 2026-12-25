@@ -1203,10 +1203,8 @@
     <!-- App Icon Disguise (launcher activity-alias switcher) -->
     <string name="vault_icon_disguise_title">App Icon Disguise</string>
     <string name="vault_icon_disguise_subtitle">Choose a neutral home-screen icon and name. Incoming SMS, MMS, and notifications continue working normally.</string>
-    <string name="vault_icon_disguise_preset_default">Default (MySMSApp)</string>
-    <string name="vault_icon_disguise_preset_calculator">Calculator</string>
-    <string name="vault_icon_disguise_preset_notes">Notes</string>
-    <string name="vault_icon_disguise_preset_weather">Weather</string>
+    <string name="vault_icon_disguise_nav_subtitle_format">Current icon: %1$s</string>
+    <string name="vault_icon_disguise_nav_cd_format">App Icon Disguise, currently %1$s. Open App Icon Disguise to change.</string>
     <string name="vault_icon_disguise_active_badge">Active</string>
     <string name="vault_icon_disguise_option_selected_cd_format">%1$s app icon, selected</string>
     <string name="vault_icon_disguise_option_select_cd_format">Select %1$s app icon</string>
