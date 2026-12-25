@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
@@ -57,14 +59,18 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import kotlin.math.max
 
 object PassbookBudgetTestTags {
     const val BUDGET_ACTION_BUTTON = "passbook_budget_action_button"
     const val OVERALL_BUDGET_PROGRESS = "passbook_overall_budget_progress"
+    const val OVERALL_BUDGET_ROLLOVER_BREAKDOWN = "passbook_overall_budget_rollover_breakdown"
     const val HERO_BUDGET_SCOPE_NOTE = "passbook_hero_budget_scope_note"
     const val MONTHLY_BUDGET_SUMMARY_CARD = "passbook_monthly_budget_summary_card"
     const val MONTHLY_BUDGET_SCOPE_NOTE = "passbook_monthly_budget_scope_note"
@@ -81,6 +87,7 @@ object PassbookBudgetTestTags {
     const val BUDGET_AMOUNT_REVEAL_BUTTON = "passbook_budget_amount_reveal_button"
     const val BUDGET_AMOUNT_PRIVACY_HINT = "passbook_budget_amount_privacy_hint"
     const val BUDGET_MONTH_ONLY_CHECKBOX = "passbook_budget_month_only_checkbox"
+    const val BUDGET_ROLLOVER_PREVIEW = "passbook_budget_rollover_preview"
     const val BUDGET_ALERT_NOTIFICATIONS_TOGGLE = "passbook_budget_alert_notifications_toggle"
     const val BUDGET_ALERT_PERMISSION_BANNER = "passbook_budget_alert_permission_banner"
     const val BUDGET_ALERT_OPEN_SETTINGS_BUTTON = "passbook_budget_alert_open_settings_button"
@@ -106,6 +113,10 @@ object PassbookBudgetTestTags {
 
     fun scopeChipByKey(categoryKey: PassbookCategoryKey?): String =
         if (categoryKey == null) "passbook_budget_scope_OVERALL" else "passbook_budget_scope_${categoryKey.rawKey}"
+
+    fun rolloverPolicyChip(policy: BudgetRolloverPolicy): String = "passbook_budget_rollover_${policy.name}"
+
+    fun categoryRolloverBreakdown(scopeKey: String): String = "passbook_budget_category_rollover_$scopeKey"
 }
 
 @Composable
@@ -386,6 +397,15 @@ private fun OverallBudgetProgressContent(
             style = statusTextStyle,
             color = statusColor,
         )
+        if (overallProgress.rolloverPolicy.isEnabled || overallProgress.carriedOverPaise != 0L) {
+            PassbookBudgetRolloverBreakdownLine(
+                baseLimitPaise = overallProgress.baseLimitPaise,
+                carriedOverPaise = overallProgress.carriedOverPaise,
+                effectiveLimitPaise = overallProgress.effectiveLimitPaise,
+                hideBalances = hideBalances,
+                modifier = Modifier.testTag(PassbookBudgetTestTags.OVERALL_BUDGET_ROLLOVER_BREAKDOWN),
+            )
+        }
     }
 }
 
@@ -691,6 +711,15 @@ internal fun PassbookCategoryBudgetsCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = statusColor,
                     )
+                    if (progress.rolloverPolicy.isEnabled || progress.carriedOverPaise != 0L) {
+                        PassbookBudgetRolloverBreakdownLine(
+                            baseLimitPaise = progress.baseLimitPaise,
+                            carriedOverPaise = progress.carriedOverPaise,
+                            effectiveLimitPaise = progress.effectiveLimitPaise,
+                            hideBalances = hideBalances,
+                            modifier = Modifier.testTag(PassbookBudgetTestTags.categoryRolloverBreakdown(progress.scopeKey)),
+                        )
+                    }
                 }
             }
         }
@@ -726,6 +755,8 @@ internal fun PassbookBudgetEditorDialog(
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
     selectedAccountDisplayName: String? = null,
     onClearAccountFilter: (() -> Unit)? = null,
+    onSaveWithRollover: ((PassbookCategoryKey?, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
+    historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot> = emptyMap(),
 ) {
     val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     var selectedCategoryKey by remember(initialCategoryKey) { mutableStateOf(initialCategoryKey) }
@@ -750,6 +781,17 @@ internal fun PassbookBudgetEditorDialog(
     }
     val currentConfig = if (monthOnly) existingMonthOverride else existingRecurring
     val effectiveSavedConfig = currentConfig ?: existingMonthOverride ?: existingRecurring
+    val initialRolloverPolicy = effectiveSavedConfig?.rolloverPolicy ?: BudgetRolloverPolicy.NONE
+    var selectedRolloverPolicy by remember(selectedScopeKey, monthOnly, initialRolloverPolicy) {
+        mutableStateOf(initialRolloverPolicy)
+    }
+    val resolvedRolloverStartYearMonth =
+        if (selectedRolloverPolicy.isEnabled) {
+            effectiveSavedConfig?.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+                ?: activeYearMonth.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
     val amountState =
         rememberPassbookPrivacyAmountState(
             savedPaise = effectiveSavedConfig?.limitPaise,
@@ -777,7 +819,10 @@ internal fun PassbookBudgetEditorDialog(
     var showClearConfirm by remember { mutableStateOf(false) }
     var pendingDiscardAction by remember { mutableStateOf<BudgetEditorPendingDiscardAction?>(null) }
 
-    val hasUnsavedChanges = monthOnly != initialMonthOnly || amountState.isDirty
+    val hasUnsavedChanges =
+        monthOnly != initialMonthOnly ||
+            selectedRolloverPolicy != initialRolloverPolicy ||
+            amountState.isDirty
 
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
@@ -890,6 +935,41 @@ internal fun PassbookBudgetEditorDialog(
                 )
             }
 
+            PassbookBudgetRolloverSelector(
+                selectedPolicy = selectedRolloverPolicy,
+                onSelectPolicy = { selectedRolloverPolicy = it },
+            )
+
+            if (selectedRolloverPolicy.isEnabled) {
+                val previewBaseLimitPaise = amountState.resolveRequiredPaise() ?: effectiveSavedConfig?.limitPaise
+                if (previewBaseLimitPaise != null && previewBaseLimitPaise > 0L) {
+                    val previewCarryoverPaise =
+                        remember(
+                            selectedScopeKey,
+                            activeYearMonth,
+                            selectedRolloverPolicy,
+                            resolvedRolloverStartYearMonth,
+                            existingBudgets,
+                            historicalSpendByYearMonth,
+                        ) {
+                            PassbookBudgetCalculator.previewCarryoverPaise(
+                                scopeKey = selectedScopeKey,
+                                activeYearMonth = activeYearMonth,
+                                candidateRolloverPolicy = selectedRolloverPolicy,
+                                candidateStartYearMonth = resolvedRolloverStartYearMonth,
+                                budgets = existingBudgets,
+                                historicalSpendByYearMonth = historicalSpendByYearMonth,
+                            )
+                        }
+                    PassbookBudgetRolloverPreview(
+                        baseLimitPaise = previewBaseLimitPaise,
+                        carriedOverPaise = previewCarryoverPaise,
+                        startMonthLabel = resolvedRolloverStartYearMonth ?: monthLabel.takeIf { it.isNotBlank() },
+                        hideBalances = hideBalances,
+                    )
+                }
+            }
+
             val alertsToggleCd =
                 stringResource(
                     if (alertsEnabled) {
@@ -955,7 +1035,15 @@ internal fun PassbookBudgetEditorDialog(
                     if (paise == null) {
                         showAmountError = true
                     } else {
-                        if (onSaveByKey != null) {
+                        if (onSaveWithRollover != null) {
+                            onSaveWithRollover(
+                                selectedCategoryKey,
+                                paise,
+                                monthOnly,
+                                selectedRolloverPolicy,
+                                resolvedRolloverStartYearMonth,
+                            )
+                        } else if (onSaveByKey != null) {
                             onSaveByKey(selectedCategoryKey, paise, monthOnly)
                         } else {
                             onSave(selectedCategoryKey?.builtInOrNull, paise, monthOnly)
@@ -1010,6 +1098,135 @@ internal fun PassbookBudgetEditorDialog(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun PassbookBudgetRolloverBreakdownLine(
+    baseLimitPaise: Long,
+    carriedOverPaise: Long,
+    effectiveLimitPaise: Long,
+    hideBalances: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val copy =
+        budgetRolloverBreakdownCopy(
+            baseLimitPaise = baseLimitPaise,
+            carriedOverPaise = carriedOverPaise,
+            effectiveLimitPaise = effectiveLimitPaise,
+            hideBalances = hideBalances,
+        )
+    Text(
+        text = copy.visualText,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PassbookBudgetRolloverSelector(
+    selectedPolicy: BudgetRolloverPolicy,
+    onSelectPolicy: (BudgetRolloverPolicy) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_budget_rollover_section_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
+        ) {
+            BudgetRolloverPolicy.entries.forEach { policy ->
+                val labelRes =
+                    when (policy) {
+                        BudgetRolloverPolicy.NONE -> R.string.passbook_budget_rollover_policy_none
+                        BudgetRolloverPolicy.SURPLUS_ONLY -> R.string.passbook_budget_rollover_policy_surplus_only
+                        BudgetRolloverPolicy.SURPLUS_AND_DEFICIT ->
+                            R.string.passbook_budget_rollover_policy_surplus_and_deficit
+                    }
+                RadioChip(
+                    selected = selectedPolicy == policy,
+                    onClick = { onSelectPolicy(policy) },
+                    label = { Text(stringResource(labelRes)) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBudgetTestTags.rolloverPolicyChip(policy)),
+                )
+            }
+        }
+        val descriptionRes =
+            when (selectedPolicy) {
+                BudgetRolloverPolicy.NONE -> R.string.passbook_budget_rollover_desc_none
+                BudgetRolloverPolicy.SURPLUS_ONLY -> R.string.passbook_budget_rollover_desc_surplus_only
+                BudgetRolloverPolicy.SURPLUS_AND_DEFICIT -> R.string.passbook_budget_rollover_desc_surplus_and_deficit
+            }
+        Text(
+            text = stringResource(descriptionRes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun PassbookBudgetRolloverPreview(
+    baseLimitPaise: Long,
+    carriedOverPaise: Long,
+    startMonthLabel: String?,
+    hideBalances: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val effectiveLimitPaise = max(0L, baseLimitPaise + carriedOverPaise)
+    val copy =
+        budgetRolloverBreakdownCopy(
+            baseLimitPaise = baseLimitPaise,
+            carriedOverPaise = carriedOverPaise,
+            effectiveLimitPaise = effectiveLimitPaise,
+            hideBalances = hideBalances,
+        )
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookBudgetTestTags.BUDGET_ROLLOVER_PREVIEW)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = copy.spokenText
+                },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_budget_rollover_preview_title),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = copy.visualText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!startMonthLabel.isNullOrBlank()) {
+                Text(
+                    text = stringResource(R.string.passbook_budget_rollover_preview_starts_month, startMonthLabel),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

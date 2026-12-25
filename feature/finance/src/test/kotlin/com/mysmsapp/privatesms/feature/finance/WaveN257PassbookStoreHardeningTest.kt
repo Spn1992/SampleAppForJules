@@ -501,6 +501,15 @@ private class ControlledFakeMonthlyBudgetDao(
                 .sortedWith(compareByDescending<PassbookMonthlyBudgetEntity> { it.yearMonth }.thenBy { it.scopeKey })
         }
 
+    override suspend fun getForYearMonthsAndRecurring(yearMonths: List<String>): List<PassbookMonthlyBudgetEntity> =
+        synchronized(lock) {
+            val allowed = yearMonths.toSet()
+            rows.values
+                .filter {
+                    it.yearMonth in allowed || it.yearMonth == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+                }.sortedWith(compareByDescending<PassbookMonthlyBudgetEntity> { it.yearMonth }.thenBy { it.scopeKey })
+        }
+
     override suspend fun upsert(entity: PassbookMonthlyBudgetEntity) {
         val beforeHook =
             synchronized(lock) {

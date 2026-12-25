@@ -3061,6 +3061,38 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v53 -> v54: Non-destructive additive migration adding `rollover_policy` (`TEXT NOT NULL DEFAULT 'NONE'`)
+     * and nullable `rollover_start_year_month` (`TEXT`) to `passbook_monthly_budgets` so users can opt into
+     * per-budget monthly surplus/deficit rollover without affecting existing budgets.
+     */
+    val MIGRATION_53_54: Migration =
+        object : Migration(53, 54) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`passbook_monthly_budgets`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("rollover_policy" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `passbook_monthly_budgets` " +
+                            "ADD COLUMN `rollover_policy` TEXT NOT NULL DEFAULT 'NONE'",
+                    )
+                }
+                if ("rollover_start_year_month" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `passbook_monthly_budgets` " +
+                            "ADD COLUMN `rollover_start_year_month` TEXT",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3115,6 +3147,7 @@ object DatabaseMigrations {
             MIGRATION_50_51,
             MIGRATION_51_52,
             MIGRATION_52_53,
+            MIGRATION_53_54,
         )
 }
 
@@ -3164,7 +3197,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 53,
+    version = 54,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

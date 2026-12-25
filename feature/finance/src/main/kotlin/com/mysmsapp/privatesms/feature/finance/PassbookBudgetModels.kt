@@ -4,7 +4,50 @@ import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.YearMonth
 import kotlin.math.max
+
+/**
+ * Per-budget monthly rollover policy controlling whether unspent surplus and/or overspend deficit
+ * carry forward across consecutive financial cycles.
+ */
+enum class BudgetRolloverPolicy {
+    NONE,
+    SURPLUS_ONLY,
+    SURPLUS_AND_DEFICIT,
+    ;
+
+    val isEnabled: Boolean
+        get() = this != NONE
+
+    companion object {
+        fun fromPersistedNameOrDefault(raw: String?): BudgetRolloverPolicy =
+            raw?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
+                entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            } ?: NONE
+    }
+}
+
+/**
+ * Historical per-cycle spend totals used to compute deterministic budget carryover.
+ */
+data class PassbookMonthlySpendSnapshot(
+    val netSpendPaise: Long = 0L,
+    val categoryTotalsByKeyPaise: Map<PassbookCategoryKey, Long> = emptyMap(),
+) {
+    fun spendForScope(scopeKey: String): Long =
+        if (scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL) {
+            max(0L, netSpendPaise)
+        } else {
+            val rawName = scopeKey.removePrefix(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
+            val key = PassbookCategoryKey.fromPersistedOrNull(rawName)
+            if (key != null) {
+                max(0L, categoryTotalsByKeyPaise[key] ?: 0L)
+            } else {
+                0L
+            }
+        }
+}
 
 /**
  * Spend budget alert threshold level for monthly Passbook budgets.
@@ -32,6 +75,8 @@ data class PassbookBudgetConfig(
     val limitPaise: Long,
     val dismissedAlertLevel: BudgetAlertLevel? = null,
     val dismissedYearMonth: String? = null,
+    val rolloverPolicy: BudgetRolloverPolicy = BudgetRolloverPolicy.NONE,
+    val rolloverStartYearMonth: String? = null,
 ) {
     val isMonthOverride: Boolean
         get() = yearMonth.isNotBlank()
@@ -51,6 +96,9 @@ data class PassbookBudgetConfig(
 
 /**
  * Computed budget progress for a single monthly target (overall or per-category).
+ *
+ * [limitPaise] mirrors [effectiveLimitPaise] so existing callers and alert evaluators automatically
+ * evaluate against the rollover-adjusted monthly limit.
  */
 data class PassbookBudgetProgress(
     val scopeKey: String,
@@ -67,6 +115,11 @@ data class PassbookBudgetProgress(
     val isAlertDismissed: Boolean,
     val categoryKey: PassbookCategoryKey? = category?.let(PassbookCategoryKey::of),
     val categoryLabel: String? = category?.label,
+    val baseLimitPaise: Long = limitPaise,
+    val carriedOverPaise: Long = 0L,
+    val effectiveLimitPaise: Long = limitPaise,
+    val rolloverPolicy: BudgetRolloverPolicy = BudgetRolloverPolicy.NONE,
+    val rolloverStartYearMonth: String? = null,
 )
 
 /**
@@ -113,10 +166,12 @@ data class PassbookBudgetSummary(
  * Pure deterministic calculator for monthly spend budgets, rupee-to-paise parsing, and
  * 80% / 100% alert threshold evaluation.
  */
+@Suppress("TooManyFunctions")
 object PassbookBudgetCalculator {
     private const val WARNING_THRESHOLD_PERCENT = 80L
     private const val EXCEEDED_THRESHOLD_PERCENT = 100L
     private const val MAX_RUPEES_PAISE = 99_999_999_999_00L // ₹999 crore safety cap
+    const val MAX_ROLLOVER_LOOKBACK_CYCLES: Long = 12L
 
     /**
      * Parses a user-entered rupee string (e.g. `"15000"`, `"15,000.50"`, `"₹5,000"`) into positive
@@ -197,12 +252,77 @@ object PassbookBudgetCalculator {
         }
     }
 
+    @Suppress("CyclomaticComplexMethod")
+    fun computeRolloverLookbackYearMonths(
+        activeYearMonth: String,
+        budgets: List<PassbookBudgetConfig>,
+    ): List<YearMonth> {
+        val activeYm = parseYearMonthOrNull(activeYearMonth) ?: return emptyList()
+        if (budgets.isEmpty()) return emptyList()
+        val effectiveByScope = resolveEffectiveBudgets(activeYearMonth, budgets)
+        val recurringByScope =
+            budgets
+                .filter { it.yearMonth.isBlank() && it.limitPaise > 0L }
+                .associateBy { it.scopeKey }
+        val minAllowedStart = activeYm.minusMonths(MAX_ROLLOVER_LOOKBACK_CYCLES)
+        var earliestStart: YearMonth? = null
+        for (config in effectiveByScope.values) {
+            if (!config.rolloverPolicy.isEnabled) continue
+            val rawStart =
+                config.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: recurringByScope[config.scopeKey]?.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+            val startYm = rawStart?.let(::parseYearMonthOrNull) ?: minAllowedStart
+            if (!startYm.isBefore(activeYm)) continue
+            val bounded = if (startYm.isBefore(minAllowedStart)) minAllowedStart else startYm
+            if (earliestStart == null || bounded.isBefore(earliestStart)) {
+                earliestStart = bounded
+            }
+        }
+        val start = earliestStart ?: return emptyList()
+        return buildList {
+            var cursor = start
+            while (cursor.isBefore(activeYm)) {
+                add(cursor)
+                cursor = cursor.plusMonths(1)
+            }
+        }
+    }
+
+    @Suppress("LongParameterList")
+    fun previewCarryoverPaise(
+        scopeKey: String,
+        activeYearMonth: String,
+        candidateRolloverPolicy: BudgetRolloverPolicy,
+        candidateStartYearMonth: String?,
+        budgets: List<PassbookBudgetConfig>,
+        historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>,
+    ): Long {
+        if (!candidateRolloverPolicy.isEnabled || scopeKey.isBlank()) return 0L
+        val previewConfig =
+            PassbookBudgetConfig(
+                scopeKey = scopeKey,
+                yearMonth = activeYearMonth,
+                limitPaise = 1L,
+                rolloverPolicy = candidateRolloverPolicy,
+                rolloverStartYearMonth = candidateStartYearMonth,
+            )
+        return computeCarryoverForConfig(
+            config = previewConfig,
+            activeYearMonth = activeYearMonth,
+            allBudgets = budgets,
+            historicalSpendByYearMonth = historicalSpendByYearMonth,
+            overrideCyclePolicy = candidateRolloverPolicy,
+        )
+    }
+
+    @Suppress("LongParameterList", "LongMethod")
     fun computeSummaryByCategoryKey(
         activeYearMonth: String,
         netSpendPaise: Long,
         categoryTotalsByKeyPaise: Map<PassbookCategoryKey, Long>,
         budgets: List<PassbookBudgetConfig>,
         customCategories: List<PassbookCustomCategory> = emptyList(),
+        historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot> = emptyMap(),
     ): PassbookBudgetSummary {
         if (budgets.isEmpty()) {
             return PassbookBudgetSummary(activeYearMonth = activeYearMonth)
@@ -212,11 +332,19 @@ object PassbookBudgetCalculator {
         val overallConfig = effectiveByScope[PassbookMonthlyBudgetEntity.SCOPE_OVERALL]
         val overallProgress =
             overallConfig?.let { cfg ->
+                val carriedOverPaise =
+                    computeCarryoverForConfig(
+                        config = cfg,
+                        activeYearMonth = activeYearMonth,
+                        allBudgets = budgets,
+                        historicalSpendByYearMonth = historicalSpendByYearMonth,
+                    )
                 buildProgress(
                     config = cfg,
                     activeYearMonth = activeYearMonth,
                     spentPaise = max(0L, netSpendPaise),
                     resolvedCategoryLabel = null,
+                    carriedOverPaise = carriedOverPaise,
                 )
             }
 
@@ -233,11 +361,19 @@ object PassbookBudgetCalculator {
                             else -> customById[key.customIdOrNull]?.label ?: return@mapNotNull null
                         }
                     val spent = max(0L, categoryTotalsByKeyPaise[key] ?: 0L)
+                    val carriedOverPaise =
+                        computeCarryoverForConfig(
+                            config = cfg,
+                            activeYearMonth = activeYearMonth,
+                            allBudgets = budgets,
+                            historicalSpendByYearMonth = historicalSpendByYearMonth,
+                        )
                     buildProgress(
                         config = cfg,
                         activeYearMonth = activeYearMonth,
                         spentPaise = spent,
                         resolvedCategoryLabel = label,
+                        carriedOverPaise = carriedOverPaise,
                     )
                 }.sortedWith(
                     compareByDescending<PassbookBudgetProgress> { it.utilizationRatio }
@@ -259,6 +395,78 @@ object PassbookBudgetCalculator {
             activeAlerts = activeAlerts,
         )
     }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun computeCarryoverForConfig(
+        config: PassbookBudgetConfig,
+        activeYearMonth: String,
+        allBudgets: List<PassbookBudgetConfig>,
+        historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>,
+        overrideCyclePolicy: BudgetRolloverPolicy? = null,
+    ): Long {
+        if (!config.rolloverPolicy.isEnabled) return 0L
+        val activeYm = parseYearMonthOrNull(activeYearMonth) ?: return 0L
+        val scopeBudgets = allBudgets.filter { it.scopeKey == config.scopeKey && it.limitPaise > 0L }
+        val recurring = scopeBudgets.lastOrNull { it.yearMonth.isBlank() }
+        val overridesByYm =
+            scopeBudgets
+                .filter { it.yearMonth.isNotBlank() }
+                .associateBy { it.yearMonth }
+        val rawStart =
+            config.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+                ?: recurring?.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+        val startYm =
+            rawStart?.let(::parseYearMonthOrNull)
+                ?: earliestHistoricalPriorMonth(activeYm, historicalSpendByYearMonth)
+                ?: return 0L
+        if (!startYm.isBefore(activeYm)) return 0L
+        val minAllowedStart = activeYm.minusMonths(MAX_ROLLOVER_LOOKBACK_CYCLES)
+        val boundedStart = if (startYm.isBefore(minAllowedStart)) minAllowedStart else startYm
+
+        var runningCarry = 0L
+        var cursor = boundedStart
+        while (cursor.isBefore(activeYm)) {
+            val ymStr = cursor.toString()
+            val cycleConfig = overridesByYm[ymStr] ?: recurring
+            runningCarry =
+                if (cycleConfig == null || cycleConfig.limitPaise <= 0L) {
+                    0L
+                } else {
+                    val effectivePolicy =
+                        overrideCyclePolicy
+                            ?: if (cycleConfig.isMonthOverride && !cycleConfig.rolloverPolicy.isEnabled) {
+                                BudgetRolloverPolicy.NONE
+                            } else if (cycleConfig.rolloverPolicy.isEnabled) {
+                                cycleConfig.rolloverPolicy
+                            } else {
+                                config.rolloverPolicy
+                            }
+                    val cycleSpend = historicalSpendByYearMonth[ymStr]?.spendForScope(config.scopeKey) ?: 0L
+                    val endBalance = (cycleConfig.limitPaise + runningCarry) - cycleSpend
+                    when (effectivePolicy) {
+                        BudgetRolloverPolicy.NONE -> 0L
+                        BudgetRolloverPolicy.SURPLUS_ONLY -> max(0L, endBalance)
+                        BudgetRolloverPolicy.SURPLUS_AND_DEFICIT -> endBalance
+                    }
+                }
+            cursor = cursor.plusMonths(1)
+        }
+        return runningCarry
+    }
+
+    private fun earliestHistoricalPriorMonth(
+        activeYm: YearMonth,
+        historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>,
+    ): YearMonth? =
+        historicalSpendByYearMonth.keys
+            .mapNotNull(::parseYearMonthOrNull)
+            .filter { it.isBefore(activeYm) }
+            .minOrNull()
+
+    private fun parseYearMonthOrNull(raw: String?): YearMonth? =
+        raw?.trim()?.takeIf { it.isNotEmpty() }?.let { value ->
+            runCatching { YearMonth.parse(value) }.getOrNull()
+        }
 
     private fun resolveEffectiveBudgets(
         activeYearMonth: String,
@@ -284,30 +492,38 @@ object PassbookBudgetCalculator {
         activeYearMonth: String,
         spentPaise: Long,
         resolvedCategoryLabel: String?,
+        carriedOverPaise: Long = 0L,
     ): PassbookBudgetProgress {
-        val limit = config.limitPaise
-        val remaining = max(0L, limit - spentPaise)
-        val overspent = max(0L, spentPaise - limit)
+        val baseLimit = config.limitPaise
+        val effectiveLimit = max(0L, baseLimit + carriedOverPaise)
+        val remaining = max(0L, effectiveLimit - spentPaise)
+        val overspent = max(0L, spentPaise - effectiveLimit)
+        val deficitConsumedBudget = effectiveLimit == 0L && carriedOverPaise < 0L
         val ratio =
-            if (limit > 0L) {
-                (spentPaise.toDouble() / limit.toDouble()).toFloat()
-            } else {
-                0f
+            when {
+                effectiveLimit > 0L -> (spentPaise.toDouble() / effectiveLimit.toDouble()).toFloat()
+                deficitConsumedBudget && spentPaise > 0L -> 1f
+                else -> 0f
             }
         val percent =
-            if (limit > 0L) {
-                ((spentPaise * 100L) / limit).toInt()
-            } else {
-                0
+            when {
+                effectiveLimit > 0L -> ((spentPaise * 100L) / effectiveLimit).toInt()
+                deficitConsumedBudget && spentPaise > 0L -> 100
+                else -> 0
             }
-        val alertLevel = computeAlertLevel(spentPaise = spentPaise, limitPaise = limit)
+        val alertLevel =
+            if (deficitConsumedBudget && spentPaise > 0L) {
+                BudgetAlertLevel.EXCEEDED_100
+            } else {
+                computeAlertLevel(spentPaise = spentPaise, limitPaise = effectiveLimit)
+            }
         val isDismissed = isAlertDismissedForMonth(config, activeYearMonth, alertLevel)
         return PassbookBudgetProgress(
             scopeKey = config.scopeKey,
             yearMonth = config.yearMonth,
             isMonthOverride = config.isMonthOverride,
             category = config.category,
-            limitPaise = limit,
+            limitPaise = effectiveLimit,
             spentPaise = spentPaise,
             remainingPaise = remaining,
             overspentPaise = overspent,
@@ -317,6 +533,11 @@ object PassbookBudgetCalculator {
             isAlertDismissed = isDismissed,
             categoryKey = config.categoryKey,
             categoryLabel = resolvedCategoryLabel ?: config.category?.label,
+            baseLimitPaise = baseLimit,
+            carriedOverPaise = carriedOverPaise,
+            effectiveLimitPaise = effectiveLimit,
+            rolloverPolicy = config.rolloverPolicy,
+            rolloverStartYearMonth = config.rolloverStartYearMonth,
         )
     }
 

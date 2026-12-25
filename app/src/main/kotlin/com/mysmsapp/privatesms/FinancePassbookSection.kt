@@ -395,6 +395,8 @@ internal fun FinancePassbookSection(
             onSetCashWalletOpeningBalance = passbookViewModel::setCashWalletOpeningBalance,
             onClearCashWalletOpeningBalance = passbookViewModel::clearCashWalletOpeningBalance,
             onDismissBudgetAlert = passbookViewModel::dismissBudgetAlert,
+            onSaveBudgetWithRollover = passbookViewModel::setBudgetForCategoryKey,
+            loadHistoricalBudgetSpend = { passbookViewModel.historicalBudgetSpendByYearMonth(passbookState) },
             onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,
             selectedTab = passbookState.selectedTab,
             onSelectTab = passbookViewModel::selectTab,
