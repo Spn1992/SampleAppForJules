@@ -86,7 +86,6 @@ run_strict_verify() {
 ALL_RESOLUTION_TASKS=(
   :build-logic:convention:resolveVerificationDependencies
   resolveVerificationDependencies
-  :spotlessInternalRegisterDependencies
   :app:licensee
 )
 
@@ -98,7 +97,6 @@ ROBORAZZI_RESOLUTION_TASKS=(
 
 STATIC_RESOLUTION_TASKS=(
   :resolveVerificationDependencies
-  :spotlessInternalRegisterDependencies
   :app:licensee
 )
 

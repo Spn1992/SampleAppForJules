@@ -45,7 +45,6 @@ class CiVerificationAndSbomGuardrailsTest {
         listOf(
             ":build-logic:convention:resolveVerificationDependencies",
             "resolveVerificationDependencies",
-            ":spotlessInternalRegisterDependencies",
             ":app:licensee",
         ).forEach { expectedTask ->
             assertTrue(
