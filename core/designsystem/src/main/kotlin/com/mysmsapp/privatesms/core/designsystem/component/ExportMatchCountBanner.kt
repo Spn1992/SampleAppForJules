@@ -12,10 +12,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
+
+object ExportMatchCountBannerTestTags {
+    const val LOADING = "export_match_count_loading"
+    const val ZERO_MATCH = "export_match_count_zero_notice"
+    const val MATCH_COUNT = "export_match_count_preview"
+}
 
 /**
  * Shared accessible export match-count status banner for backup and chat export dialogs.
@@ -28,21 +37,25 @@ import androidx.compose.ui.unit.dp
  * - Zero matches: delegates to [AccessibleStatusBanner] with
  *   [AccessibleStatusBannerSeverity.Warning] and a decorative warning icon so [zeroMatchText]
  *   merges into a single polite live region.
- * - Positive match count: renders [matchCountText] with [LiveRegionMode.Polite].
+ * - Positive match count: renders [matchCountText] (or the default pluralized match count) with
+ *   [LiveRegionMode.Polite].
  */
 @Suppress("LongParameterList")
 @Composable
 fun ExportMatchCountBanner(
     matchedMessageCount: Int?,
     isCountingMatches: Boolean,
-    countingText: String,
-    zeroMatchText: String,
-    matchCountText: String,
     modifier: Modifier = Modifier,
-    loadingTestTag: String? = null,
-    zeroMatchTestTag: String? = null,
-    matchCountTestTag: String? = null,
+    countingText: String = stringResource(R.string.export_match_count_counting),
+    zeroMatchText: String = stringResource(R.string.export_match_count_zero_notice),
+    matchCountText: String? = null,
+    loadingTestTag: String? = ExportMatchCountBannerTestTags.LOADING,
+    zeroMatchTestTag: String? = ExportMatchCountBannerTestTags.ZERO_MATCH,
+    matchCountTestTag: String? = ExportMatchCountBannerTestTags.MATCH_COUNT,
 ) {
+    if (!isCountingMatches && matchedMessageCount == null) {
+        return
+    }
     val colors = MaterialTheme.colorScheme
     when {
         isCountingMatches -> {
@@ -84,8 +97,15 @@ fun ExportMatchCountBanner(
         }
 
         matchedMessageCount != null && matchedMessageCount > 0 -> {
+            val resolvedMatchCountText =
+                matchCountText
+                    ?: pluralStringResource(
+                        R.plurals.export_match_count_matches,
+                        matchedMessageCount,
+                        matchedMessageCount,
+                    )
             Text(
-                text = matchCountText,
+                text = resolvedMatchCountText,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 modifier =

@@ -34,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -484,34 +483,17 @@ internal fun PlaintextExportConfirmationDialog(
                     onFilterChange = { selectedDateRange = it },
                 )
 
-                if (isCountingMatches || matchedMessageCount != null) {
-                    ExportMatchCountBanner(
-                        matchedMessageCount = matchedMessageCount,
-                        isCountingMatches = isCountingMatches,
-                        countingText = stringResource(R.string.backup_export_plaintext_counting_matches),
-                        zeroMatchText = stringResource(R.string.backup_export_plaintext_zero_match_notice),
-                        matchCountText = plaintextExportMatchCountText(matchedMessageCount),
-                        loadingTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING,
-                        zeroMatchTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE,
-                        matchCountTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT,
-                    )
-                }
+                ExportMatchCountBanner(
+                    matchedMessageCount = matchedMessageCount,
+                    isCountingMatches = isCountingMatches,
+                    loadingTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING,
+                    zeroMatchTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE,
+                    matchCountTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT,
+                )
             }
         },
     )
 }
-
-@Composable
-private fun plaintextExportMatchCountText(matchedMessageCount: Int?): String =
-    matchedMessageCount
-        ?.takeIf { it > 0 }
-        ?.let { count ->
-            pluralStringResource(
-                R.plurals.backup_export_plaintext_match_count,
-                count,
-                count,
-            )
-        }.orEmpty()
 
 @Composable
 internal fun DeleteAllCloudBackupsDialog(
