@@ -303,7 +303,12 @@ class ConversationMoveRuleScreenTest {
         composeRule
             .onNodeWithTag("phishing_warning_banner")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("phishing_warning_banner")) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive),
+            ).assertIsDisplayed()
         composeRule.onNodeWithText("Promotions").assertIsDisplayed()
 
         val phishingPng = File("src/test/screenshots/phishing_banner_conversation.png")
