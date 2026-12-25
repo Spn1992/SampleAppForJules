@@ -70,6 +70,8 @@ class WaveN534RestoreSummaryFormattingTest {
                 R.plurals.backup_restore_org_refund_links,
                 R.plurals.backup_restore_org_recurring_commitments,
                 R.plurals.backup_restore_org_smart_reminders,
+                R.plurals.backup_restore_org_iou_entries,
+                R.plurals.backup_restore_org_iou_settlements,
                 R.plurals.backup_restore_summary_sorting_rules,
                 R.plurals.backup_restore_summary_reminders,
                 R.plurals.backup_restore_summary_finance_records,
@@ -161,6 +163,23 @@ class WaveN534RestoreSummaryFormattingTest {
         )
     }
 
+    @Test
+    fun formatOrganizationCountsDetail_passbookIouCounts_formatsSingularAndPluralInResourcesAndFallback() {
+        val singularEntries = RestoredOrganizationCounts(passbookIouEntriesRestored = 1)
+        val pluralEntries = RestoredOrganizationCounts(passbookIouEntriesRestored = 2)
+        val singularLinks = RestoredOrganizationCounts(passbookIouSettlementLinksRestored = 1)
+        val pluralLinks = RestoredOrganizationCounts(passbookIouSettlementLinksRestored = 3)
+
+        assertEquals("1 IOU entry", formatOrganizationCountsDetail(singularEntries, resources))
+        assertEquals("1 IOU entry", formatOrganizationCountsDetail(singularEntries, resources = null))
+        assertEquals("2 IOU entries", formatOrganizationCountsDetail(pluralEntries, resources))
+        assertEquals("2 IOU entries", formatOrganizationCountsDetail(pluralEntries, resources = null))
+        assertEquals("1 IOU settlement", formatOrganizationCountsDetail(singularLinks, resources))
+        assertEquals("1 IOU settlement", formatOrganizationCountsDetail(singularLinks, resources = null))
+        assertEquals("3 IOU settlements", formatOrganizationCountsDetail(pluralLinks, resources))
+        assertEquals("3 IOU settlements", formatOrganizationCountsDetail(pluralLinks, resources = null))
+    }
+
     private fun buildSummary(
         messagesInserted: Int = 0,
         duplicatesSkipped: Int = 0,
@@ -218,6 +237,10 @@ class WaveN534RestoreSummaryFormattingTest {
                     RestoredOrganizationCounts(passbookRecurringCommitmentsRestored = n)
                 },
                 "passbookSmartRemindersRestored" to { n -> RestoredOrganizationCounts(passbookSmartRemindersRestored = n) },
+                "passbookIouEntriesRestored" to { n -> RestoredOrganizationCounts(passbookIouEntriesRestored = n) },
+                "passbookIouSettlementLinksRestored" to { n ->
+                    RestoredOrganizationCounts(passbookIouSettlementLinksRestored = n)
+                },
             )
     }
 }

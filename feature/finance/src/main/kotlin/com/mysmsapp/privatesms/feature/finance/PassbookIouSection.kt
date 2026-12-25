@@ -3,8 +3,6 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,7 +20,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +51,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
@@ -113,7 +112,6 @@ private val IOU_ISO_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LO
 private val IOU_DISPLAY_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 private const val MAX_REPAYMENT_CANDIDATES = 12
 
-@OptIn(ExperimentalLayoutApi::class)
 @Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun PassbookIouLedgerCard(
@@ -203,30 +201,30 @@ internal fun PassbookIouLedgerCard(
                     hideBalances = hideBalances,
                 )
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                PrivateSmsSingleSelectChipGroup(
+                    layout = SingleSelectChipLayout.FlowWrap,
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 4.dp,
                 ) {
-                    FilterChip(
+                    RadioChip(
                         selected = selectedFilter == PassbookIouFilter.OPEN,
                         onClick = { selectedFilter = PassbookIouFilter.OPEN },
                         label = { Text(stringResource(R.string.passbook_iou_filter_open, summary.openCounterpartyCount)) },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.FILTER_OPEN),
+                        modifier = Modifier.testTag(PassbookIouTestTags.FILTER_OPEN),
                     )
-                    FilterChip(
+                    RadioChip(
                         selected = selectedFilter == PassbookIouFilter.SETTLED,
                         onClick = { selectedFilter = PassbookIouFilter.SETTLED },
                         label = {
                             Text(stringResource(R.string.passbook_iou_filter_settled, summary.settledCounterpartyCount))
                         },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.FILTER_SETTLED),
+                        modifier = Modifier.testTag(PassbookIouTestTags.FILTER_SETTLED),
                     )
-                    FilterChip(
+                    RadioChip(
                         selected = selectedFilter == PassbookIouFilter.ALL,
                         onClick = { selectedFilter = PassbookIouFilter.ALL },
                         label = { Text(stringResource(R.string.passbook_iou_filter_all, summary.counterparties.size)) },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.FILTER_ALL),
+                        modifier = Modifier.testTag(PassbookIouTestTags.FILTER_ALL),
                     )
                 }
 
@@ -590,7 +588,6 @@ internal fun PassbookIouCounterpartySheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookIouEditorDialog(
@@ -656,21 +653,22 @@ internal fun PassbookIouEditorDialog(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                PrivateSmsSingleSelectChipGroup(
+                    layout = SingleSelectChipLayout.FlowWrap,
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 4.dp,
                 ) {
-                    FilterChip(
+                    RadioChip(
                         selected = direction == PassbookIouDirection.LENT,
                         onClick = { direction = PassbookIouDirection.LENT },
                         label = { Text(stringResource(R.string.passbook_iou_direction_lent)) },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.EDITOR_DIRECTION_LENT),
+                        modifier = Modifier.testTag(PassbookIouTestTags.EDITOR_DIRECTION_LENT),
                     )
-                    FilterChip(
+                    RadioChip(
                         selected = direction == PassbookIouDirection.BORROWED,
                         onClick = { direction = PassbookIouDirection.BORROWED },
                         label = { Text(stringResource(R.string.passbook_iou_direction_borrowed)) },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.EDITOR_DIRECTION_BORROWED),
+                        modifier = Modifier.testTag(PassbookIouTestTags.EDITOR_DIRECTION_BORROWED),
                     )
                 }
 
@@ -817,7 +815,7 @@ internal fun PassbookIouEditorDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookIouSettlementSheet(
@@ -913,11 +911,12 @@ internal fun PassbookIouSettlementSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 4.dp,
             ) {
-                FilterChip(
+                RadioChip(
                     selected = !linkTransactionMode,
                     onClick = {
                         linkTransactionMode = false
@@ -925,16 +924,16 @@ internal fun PassbookIouSettlementSheet(
                         errorMessage = null
                     },
                     label = { Text(stringResource(R.string.passbook_iou_settlement_mode_cash)) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.SETTLEMENT_MODE_CASH),
+                    modifier = Modifier.testTag(PassbookIouTestTags.SETTLEMENT_MODE_CASH),
                 )
-                FilterChip(
+                RadioChip(
                     selected = linkTransactionMode,
                     onClick = {
                         linkTransactionMode = true
                         errorMessage = null
                     },
                     label = { Text(stringResource(R.string.passbook_iou_settlement_mode_tx)) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.SETTLEMENT_MODE_TX),
+                    modifier = Modifier.testTag(PassbookIouTestTags.SETTLEMENT_MODE_TX),
                 )
             }
 

@@ -396,6 +396,14 @@
         <item quantity="one">%1$d smart reminder</item>
         <item quantity="other">%1$d smart reminders</item>
     </plurals>
+    <plurals name="backup_restore_org_iou_entries">
+        <item quantity="one">%1$d IOU entry</item>
+        <item quantity="other">%1$d IOU entries</item>
+    </plurals>
+    <plurals name="backup_restore_org_iou_settlements">
+        <item quantity="one">%1$d IOU settlement</item>
+        <item quantity="other">%1$d IOU settlements</item>
+    </plurals>
     <plurals name="backup_restore_summary_sorting_rules">
         <item quantity="one">%1$d sorting rule</item>
         <item quantity="other">%1$d sorting rules</item>
