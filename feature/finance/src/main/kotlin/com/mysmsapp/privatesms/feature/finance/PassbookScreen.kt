@@ -155,9 +155,7 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
@@ -200,7 +198,6 @@ fun PassbookScreen(
     onClearAllFilters: () -> Unit = {},
     onRequestExportCsv: (() -> Unit)? = null,
     onDismissExportCsvDialog: (() -> Unit)? = null,
-    onConfirmExportCsvToStream: ((PassbookCsvExportScope, () -> OutputStream?) -> Unit)? = null,
     onConfirmExportToStream: ((PassbookCsvExportScope, PassbookExportFormat, () -> OutputStream?) -> Unit)? = null,
     onRetryLoad: () -> Unit = {},
     onDismissCsvExportFeedback: (() -> Unit)? = null,
@@ -590,7 +587,6 @@ fun PassbookScreen(
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var pendingExportFormat by remember { mutableStateOf<PassbookExportFormat?>(null) }
-    var localCsvFeedback by remember { mutableStateOf<String?>(null) }
     var showCustomRangeDialog by remember { mutableStateOf(false) }
     var showAmountFilterDialog by remember { mutableStateOf(false) }
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
@@ -927,88 +923,12 @@ fun PassbookScreen(
             pendingCsvScope = null
             pendingExportFormat = null
             if (targetUri != null && scope != null) {
-                val opener: () -> OutputStream? = { context.contentResolver.openOutputStream(targetUri) }
-                if (onConfirmExportToStream != null) {
-                    onConfirmExportToStream(scope, format, opener)
-                } else if (format == PassbookExportFormat.CSV && onConfirmExportCsvToStream != null) {
-                    onConfirmExportCsvToStream(scope, opener)
-                } else if (!state.isFinanceLocked) {
-                    val txns =
-                        when (scope) {
-                            PassbookCsvExportScope.ACTIVE_FILTERED -> state.filteredSettledActivity
-                            PassbookCsvExportScope.FULL_SETTLED -> summary.settledActivity
-                        }
-                    coroutineScope.launch {
-                        localCsvFeedback =
-                            runSuspendCatching {
-                                withContext(Dispatchers.IO) {
-                                    val openErrRes =
-                                        if (format == PassbookExportFormat.PDF) {
-                                            R.string.passbook_pdf_export_open_error
-                                        } else {
-                                            R.string.passbook_csv_export_open_error
-                                        }
-                                    val out = opener() ?: error(resources.getString(openErrRes))
-                                    out.use { stream ->
-                                        when (format) {
-                                            PassbookExportFormat.CSV ->
-                                                PassbookCsvExporter.writeTransactionsToStream(
-                                                    transactions = txns,
-                                                    outputStream = stream,
-                                                    categoryOverrides = state.categoryOverrides,
-                                                    categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
-                                                    merchantCategoryRules = state.merchantCategoryRules,
-                                                    customCategories = state.customCategories,
-                                                    refundLinks = state.refundLinks,
-                                                    annotations = state.transactionAnnotations,
-                                                )
-                                            PassbookExportFormat.PDF ->
-                                                PassbookPdfStatementExporter.writeStatementToStream(
-                                                    transactions = txns,
-                                                    outputStream = stream,
-                                                    options =
-                                                        PassbookPdfStatementOptions(
-                                                            periodLabel = resolveExportPeriodLabel(state),
-                                                            scope = scope,
-                                                            categoryOverrides = state.categoryOverrides,
-                                                            categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
-                                                            merchantCategoryRules = state.merchantCategoryRules,
-                                                            customCategories = state.customCategories,
-                                                            refundLinks = state.refundLinks,
-                                                            annotations = state.transactionAnnotations,
-                                                            excludedIncomeSmsIds = resolveExcludedIncomeSmsIds(state),
-                                                        ),
-                                                )
-                                        }
-                                    }
-                                }
-                            }.fold(
-                                onSuccess = { count ->
-                                    val pluralRes =
-                                        if (format == PassbookExportFormat.PDF) {
-                                            R.plurals.passbook_pdf_export_success_plural
-                                        } else {
-                                            R.plurals.passbook_csv_export_success_plural
-                                        }
-                                    resources.getQuantityString(
-                                        pluralRes,
-                                        count,
-                                        count,
-                                        resources.getString(scope.labelResId),
-                                    )
-                                },
-                                onFailure = {
-                                    val failRes =
-                                        if (format == PassbookExportFormat.PDF) {
-                                            R.string.passbook_pdf_export_failed
-                                        } else {
-                                            R.string.passbook_csv_export_failed
-                                        }
-                                    resources.getString(failRes)
-                                },
-                            )
-                    }
+                val opener: () -> OutputStream? = {
+                    runSuspendCatching {
+                        context.contentResolver.openOutputStream(targetUri)
+                    }.getOrNull()
                 }
+                onConfirmExportToStream?.invoke(scope, format, opener)
             }
         }
     val resolvedLoadErrorMessage =
@@ -1036,7 +956,7 @@ fun PassbookScreen(
                 stringResource(R.string.passbook_pdf_export_failed)
             null -> state.csvExportFeedbackMessage
         }
-    val effectiveCsvFeedback = resolvedCsvFeedback ?: localCsvFeedback
+    val effectiveCsvFeedback = resolvedCsvFeedback
     val showExportCsvDialog = state.showExportCsvDialog || showLocalExportDialog
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
     val selectedAccountDisplayName =
@@ -1394,7 +1314,6 @@ fun PassbookScreen(
                                     )
                                     IconButton(
                                         onClick = {
-                                            localCsvFeedback = null
                                             onDismissCsvExportFeedback?.invoke()
                                         },
                                         modifier =
@@ -5715,14 +5634,8 @@ private fun PassbookCsvExportDialog(
     var selectedFormat by remember { mutableStateOf(PassbookExportFormat.CSV) }
     val isPdf = selectedFormat == PassbookExportFormat.PDF
     DestructiveActionConfirmDialog(
-        title =
-            stringResource(
-                if (isPdf) R.string.passbook_export_dialog_title else R.string.passbook_export_csv_dialog_title,
-            ),
-        impactSummary =
-            stringResource(
-                if (isPdf) R.string.passbook_export_warning else R.string.passbook_export_csv_warning,
-            ),
+        title = stringResource(R.string.passbook_export_dialog_title),
+        impactSummary = stringResource(R.string.passbook_export_warning),
         confirmLabel =
             stringResource(
                 if (isPdf) R.string.passbook_export_pdf_confirm else R.string.passbook_export_csv_confirm,
