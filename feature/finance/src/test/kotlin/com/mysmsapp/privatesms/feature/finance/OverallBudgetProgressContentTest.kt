@@ -177,7 +177,7 @@ class OverallBudgetProgressContentTest {
     }
 
     @Test
-    fun heroStrip_exceededStateAndPrivacyMasking_clampsProgressAndMasksVisualStatus() {
+    fun heroStrip_exceededStateAndPrivacyMasking_hidesUtilizationBarAndMasksVisualStatus() {
         val exceeded = exceededProgress()
 
         composeRule.setContent {
@@ -194,8 +194,12 @@ class OverallBudgetProgressContentTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Monthly budget", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("120%", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("₹••••• of ₹••••• · Over by ₹•••••", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Utilization hidden", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("120%", useUnmergedTree = true).assertDoesNotExist()
+        composeRule
+            .onNodeWithText("₹••••• of ₹••••• · Budget status hidden", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Over by", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
         val progressNode = composeRule.onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS).fetchSemanticsNode()
         val cd =
@@ -203,12 +207,13 @@ class OverallBudgetProgressContentTest {
                 .getOrNull(SemanticsProperties.ContentDescription)
                 .orEmpty()
                 .joinToString(" ")
-        assertEquals("Monthly budget: 120 percent used, Amount hidden spent of Amount hidden", cd)
+        assertEquals("Monthly budget: utilization hidden, Amount hidden spent of Amount hidden", cd)
+        assertFalse("TalkBack CD must not leak percentage: $cd", cd.contains("120") || cd.contains('%'))
         assertFalse("TalkBack CD must not contain bullets: $cd", cd.contains('•'))
 
         composeRule
             .onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(1f, 0f..1f)), useUnmergedTree = true)
-            .assertExists()
+            .assertDoesNotExist()
     }
 
     @Test

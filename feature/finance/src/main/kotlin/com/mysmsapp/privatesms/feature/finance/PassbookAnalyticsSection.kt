@@ -32,8 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.YearMonth
@@ -143,18 +141,28 @@ private fun CategoryBreakdownRow(
     val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
     val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, item.transactionCount, item.transactionCount)
     val rowCd =
-        stringResource(
-            R.string.passbook_insights_category_row_cd,
-            categoryLabel,
-            amountDisplay.spokenText,
-            item.sharePercent,
-            item.transactionCount,
-        )
+        if (hideBalances) {
+            stringResource(
+                R.string.passbook_insights_category_row_masked_cd,
+                categoryLabel,
+                amountDisplay.spokenText,
+                item.transactionCount,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_insights_category_row_cd,
+                categoryLabel,
+                amountDisplay.spokenText,
+                item.sharePercent,
+                item.transactionCount,
+            )
+        }
     AnalyticsBreakdownRow(
         title = "$categoryLabel · $countText",
-        valueText = "${amountDisplay.visualText} (${item.sharePercent}%)",
+        valueText = passbookMaskedAmountWithShare(amountDisplay.visualText, item.sharePercent, hideBalances),
         progress = item.shareFraction.coerceIn(0f, 1f),
         accentColor = MaterialTheme.colorScheme.primary,
+        hideBalances = hideBalances,
         isSelected = isSelected,
         testTag = rowTag,
         contentDescription = rowCd,
@@ -233,18 +241,28 @@ private fun TopMerchantRow(
             stringResource(R.string.passbook_unknown_merchant)
         }
     val rowCd =
-        stringResource(
-            R.string.passbook_insights_merchant_row_cd,
-            merchantName,
-            amountDisplay.spokenText,
-            item.sharePercent,
-            item.transactionCount,
-        )
+        if (hideBalances) {
+            stringResource(
+                R.string.passbook_insights_merchant_row_masked_cd,
+                merchantName,
+                amountDisplay.spokenText,
+                item.transactionCount,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_insights_merchant_row_cd,
+                merchantName,
+                amountDisplay.spokenText,
+                item.sharePercent,
+                item.transactionCount,
+            )
+        }
     AnalyticsBreakdownRow(
         title = "${index + 1}. $merchantName · $countText",
-        valueText = "${amountDisplay.visualText} (${item.sharePercent}%)",
+        valueText = passbookMaskedAmountWithShare(amountDisplay.visualText, item.sharePercent, hideBalances),
         progress = barFraction,
         accentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+        hideBalances = hideBalances,
         isSelected = isSelected,
         testTag = PassbookAnalyticsTestTags.merchantRow(index),
         contentDescription = rowCd,
@@ -308,18 +326,28 @@ private fun TagBreakdownRow(
     val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
     val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, item.transactionCount, item.transactionCount)
     val rowCd =
-        stringResource(
-            R.string.passbook_insights_tag_row_cd,
-            item.tagLabel,
-            amountDisplay.spokenText,
-            item.sharePercent,
-            item.transactionCount,
-        )
+        if (hideBalances) {
+            stringResource(
+                R.string.passbook_insights_tag_row_masked_cd,
+                item.tagLabel,
+                amountDisplay.spokenText,
+                item.transactionCount,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_insights_tag_row_cd,
+                item.tagLabel,
+                amountDisplay.spokenText,
+                item.sharePercent,
+                item.transactionCount,
+            )
+        }
     AnalyticsBreakdownRow(
         title = "#${item.tagLabel} · $countText",
-        valueText = "${amountDisplay.visualText} (${item.sharePercent}%)",
+        valueText = passbookMaskedAmountWithShare(amountDisplay.visualText, item.sharePercent, hideBalances),
         progress = item.shareFraction.coerceIn(0f, 1f),
         accentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+        hideBalances = hideBalances,
         isSelected = isSelected,
         testTag = PassbookAnalyticsTestTags.tagRow(item.tagKey),
         contentDescription = rowCd,
@@ -334,6 +362,7 @@ private fun AnalyticsBreakdownRow(
     valueText: String,
     progress: Float,
     accentColor: Color,
+    hideBalances: Boolean,
     isSelected: Boolean,
     testTag: String,
     contentDescription: String,
@@ -378,9 +407,9 @@ private fun AnalyticsBreakdownRow(
                     color = accentColor,
                 )
             }
-            AccessibleProgressIndicator(
+            PassbookPrivacyGatedProgressBar(
+                hideBalances = hideBalances,
                 contentDescription = contentDescription,
-                variant = AccessibleProgressIndicatorVariant.Linear,
                 progress = { progress.coerceIn(0f, 1f) },
                 modifier =
                     Modifier
@@ -425,17 +454,22 @@ internal fun PassbookSpendTrendsCard(
                 )
             } else {
                 val deltaDisplay = formatSpendTrendDeltaDisplay(trend = trend, hideBalances = hideBalances)
+                val visibleDeltaColor =
+                    when {
+                        (trend.deltaPaise ?: 0L) > 0L -> MaterialTheme.colorScheme.error
+                        (trend.deltaPaise ?: 0L) < 0L -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 PassbookMaskedText(
                     visualText = deltaDisplay.visualText,
                     spokenText = deltaDisplay.spokenText,
                     isMasked = hideBalances && deltaDisplay.visualText != deltaDisplay.spokenText,
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color =
-                        when {
-                            (trend.deltaPaise ?: 0L) > 0L -> MaterialTheme.colorScheme.error
-                            (trend.deltaPaise ?: 0L) < 0L -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        passbookPrivacyStatusColor(
+                            hideBalances = hideBalances,
+                            visibleColor = visibleDeltaColor,
+                        ),
                     modifier = Modifier.testTag(PassbookAnalyticsTestTags.SPEND_TRENDS_DELTA),
                 )
                 val maxSpend = trend.maxSpendPaise.coerceAtLeast(1L)
@@ -522,9 +556,9 @@ private fun SpendTrendMonthRow(
                         },
                 )
             }
-            AccessibleProgressIndicator(
+            PassbookPrivacyGatedProgressBar(
+                hideBalances = hideBalances,
                 contentDescription = barCd,
-                variant = AccessibleProgressIndicatorVariant.Linear,
                 progress = { fraction },
                 modifier =
                     Modifier
@@ -590,6 +624,10 @@ private fun formatSpendTrendDeltaDisplay(
     if (!trend.hasMultiPeriodData || prevLabel == null || deltaPaise == null) {
         val singleMonth = stringResource(R.string.passbook_insights_trends_single_month)
         return MaskedAmountDisplay(visualText = singleMonth, spokenText = singleMonth)
+    }
+    if (hideBalances) {
+        val maskedTrend = stringResource(R.string.passbook_insights_trends_masked, prevLabel)
+        return MaskedAmountDisplay(visualText = maskedTrend, spokenText = maskedTrend)
     }
     val absDeltaDisplay = passbookMaskedAmountDisplay(abs(deltaPaise), hideBalances)
     val pct = trend.deltaPercent
