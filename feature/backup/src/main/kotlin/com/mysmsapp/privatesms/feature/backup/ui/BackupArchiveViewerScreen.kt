@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -370,32 +369,31 @@ private fun ArchiveViewerPagedConversationList(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        itemsIndexed(
-            items = state.conversations,
-            key = { _, item -> item.conversationKey },
-        ) { index, conversation ->
-            if (state.hasMoreConversations &&
-                !state.isLoadingMoreConversations &&
-                index >= state.conversations.size - PAGE_PREFETCH_THRESHOLD
-            ) {
-                LaunchedEffect(state.conversations.size) {
-                    onLoadMoreConversations()
+        backupArchiveConversationItems(
+            conversations = state.conversations,
+            isLoadingMore = state.isLoadingMoreConversations,
+            rowContent = { index, conversation ->
+                if (state.hasMoreConversations &&
+                    !state.isLoadingMoreConversations &&
+                    index >= state.conversations.size - PAGE_PREFETCH_THRESHOLD
+                ) {
+                    LaunchedEffect(state.conversations.size) {
+                        onLoadMoreConversations()
+                    }
                 }
-            }
-            ArchiveViewerConversationRow(
-                conversation = conversation,
-                locale = locale,
-                onClick = { onOpenConversation(conversation.conversationKey) },
-            )
-        }
-        if (state.isLoadingMoreConversations) {
-            item(key = "conversations_loading_footer") {
+                ArchiveViewerConversationRow(
+                    conversation = conversation,
+                    locale = locale,
+                    onClick = { onOpenConversation(conversation.conversationKey) },
+                )
+            },
+            loadingFooterContent = {
                 ArchiveViewerPaginationFooter(
                     contentDescription = stringResource(R.string.backup_viewer_loading_more_conversations_cd),
                     testTag = BackupArchiveViewerTestTags.CONVERSATIONS_LOADING_FOOTER,
                 )
-            }
-        }
+            },
+        )
     }
 }
 
@@ -567,34 +565,33 @@ private fun ArchiveViewerSearchResultsList(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            itemsIndexed(
-                items = state.searchHits,
-                key = { _, hit -> hit.messageId },
-            ) { index, hit ->
-                if (state.hasMoreSearchHits &&
-                    !state.isSearching &&
-                    index >= state.searchHits.size - PAGE_PREFETCH_THRESHOLD
-                ) {
-                    LaunchedEffect(state.searchHits.size) {
-                        onLoadMoreSearchHits()
+            backupArchiveSearchHitItems(
+                searchHits = state.searchHits,
+                isSearching = state.isSearching,
+                hitContent = { index, hit ->
+                    if (state.hasMoreSearchHits &&
+                        !state.isSearching &&
+                        index >= state.searchHits.size - PAGE_PREFETCH_THRESHOLD
+                    ) {
+                        LaunchedEffect(state.searchHits.size) {
+                            onLoadMoreSearchHits()
+                        }
                     }
-                }
-                ArchiveViewerSearchHitCard(
-                    hit = hit,
-                    locale = locale,
-                    highlightColor = highlightColor,
-                    highlightTextColor = highlightTextColor,
-                    onClick = { onOpenConversation(hit.conversationKey, state.searchQuery) },
-                )
-            }
-            if (state.isSearching) {
-                item(key = "search_loading_footer") {
+                    ArchiveViewerSearchHitCard(
+                        hit = hit,
+                        locale = locale,
+                        highlightColor = highlightColor,
+                        highlightTextColor = highlightTextColor,
+                        onClick = { onOpenConversation(hit.conversationKey, state.searchQuery) },
+                    )
+                },
+                loadingFooterContent = {
                     ArchiveViewerPaginationFooter(
                         contentDescription = stringResource(R.string.backup_viewer_loading_more_search_cd),
                         testTag = BackupArchiveViewerTestTags.SEARCH_LOADING_FOOTER,
                     )
-                }
-            }
+                },
+            )
         }
     }
 }
@@ -766,32 +763,31 @@ private fun ArchiveViewerThreadReaderContent(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    itemsIndexed(
-                        items = state.threadMessages,
-                        key = { _, msg -> msg.id },
-                    ) { index, message ->
-                        if (state.hasMoreThreadMessages &&
-                            !state.isLoadingMoreMessages &&
-                            index >= state.threadMessages.size - PAGE_PREFETCH_THRESHOLD
-                        ) {
-                            LaunchedEffect(state.threadMessages.size) {
-                                onLoadMoreMessages()
+                    backupArchiveThreadMessageItems(
+                        threadMessages = state.threadMessages,
+                        isLoadingMore = state.isLoadingMoreMessages,
+                        messageContent = { index, message ->
+                            if (state.hasMoreThreadMessages &&
+                                !state.isLoadingMoreMessages &&
+                                index >= state.threadMessages.size - PAGE_PREFETCH_THRESHOLD
+                            ) {
+                                LaunchedEffect(state.threadMessages.size) {
+                                    onLoadMoreMessages()
+                                }
                             }
-                        }
-                        ArchiveViewerMessageBubble(
-                            message = message,
-                            locale = locale,
-                            highlightTerms = highlightTerms,
-                        )
-                    }
-                    if (state.isLoadingMoreMessages) {
-                        item(key = "thread_loading_footer") {
+                            ArchiveViewerMessageBubble(
+                                message = message,
+                                locale = locale,
+                                highlightTerms = highlightTerms,
+                            )
+                        },
+                        loadingFooterContent = {
                             ArchiveViewerPaginationFooter(
                                 contentDescription = stringResource(R.string.backup_viewer_loading_more_messages_cd),
                                 testTag = BackupArchiveViewerTestTags.THREAD_LOADING_FOOTER,
                             )
-                        }
-                    }
+                        },
+                    )
                 }
             }
         }

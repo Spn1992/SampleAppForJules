@@ -619,7 +619,10 @@ fun PrivateVaultManagementScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (isRealUnlocked && (!isPinConfigured || hasPinStorageReadError)) {
-                    item(key = "unlocked_pin_setup_header") {
+                    item(
+                        key = "unlocked_pin_setup_header",
+                        contentType = VaultAndBinListContentType.PIN_SETUP_HEADER,
+                    ) {
                         OutlinedButton(
                             onClick = onOpenPinSheet,
                             shape = MaterialTheme.shapes.medium,
@@ -638,7 +641,10 @@ fun PrivateVaultManagementScreen(
                     }
                 }
                 if (visibleVaultMessages.isNotEmpty() || effectiveSearchQuery.isNotEmpty()) {
-                    item(key = "private_vault_search_bar") {
+                    item(
+                        key = "private_vault_search_bar",
+                        contentType = VaultAndBinListContentType.SEARCH_BAR,
+                    ) {
                         PrivateVaultSearchBar(
                             searchQuery = effectiveSearchQuery,
                             onSearchQueryChange = { updated ->
@@ -649,7 +655,10 @@ fun PrivateVaultManagementScreen(
                     }
                 }
                 if (isSelectionMode) {
-                    item(key = "private_vault_selection_bar") {
+                    item(
+                        key = "private_vault_selection_bar",
+                        contentType = VaultAndBinListContentType.SELECTION_BAR,
+                    ) {
                         PrivateVaultSelectionBar(
                             selectedCount = selectedIdsState.value.size,
                             onSelectAll = {
@@ -683,7 +692,10 @@ fun PrivateVaultManagementScreen(
                     }
                 }
                 if (visibleVaultMessages.isEmpty()) {
-                    item(key = "vault_empty_state") {
+                    item(
+                        key = "vault_empty_state",
+                        contentType = VaultAndBinListContentType.EMPTY_STATE,
+                    ) {
                         AccessibleSearchEmptyStateCard(
                             title = stringResource(R.string.vault_detail_empty_title),
                             message = stringResource(R.string.vault_detail_empty_body),
@@ -691,7 +703,10 @@ fun PrivateVaultManagementScreen(
                         )
                     }
                 } else if (filteredMessages.isEmpty()) {
-                    item(key = "private_vault_no_results") {
+                    item(
+                        key = "private_vault_no_results",
+                        contentType = VaultAndBinListContentType.NO_RESULTS_STATE,
+                    ) {
                         PrivateVaultNoResultsCard(
                             onClearSearch = {
                                 onUserInteraction()
@@ -700,7 +715,11 @@ fun PrivateVaultManagementScreen(
                         )
                     }
                 }
-                items(filteredMessages, key = { it.messageMetaId }) { item ->
+                items(
+                    items = filteredMessages,
+                    key = { it.messageMetaId },
+                    contentType = { VaultAndBinListContentType.VAULT_MESSAGE_ROW },
+                ) { item ->
                     PrivateVaultMessageRowSelectionSlot(
                         item = item,
                         isSelectionMode = isSelectionMode,
@@ -1215,7 +1234,10 @@ fun RecycleBinReviewScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (visibleMessages.isNotEmpty() || searchQuery.isNotEmpty() || selectedFilter != RecycleBinFilter.ALL) {
-                            item(key = "recycle_bin_search_and_filters") {
+                            item(
+                                key = "recycle_bin_search_and_filters",
+                                contentType = VaultAndBinListContentType.SEARCH_BAR,
+                            ) {
                                 RecycleBinSearchAndFilterBar(
                                     searchQuery = searchQuery,
                                     onSearchQueryChange = { updated ->
@@ -1233,7 +1255,10 @@ fun RecycleBinReviewScreen(
                         }
 
                         if (isSelectionMode) {
-                            item(key = "recycle_bin_selection_bar") {
+                            item(
+                                key = "recycle_bin_selection_bar",
+                                contentType = VaultAndBinListContentType.SELECTION_BAR,
+                            ) {
                                 RecycleBinSelectionBar(
                                     selectedCount = selectedIdsState.value.size,
                                     onSelectAllVisible = {
@@ -1283,7 +1308,10 @@ fun RecycleBinReviewScreen(
                         }
 
                         if (visibleMessages.isNotEmpty()) {
-                            item(key = "recycle_bin_standard_section_header") {
+                            item(
+                                key = "recycle_bin_standard_section_header",
+                                contentType = VaultAndBinListContentType.SECTION_HEADER,
+                            ) {
                                 Text(
                                     text =
                                         pluralStringResource(
@@ -1303,7 +1331,10 @@ fun RecycleBinReviewScreen(
                         }
 
                         if (visibleMessages.isEmpty()) {
-                            item(key = "recycle_bin_empty_state") {
+                            item(
+                                key = "recycle_bin_empty_state",
+                                contentType = VaultAndBinListContentType.EMPTY_STATE,
+                            ) {
                                 AccessibleSearchEmptyStateCard(
                                     title = stringResource(R.string.bin_detail_empty_title),
                                     message =
@@ -1315,7 +1346,10 @@ fun RecycleBinReviewScreen(
                                 )
                             }
                         } else if (visibleMessages.isNotEmpty() && filteredMessages.isEmpty()) {
-                            item(key = "recycle_bin_no_results") {
+                            item(
+                                key = "recycle_bin_no_results",
+                                contentType = VaultAndBinListContentType.NO_RESULTS_STATE,
+                            ) {
                                 RecycleBinNoResultsCard(
                                     onResetFilters = {
                                         onUserInteraction()
@@ -1325,7 +1359,11 @@ fun RecycleBinReviewScreen(
                                 )
                             }
                         }
-                        items(filteredMessages, key = { it.messageMetaId }) { item ->
+                        items(
+                            items = filteredMessages,
+                            key = { it.messageMetaId },
+                            contentType = { VaultAndBinListContentType.RECYCLE_BIN_MESSAGE_ROW },
+                        ) { item ->
                             RecycleBinMessageRowSelectionSlot(
                                 item = item,
                                 isSelectionMode = isSelectionMode,
@@ -1659,4 +1697,15 @@ private fun RecycleBinMessageRowSelectionSlot(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+internal enum class VaultAndBinListContentType {
+    PIN_SETUP_HEADER,
+    SEARCH_BAR,
+    SELECTION_BAR,
+    SECTION_HEADER,
+    EMPTY_STATE,
+    NO_RESULTS_STATE,
+    VAULT_MESSAGE_ROW,
+    RECYCLE_BIN_MESSAGE_ROW,
 }

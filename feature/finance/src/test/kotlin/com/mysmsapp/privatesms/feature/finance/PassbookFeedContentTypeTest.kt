@@ -1,0 +1,168 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.Composable
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+
+class PassbookFeedContentTypeTest {
+    private data class RecordedSlot(
+        val key: Any?,
+        val contentType: Any?,
+    )
+
+    private class RecordingLazyListScope : LazyListScope {
+        val slots = mutableListOf<RecordedSlot>()
+
+        override fun item(
+            key: Any?,
+            contentType: Any?,
+            content: @Composable LazyItemScope.() -> Unit,
+        ) {
+            slots.add(RecordedSlot(key = key, contentType = contentType))
+        }
+
+        override fun items(
+            count: Int,
+            key: ((index: Int) -> Any)?,
+            contentType: (index: Int) -> Any?,
+            itemContent: @Composable LazyItemScope.(index: Int) -> Unit,
+        ) {
+            repeat(count) { index ->
+                slots.add(
+                    RecordedSlot(
+                        key = key?.invoke(index),
+                        contentType = contentType(index),
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun passbookTopHeaderAndBanners_emitNonNullLayoutMatchedContentTypes() {
+        val scope = RecordingLazyListScope()
+        scope.passbookTopHeaderAndBannerItems(
+            flags =
+                PassbookTopBannerFlags(
+                    hasLoadError = true,
+                    isFinanceLockEnabled = true,
+                    hasIntrusionAlert = true,
+                    hasAuthFeedback = true,
+                    isExportingCsv = true,
+                    hasCsvFeedback = true,
+                    showAccountFilterIndicator = true,
+                ),
+            slots =
+                PassbookTopBannerSlots(
+                    header = {},
+                    loadErrorBanner = {},
+                    financeLockBanner = {},
+                    intrusionAlertBanner = {},
+                    authFeedbackBanner = {},
+                    csvExportingBanner = {},
+                    csvExportFeedbackBanner = {},
+                    tabBar = {},
+                    periodHeader = {},
+                    accountFilterIndicator = {},
+                ),
+        )
+        scope.slots.forEach { assertNotNull("Null contentType for ${it.key}", it.contentType) }
+        assertEquals(
+            listOf(
+                RecordedSlot("passbook_header", PassbookListContentType.HEADER),
+                RecordedSlot("passbook_load_error_banner", PassbookListContentType.LOAD_ERROR_BANNER),
+                RecordedSlot("finance_lock_banner", PassbookListContentType.FINANCE_LOCK_BANNER),
+                RecordedSlot("finance_intrusion_alert_banner", PassbookListContentType.INTRUSION_ALERT_BANNER),
+                RecordedSlot("auth_feedback", PassbookListContentType.AUTH_FEEDBACK_BANNER),
+                RecordedSlot("csv_exporting_banner", PassbookListContentType.CSV_EXPORTING_BANNER),
+                RecordedSlot("csv_export_feedback", PassbookListContentType.CSV_EXPORT_FEEDBACK_BANNER),
+                RecordedSlot("passbook_tab_bar", PassbookListContentType.TAB_BAR),
+                RecordedSlot("passbook_period_header", PassbookListContentType.PERIOD_HEADER),
+                RecordedSlot("passbook_account_filter_indicator", PassbookListContentType.ACCOUNT_FILTER_INDICATOR),
+            ),
+            scope.slots,
+        )
+    }
+
+    @Test
+    fun passbookOverviewTab_emitsNonNullLayoutMatchedContentTypes() {
+        val scope = RecordingLazyListScope()
+        scope.passbookOverviewTabItems(
+            showLiquidPositionSummary = true,
+            showAccountAndCardGrid = true,
+            slots =
+                PassbookOverviewTabSlots(
+                    netSpendHero = {},
+                    liquidPositionSummary = {},
+                    accountAndCardGrid = {},
+                    categorySpendBreakdown = {},
+                    topMerchantsCard = {},
+                    tagSpendBreakdown = {},
+                    spendTrendsCard = {},
+                    cashflowTrendCard = {},
+                    iouLedgerCard = {},
+                ),
+        )
+        scope.slots.forEach { assertNotNull("Null contentType for ${it.key}", it.contentType) }
+        assertEquals(
+            listOf(
+                RecordedSlot("net_spend_hero", PassbookListContentType.NET_SPEND_HERO),
+                RecordedSlot("liquid_position_summary", PassbookListContentType.LIQUID_POSITION_SUMMARY),
+                RecordedSlot("account_and_card_grid", PassbookListContentType.ACCOUNT_AND_CARD_GRID),
+                RecordedSlot("category_spend_breakdown", PassbookListContentType.CATEGORY_SPEND_BREAKDOWN),
+                RecordedSlot("top_merchants_card", PassbookListContentType.TOP_MERCHANTS_CARD),
+                RecordedSlot("tag_spend_breakdown", PassbookListContentType.TAG_SPEND_BREAKDOWN),
+                RecordedSlot("spend_trends_card", PassbookListContentType.SPEND_TRENDS_CARD),
+                RecordedSlot("cashflow_trend_card", PassbookListContentType.CASHFLOW_TREND_CARD),
+                RecordedSlot("iou_ledger_card", PassbookListContentType.IOU_LEDGER_CARD),
+            ),
+            scope.slots,
+        )
+    }
+
+    @Test
+    fun passbookBudgetsAndBillsTab_emitsNonNullLayoutMatchedContentTypes() {
+        val scope = RecordingLazyListScope()
+        scope.passbookBudgetsAndBillsTabItems(
+            activeAlerts =
+                listOf(
+                    PassbookBudgetAlertBanner(
+                        scopeKey = "overall",
+                        yearMonth = "2026-12",
+                        category = null,
+                        limitPaise = 100_000L,
+                        spentPaise = 90_000L,
+                        overspentPaise = 0L,
+                        utilizationPercent = 90,
+                        alertLevel = BudgetAlertLevel.WARNING_80,
+                    ),
+                ),
+            showCategoryBudgets = true,
+            hasUpcomingMandates = true,
+            slots =
+                PassbookBudgetsAndBillsTabSlots(
+                    monthlyBudgetSummary = {},
+                    budgetAlertBanner = {},
+                    categoryBudgetsCard = {},
+                    upcomingAutoPayBanner = {},
+                    savingsGoalsCard = {},
+                    recurringBillsCard = {},
+                ),
+        )
+        scope.slots.forEach { assertNotNull("Null contentType for ${it.key}", it.contentType) }
+        assertEquals(
+            listOf(
+                RecordedSlot("monthly_budget_summary_card", PassbookListContentType.MONTHLY_BUDGET_SUMMARY),
+                RecordedSlot("budget_alert_overall_2026-12", PassbookListContentType.BUDGET_ALERT_BANNER),
+                RecordedSlot("category_budgets_card", PassbookListContentType.CATEGORY_BUDGETS_CARD),
+                RecordedSlot("upcoming_autopay", PassbookListContentType.UPCOMING_AUTOPAY_BANNER),
+                RecordedSlot("savings_goals_card", PassbookListContentType.SAVINGS_GOALS_CARD),
+                RecordedSlot("recurring_bills_card", PassbookListContentType.RECURRING_BILLS_CARD),
+            ),
+            scope.slots,
+        )
+    }
+}

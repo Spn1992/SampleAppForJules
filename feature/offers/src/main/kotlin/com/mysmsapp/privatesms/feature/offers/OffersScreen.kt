@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
@@ -1236,86 +1238,116 @@ private fun OffersContentGrid(
                 .fillMaxWidth()
                 .testTag(OffersTestTags.COUPONS_GRID),
     ) {
-        val featured = state.expiringTonightFeatured
-        if (featured != null) {
-            item(
-                key = "featured_${featured.offerId}",
-                span = { GridItemSpan(maxLineSpan) },
-            ) {
+        offersGridItems(
+            featuredOffer = state.expiringTonightFeatured,
+            visibleOffers = state.visibleOffers,
+            featuredBannerContent = { featured ->
                 ExpiringTonightBanner(
                     offer = featured,
                     onCardClick = { onSelectOffer(featured.offerId) },
                     onCopyCode = onCopyCode,
                 )
-            }
-        }
-
-        item(
-            key = "section_header",
-            span = { GridItemSpan(maxLineSpan) },
-        ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                SectionHeader(
-                    title = sectionTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (showClearExpiredAction) {
-                    OutlinedButton(
-                        onClick = onClearExpiredOffers,
-                        border = BorderStroke(1.dp, extendedColors.controlBorder),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .accessibleLabelWithContext(
-                                    visibleLabel = clearExpiredLabel,
-                                    supplementalContext = clearExpiredContext,
-                                ).testTag(OffersTestTags.CLEAR_EXPIRED_BUTTON),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteSweep,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = clearExpiredLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        )
+            },
+            sectionHeaderContent = {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SectionHeader(
+                        title = sectionTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (showClearExpiredAction) {
+                        OutlinedButton(
+                            onClick = onClearExpiredOffers,
+                            border = BorderStroke(1.dp, extendedColors.controlBorder),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .accessibleLabelWithContext(
+                                        visibleLabel = clearExpiredLabel,
+                                        supplementalContext = clearExpiredContext,
+                                    ).testTag(OffersTestTags.CLEAR_EXPIRED_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteSweep,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = clearExpiredLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
                     }
                 }
-            }
-        }
-
-        itemsIndexed(
-            items = state.visibleOffers,
-            key = { _, offer -> offer.offerId },
-        ) { index, offer ->
-            CouponGridCard(
-                offer = offer,
-                paletteIndex = index,
-                onCardClick = { onSelectOffer(offer.offerId) },
-                onCopyCode = onCopyCode,
-                onToggleUsed = {
-                    if (offer.isUsed) {
-                        if (offer.canRestoreToActive) {
-                            onMarkAsActive(offer.offerId)
+            },
+            couponCardContent = { index, offer ->
+                CouponGridCard(
+                    offer = offer,
+                    paletteIndex = index,
+                    onCardClick = { onSelectOffer(offer.offerId) },
+                    onCopyCode = onCopyCode,
+                    onToggleUsed = {
+                        if (offer.isUsed) {
+                            if (offer.canRestoreToActive) {
+                                onMarkAsActive(offer.offerId)
+                            }
+                        } else {
+                            onMarkAsUsed(offer.offerId)
                         }
-                    } else {
-                        onMarkAsUsed(offer.offerId)
-                    }
-                },
-                onToggleBookmark = { onToggleBookmark(offer.offerId) },
-                onShareOffer = { onShareOffer(offer) },
-                onOpenSourceSms = { onOpenSourceSms(offer.sourceSmsId, offer.senderAddress) },
-            )
+                    },
+                    onToggleBookmark = { onToggleBookmark(offer.offerId) },
+                    onShareOffer = { onShareOffer(offer) },
+                    onOpenSourceSms = { onOpenSourceSms(offer.sourceSmsId, offer.senderAddress) },
+                )
+            },
+        )
+    }
+}
+
+internal enum class OffersGridContentType {
+    FEATURED_EXPIRING_BANNER,
+    SECTION_HEADER,
+    COUPON_CARD,
+}
+
+internal fun LazyGridScope.offersGridItems(
+    featuredOffer: OfferCardItem?,
+    visibleOffers: List<OfferCardItem>,
+    featuredBannerContent: @Composable LazyGridItemScope.(OfferCardItem) -> Unit,
+    sectionHeaderContent: @Composable LazyGridItemScope.() -> Unit,
+    couponCardContent: @Composable LazyGridItemScope.(Int, OfferCardItem) -> Unit,
+) {
+    if (featuredOffer != null) {
+        item(
+            key = "featured_${featuredOffer.offerId}",
+            span = { GridItemSpan(maxLineSpan) },
+            contentType = OffersGridContentType.FEATURED_EXPIRING_BANNER,
+        ) {
+            featuredBannerContent(featuredOffer)
         }
+    }
+
+    item(
+        key = "section_header",
+        span = { GridItemSpan(maxLineSpan) },
+        contentType = OffersGridContentType.SECTION_HEADER,
+    ) {
+        sectionHeaderContent()
+    }
+
+    itemsIndexed(
+        items = visibleOffers,
+        key = { _, offer -> offer.offerId },
+        contentType = { _, _ -> OffersGridContentType.COUPON_CARD },
+    ) { index, offer ->
+        couponCardContent(index, offer)
     }
 }
 

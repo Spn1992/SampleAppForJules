@@ -39,8 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -4890,297 +4888,286 @@ fun InboxHomeScreen(
                 contentPadding = PaddingValues(bottom = 96.dp),
             ) {
                 val showHiddenRoleBanner = !hideVaultEntryPoints && vaultTrashInventory.hasHiddenItems
-                if (!isSmsRoleHeld && !showHiddenRoleBanner) {
-                    item(key = "lost_default_sms_banner") {
-                        LostDefaultSmsBanner(
-                            appName = appName,
-                            onRestoreClick = onRequestDefaultSmsRole,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-
-                if (showHiddenRoleBanner) {
-                    item(key = "default_sms_role_banner") {
-                        DefaultSmsRoleBanner(
-                            isDefaultSmsApp = isSmsRoleHeld,
-                            inventory = vaultTrashInventory,
-                            onOpenGuidedOffboarding = onOpenGuidedOffboarding,
-                            onRequestDefaultSmsRole = onRequestDefaultSmsRole,
-                            hideVaultEntryPoints = hideVaultEntryPoints,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-
                 val shouldShowOtpStrip =
                     selectedCustomFolder == null &&
                         (selectedTab == InboxFilterTab.ALL_MESSAGES || selectedTab == InboxFilterTab.TRANSACTIONS)
-                if (shouldShowOtpStrip) {
-                    item(key = "recent_otps_strip") {
-                        val otpCopiedMessage = stringResource(R.string.inbox_feedback_code_copied)
-                        val handleCopyOtp =
-                            remember(
-                                onCopyRecentOtp,
-                                inboxContext,
-                                otpClipboardAutoClearSeconds,
-                                otpCopiedMessage,
-                                isSmsRoleHeld,
-                                onToggleReadThreads,
-                            ) {
-                                { otpItem: RecentOtpItem ->
-                                    if (onCopyRecentOtp != null) {
-                                        onCopyRecentOtp(otpItem)
-                                    } else {
-                                        SensitiveClipboardCopier.copyOtp(
-                                            context = inboxContext,
-                                            otpCode = otpItem.code,
-                                            autoClearDelaySeconds = otpClipboardAutoClearSeconds,
-                                        )
-                                        localOtpCopiedBanner = otpCopiedMessage
-                                        if (otpItem.isUnread && isSmsRoleHeld) {
-                                            latestThreads.firstOrNull { it.threadKey == otpItem.threadKey }?.let { match ->
-                                                onToggleReadThreads(listOf(match), true)
+                mainInboxFeedItems(
+                    config =
+                        MainInboxFeedConfig(
+                            showLostDefaultSmsBanner = !isSmsRoleHeld && !showHiddenRoleBanner,
+                            showHiddenRoleBanner = showHiddenRoleBanner,
+                            shouldShowOtpStrip = shouldShowOtpStrip,
+                            showSortingStatusCard = sortingState !is InboxSortingState.UpToDate,
+                            isEmptyList = isEmptyList,
+                            isStarredTabActive = isStarredTabActive,
+                            visibleStarredMessages = visibleStarredMessages,
+                            displayedThreads = displayedThreads,
+                        ),
+                    slots =
+                        MainInboxFeedSlots(
+                            lostDefaultSmsBanner = {
+                                LostDefaultSmsBanner(
+                                    appName = appName,
+                                    onRestoreClick = onRequestDefaultSmsRole,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            },
+                            defaultSmsRoleBanner = {
+                                DefaultSmsRoleBanner(
+                                    isDefaultSmsApp = isSmsRoleHeld,
+                                    inventory = vaultTrashInventory,
+                                    onOpenGuidedOffboarding = onOpenGuidedOffboarding,
+                                    onRequestDefaultSmsRole = onRequestDefaultSmsRole,
+                                    hideVaultEntryPoints = hideVaultEntryPoints,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            },
+                            recentOtpsStrip = {
+                                val otpCopiedMessage = stringResource(R.string.inbox_feedback_code_copied)
+                                val handleCopyOtp =
+                                    remember(
+                                        onCopyRecentOtp,
+                                        inboxContext,
+                                        otpClipboardAutoClearSeconds,
+                                        otpCopiedMessage,
+                                        isSmsRoleHeld,
+                                        onToggleReadThreads,
+                                    ) {
+                                        { otpItem: RecentOtpItem ->
+                                            if (onCopyRecentOtp != null) {
+                                                onCopyRecentOtp(otpItem)
+                                            } else {
+                                                SensitiveClipboardCopier.copyOtp(
+                                                    context = inboxContext,
+                                                    otpCode = otpItem.code,
+                                                    autoClearDelaySeconds = otpClipboardAutoClearSeconds,
+                                                )
+                                                localOtpCopiedBanner = otpCopiedMessage
+                                                if (otpItem.isUnread && isSmsRoleHeld) {
+                                                    latestThreads.firstOrNull { it.threadKey == otpItem.threadKey }?.let { match ->
+                                                        onToggleReadThreads(listOf(match), true)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            }
-                        val handleMarkOtpRead: (RecentOtpItem) -> Unit =
-                            remember(onMarkRecentOtpRead, onToggleReadThreads) {
-                                { otpItem: RecentOtpItem ->
-                                    if (onMarkRecentOtpRead != null) {
-                                        onMarkRecentOtpRead(otpItem)
-                                    } else {
-                                        latestThreads.firstOrNull { it.threadKey == otpItem.threadKey }?.let { match ->
-                                            onToggleReadThreads(listOf(match), true)
+                                val handleMarkOtpRead: (RecentOtpItem) -> Unit =
+                                    remember(onMarkRecentOtpRead, onToggleReadThreads) {
+                                        { otpItem: RecentOtpItem ->
+                                            if (onMarkRecentOtpRead != null) {
+                                                onMarkRecentOtpRead(otpItem)
+                                            } else {
+                                                latestThreads.firstOrNull { it.threadKey == otpItem.threadKey }?.let { match ->
+                                                    onToggleReadThreads(listOf(match), true)
+                                                }
+                                            }
+                                            Unit
                                         }
                                     }
-                                    Unit
-                                }
-                            }
-                        val handleOpenOtpThread: (RecentOtpItem) -> Unit =
-                            remember(onOpenRecentOtpThread, onOpenThreadClick) {
-                                { otpItem: RecentOtpItem ->
-                                    if (onOpenRecentOtpThread != null) {
-                                        onOpenRecentOtpThread(otpItem)
-                                    } else {
-                                        latestThreads.firstOrNull { it.threadKey == otpItem.threadKey }?.let(onOpenThreadClick)
+                                val handleOpenOtpThread: (RecentOtpItem) -> Unit =
+                                    remember(onOpenRecentOtpThread, onOpenThreadClick) {
+                                        { otpItem: RecentOtpItem ->
+                                            if (onOpenRecentOtpThread != null) {
+                                                onOpenRecentOtpThread(otpItem)
+                                            } else {
+                                                latestThreads.firstOrNull { it.threadKey == otpItem.threadKey }?.let(onOpenThreadClick)
+                                            }
+                                            Unit
+                                        }
                                     }
-                                    Unit
-                                }
-                            }
-                        RecentOtpsSection(
-                            threads = visibleThreads,
-                            expiryMinutes = otpExpiryMinutes,
-                            onSelectExpiryMinutes = onOtpExpiryMinutesChange,
-                            nowEpochMsProvider = nowEpochMsProvider,
-                            onCopyOtp = handleCopyOtp,
-                            onMarkOtpRead = handleMarkOtpRead,
-                            onDeleteOtp = onDeleteRecentOtp,
-                            onOpenOtpThread = handleOpenOtpThread,
-                            modifier = Modifier.padding(vertical = 4.dp),
-                        )
-                    }
-                }
-
-                if (sortingState !is InboxSortingState.UpToDate) {
-                    item(key = "sorting_status_card") {
-                        InboxSortingStatusCard(
-                            sortingState = sortingState,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-
-                if (isEmptyList) {
-                    item(key = "empty_threads_card") {
-                        val activeSimFilterLabel =
-                            remember(activeSimFilterId, availableSims) {
-                                activeSimFilterId?.let { filterId ->
-                                    availableSims.firstOrNull { it.subscriptionId == filterId }?.chipLabel
-                                }
-                            }
-                        InboxEmptyThreadsCard(
-                            activeFilterLabel = selectedCustomFolder ?: selectedTab.localizedLabel(),
-                            isAllMessagesSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ALL_MESSAGES,
-                            isStarredSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED,
-                            isArchivedSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ARCHIVED,
-                            unreadOnly = unreadOnly,
-                            draftsOnly = draftsOnly,
-                            isSimFilterActive = activeSimFilterId != null,
-                            activeSimFilterLabel = activeSimFilterLabel,
-                            onShowAllClick = {
-                                selectedCustomFolder = null
-                                selectedTab = InboxFilterTab.ALL_MESSAGES
-                                unreadOnly = false
-                                draftsOnly = false
-                                handleSelectSimFilter(null)
+                                RecentOtpsSection(
+                                    threads = visibleThreads,
+                                    expiryMinutes = otpExpiryMinutes,
+                                    onSelectExpiryMinutes = onOtpExpiryMinutesChange,
+                                    nowEpochMsProvider = nowEpochMsProvider,
+                                    onCopyOtp = handleCopyOtp,
+                                    onMarkOtpRead = handleMarkOtpRead,
+                                    onDeleteOtp = onDeleteRecentOtp,
+                                    onOpenOtpThread = handleOpenOtpThread,
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                )
                             },
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                                    .testTag(InboxTestTags.EMPTY_STATE),
-                        )
-                    }
-                } else {
-                    if (isStarredTabActive && visibleStarredMessages.isNotEmpty()) {
-                        item(key = "starred_messages_section_header") {
-                            InboxStarredSectionHeader(
-                                title = stringResource(R.string.inbox_starred_section_messages),
-                                modifier = Modifier.testTag(InboxTestTags.STARRED_MESSAGES_SECTION_HEADER),
-                            )
-                        }
-                        itemsIndexed(
-                            items = visibleStarredMessages,
-                            key = { _, item -> "starred_msg_${item.messageId}" },
-                        ) { index, starredItem ->
-                            val parentThread =
-                                remember(starredItem, starredThreadLookup) {
-                                    findParentThreadForStarredMessage(
-                                        item = starredItem,
-                                        threadsById = starredThreadLookup.threadsById,
-                                        threadsByAddress = starredThreadLookup.threadsByAddress,
+                            sortingStatusCard = {
+                                InboxSortingStatusCard(
+                                    sortingState = sortingState,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            },
+                            emptyThreadsCard = {
+                                val activeSimFilterLabel =
+                                    remember(activeSimFilterId, availableSims) {
+                                        activeSimFilterId?.let { filterId ->
+                                            availableSims.firstOrNull { it.subscriptionId == filterId }?.chipLabel
+                                        }
+                                    }
+                                InboxEmptyThreadsCard(
+                                    activeFilterLabel = selectedCustomFolder ?: selectedTab.localizedLabel(),
+                                    isAllMessagesSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ALL_MESSAGES,
+                                    isStarredSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED,
+                                    isArchivedSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ARCHIVED,
+                                    unreadOnly = unreadOnly,
+                                    draftsOnly = draftsOnly,
+                                    isSimFilterActive = activeSimFilterId != null,
+                                    activeSimFilterLabel = activeSimFilterLabel,
+                                    onShowAllClick = {
+                                        selectedCustomFolder = null
+                                        selectedTab = InboxFilterTab.ALL_MESSAGES
+                                        unreadOnly = false
+                                        draftsOnly = false
+                                        handleSelectSimFilter(null)
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                            .testTag(InboxTestTags.EMPTY_STATE),
+                                )
+                            },
+                            starredMessagesHeader = {
+                                InboxStarredSectionHeader(
+                                    title = stringResource(R.string.inbox_starred_section_messages),
+                                    modifier = Modifier.testTag(InboxTestTags.STARRED_MESSAGES_SECTION_HEADER),
+                                )
+                            },
+                            starredMessageRow = { index, starredItem ->
+                                val parentThread =
+                                    remember(starredItem, starredThreadLookup) {
+                                        findParentThreadForStarredMessage(
+                                            item = starredItem,
+                                            threadsById = starredThreadLookup.threadsById,
+                                            threadsByAddress = starredThreadLookup.threadsByAddress,
+                                        )
+                                    }
+                                val onStarredRowClick =
+                                    remember(starredItem, onOpenStarredMessageClick) {
+                                        { onOpenStarredMessageClick(starredItem) }
+                                    }
+                                val isUncontrolledPendingUnstar = pendingUnstarredMessageIds == null
+                                val onStarredRowUnstarClick =
+                                    remember(starredItem, onUnstarMessageClick, isUncontrolledPendingUnstar) {
+                                        {
+                                            if (isUncontrolledPendingUnstar) {
+                                                if (starredItem.messageId !in localPendingUnstarredMessageIds) {
+                                                    localPendingUnstarredMessageIds =
+                                                        localPendingUnstarredMessageIds + starredItem.messageId
+                                                }
+                                            }
+                                            onUnstarMessageClick(starredItem)
+                                        }
+                                    }
+                                InboxStarredMessageRow(
+                                    item = starredItem,
+                                    parentThread = parentThread,
+                                    paletteIndex = index,
+                                    simTintPalette = simTintPalette,
+                                    previewMaxLines = previewDensity.maxLines,
+                                    nowEpochMs = starredNowEpochMs,
+                                    onClick = onStarredRowClick,
+                                    onUnstarClick = onStarredRowUnstarClick,
+                                )
+                                if (index < visibleStarredMessages.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                                     )
                                 }
-                            val onStarredRowClick =
-                                remember(starredItem, onOpenStarredMessageClick) {
-                                    { onOpenStarredMessageClick(starredItem) }
-                                }
-                            val isUncontrolledPendingUnstar = pendingUnstarredMessageIds == null
-                            val onStarredRowUnstarClick =
-                                remember(starredItem, onUnstarMessageClick, isUncontrolledPendingUnstar) {
-                                    {
-                                        if (isUncontrolledPendingUnstar) {
-                                            if (starredItem.messageId !in localPendingUnstarredMessageIds) {
-                                                localPendingUnstarredMessageIds =
-                                                    localPendingUnstarredMessageIds + starredItem.messageId
-                                            }
-                                        }
-                                        onUnstarMessageClick(starredItem)
+                            },
+                            starredConversationsHeader = {
+                                InboxStarredSectionHeader(
+                                    title = stringResource(R.string.inbox_starred_section_conversations),
+                                    modifier =
+                                        Modifier
+                                            .padding(top = 8.dp)
+                                            .testTag(InboxTestTags.STARRED_CONVERSATIONS_SECTION_HEADER),
+                                )
+                            },
+                            threadRow = { index, thread ->
+                                val isThreadRetryingMms = thread.threadKey in retryingMmsThreadKeys
+                                val hasStarredContent = threadHasStarredContent(thread, starredMessageIndex)
+                                val rowMenuActions =
+                                    remember(
+                                        thread,
+                                        onTogglePinThreads,
+                                        onToggleStarThreads,
+                                        onToggleReadThreads,
+                                        onToggleArchiveThreads,
+                                        onToggleMuteThreads,
+                                        requestLockThreadsToVault,
+                                        onMoveThreadsToTrash,
+                                    ) {
+                                        InboxThreadMenuActions(
+                                            onTogglePin = { onTogglePinThreads(listOf(thread), !thread.isPinned) },
+                                            onToggleStar = { onToggleStarThreads(listOf(thread), !thread.isStarred) },
+                                            onToggleRead = { onToggleReadThreads(listOf(thread), thread.isUnread) },
+                                            onToggleArchive = { onToggleArchiveThreads(listOf(thread), !thread.isArchived) },
+                                            onToggleMute = { onToggleMuteThreads(listOf(thread), !thread.isMuted) },
+                                            onMoveTo = { moveToSheetThreads = listOf(thread) },
+                                            onLockToVault = { requestLockThreadsToVault(listOf(thread), false) },
+                                            onMoveToTrash = { onMoveThreadsToTrash(listOf(thread)) },
+                                        )
                                     }
-                                }
-                            InboxStarredMessageRow(
-                                item = starredItem,
-                                parentThread = parentThread,
-                                paletteIndex = index,
-                                simTintPalette = simTintPalette,
-                                previewMaxLines = previewDensity.maxLines,
-                                nowEpochMs = starredNowEpochMs,
-                                onClick = onStarredRowClick,
-                                onUnstarClick = onStarredRowUnstarClick,
-                            )
-                            if (index < visibleStarredMessages.lastIndex) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                )
-                            }
-                        }
-                    }
-
-                    if (isStarredTabActive && visibleStarredMessages.isNotEmpty() && displayedThreads.isNotEmpty()) {
-                        item(key = "starred_conversations_section_header") {
-                            InboxStarredSectionHeader(
-                                title = stringResource(R.string.inbox_starred_section_conversations),
-                                modifier =
-                                    Modifier
-                                        .padding(top = 8.dp)
-                                        .testTag(InboxTestTags.STARRED_CONVERSATIONS_SECTION_HEADER),
-                            )
-                        }
-                    }
-
-                    itemsIndexed(
-                        items = displayedThreads,
-                        key = { _, item -> item.threadKey },
-                    ) { index, thread ->
-                        val isThreadRetryingMms = thread.threadKey in retryingMmsThreadKeys
-                        val hasStarredContent = threadHasStarredContent(thread, starredMessageIndex)
-                        val rowMenuActions =
-                            remember(
-                                thread,
-                                onTogglePinThreads,
-                                onToggleStarThreads,
-                                onToggleReadThreads,
-                                onToggleArchiveThreads,
-                                onToggleMuteThreads,
-                                requestLockThreadsToVault,
-                                onMoveThreadsToTrash,
-                            ) {
-                                InboxThreadMenuActions(
-                                    onTogglePin = { onTogglePinThreads(listOf(thread), !thread.isPinned) },
-                                    onToggleStar = { onToggleStarThreads(listOf(thread), !thread.isStarred) },
-                                    onToggleRead = { onToggleReadThreads(listOf(thread), thread.isUnread) },
-                                    onToggleArchive = { onToggleArchiveThreads(listOf(thread), !thread.isArchived) },
-                                    onToggleMute = { onToggleMuteThreads(listOf(thread), !thread.isMuted) },
-                                    onMoveTo = { moveToSheetThreads = listOf(thread) },
-                                    onLockToVault = { requestLockThreadsToVault(listOf(thread), false) },
-                                    onMoveToTrash = { onMoveThreadsToTrash(listOf(thread)) },
-                                )
-                            }
-                        val onRowSwipeAction =
-                            remember(thread, triggerThreadAction) {
-                                { action: InboxSwipeAction -> triggerThreadAction(thread, action) }
-                            }
-                        val onRowClick =
-                            remember(thread, onOpenThreadClick, selectedThreadKeysState) {
-                                {
-                                    val currentSelected = selectedThreadKeysState.value
-                                    if (currentSelected.isNotEmpty()) {
-                                        selectedThreadKeysState.value =
-                                            if (thread.threadKey in currentSelected) {
-                                                currentSelected - thread.threadKey
+                                val onRowSwipeAction =
+                                    remember(thread, triggerThreadAction) {
+                                        { action: InboxSwipeAction -> triggerThreadAction(thread, action) }
+                                    }
+                                val onRowClick =
+                                    remember(thread, onOpenThreadClick, selectedThreadKeysState) {
+                                        {
+                                            val currentSelected = selectedThreadKeysState.value
+                                            if (currentSelected.isNotEmpty()) {
+                                                selectedThreadKeysState.value =
+                                                    if (thread.threadKey in currentSelected) {
+                                                        currentSelected - thread.threadKey
+                                                    } else {
+                                                        currentSelected + thread.threadKey
+                                                    }
                                             } else {
-                                                currentSelected + thread.threadKey
+                                                onOpenThreadClick(thread)
                                             }
-                                    } else {
-                                        onOpenThreadClick(thread)
-                                    }
-                                }
-                            }
-                        val onRowLongClick =
-                            remember(thread.threadKey, selectedThreadKeysState) {
-                                {
-                                    val currentSelected = selectedThreadKeysState.value
-                                    selectedThreadKeysState.value =
-                                        if (thread.threadKey in currentSelected) {
-                                            currentSelected - thread.threadKey
-                                        } else {
-                                            currentSelected + thread.threadKey
                                         }
+                                    }
+                                val onRowLongClick =
+                                    remember(thread.threadKey, selectedThreadKeysState) {
+                                        {
+                                            val currentSelected = selectedThreadKeysState.value
+                                            selectedThreadKeysState.value =
+                                                if (thread.threadKey in currentSelected) {
+                                                    currentSelected - thread.threadKey
+                                                } else {
+                                                    currentSelected + thread.threadKey
+                                                }
+                                        }
+                                    }
+                                val onRowRetryMmsClick =
+                                    remember(thread, onRetryMmsClick) {
+                                        { onRetryMmsClick(thread) }
+                                    }
+                                InboxThreadSelectionSlot(
+                                    thread = thread,
+                                    paletteIndex = index,
+                                    selectedThreadKeysState = selectedThreadKeysState,
+                                    isSelectionModeState = isSelectionModeState,
+                                    hasStarredContent = hasStarredContent,
+                                    isRetryingMms = isThreadRetryingMms,
+                                    leftSwipeAction = leftSwipeAction,
+                                    rightSwipeAction = rightSwipeAction,
+                                    isSmsRoleHeld = isSmsRoleHeld,
+                                    menuActions = rowMenuActions,
+                                    simTintPalette = simTintPalette,
+                                    previewMaxLines = previewDensity.maxLines,
+                                    unansweredNudge = unansweredNudgesByThreadKey[thread.threadKey],
+                                    onTriggerSwipeAction = triggerThreadAction,
+                                    onRowSwipeAction = onRowSwipeAction,
+                                    onClick = onRowClick,
+                                    onLongClick = onRowLongClick,
+                                    onRetryMmsClick = onRowRetryMmsClick,
+                                )
+                                if (index < displayedThreads.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                    )
                                 }
-                            }
-                        val onRowRetryMmsClick =
-                            remember(thread, onRetryMmsClick) {
-                                { onRetryMmsClick(thread) }
-                            }
-                        InboxThreadSelectionSlot(
-                            thread = thread,
-                            paletteIndex = index,
-                            selectedThreadKeysState = selectedThreadKeysState,
-                            isSelectionModeState = isSelectionModeState,
-                            hasStarredContent = hasStarredContent,
-                            isRetryingMms = isThreadRetryingMms,
-                            leftSwipeAction = leftSwipeAction,
-                            rightSwipeAction = rightSwipeAction,
-                            isSmsRoleHeld = isSmsRoleHeld,
-                            menuActions = rowMenuActions,
-                            simTintPalette = simTintPalette,
-                            previewMaxLines = previewDensity.maxLines,
-                            unansweredNudge = unansweredNudgesByThreadKey[thread.threadKey],
-                            onTriggerSwipeAction = triggerThreadAction,
-                            onRowSwipeAction = onRowSwipeAction,
-                            onClick = onRowClick,
-                            onLongClick = onRowLongClick,
-                            onRetryMmsClick = onRowRetryMmsClick,
-                        )
-                        if (index < displayedThreads.lastIndex) {
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            )
-                        }
-                    }
-                }
+                            },
+                        ),
+                )
             }
         }
     }

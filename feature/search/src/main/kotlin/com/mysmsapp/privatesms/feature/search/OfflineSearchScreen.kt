@@ -780,7 +780,11 @@ private fun OfflineSearchResultsList(
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(results, key = { it.messageMetaId }) { item ->
+            items(
+                items = results,
+                key = { it.messageMetaId },
+                contentType = { OfflineSearchResultsContentType.RESULT_CARD },
+            ) { item ->
                 OfflineSearchResultCard(
                     item = item,
                     query = query,
@@ -789,7 +793,10 @@ private fun OfflineSearchResultsList(
                 )
             }
             if (hasMore && onLoadMore != null) {
-                item(key = "offline_search_load_more") {
+                item(
+                    key = "offline_search_load_more",
+                    contentType = OfflineSearchResultsContentType.LOAD_MORE_FOOTER,
+                ) {
                     Box(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         contentAlignment = Alignment.Center,
@@ -803,6 +810,11 @@ private fun OfflineSearchResultsList(
             }
         }
     }
+}
+
+internal enum class OfflineSearchResultsContentType {
+    RESULT_CARD,
+    LOAD_MORE_FOOTER,
 }
 
 @Composable
