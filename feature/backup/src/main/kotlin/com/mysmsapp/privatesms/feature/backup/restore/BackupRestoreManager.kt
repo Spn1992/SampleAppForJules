@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BackupSimSubscriptionsSnapshot
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
@@ -576,20 +577,44 @@ interface SmsRestoreStore {
         resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Int = 0
 
+    suspend fun restoreThreadTriageStatesBatch(
+        states: List<ThreadTriageStateBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        isConversationAllowed: ((String) -> Boolean)?,
+    ): Int = restoreThreadTriageStatesBatch(states, resolveThreadIdByNormalizedAddress)
+
     suspend fun restoreConversationNotificationPreferencesBatch(
         preferences: List<ConversationNotificationPreferenceBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Int = 0
+
+    suspend fun restoreConversationNotificationPreferencesBatch(
+        preferences: List<ConversationNotificationPreferenceBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        isConversationAllowed: ((String) -> Boolean)?,
+    ): Int = restoreConversationNotificationPreferencesBatch(preferences, resolveThreadIdByNormalizedAddress)
 
     suspend fun restoreThreadCustomizationsBatch(
         customizations: List<ThreadCustomizationBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Int = 0
 
+    suspend fun restoreThreadCustomizationsBatch(
+        customizations: List<ThreadCustomizationBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        isConversationAllowed: ((String) -> Boolean)?,
+    ): Int = restoreThreadCustomizationsBatch(customizations, resolveThreadIdByNormalizedAddress)
+
     suspend fun restoreThreadAutoDeleteTimersBatch(
         timers: List<ThreadAutoDeleteTimerBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Int = 0
+
+    suspend fun restoreThreadAutoDeleteTimersBatch(
+        timers: List<ThreadAutoDeleteTimerBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        isConversationAllowed: ((String) -> Boolean)?,
+    ): Int = restoreThreadAutoDeleteTimersBatch(timers, resolveThreadIdByNormalizedAddress)
 
     suspend fun restorePendingScheduledSmsBatch(
         records: List<PendingScheduledSmsBackupRecord>,
@@ -604,6 +629,20 @@ interface SmsRestoreStore {
     ): ScheduledSmsBatchRestoreResult =
         ScheduledSmsBatchRestoreResult(
             restoredCount = restorePendingScheduledSmsBatch(records, resolveThreadIdByNormalizedAddress),
+        )
+
+    suspend fun restorePendingScheduledSmsBatch(
+        records: List<PendingScheduledSmsBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        isConversationAllowed: ((String) -> Boolean)?,
+    ): ScheduledSmsBatchRestoreResult =
+        restorePendingScheduledSmsBatch(
+            records = records,
+            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            blobTable = blobTable,
+            blobSource = blobSource,
         )
 
     suspend fun restorePassbookTransactionOverridesBatch(
@@ -1185,25 +1224,10 @@ class BackupRestoreManager(
         contentSelection: RestoreContentSelection = RestoreContentSelection(),
     ) {
         when (record) {
-            is NdjsonArchiveRecord.Sms -> {
-                if (!contentSelection.includeSms) return
-                if (!matchesSmsSelection(record.record, contentSelection)) return
-                val remappedSms = acc.simRemapper.remapSmsRecord(record.record)
-                acc.smsBatch.add(remappedSms to record.customFolderName)
-                if (acc.smsBatch.size >= SMS_MERGE_BATCH_SIZE) {
-                    flushStreamingSmsBatch(acc, session, conflictPolicy)
-                }
-            }
-            is NdjsonArchiveRecord.Mms -> {
-                if (!contentSelection.includeSms) return
-                if (!matchesMmsSelection(record.record, contentSelection)) return
-                val filteredMms =
-                    acc.simRemapper.remapMmsRecord(
-                        filterMmsForSelection(record.record, contentSelection),
-                    )
-                val effectiveBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
-                processMmsStreamingRecord(filteredMms, acc, blobTable, effectiveBlobSource, streamingMms)
-            }
+            is NdjsonArchiveRecord.Sms ->
+                processSmsStreamingRecord(record, acc, conflictPolicy, session, contentSelection)
+            is NdjsonArchiveRecord.Mms ->
+                processMmsRecordSelection(record, acc, blobTable, blobSource, streamingMms, contentSelection)
             is NdjsonArchiveRecord.VaultTrashSms,
             is NdjsonArchiveRecord.VaultTrashMms,
             is NdjsonArchiveRecord.VaultedThread,
@@ -1223,6 +1247,42 @@ class BackupRestoreManager(
                     processOrganizationStreamingRecord(record, acc, contentSelection)
                 }
         }
+    }
+
+    private suspend fun processSmsStreamingRecord(
+        record: NdjsonArchiveRecord.Sms,
+        acc: StreamingApplyAccumulator,
+        conflictPolicy: ConflictResolutionPolicy,
+        session: SmsRestoreSession,
+        contentSelection: RestoreContentSelection,
+    ) {
+        if (!contentSelection.includeSms || !matchesSmsSelection(record.record, contentSelection)) return
+        if (contentSelection.hasMessageFilter) {
+            acc.recordIncludedSms(record.record)
+        }
+        val remappedSms = acc.simRemapper.remapSmsRecord(record.record)
+        acc.smsBatch.add(remappedSms to record.customFolderName)
+        if (acc.smsBatch.size >= SMS_MERGE_BATCH_SIZE) {
+            flushStreamingSmsBatch(acc, session, conflictPolicy)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun processMmsRecordSelection(
+        record: NdjsonArchiveRecord.Mms,
+        acc: StreamingApplyAccumulator,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        streamingMms: Boolean,
+        contentSelection: RestoreContentSelection,
+    ) {
+        if (!contentSelection.includeSms || !matchesMmsSelection(record.record, contentSelection)) return
+        if (contentSelection.hasMessageFilter) {
+            acc.recordIncludedMms(record.record)
+        }
+        val filteredMms = acc.simRemapper.remapMmsRecord(filterMmsForSelection(record.record, contentSelection))
+        val effectiveBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
+        processMmsStreamingRecord(filteredMms, acc, blobTable, effectiveBlobSource, streamingMms)
     }
 
     private suspend fun processMmsStreamingRecord(
@@ -1276,11 +1336,23 @@ class BackupRestoreManager(
                     bufferAndFlushOrgBatch(acc.customFolderBuffer, record.record, store::restoreCustomFoldersBatch)
             }
             is NdjsonArchiveRecord.StarredMessage ->
-                if (contentSelection.includeSms) acc.starredMessageBuffer.add(record.record)
+                if (shouldBufferMessageMetadata(record.record.messageFingerprint, contentSelection)) {
+                    acc.starredMessageBuffer.add(record.record)
+                }
             is NdjsonArchiveRecord.SingleMessageOverride ->
-                if (contentSelection.includeSms) acc.singleMessageOverrideBuffer.add(record.record)
+                if (shouldBufferMessageMetadata(record.record.messageFingerprint, contentSelection)) {
+                    acc.singleMessageOverrideBuffer.add(record.record)
+                }
             is NdjsonArchiveRecord.ThreadTriageState ->
-                if (contentSelection.includeSms) acc.threadTriageBuffer.add(record.record)
+                if (shouldBufferThreadMetadata(
+                        threadKey = record.record.threadKey,
+                        normalizedAddressKey = record.record.normalizedAddressKey,
+                        timestampEpochMs = record.record.updatedAtMillis,
+                        contentSelection = contentSelection,
+                    )
+                ) {
+                    acc.threadTriageBuffer.add(record.record)
+                }
             else -> bufferSecondaryOrganizationRecord(record, acc, contentSelection)
         }
     }
@@ -1566,6 +1638,9 @@ private suspend fun processFilteredVaultStreamingRecord(
 ) {
     if (!contentSelection.includeSms || !matchesVaultRecordSelection(record, contentSelection)) return
     recordIncludedVaultMetaId(record, acc)
+    if (contentSelection.hasMessageFilter) {
+        recordIncludedVaultConversationKey(record, acc)
+    }
     val effectiveBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
     val remappedRecord =
         remapVaultRecordSubscriptions(
@@ -1772,6 +1847,123 @@ private fun recordIncludedVaultMetaId(
     }
 }
 
+private fun recordIncludedVaultConversationKey(
+    record: NdjsonArchiveRecord,
+    acc: StreamingApplyAccumulator,
+) {
+    when (record) {
+        is NdjsonArchiveRecord.VaultTrashSms ->
+            acc.includedConversationKeys.add(RestoreConversationKeyNormalizer.vaultTrashSmsKey(record.record))
+        is NdjsonArchiveRecord.VaultTrashMms ->
+            acc.includedConversationKeys.add(RestoreConversationKeyNormalizer.vaultTrashMmsKey(record.record))
+        is NdjsonArchiveRecord.VaultedThread ->
+            acc.includedConversationKeys.add(RestoreConversationKeyNormalizer.vaultedThreadKey(record.record))
+        else -> Unit
+    }
+}
+
+private fun matchesThreadMetadataAtBufferTime(
+    threadKey: String,
+    normalizedAddressKey: String?,
+    timestampEpochMs: Long,
+    contentSelection: RestoreContentSelection,
+): Boolean {
+    if (!contentSelection.hasMessageFilter) return true
+    val conversationKey =
+        RestoreMetadataKeyNormalizer.threadRecordKeyOrNull(threadKey, normalizedAddressKey)
+            ?: return false
+    if (contentSelection.hasConversationFilter && !contentSelection.matchesConversation(conversationKey)) {
+        return false
+    }
+    if (contentSelection.hasDateRangeFilter &&
+        timestampEpochMs > 0L &&
+        !contentSelection.matchesTimestamp(timestampEpochMs)
+    ) {
+        return false
+    }
+    return true
+}
+
+private fun shouldBufferThreadMetadata(
+    threadKey: String,
+    normalizedAddressKey: String?,
+    timestampEpochMs: Long,
+    contentSelection: RestoreContentSelection,
+): Boolean =
+    contentSelection.includeSms &&
+        matchesThreadMetadataAtBufferTime(
+            threadKey = threadKey,
+            normalizedAddressKey = normalizedAddressKey,
+            timestampEpochMs = timestampEpochMs,
+            contentSelection = contentSelection,
+        )
+
+private fun shouldBufferMessageMetadata(
+    fingerprint: String?,
+    contentSelection: RestoreContentSelection,
+): Boolean =
+    contentSelection.includeSms &&
+        (!contentSelection.hasMessageFilter || !fingerprint.isNullOrBlank())
+
+private fun matchesThreadMetadataAtFlushTime(
+    threadKey: String,
+    normalizedAddressKey: String?,
+    timestampEpochMs: Long,
+    contentSelection: RestoreContentSelection,
+    includedConversationKeys: Set<String>,
+): Boolean {
+    if (!contentSelection.hasMessageFilter) return true
+    val conversationKey =
+        RestoreMetadataKeyNormalizer.threadRecordKeyOrNull(threadKey, normalizedAddressKey)
+            ?: return false
+    if (contentSelection.hasConversationFilter && !contentSelection.matchesConversation(conversationKey)) {
+        return false
+    }
+    if (contentSelection.hasDateRangeFilter) {
+        if (timestampEpochMs > 0L) {
+            if (!contentSelection.matchesTimestamp(timestampEpochMs)) return false
+            if (!contentSelection.hasConversationFilter && conversationKey !in includedConversationKeys) {
+                return false
+            }
+        } else if (conversationKey !in includedConversationKeys) {
+            return false
+        }
+    }
+    return true
+}
+
+private fun matchesScopedPendingScheduledSms(
+    record: PendingScheduledSmsBackupRecord,
+    contentSelection: RestoreContentSelection,
+): Boolean {
+    if (!contentSelection.hasMessageFilter) return true
+    val conversationKey = RestoreMetadataKeyNormalizer.pendingScheduledSmsKeyOrNull(record) ?: return false
+    val matchesConversation =
+        !contentSelection.hasConversationFilter || contentSelection.matchesConversation(conversationKey)
+    val matchesDate =
+        !contentSelection.hasDateRangeFilter || contentSelection.matchesTimestamp(record.scheduledForEpochMillis)
+    return matchesConversation && matchesDate
+}
+
+private fun matchesScopedMessageRecord(
+    fingerprint: String?,
+    protocol: String?,
+    acc: StreamingApplyAccumulator,
+    contentSelection: RestoreContentSelection,
+): Boolean {
+    if (!contentSelection.hasMessageFilter) return true
+    val fp = fingerprint?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+    return when {
+        protocol.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true) ->
+            fp in acc.includedMmsFingerprints
+        protocol.equals(CanonicalMessageIdCodec.PROTOCOL_SMS, ignoreCase = true) ->
+            fp in acc.includedSmsFingerprints
+        protocol.isNullOrBlank() ->
+            fp in acc.includedSmsFingerprints || fp in acc.includedMmsFingerprints
+        else -> false
+    }
+}
+
 private fun filterMmsForSelection(
     mms: MmsMessageRecord,
     contentSelection: RestoreContentSelection,
@@ -1890,7 +2082,14 @@ private fun bufferSecondaryOrganizationRecord(
     if (bufferSmsMetadataOrganizationRecord(record, acc, contentSelection)) return
     when (record) {
         is NdjsonArchiveRecord.ThreadCustomization ->
-            if (contentSelection.includeSettings || contentSelection.includeSms) {
+            if ((contentSelection.includeSettings || contentSelection.includeSms) &&
+                matchesThreadMetadataAtBufferTime(
+                    threadKey = record.record.threadKey,
+                    normalizedAddressKey = record.record.normalizedAddressKey,
+                    timestampEpochMs = record.record.updatedAtEpochMillis,
+                    contentSelection = contentSelection,
+                )
+            ) {
                 acc.threadCustomizationBuffer.add(
                     acc.simRemapper.remapThreadCustomizationRecord(record.record),
                 )
@@ -1905,30 +2104,52 @@ private fun bufferSmsMetadataOrganizationRecord(
     record: NdjsonArchiveRecord,
     acc: StreamingApplyAccumulator,
     contentSelection: RestoreContentSelection,
-): Boolean {
-    val isSmsRecord =
-        record is NdjsonArchiveRecord.ConversationNotificationPreference ||
-            record is NdjsonArchiveRecord.ThreadAutoDeleteTimer ||
-            record is NdjsonArchiveRecord.PendingScheduledSms ||
-            record is NdjsonArchiveRecord.SavedOfferBookmark ||
-            record is NdjsonArchiveRecord.PinnedMessage
-    if (!isSmsRecord) return false
-    if (!contentSelection.includeSms) return true
+): Boolean =
     when (record) {
-        is NdjsonArchiveRecord.ConversationNotificationPreference ->
-            acc.conversationNotificationPreferenceBuffer.add(record.record)
-        is NdjsonArchiveRecord.ThreadAutoDeleteTimer ->
-            acc.threadAutoDeleteTimerBuffer.add(record.record)
-        is NdjsonArchiveRecord.PendingScheduledSms ->
-            acc.pendingScheduledSmsBuffer.add(acc.simRemapper.remapPendingScheduledSmsRecord(record.record))
-        is NdjsonArchiveRecord.SavedOfferBookmark ->
-            acc.savedOfferBookmarkBuffer.add(record.record)
-        is NdjsonArchiveRecord.PinnedMessage ->
-            acc.pinnedMessageBuffer.add(record.record)
-        else -> Unit
+        is NdjsonArchiveRecord.ConversationNotificationPreference -> {
+            if (shouldBufferThreadMetadata(
+                    threadKey = record.record.threadKey,
+                    normalizedAddressKey = record.record.normalizedAddressKey,
+                    timestampEpochMs = record.record.updatedAtEpochMillis,
+                    contentSelection = contentSelection,
+                )
+            ) {
+                acc.conversationNotificationPreferenceBuffer.add(record.record)
+            }
+            true
+        }
+        is NdjsonArchiveRecord.ThreadAutoDeleteTimer -> {
+            if (shouldBufferThreadMetadata(
+                    threadKey = record.record.threadKey,
+                    normalizedAddressKey = record.record.normalizedAddressKey,
+                    timestampEpochMs = record.record.updatedAtEpochMillis,
+                    contentSelection = contentSelection,
+                )
+            ) {
+                acc.threadAutoDeleteTimerBuffer.add(record.record)
+            }
+            true
+        }
+        is NdjsonArchiveRecord.PendingScheduledSms -> {
+            if (contentSelection.includeSms && matchesScopedPendingScheduledSms(record.record, contentSelection)) {
+                acc.pendingScheduledSmsBuffer.add(acc.simRemapper.remapPendingScheduledSmsRecord(record.record))
+            }
+            true
+        }
+        is NdjsonArchiveRecord.SavedOfferBookmark -> {
+            if (shouldBufferMessageMetadata(record.record.sourceMessageFingerprint, contentSelection)) {
+                acc.savedOfferBookmarkBuffer.add(record.record)
+            }
+            true
+        }
+        is NdjsonArchiveRecord.PinnedMessage -> {
+            if (shouldBufferMessageMetadata(record.record.messageFingerprint, contentSelection)) {
+                acc.pinnedMessageBuffer.add(record.record)
+            }
+            true
+        }
+        else -> false
     }
-    return true
-}
 
 private fun bufferPassbookOrganizationRecord(
     record: NdjsonArchiveRecord,
@@ -2199,7 +2420,20 @@ private class StreamingApplyAccumulator(
     val vaultedThreadBuffer = ArrayList<VaultedThreadRecord>(VAULT_META_BATCH_SIZE)
     val suppressionTombstoneBuffer = ArrayList<SuppressionTombstoneRecord>(VAULT_META_BATCH_SIZE)
     val includedVaultMetaIds = HashSet<Long>()
+    val includedConversationKeys = HashSet<String>()
+    val includedSmsFingerprints = HashSet<String>()
+    val includedMmsFingerprints = HashSet<String>()
     val pendingMmsBatch = ArrayList<MmsMessageRecord>(MMS_CONCURRENT_RESTORE_BATCH_SIZE)
+
+    fun recordIncludedSms(record: SmsMessageRecord) {
+        includedConversationKeys.add(RestoreConversationKeyNormalizer.smsKey(record.address))
+        includedSmsFingerprints.add(MessageDeduplicator.messageFingerprint(record))
+    }
+
+    fun recordIncludedMms(record: MmsMessageRecord) {
+        includedConversationKeys.add(RestoreConversationKeyNormalizer.mmsKey(record))
+        includedMmsFingerprints.add(MessageDeduplicator.mmsFingerprint(record))
+    }
 
     val incomingSettings = LinkedHashMap<String, String>()
     val incomingRules = ArrayList<SenderRuleRecord>()
@@ -2338,7 +2572,7 @@ private suspend fun flushOrganizationRecords(
     blobSource: SidecarBlobSource? = null,
 ): RestoredOrganizationCounts {
     flushImmediateOrganizationBuffers(store, acc)
-    flushRelinkedOrganizationBuffers(store, acc, session, blobTable, blobSource)
+    flushRelinkedOrganizationBuffers(store, acc, session, contentSelection, blobTable, blobSource)
     val settingsRestored =
         if ((contentSelection.includeSettings || contentSelection.includeFinance) && acc.incomingSettings.isNotEmpty()) {
             val remappedSettings =
@@ -2353,6 +2587,7 @@ private suspend fun flushOrganizationRecords(
         store = store,
         acc = acc,
         session = session,
+        contentSelection = contentSelection,
         overwriteExisting = conflictPolicy == ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
     )
     return RestoredOrganizationCounts(
@@ -2400,45 +2635,192 @@ private suspend fun flushImmediateOrganizationBuffers(
     }
 }
 
+@Suppress("LongParameterList")
 private suspend fun flushRelinkedOrganizationBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
     session: SmsRestoreSession,
+    contentSelection: RestoreContentSelection = RestoreContentSelection(),
     blobTable: Map<String, SidecarBlobReference> = emptyMap(),
     blobSource: SidecarBlobSource? = null,
 ) {
+    val threadConversationAllowed = buildThreadConversationPredicate(acc, contentSelection)
+    val scheduledConversationAllowed: ((String) -> Boolean)? =
+        if (contentSelection.hasMessageFilter) {
+            { conversationKey -> contentSelection.matchesConversation(conversationKey) }
+        } else {
+            null
+        }
+    val scopedThreadResolver = scopedThreadIdResolver(session, threadConversationAllowed)
+    val scopedScheduledThreadResolver = scopedThreadIdResolver(session, scheduledConversationAllowed)
+
+    if (contentSelection.hasMessageFilter) {
+        retainScopedOrganizationBuffers(acc, contentSelection)
+    }
+
+    flushThreadStateOrganizationBuffers(store, acc, scopedThreadResolver, threadConversationAllowed)
+    flushPendingScheduledSmsBuffer(
+        store = store,
+        acc = acc,
+        resolveThreadId = scopedScheduledThreadResolver,
+        isConversationAllowed = scheduledConversationAllowed,
+        blobTable = blobTable,
+        blobSource = blobSource,
+    )
+    flushMessageMetadataOrganizationBuffers(store, acc, session, scopedThreadResolver)
+}
+
+private fun buildThreadConversationPredicate(
+    acc: StreamingApplyAccumulator,
+    contentSelection: RestoreContentSelection,
+): ((String) -> Boolean)? {
+    if (!contentSelection.hasMessageFilter) return null
+    return { conversationKey ->
+        contentSelection.matchesConversation(conversationKey) &&
+            (
+                !contentSelection.hasDateRangeFilter ||
+                    contentSelection.hasConversationFilter ||
+                    conversationKey in acc.includedConversationKeys
+            )
+    }
+}
+
+private fun retainScopedOrganizationBuffers(
+    acc: StreamingApplyAccumulator,
+    contentSelection: RestoreContentSelection,
+) {
+    acc.threadTriageBuffer.retainAll { record ->
+        matchesThreadMetadataAtFlushTime(
+            threadKey = record.threadKey,
+            normalizedAddressKey = record.normalizedAddressKey,
+            timestampEpochMs = record.updatedAtMillis,
+            contentSelection = contentSelection,
+            includedConversationKeys = acc.includedConversationKeys,
+        )
+    }
+    acc.conversationNotificationPreferenceBuffer.retainAll { record ->
+        matchesThreadMetadataAtFlushTime(
+            threadKey = record.threadKey,
+            normalizedAddressKey = record.normalizedAddressKey,
+            timestampEpochMs = record.updatedAtEpochMillis,
+            contentSelection = contentSelection,
+            includedConversationKeys = acc.includedConversationKeys,
+        )
+    }
+    acc.threadCustomizationBuffer.retainAll { record ->
+        matchesThreadMetadataAtFlushTime(
+            threadKey = record.threadKey,
+            normalizedAddressKey = record.normalizedAddressKey,
+            timestampEpochMs = record.updatedAtEpochMillis,
+            contentSelection = contentSelection,
+            includedConversationKeys = acc.includedConversationKeys,
+        )
+    }
+    acc.threadAutoDeleteTimerBuffer.retainAll { record ->
+        matchesThreadMetadataAtFlushTime(
+            threadKey = record.threadKey,
+            normalizedAddressKey = record.normalizedAddressKey,
+            timestampEpochMs = record.updatedAtEpochMillis,
+            contentSelection = contentSelection,
+            includedConversationKeys = acc.includedConversationKeys,
+        )
+    }
+    acc.pendingScheduledSmsBuffer.retainAll { record ->
+        matchesScopedPendingScheduledSms(record, contentSelection)
+    }
+    acc.starredMessageBuffer.retainAll { record ->
+        matchesScopedMessageRecord(record.messageFingerprint, record.protocol, acc, contentSelection)
+    }
+    acc.pinnedMessageBuffer.retainAll { record ->
+        matchesScopedMessageRecord(record.messageFingerprint, record.protocol, acc, contentSelection)
+    }
+    acc.singleMessageOverrideBuffer.retainAll { record ->
+        matchesScopedMessageRecord(record.messageFingerprint, record.protocol, acc, contentSelection)
+    }
+}
+
+private suspend fun flushThreadStateOrganizationBuffers(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+    scopedThreadResolver: (String) -> Long?,
+    threadConversationAllowed: ((String) -> Boolean)?,
+) {
     acc.threadTriageStatesRestored +=
         flushChunkedOrgBuffer(acc.threadTriageBuffer) { chunk ->
-            store.restoreThreadTriageStatesBatch(chunk, session::resolveThreadIdByNormalizedAddress)
+            if (threadConversationAllowed != null) {
+                store.restoreThreadTriageStatesBatch(chunk, scopedThreadResolver, threadConversationAllowed)
+            } else {
+                store.restoreThreadTriageStatesBatch(chunk, scopedThreadResolver)
+            }
         }
     acc.conversationNotificationPreferencesRestored +=
         flushChunkedOrgBuffer(acc.conversationNotificationPreferenceBuffer) { chunk ->
-            store.restoreConversationNotificationPreferencesBatch(chunk, session::resolveThreadIdByNormalizedAddress)
+            if (threadConversationAllowed != null) {
+                store.restoreConversationNotificationPreferencesBatch(chunk, scopedThreadResolver, threadConversationAllowed)
+            } else {
+                store.restoreConversationNotificationPreferencesBatch(chunk, scopedThreadResolver)
+            }
         }
     acc.threadCustomizationsRestored +=
         flushChunkedOrgBuffer(acc.threadCustomizationBuffer) { chunk ->
-            store.restoreThreadCustomizationsBatch(chunk, session::resolveThreadIdByNormalizedAddress)
+            if (threadConversationAllowed != null) {
+                store.restoreThreadCustomizationsBatch(chunk, scopedThreadResolver, threadConversationAllowed)
+            } else {
+                store.restoreThreadCustomizationsBatch(chunk, scopedThreadResolver)
+            }
         }
     acc.threadAutoDeleteTimersRestored +=
         flushChunkedOrgBuffer(acc.threadAutoDeleteTimerBuffer) { chunk ->
-            store.restoreThreadAutoDeleteTimersBatch(chunk, session::resolveThreadIdByNormalizedAddress)
+            if (threadConversationAllowed != null) {
+                store.restoreThreadAutoDeleteTimersBatch(chunk, scopedThreadResolver, threadConversationAllowed)
+            } else {
+                store.restoreThreadAutoDeleteTimersBatch(chunk, scopedThreadResolver)
+            }
         }
-    if (acc.pendingScheduledSmsBuffer.isNotEmpty()) {
-        for (chunk in acc.pendingScheduledSmsBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
-            val result =
+}
+
+@Suppress("LongParameterList")
+private suspend fun flushPendingScheduledSmsBuffer(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+    resolveThreadId: (String) -> Long?,
+    isConversationAllowed: ((String) -> Boolean)?,
+    blobTable: Map<String, SidecarBlobReference>,
+    blobSource: SidecarBlobSource?,
+) {
+    if (acc.pendingScheduledSmsBuffer.isEmpty()) return
+    for (chunk in acc.pendingScheduledSmsBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+        val result =
+            if (isConversationAllowed != null) {
                 store.restorePendingScheduledSmsBatch(
                     records = chunk,
-                    resolveThreadIdByNormalizedAddress = session::resolveThreadIdByNormalizedAddress,
+                    resolveThreadIdByNormalizedAddress = resolveThreadId,
+                    blobTable = blobTable,
+                    blobSource = blobSource,
+                    isConversationAllowed = isConversationAllowed,
+                )
+            } else {
+                store.restorePendingScheduledSmsBatch(
+                    records = chunk,
+                    resolveThreadIdByNormalizedAddress = resolveThreadId,
                     blobTable = blobTable,
                     blobSource = blobSource,
                 )
-            acc.pendingScheduledSmsRestored += result.restoredCount
-            acc.attachmentsRestored += result.attachmentsRestored
-            acc.missingAttachments += result.missingAttachments
-            acc.warnings.addAll(result.warnings)
-        }
-        acc.pendingScheduledSmsBuffer.clear()
+            }
+        acc.pendingScheduledSmsRestored += result.restoredCount
+        acc.attachmentsRestored += result.attachmentsRestored
+        acc.missingAttachments += result.missingAttachments
+        acc.warnings.addAll(result.warnings)
     }
+    acc.pendingScheduledSmsBuffer.clear()
+}
+
+private suspend fun flushMessageMetadataOrganizationBuffers(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+    session: SmsRestoreSession,
+    scopedThreadResolver: (String) -> Long?,
+) {
     acc.starredMessagesRestored +=
         flushChunkedOrgBuffer(acc.starredMessageBuffer) { chunk ->
             store.restoreStarredMessagesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
@@ -2448,13 +2830,28 @@ private suspend fun flushRelinkedOrganizationBuffers(
             store.restorePinnedMessagesBatch(
                 items = chunk,
                 resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
-                resolveThreadIdByNormalizedAddress = session::resolveThreadIdByNormalizedAddress,
+                resolveThreadIdByNormalizedAddress = scopedThreadResolver,
             )
         }
     acc.singleMessageOverridesRestored +=
         flushChunkedOrgBuffer(acc.singleMessageOverrideBuffer) { chunk ->
             store.restoreSingleMessageOverridesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
+}
+
+private fun scopedThreadIdResolver(
+    session: SmsRestoreSession,
+    isConversationAllowed: ((String) -> Boolean)?,
+): (String) -> Long? {
+    if (isConversationAllowed == null) return session::resolveThreadIdByNormalizedAddress
+    return { rawAddress ->
+        val conversationKey = RestoreMetadataKeyNormalizer.normalizeAddressOrGroupKeyOrNull(rawAddress)
+        if (conversationKey != null && isConversationAllowed(conversationKey)) {
+            session.resolveThreadIdByNormalizedAddress(rawAddress)
+        } else {
+            null
+        }
+    }
 }
 
 private suspend inline fun <T> flushChunkedOrgBuffer(
@@ -2474,6 +2871,7 @@ private suspend fun flushPassbookOverrideBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
     session: SmsRestoreSession,
+    contentSelection: RestoreContentSelection = RestoreContentSelection(),
     overwriteExisting: Boolean = false,
 ) {
     acc.passbookTransactionOverridesRestored +=
@@ -2520,6 +2918,11 @@ private suspend fun flushPassbookOverrideBuffers(
         flushChunkedOrgBuffer(acc.passbookSmartReminderBuffer) { chunk ->
             store.restorePassbookSmartRemindersBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
+    if (contentSelection.hasMessageFilter) {
+        acc.savedOfferBookmarkBuffer.retainAll { record ->
+            matchesScopedMessageRecord(record.sourceMessageFingerprint, record.protocol, acc, contentSelection)
+        }
+    }
     acc.savedOfferBookmarksRestored +=
         flushChunkedOrgBuffer(acc.savedOfferBookmarkBuffer) { chunk ->
             store.restoreSavedOfferBookmarksBatch(chunk, session::resolveSmsProviderIdByFingerprint)

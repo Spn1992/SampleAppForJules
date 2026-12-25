@@ -974,6 +974,17 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restoreThreadTriageStatesBatch(
         states: List<ThreadTriageStateBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int =
+        restoreThreadTriageStatesBatch(
+            states = states,
+            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            isConversationAllowed = null,
+        )
+
+    override suspend fun restoreThreadTriageStatesBatch(
+        states: List<ThreadTriageStateBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        isConversationAllowed: ((String) -> Boolean)?,
     ): Int {
         if (states.isEmpty()) return 0
         return withRestoreIoContext {
@@ -984,6 +995,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                             rawThreadKey = record.threadKey,
                             normalizedAddressKey = record.normalizedAddressKey,
                             resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                            isConversationAllowed = isConversationAllowed,
                         ) ?: return@mapNotNull null
                     ThreadTriageStateEntity(
                         threadKey = remappedKey,
@@ -1007,6 +1019,17 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restoreConversationNotificationPreferencesBatch(
         preferences: List<ConversationNotificationPreferenceBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int =
+        restoreConversationNotificationPreferencesBatch(
+            preferences = preferences,
+            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            isConversationAllowed = null,
+        )
+
+    override suspend fun restoreConversationNotificationPreferencesBatch(
+        preferences: List<ConversationNotificationPreferenceBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        isConversationAllowed: ((String) -> Boolean)?,
     ): Int {
         if (preferences.isEmpty()) return 0
         return withRestoreIoContext {
@@ -1017,6 +1040,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                             rawThreadKey = record.threadKey,
                             normalizedAddressKey = record.normalizedAddressKey,
                             resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                            isConversationAllowed = isConversationAllowed,
                         ) ?: return@mapNotNull null
                     val isMutedRecord =
                         record.isMuted ||
@@ -1051,6 +1075,17 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restoreThreadAutoDeleteTimersBatch(
         timers: List<ThreadAutoDeleteTimerBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int =
+        restoreThreadAutoDeleteTimersBatch(
+            timers = timers,
+            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            isConversationAllowed = null,
+        )
+
+    override suspend fun restoreThreadAutoDeleteTimersBatch(
+        timers: List<ThreadAutoDeleteTimerBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        isConversationAllowed: ((String) -> Boolean)?,
     ): Int {
         if (timers.isEmpty()) return 0
         return withRestoreIoContext {
@@ -1063,6 +1098,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                             rawThreadKey = record.threadKey,
                             normalizedAddressKey = record.normalizedAddressKey,
                             resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                            isConversationAllowed = isConversationAllowed,
                         ) ?: return@mapNotNull null
                     ThreadAutoDeleteEntity(
                         threadKey = remappedKey,
@@ -1082,6 +1118,17 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restoreThreadCustomizationsBatch(
         customizations: List<ThreadCustomizationBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int =
+        restoreThreadCustomizationsBatch(
+            customizations = customizations,
+            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            isConversationAllowed = null,
+        )
+
+    override suspend fun restoreThreadCustomizationsBatch(
+        customizations: List<ThreadCustomizationBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        isConversationAllowed: ((String) -> Boolean)?,
     ): Int {
         if (customizations.isEmpty()) return 0
         return withRestoreIoContext {
@@ -1094,6 +1141,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         rawThreadKey = record.threadKey,
                         normalizedAddressKey = record.normalizedAddressKey,
                         resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                        isConversationAllowed = isConversationAllowed,
                     ) ?: continue
                 val timestampMs = record.updatedAtEpochMillis.takeIf { it > 0L } ?: nowMs
                 if (appendThreadCustomizationMetadataEntities(record, remappedThreadKey, timestampMs, entities)) {
@@ -1161,12 +1209,27 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             blobSource = null,
         ).restoredCount
 
+    override suspend fun restorePendingScheduledSmsBatch(
+        records: List<PendingScheduledSmsBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): ScheduledSmsBatchRestoreResult =
+        restorePendingScheduledSmsBatch(
+            records = records,
+            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            blobTable = blobTable,
+            blobSource = blobSource,
+            isConversationAllowed = null,
+        )
+
     @Suppress("TooGenericExceptionCaught")
     override suspend fun restorePendingScheduledSmsBatch(
         records: List<PendingScheduledSmsBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
         blobTable: Map<String, SidecarBlobReference>,
         blobSource: SidecarBlobSource?,
+        isConversationAllowed: ((String) -> Boolean)?,
     ): ScheduledSmsBatchRestoreResult {
         if (records.isEmpty()) return ScheduledSmsBatchRestoreResult()
         return withRestoreIoContext {
@@ -1187,6 +1250,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         blobTable = blobTable,
                         blobSource = blobSource,
                         nowMs = nowMs,
+                        isConversationAllowed = isConversationAllowed,
                     )
                 if (stagedChunk.isEmpty()) continue
                 persistStagedPendingScheduledChunk(database = database, dao = dao, stagedChunk = stagedChunk)
@@ -1224,6 +1288,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         blobTable: Map<String, SidecarBlobReference>,
         blobSource: SidecarBlobSource?,
         nowMs: Long,
+        isConversationAllowed: ((String) -> Boolean)? = null,
     ): List<StagedPendingScheduledRecord> {
         val stagedRecords = ArrayList<StagedPendingScheduledRecord>(chunk.size)
         val stagedPaths = ArrayList<String>()
@@ -1236,6 +1301,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         blobTable = blobTable,
                         blobSource = blobSource,
                         nowMs = nowMs,
+                        isConversationAllowed = isConversationAllowed,
                     ) ?: continue
                 stagedRecords += staged
                 staged.stagedAttachments.forEach { stagedPaths += it.relativeFilePath }
@@ -1277,8 +1343,13 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         blobTable: Map<String, SidecarBlobReference>,
         blobSource: SidecarBlobSource?,
         nowMs: Long,
+        isConversationAllowed: ((String) -> Boolean)? = null,
     ): StagedPendingScheduledRecord? {
         if (record.scheduleUuid.isBlank() || record.recipientAddress.isBlank()) return null
+        if (isConversationAllowed != null) {
+            val conversationKey = RestoreMetadataKeyNormalizer.pendingScheduledSmsKeyOrNull(record) ?: return null
+            if (!isConversationAllowed(conversationKey)) return null
+        }
         val expectedAttachmentCount = if (record.isMms) maxOf(record.attachmentCount, record.attachments.size) else 0
         val attachmentOutcome =
             if (expectedAttachmentCount > 0) {
@@ -1566,9 +1637,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         rawThreadKey: String,
         normalizedAddressKey: String?,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        isConversationAllowed: ((String) -> Boolean)? = null,
     ): String? {
         val trimmedKey = rawThreadKey.trim()
         if (trimmedKey.isEmpty()) return null
+        if (isConversationAllowed != null) {
+            val conversationKey =
+                RestoreMetadataKeyNormalizer.threadRecordKeyOrNull(trimmedKey, normalizedAddressKey)
+                    ?: return null
+            if (!isConversationAllowed(conversationKey)) return null
+        }
         if (!trimmedKey.startsWith(THREAD_KEY_PREFIX)) {
             return trimmedKey
         }
