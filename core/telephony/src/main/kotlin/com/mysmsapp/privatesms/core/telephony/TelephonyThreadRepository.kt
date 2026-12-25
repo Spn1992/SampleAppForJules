@@ -25,7 +25,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
@@ -643,32 +645,27 @@ class AndroidTelephonyThreadRepository(
             val effectiveThreadId =
                 if (threadId > 0L) threadId else resolveThreadIdByExactQuery(normalizedFallback) ?: -1L
 
-            val smsCandidates =
-                if (effectiveThreadId > 0L) {
-                    queryFilteredSmsMatchesForThreadId(
-                        threadId = effectiveThreadId,
-                        trimmedQuery = trimmedQuery,
-                        likePattern = likePattern,
-                        beforeCursor = beforeCursor,
-                        queryLimit = queryLimit,
-                    )
-                } else {
-                    queryFilteredSmsMatchesForAddress(
-                        address = normalizedFallback,
-                        trimmedQuery = trimmedQuery,
-                        likePattern = likePattern,
-                        beforeCursor = beforeCursor,
-                        queryLimit = queryLimit,
-                    )
-                }
-
-            val mmsScan =
-                queryFilteredMmsTextMatches(
-                    effectiveThreadId = effectiveThreadId,
-                    normalizedFallback = normalizedFallback,
-                    trimmedQuery = trimmedQuery,
-                    beforeCursor = beforeCursor,
-                    effectiveLimit = effectiveLimit,
+            val (smsCandidates, mmsScan) =
+                queryConcurrently(
+                    smsQuery = {
+                        queryFilteredSmsMatches(
+                            effectiveThreadId = effectiveThreadId,
+                            normalizedFallback = normalizedFallback,
+                            trimmedQuery = trimmedQuery,
+                            likePattern = likePattern,
+                            beforeCursor = beforeCursor,
+                            queryLimit = queryLimit,
+                        )
+                    },
+                    mmsQuery = {
+                        queryFilteredMmsTextMatches(
+                            effectiveThreadId = effectiveThreadId,
+                            normalizedFallback = normalizedFallback,
+                            trimmedQuery = trimmedQuery,
+                            beforeCursor = beforeCursor,
+                            effectiveLimit = effectiveLimit,
+                        )
+                    },
                 )
 
             mergeSmsAndMmsSearchPage(
@@ -676,6 +673,33 @@ class AndroidTelephonyThreadRepository(
                 mmsScan = mmsScan,
                 beforeCursor = beforeCursor,
                 effectiveLimit = effectiveLimit,
+            )
+        }
+
+    @Suppress("LongParameterList")
+    private fun queryFilteredSmsMatches(
+        effectiveThreadId: Long,
+        normalizedFallback: String,
+        trimmedQuery: String,
+        likePattern: String,
+        beforeCursor: ThreadMessageCursor?,
+        queryLimit: Int,
+    ): List<ThreadSearchMatchRecord> =
+        if (effectiveThreadId > 0L) {
+            queryFilteredSmsMatchesForThreadId(
+                threadId = effectiveThreadId,
+                trimmedQuery = trimmedQuery,
+                likePattern = likePattern,
+                beforeCursor = beforeCursor,
+                queryLimit = queryLimit,
+            )
+        } else {
+            queryFilteredSmsMatchesForAddress(
+                address = normalizedFallback,
+                trimmedQuery = trimmedQuery,
+                likePattern = likePattern,
+                beforeCursor = beforeCursor,
+                queryLimit = queryLimit,
             )
         }
 
@@ -954,6 +978,8 @@ class AndroidTelephonyThreadRepository(
                         )?.let { matches += it }
                     }
                 }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
         return matches
     }
@@ -988,8 +1014,18 @@ class AndroidTelephonyThreadRepository(
         )
     }
 
+    private suspend fun <A, B> queryConcurrently(
+        smsQuery: () -> A,
+        mmsQuery: () -> B,
+    ): Pair<A, B> =
+        coroutineScope {
+            val smsDeferred = async(ioDispatcher) { smsQuery() }
+            val mmsDeferred = async(ioDispatcher) { mmsQuery() }
+            smsDeferred.await() to mmsDeferred.await()
+        }
+
     @Suppress("LongParameterList")
-    private fun loadFallbackAddressPage(
+    private suspend fun loadFallbackAddressPage(
         normalizedFallback: String,
         beforeTimestampEpochMs: Long?,
         beforeCursor: ThreadMessageCursor?,
@@ -997,29 +1033,34 @@ class AndroidTelephonyThreadRepository(
         queryLimit: Int,
         effectivePageSize: Int,
     ): ThreadMessagePage {
-        val smsCandidates =
-            querySmsRowsByAddressWithFallback(
-                address = normalizedFallback,
-                beforeTimestampEpochMs = beforeTimestampEpochMs,
-                beforeCursor = beforeCursor,
-                minTimestampEpochMs = minTimestampEpochMs,
-                limit = queryLimit,
-                descending = true,
-            )
-        val mmsHeaderCandidates =
-            mmsBatcher.queryMmsHeaders(
-                threadId = -1L,
-                beforeTimestampEpochMs = beforeTimestampEpochMs,
-                beforeCursor = beforeCursor,
-                minTimestampEpochMs = minTimestampEpochMs,
-                limit = queryLimit,
-                descending = true,
-            )
-        val hydratedMms =
-            mmsBatcher.hydrateHeaders(
-                headers = mmsHeaderCandidates,
-                normalizedFallback = normalizedFallback,
-                filterByFallbackAddress = true,
+        val (smsCandidates, hydratedMms) =
+            queryConcurrently(
+                smsQuery = {
+                    querySmsRowsByAddressWithFallback(
+                        address = normalizedFallback,
+                        beforeTimestampEpochMs = beforeTimestampEpochMs,
+                        beforeCursor = beforeCursor,
+                        minTimestampEpochMs = minTimestampEpochMs,
+                        limit = queryLimit,
+                        descending = true,
+                    )
+                },
+                mmsQuery = {
+                    val mmsHeaderCandidates =
+                        mmsBatcher.queryMmsHeaders(
+                            threadId = -1L,
+                            beforeTimestampEpochMs = beforeTimestampEpochMs,
+                            beforeCursor = beforeCursor,
+                            minTimestampEpochMs = minTimestampEpochMs,
+                            limit = queryLimit,
+                            descending = true,
+                        )
+                    mmsBatcher.hydrateHeaders(
+                        headers = mmsHeaderCandidates,
+                        normalizedFallback = normalizedFallback,
+                        filterByFallbackAddress = true,
+                    )
+                },
             )
         val combinedDesc = (smsCandidates + hydratedMms).sortedWith(THREAD_DESC_COMPARATOR)
         val exceededLimit = combinedDesc.size > effectivePageSize
@@ -1039,7 +1080,7 @@ class AndroidTelephonyThreadRepository(
     }
 
     @Suppress("LongParameterList")
-    private fun loadResolvedThreadPage(
+    private suspend fun loadResolvedThreadPage(
         effectiveThreadId: Long,
         normalizedFallback: String,
         beforeTimestampEpochMs: Long?,
@@ -1048,23 +1089,28 @@ class AndroidTelephonyThreadRepository(
         queryLimit: Int,
         effectivePageSize: Int,
     ): ThreadMessagePage {
-        val smsForThread =
-            querySmsRowsForThread(
-                threadId = effectiveThreadId,
-                beforeTimestampEpochMs = beforeTimestampEpochMs,
-                beforeCursor = beforeCursor,
-                minTimestampEpochMs = minTimestampEpochMs,
-                limit = queryLimit,
-                descending = true,
-            )
-        val mmsForThread =
-            mmsBatcher.queryMmsHeaders(
-                threadId = effectiveThreadId,
-                beforeTimestampEpochMs = beforeTimestampEpochMs,
-                beforeCursor = beforeCursor,
-                minTimestampEpochMs = minTimestampEpochMs,
-                limit = queryLimit,
-                descending = true,
+        val (smsForThread, mmsForThread) =
+            queryConcurrently(
+                smsQuery = {
+                    querySmsRowsForThread(
+                        threadId = effectiveThreadId,
+                        beforeTimestampEpochMs = beforeTimestampEpochMs,
+                        beforeCursor = beforeCursor,
+                        minTimestampEpochMs = minTimestampEpochMs,
+                        limit = queryLimit,
+                        descending = true,
+                    )
+                },
+                mmsQuery = {
+                    mmsBatcher.queryMmsHeaders(
+                        threadId = effectiveThreadId,
+                        beforeTimestampEpochMs = beforeTimestampEpochMs,
+                        beforeCursor = beforeCursor,
+                        minTimestampEpochMs = minTimestampEpochMs,
+                        limit = queryLimit,
+                        descending = true,
+                    )
+                },
             )
         val shouldTryAddressFallback =
             smsForThread.isEmpty() &&
@@ -1161,8 +1207,11 @@ class AndroidTelephonyThreadRepository(
                 return@withContext null
             }
 
-            val smsStats = readSmsSignatureStats(effectiveThreadId)
-            val mmsStats = readMmsSignatureStats(effectiveThreadId)
+            val (smsStats, mmsStats) =
+                queryConcurrently(
+                    smsQuery = { readSmsSignatureStats(effectiveThreadId) },
+                    mmsQuery = { readMmsSignatureStats(effectiveThreadId) },
+                )
             ThreadChangeSignature(
                 smsCount = smsStats.count,
                 maxSmsId = smsStats.maxId,
@@ -1197,6 +1246,8 @@ class AndroidTelephonyThreadRepository(
                         statusHash += mixSignatureBits(id, (type shl 8) xor (status and STATUS_HASH_BYTE_MASK))
                     }
                 }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
         return SignatureStats(count = count, maxId = maxId, statusHash = statusHash)
     }
@@ -1232,6 +1283,8 @@ class AndroidTelephonyThreadRepository(
                         statusHash += mixSignatureBits(id, (box shl 16) xor (mType shl 8) xor st)
                     }
                 }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
         return SignatureStats(count = count, maxId = maxId, statusHash = statusHash)
     }
@@ -2450,6 +2503,8 @@ class AndroidTelephonyThreadRepository(
                         rows += record
                     }
                 }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
         return rows
     }
