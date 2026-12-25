@@ -325,7 +325,7 @@ class WaveV14BackupErasureCleanupTest {
         assertNull(repository.getSafFolderConfig())
         assertNull(repository.getDriveAccessToken())
         assertNull(delegateStore.getPassphraseChars())
-        assertFalse(DriveOAuthRedirectBridge.hasPendingRedirect(context))
+        assertNull(DriveOAuthRedirectBridge.consumePendingRedirect(context))
         assertFalse(SafBackupFolderManager.hasPersistedReadWritePermission(context.contentResolver, safTreeUri))
         val workInfos = workManager.getWorkInfosForUniqueWork(ScheduledBackupWorker.UNIQUE_PERIODIC_WORK_NAME).get()
         assertTrue(workInfos.isNotEmpty() && workInfos.all { it.state == WorkInfo.State.CANCELLED })
