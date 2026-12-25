@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
@@ -74,6 +75,34 @@ class TelephonySyncReconciler(
     private val simMetadataHelper = SimMetadataBackfillHelper(activeSimProvider = activeSimProvider)
 
     internal fun activePerRowLockCount(): Int = synchronized(perRowMutexes) { perRowMutexes.size }
+
+    fun registerRestoredProviderMessages(records: Collection<MessageMetaRecord>) {
+        for (record in records) {
+            if (record.storageState != MessageStorageState.PROVIDER_BACKED) continue
+            val providerId = record.providerMessageId ?: continue
+            registerTrackedProviderMessage(
+                protocol = record.protocol,
+                providerMessageId = providerId,
+                messageMetaId = record.messageMetaId,
+            )
+        }
+    }
+
+    private fun registerTrackedProviderMessage(
+        protocol: MessageProtocol,
+        providerMessageId: Long,
+        messageMetaId: Long,
+    ) {
+        val trackedMap =
+            when (protocol) {
+                MessageProtocol.SMS -> trackedSmsMetaByProviderId
+                MessageProtocol.MMS -> trackedMmsMetaByProviderId
+            }
+        trackedMap.entries.removeIf { (existingProviderId, existingMetaId) ->
+            existingMetaId == messageMetaId && existingProviderId != providerMessageId
+        }
+        trackedMap[providerMessageId] = messageMetaId
+    }
 
     private suspend fun <T> withPerRowLock(
         protocol: MessageProtocol,
@@ -541,10 +570,11 @@ class TelephonySyncReconciler(
                     )
                 }
             }
-            val shouldAutoVault = isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)
-            SingleRowOutcome(
-                autoVaulted = if (shouldAutoVault) 1 else 0,
-                pendingAutoVaultId = if (shouldAutoVault) existingMeta.messageMetaId else null,
+            return@withPerRowLock completeExistingSingleRowReconcile(
+                protocol = MessageProtocol.SMS,
+                providerId = providerId,
+                messageMetaId = existingMeta.messageMetaId,
+                shouldAutoVault = isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses),
             )
         }
     }
@@ -603,12 +633,32 @@ class TelephonySyncReconciler(
                     )
                 }
             }
-            val shouldAutoVault = isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)
-            SingleRowOutcome(
-                autoVaulted = if (shouldAutoVault) 1 else 0,
-                pendingAutoVaultId = if (shouldAutoVault) existingMeta.messageMetaId else null,
+            return@withPerRowLock completeExistingSingleRowReconcile(
+                protocol = MessageProtocol.MMS,
+                providerId = providerId,
+                messageMetaId = existingMeta.messageMetaId,
+                shouldAutoVault = isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses),
             )
         }
+    }
+
+    private fun completeExistingSingleRowReconcile(
+        protocol: MessageProtocol,
+        providerId: Long,
+        messageMetaId: Long,
+        shouldAutoVault: Boolean,
+    ): SingleRowOutcome {
+        if (!shouldAutoVault) {
+            registerTrackedProviderMessage(
+                protocol = protocol,
+                providerMessageId = providerId,
+                messageMetaId = messageMetaId,
+            )
+        }
+        return SingleRowOutcome(
+            autoVaulted = if (shouldAutoVault) 1 else 0,
+            pendingAutoVaultId = if (shouldAutoVault) messageMetaId else null,
+        )
     }
 
     private suspend fun pruneExistingMetaIfPresent(existingMeta: MessageMetaEntity?): SingleRowOutcome {
@@ -954,6 +1004,7 @@ class TelephonySyncReconciler(
             val existingMeta = existingMetaById[metaId]
             existingMeta != null &&
                 existingMeta.storageState == MessageStorageState.PROVIDER_BACKED &&
+                existingMeta.providerMessageId == pid &&
                 pid !in presentById
         }
 
@@ -1003,7 +1054,11 @@ class TelephonySyncReconciler(
         slotBySubId: Map<Int, Int>,
         diffState: CollectionDiffState,
     ): Boolean {
-        if (existingMeta == null || existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
+        if (
+            existingMeta == null ||
+            existingMeta.storageState != MessageStorageState.PROVIDER_BACKED ||
+            existingMeta.providerMessageId != pid
+        ) {
             trackedMap.remove(pid)
             return providerMeta == null
         }
@@ -1286,6 +1341,12 @@ class TelephonySyncReconciler(
                         protocol = MessageProtocol.SMS,
                         providerMessageIds = untrackedProviderIds,
                     ).toHashSet()
+            if (existingProviderIds.isNotEmpty()) {
+                registerExistingProviderBackedRows(
+                    protocol = MessageProtocol.SMS,
+                    providerMessageIds = existingProviderIds.toList(),
+                )
+            }
             val toInsertEnvelopes = ArrayList<com.mysmsapp.privatesms.core.model.SmsEnvelope>(untrackedEnvelopes.size)
             val metasToInsert = ArrayList<MessageMetaEntity>(untrackedEnvelopes.size)
             for (sms in untrackedEnvelopes) {
@@ -1429,6 +1490,12 @@ class TelephonySyncReconciler(
                         protocol = MessageProtocol.MMS,
                         providerMessageIds = untrackedProviderIds,
                     ).toHashSet()
+            if (existingProviderIds.isNotEmpty()) {
+                registerExistingProviderBackedRows(
+                    protocol = MessageProtocol.MMS,
+                    providerMessageIds = existingProviderIds.toList(),
+                )
+            }
             val toInsertItems = ArrayList<Pair<ProviderMmsRecord, ParsedMmsMetaFields>>(untrackedRecords.size)
             val metasToInsert = ArrayList<MessageMetaEntity>(untrackedRecords.size)
             for (mms in untrackedRecords) {
@@ -1499,6 +1566,27 @@ class TelephonySyncReconciler(
             }
         }
         return importedCount to autoVaultedCount
+    }
+
+    private suspend fun registerExistingProviderBackedRows(
+        protocol: MessageProtocol,
+        providerMessageIds: List<Long>,
+    ) {
+        if (providerMessageIds.isEmpty()) return
+        val existingRows =
+            dao.findByProviderMessages(
+                protocol = protocol,
+                providerMessageIds = providerMessageIds,
+            )
+        for (row in existingRows) {
+            if (row.storageState != MessageStorageState.PROVIDER_BACKED) continue
+            val providerId = row.providerMessageId ?: continue
+            registerTrackedProviderMessage(
+                protocol = row.protocol,
+                providerMessageId = providerId,
+                messageMetaId = row.messageMetaId,
+            )
+        }
     }
 
     private fun collectMmsCandidateAddresses(mms: ProviderMmsRecord): List<String> {
