@@ -171,9 +171,9 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
-import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
@@ -880,7 +880,7 @@ class ComposeViewModel(
                     mmsCarrierConfigResolver
                         ?: mmsSmsManagerGateway?.let(::AndroidMmsCarrierConfigResolver),
             )
-    private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
+    private val overriddenPerSimSignatureIds: MutableSet<Int> = ConcurrentHashMap.newKeySet<Int>()
     private var hasUserToggledSignature: Boolean = false
     private var hasUserToggledSimpleCharacters: Boolean = false
     private var hasManualMultiRecipientSendModeOverride: Boolean = false
