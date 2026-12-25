@@ -2,7 +2,9 @@ package com.mysmsapp.privatesms
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,6 +23,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -42,8 +45,10 @@ import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCustomCategorySto
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookLocalMetadataStore
 import com.mysmsapp.privatesms.feature.finance.PassbookActiveFiltersTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookAnalyticsTestTags
+import com.mysmsapp.privatesms.feature.finance.PassbookCsvExportFeedback
 import com.mysmsapp.privatesms.feature.finance.PassbookCsvExportScope
 import com.mysmsapp.privatesms.feature.finance.PassbookCustomCategoryCreateResult
+import com.mysmsapp.privatesms.feature.finance.PassbookExportFormat
 import com.mysmsapp.privatesms.feature.finance.PassbookPeriodScope
 import com.mysmsapp.privatesms.feature.finance.PassbookTabTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
@@ -64,6 +69,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -322,95 +328,7 @@ class FinancePassbookSectionCallbackWiringTest {
         val database = PrivateSmsDatabase.buildInMemoryForTest(context)
         try {
             val dao = database.passbookDao()
-            runBlocking {
-                val accountTs = istEpoch(2025, 11, 20)
-                val anchorYm = YearMonth.of(2025, 11)
-                val smsRows =
-                    (0 until 15).map { monthsBack ->
-                        val ym = anchorYm.minusMonths(monthsBack.toLong())
-                        val ts =
-                            LocalDate
-                                .of(ym.year, ym.monthValue, 10)
-                                .atTime(12, 0)
-                                .atZone(istZone)
-                                .toInstant()
-                                .toEpochMilli()
-                        SmsMessageMetaEntity(
-                            smsId = "sms_${ym}_0",
-                            senderAddress = "AD-HDFCBK-T",
-                            previewBody = "Rs.500.00 debited at Merchant $ym",
-                            timestampEpochMillis = ts,
-                            simSlot = 0,
-                            category = "Transactions",
-                            createdAt = ts,
-                            updatedAt = ts,
-                        )
-                    }
-                dao.upsertSmsMessages(smsRows)
-                dao.upsertAccounts(
-                    listOf(
-                        FinancialAccountEntity(
-                            accountId = "acct_hdfc_4321",
-                            institution = "HDFC Bank",
-                            displayName = "HDFC Savings",
-                            accountKind = AccountKind.BANK_ACCOUNT,
-                            last4 = "4321",
-                            reportedBalancePaise = 5_000_000L,
-                            availableCreditLimitPaise = null,
-                            cycleUpiSpendPaise = 0L,
-                            lastSmsTimestampMillis = accountTs,
-                            lastSmsId = "sms_2025-11_0",
-                            createdAt = accountTs,
-                            updatedAt = accountTs,
-                        ),
-                    ),
-                )
-                val entities =
-                    (0 until 15).map { monthsBack ->
-                        val ym = anchorYm.minusMonths(monthsBack.toLong())
-                        val ts =
-                            LocalDate
-                                .of(ym.year, ym.monthValue, 10)
-                                .atTime(12, 0)
-                                .atZone(istZone)
-                                .toInstant()
-                                .toEpochMilli()
-                        FinancialTransactionEntity(
-                            id = "txn_${ym}_0",
-                            sourceSmsId = "sms_${ym}_0",
-                            pairedSourceSmsId = null,
-                            accountId = "acct_hdfc_4321",
-                            counterpartyAccountId = null,
-                            institution = "HDFC Bank",
-                            accountKind = AccountKind.BANK_ACCOUNT,
-                            last4 = "4321",
-                            counterpartyLast4 = null,
-                            state = FinancialTransactionState.POSTED_EXPENSE,
-                            mandateStatus = MandateLifecycleStatus.NONE,
-                            supersededByTransactionId = null,
-                            matchedMandateId = null,
-                            umnOrMandateRef = null,
-                            rrn = "rrn_${ym}_0",
-                            merchantRaw = "MERCHANT $ym",
-                            merchantNormalized = "merchant $ym",
-                            merchantDisplayName = "Merchant $ym",
-                            amountPaise = 50_000L,
-                            currencyCode = FinancialTransaction.DEFAULT_CURRENCY_CODE,
-                            maxMandateCapPaise = null,
-                            scheduledDebitEpochMillis = null,
-                            occurredAtEpochMillis = ts,
-                            paymentRail = PaymentRail.UPI,
-                            direction = TransactionDirection.DEBIT,
-                            reportedBalanceAfterPaise = 5_000_000L,
-                            availableLimitAfterPaise = null,
-                            confidence = 0.95f,
-                            userOverridden = false,
-                            createdAt = ts,
-                            updatedAt = ts,
-                        )
-                    }
-                dao.upsertTransactions(entities)
-            }
+            runBlocking { seedFifteenMonthPassbookDatabase(dao, istZone) }
 
             val now = istEpoch(2025, 11, 20)
             val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
@@ -479,6 +397,135 @@ class FinancePassbookSectionCallbackWiringTest {
                     .any { it.id == "txn_2025-01_0" },
             )
         } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun financePassbookSection_fullSettledCsvAndPdfExports_routeThroughViewModelExportStatementToStream() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val pdfFile = File.createTempFile("passbook_full_", ".pdf", context.cacheDir)
+        val csvFile = File.createTempFile("passbook_full_", ".csv", context.cacheDir)
+        try {
+            val dao = database.passbookDao()
+            runBlocking { seedFifteenMonthPassbookDatabase(dao, istZone) }
+
+            val now = istEpoch(2025, 11, 20)
+            val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+            val viewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = now,
+                    engine = PassbookLedgerEngine(),
+                    repository = OfflinePassbookRepository(dao),
+                    financeAuthSessionManager = financeAuth,
+                    localMetadataStore = InMemoryPassbookLocalMetadataStore(),
+                    categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+                    customCategoryStore = InMemoryPassbookCustomCategoryStore(),
+                    budgetStore = InMemoryPassbookBudgetStore(),
+                    defaultDispatcher = Dispatchers.Unconfined,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    ledgerDebounceMillis = 0L,
+                )
+            ShadowLooper.idleMainLooper()
+            assertTrue(
+                "Active summary must be narrower than full 15-month Room history",
+                viewModel.uiState.value.summary.settledActivity.size < 15,
+            )
+
+            composeRule.setContent {
+                MySmsTheme {
+                    FinancePassbookSection(
+                        activity = composeRule.activity,
+                        financeAuthSessionManager = financeAuth,
+                        vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                        onOpenSourceSms = {},
+                        passbookViewModel = viewModel,
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+            composeRule.waitForIdle()
+
+            // 1. Export FULL_SETTLED as PDF through FinancePassbookSection -> PassbookViewModel.exportStatementToStream
+            composeRule
+                .onNodeWithTag("passbook_lazy_list")
+                .performScrollToNode(hasTestTag("passbook_export_csv_btn"))
+            composeRule.onNodeWithTag("passbook_export_csv_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("passbook_export_format_pdf").performClick()
+            composeRule.onNodeWithTag("passbook_export_scope_full_settled").performClick()
+            composeRule.onNodeWithTag("passbook_export_csv_confirm_btn").performClick()
+            composeRule.waitForIdle()
+
+            val shadowActivity = Shadows.shadowOf(composeRule.activity)
+            val pdfStarted = shadowActivity.nextStartedActivityForResult
+            assertNotNull("PDF export must launch ACTION_CREATE_DOCUMENT", pdfStarted)
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, pdfStarted.intent.action)
+            assertEquals("application/pdf", pdfStarted.intent.type)
+            shadowActivity.receiveResult(
+                pdfStarted.intent,
+                Activity.RESULT_OK,
+                Intent().setData(Uri.fromFile(pdfFile)),
+            )
+            ShadowLooper.idleMainLooper()
+            composeRule.waitForIdle()
+
+            val pdfBytes = pdfFile.readBytes()
+            assertTrue("Exported PDF must be non-empty", pdfBytes.size > 4)
+            assertEquals("%PDF", pdfBytes.copyOfRange(0, 4).toString(Charsets.US_ASCII))
+            assertEquals(
+                PassbookCsvExportFeedback.Success(
+                    exportedCount = 15,
+                    scope = PassbookCsvExportScope.FULL_SETTLED,
+                    format = PassbookExportFormat.PDF,
+                ),
+                viewModel.uiState.value.csvExportFeedback,
+            )
+
+            // 2. Export FULL_SETTLED as CSV through FinancePassbookSection -> PassbookViewModel.exportStatementToStream
+            composeRule
+                .onNodeWithTag("passbook_lazy_list")
+                .performScrollToNode(hasTestTag("passbook_export_csv_btn"))
+            composeRule.onNodeWithTag("passbook_export_csv_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("passbook_export_scope_full_settled").performClick()
+            composeRule.onNodeWithTag("passbook_export_csv_confirm_btn").performClick()
+            composeRule.waitForIdle()
+
+            val csvStarted = shadowActivity.nextStartedActivityForResult
+            assertNotNull("CSV export must launch ACTION_CREATE_DOCUMENT", csvStarted)
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, csvStarted.intent.action)
+            assertEquals("text/csv", csvStarted.intent.type)
+            shadowActivity.receiveResult(
+                csvStarted.intent,
+                Activity.RESULT_OK,
+                Intent().setData(Uri.fromFile(csvFile)),
+            )
+            ShadowLooper.idleMainLooper()
+            composeRule.waitForIdle()
+
+            val csvLines =
+                csvFile
+                    .readText(Charsets.UTF_8)
+                    .trim()
+                    .lines()
+                    .filter { it.isNotBlank() }
+            assertEquals(16, csvLines.size)
+            assertTrue(csvLines.any { it.contains("Merchant 2025-01") })
+            assertEquals(
+                PassbookCsvExportFeedback.Success(
+                    exportedCount = 15,
+                    scope = PassbookCsvExportScope.FULL_SETTLED,
+                    format = PassbookExportFormat.CSV,
+                ),
+                viewModel.uiState.value.csvExportFeedback,
+            )
+        } finally {
+            pdfFile.delete()
+            csvFile.delete()
             database.close()
         }
     }
@@ -562,4 +609,103 @@ class FinancePassbookSectionCallbackWiringTest {
         assertTrue(csvLines[1].contains("900.00"))
         assertFalse(csvLines[1].contains("2500.00"))
     }
+}
+
+@Suppress("LongMethod")
+private suspend fun seedFifteenMonthPassbookDatabase(
+    dao: PassbookDao,
+    istZone: ZoneId,
+) {
+    val accountTs =
+        LocalDateTime
+            .of(2025, 11, 20, 12, 0)
+            .atZone(istZone)
+            .toInstant()
+            .toEpochMilli()
+    val anchorYm = YearMonth.of(2025, 11)
+    val smsRows =
+        (0 until 15).map { monthsBack ->
+            val ym = anchorYm.minusMonths(monthsBack.toLong())
+            val ts =
+                LocalDate
+                    .of(ym.year, ym.monthValue, 10)
+                    .atTime(12, 0)
+                    .atZone(istZone)
+                    .toInstant()
+                    .toEpochMilli()
+            SmsMessageMetaEntity(
+                smsId = "sms_${ym}_0",
+                senderAddress = "AD-HDFCBK-T",
+                previewBody = "Rs.500.00 debited at Merchant $ym",
+                timestampEpochMillis = ts,
+                simSlot = 0,
+                category = "Transactions",
+                createdAt = ts,
+                updatedAt = ts,
+            )
+        }
+    dao.upsertSmsMessages(smsRows)
+    dao.upsertAccounts(
+        listOf(
+            FinancialAccountEntity(
+                accountId = "acct_hdfc_4321",
+                institution = "HDFC Bank",
+                displayName = "HDFC Savings",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "4321",
+                reportedBalancePaise = 5_000_000L,
+                availableCreditLimitPaise = null,
+                cycleUpiSpendPaise = 0L,
+                lastSmsTimestampMillis = accountTs,
+                lastSmsId = "sms_2025-11_0",
+                createdAt = accountTs,
+                updatedAt = accountTs,
+            ),
+        ),
+    )
+    val entities =
+        (0 until 15).map { monthsBack ->
+            val ym = anchorYm.minusMonths(monthsBack.toLong())
+            val ts =
+                LocalDate
+                    .of(ym.year, ym.monthValue, 10)
+                    .atTime(12, 0)
+                    .atZone(istZone)
+                    .toInstant()
+                    .toEpochMilli()
+            FinancialTransactionEntity(
+                id = "txn_${ym}_0",
+                sourceSmsId = "sms_${ym}_0",
+                pairedSourceSmsId = null,
+                accountId = "acct_hdfc_4321",
+                counterpartyAccountId = null,
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "4321",
+                counterpartyLast4 = null,
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                mandateStatus = MandateLifecycleStatus.NONE,
+                supersededByTransactionId = null,
+                matchedMandateId = null,
+                umnOrMandateRef = null,
+                rrn = "rrn_${ym}_0",
+                merchantRaw = "MERCHANT $ym",
+                merchantNormalized = "merchant $ym",
+                merchantDisplayName = "Merchant $ym",
+                amountPaise = 50_000L,
+                currencyCode = FinancialTransaction.DEFAULT_CURRENCY_CODE,
+                maxMandateCapPaise = null,
+                scheduledDebitEpochMillis = null,
+                occurredAtEpochMillis = ts,
+                paymentRail = PaymentRail.UPI,
+                direction = TransactionDirection.DEBIT,
+                reportedBalanceAfterPaise = 5_000_000L,
+                availableLimitAfterPaise = null,
+                confidence = 0.95f,
+                userOverridden = false,
+                createdAt = ts,
+                updatedAt = ts,
+            )
+        }
+    dao.upsertTransactions(entities)
 }
