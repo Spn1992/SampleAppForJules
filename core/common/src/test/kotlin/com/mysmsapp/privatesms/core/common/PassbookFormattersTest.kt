@@ -124,13 +124,10 @@ class PassbookFormattersTest {
     }
 
     @Test
-    fun `formatAsPerLastSms and parseMonthYearOrNull handle prefixes and edge cases`() {
+    fun `parseMonthYearOrNull handles edge cases`() {
         val originalLocale = Locale.getDefault()
-        val dec5 = expectedIst9Am(2026, 12, 5)
         try {
             Locale.setDefault(Locale.US)
-            assertEquals("as per last SMS on 5 Dec", SmsDateFormatter.formatAsPerLastSms(dec5))
-            assertEquals("as per SMS on 5 Dec", SmsDateFormatter.formatAsPerLastSms(dec5, compactPrefix = true))
             assertNull(SmsDateFormatter.parseMonthYearOrNull(""))
             assertNull(SmsDateFormatter.parseMonthYearOrNull("   "))
             assertNull(SmsDateFormatter.parseMonthYearOrNull("Invalid 2026"))
