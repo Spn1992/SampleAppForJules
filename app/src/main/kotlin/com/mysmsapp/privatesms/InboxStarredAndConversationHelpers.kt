@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms
 
 import android.telephony.PhoneNumberUtils
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
-import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -63,29 +62,6 @@ internal fun parseCanonicalProviderMessageId(messageId: String): Pair<MessagePro
         return null
     }
     return protocol to providerId
-}
-
-/**
- * Selects `PROVIDER_BACKED` [MessageMetaEntity.messageMetaId]s belonging to a conversation.
- * Prefers exact [MessageMetaEntity.threadId] matching whenever [threadId] > 0L so group MMS
- * threads and multi-thread senders stay isolated; falls back to case-insensitive address matching
- * only when [threadId] <= 0L.
- */
-internal fun selectConversationMetaIdsForVaultTrash(
-    providerBackedMessages: List<MessageMetaEntity>,
-    senderAddress: String,
-    threadId: Long,
-): List<Long> {
-    val normalized = senderAddress.trim()
-    if (threadId <= 0L && normalized.isEmpty()) return emptyList()
-    return providerBackedMessages
-        .filter { meta ->
-            if (threadId > 0L) {
-                meta.threadId == threadId
-            } else {
-                meta.address.equals(normalized, ignoreCase = true)
-            }
-        }.map { it.messageMetaId }
 }
 
 /**
