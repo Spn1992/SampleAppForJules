@@ -572,6 +572,7 @@ internal class StreamingDeviceBackupDataSource(
                         updatedAtEpochMillis = entry.updatedAtEpochMillis,
                         normalizedAddressKey = normalizedAddressKey,
                         repeatUnreadIntervalMinutes = entry.repeatUnreadIntervalMinutes,
+                        chatWallpaper = entry.chatWallpaper,
                     ),
                 )
             }
@@ -1169,6 +1170,7 @@ private fun readValidMmsThreadRow(
 private data class MutableThreadCustomization(
     var customGroupName: String? = null,
     var chatThemeColor: String? = null,
+    var chatWallpaper: String? = null,
     var repeatUnreadIntervalMinutes: Int? = null,
     var updatedAtEpochMillis: Long = 0L,
 )
@@ -1190,6 +1192,19 @@ private suspend fun loadThreadCustomizationsByKey(dao: AppMetadataDao): Map<Stri
     ) { entry, value ->
         entry.chatThemeColor = value
         true
+    }
+    collectPrefixedThreadCustomization(
+        dao = dao,
+        prefix = BackupSettingsAllowlist.CHAT_WALLPAPER_KEY_PREFIX,
+        byThreadKey = byThreadKey,
+    ) { entry, value ->
+        val normalized = BackupSettingsAllowlist.normalizeBackupWallpaperValue(value)
+        if (normalized != null) {
+            entry.chatWallpaper = normalized
+            true
+        } else {
+            false
+        }
     }
     collectPrefixedThreadCustomization(
         dao = dao,

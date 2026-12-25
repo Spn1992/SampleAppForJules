@@ -429,6 +429,9 @@ class LiveConversationViewModel(
             onSendScheduledMessageNow = { uuid -> onSendScheduledMessageNow(uuid) },
             onCancelScheduledMessage = { uuid -> onCancelScheduledMessage(uuid) },
             onSelectChatThemeColor = { color -> setChatThemeColor(color) },
+            onSelectChatWallpaper = { wallpaper -> setChatWallpaper(wallpaper) },
+            onSelectChatWallpaperPhoto = { uri -> setChatWallpaperPhoto(uri) },
+            onResetChatWallpaper = { resetChatWallpaper() },
             onSelectThreadAutoDeleteWindow = { window -> setThreadAutoDeleteWindow(window) },
             onSendQuickReaction = { targetMessage, emoji -> sendQuickReaction(targetMessage, emoji) },
             onDismissUnansweredNudge = { dismissUnansweredNudge() },
@@ -941,6 +944,7 @@ class LiveConversationViewModel(
             unreadMessageCount = 0,
             threadId = -1L,
             chatThemeColor = ChatThemeColor.DEFAULT,
+            chatWallpaper = ChatWallpaperConfig.DEFAULT,
             showIphoneReactionsAsEmoji = true,
             activeUnansweredNudge = null,
             customGroupName = null,
@@ -6708,6 +6712,111 @@ class LiveConversationViewModel(
         }
     }
 
+    fun setChatWallpaper(
+        wallpaper: ChatWallpaperConfig,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        var previousPhotoFile: String? = null
+        val feedback =
+            if (wallpaper.isDefault) {
+                resolveText(R.string.inbox_feedback_chat_wallpaper_reset, "Wallpaper reset to default")
+            } else {
+                resolveText(R.string.inbox_feedback_chat_wallpaper_updated, "Wallpaper updated")
+            }
+        _uiState.update { current ->
+            previousPhotoFile = current.chatWallpaper.photoFileName
+            current.copy(
+                chatWallpaper = wallpaper,
+                actionFeedbackMessage = feedback,
+            )
+        }
+        val sender = boundSenderAddress.orEmpty()
+        val canonicalKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(
+                threadId = boundThreadId.takeIf { it > 0L },
+                sender = sender,
+            ) ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        val metadataKey = buildChatWallpaperMetadataKey(canonicalKey)
+        val obsoletePhotoFile = previousPhotoFile?.takeIf { it != wallpaper.photoFileName }
+        viewModelScope.launch(ioDispatcher) {
+            if (wallpaper.isDefault) {
+                appMetadataDao?.deleteByKey(metadataKey)
+            } else {
+                appMetadataDao?.upsertValue(
+                    key = metadataKey,
+                    value = wallpaper.toStorageJson(),
+                    nowMillis = nowMillis,
+                )
+            }
+            if (obsoletePhotoFile != null) {
+                appContext?.let { ConversationWallpaperStorage.deletePhotoFile(it, obsoletePhotoFile) }
+            }
+        }
+    }
+
+    fun setChatWallpaperPhoto(
+        sourceUri: Uri,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val context = appContext ?: return
+        val sender = boundSenderAddress.orEmpty()
+        val canonicalKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(
+                threadId = boundThreadId.takeIf { it > 0L },
+                sender = sender,
+            ) ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        val metadataKey = buildChatWallpaperMetadataKey(canonicalKey)
+        viewModelScope.launch(ioDispatcher) {
+            val importedFileName =
+                ConversationWallpaperStorage.importWallpaperPhoto(
+                    context = context,
+                    sourceUri = sourceUri,
+                    threadKey = canonicalKey,
+                )
+            if (importedFileName == null) {
+                _uiState.update { current ->
+                    current.copy(
+                        actionFeedbackMessage =
+                            resolveText(
+                                R.string.inbox_feedback_chat_wallpaper_photo_error,
+                                "Couldn't load selected photo as wallpaper",
+                            ),
+                    )
+                }
+                return@launch
+            }
+            var previousPhotoFile: String? = null
+            lateinit var updatedWallpaper: ChatWallpaperConfig
+            _uiState.update { current ->
+                previousPhotoFile = current.chatWallpaper.photoFileName
+                updatedWallpaper =
+                    ChatWallpaperConfig.photo(
+                        fileName = importedFileName,
+                        dimInDarkTheme = current.chatWallpaper.dimInDarkTheme,
+                        dimAmount = current.chatWallpaper.sanitizedDimAmount,
+                    )
+                current.copy(
+                    chatWallpaper = updatedWallpaper,
+                    actionFeedbackMessage =
+                        resolveText(R.string.inbox_feedback_chat_wallpaper_updated, "Wallpaper updated"),
+                )
+            }
+            appMetadataDao?.upsertValue(
+                key = metadataKey,
+                value = updatedWallpaper.toStorageJson(),
+                nowMillis = nowMillis,
+            )
+            val obsoletePhotoFile = previousPhotoFile?.takeIf { it != importedFileName }
+            if (obsoletePhotoFile != null) {
+                ConversationWallpaperStorage.deletePhotoFile(context, obsoletePhotoFile)
+            }
+        }
+    }
+
+    fun resetChatWallpaper(nowMillis: Long = System.currentTimeMillis()) {
+        setChatWallpaper(wallpaper = ChatWallpaperConfig.DEFAULT, nowMillis = nowMillis)
+    }
+
     fun setThreadAutoDeleteWindow(
         window: ThreadAutoDeleteWindow,
         nowMillis: Long = System.currentTimeMillis(),
@@ -7310,6 +7419,7 @@ class LiveConversationViewModel(
                 isChatMuted = restored.isMuted,
                 chatNotificationMode = restored.notificationMode,
                 chatThemeColor = restored.themeColor,
+                chatWallpaper = restored.wallpaper,
                 threadAutoDeleteWindow = restored.autoDeleteWindow,
                 showIphoneReactionsAsEmoji = restored.showIphoneReactionsAsEmoji,
                 activeUnansweredNudge = evaluatedNudge,
@@ -7359,11 +7469,13 @@ class LiveConversationViewModel(
             }
         val modeKey = buildChatNotificationModeMetadataKey(nudgeThreadKey)
         val themeColorKey = buildChatThemeColorMetadataKey(canonicalKey)
+        val wallpaperKey = buildChatWallpaperMetadataKey(canonicalKey)
         val metadataKeys =
             collectRestoredChatMetadataKeys(
                 snoozeCandidateKeys = snoozeCandidateKeys,
                 modeKey = modeKey,
                 themeColorKey = themeColorKey,
+                wallpaperKey = wallpaperKey,
                 nudgeThreadKey = nudgeThreadKey,
                 canonicalKey = canonicalKey,
             )
@@ -7378,6 +7490,7 @@ class LiveConversationViewModel(
             canonicalKey = canonicalKey,
             modeKey = modeKey,
             themeColorKey = themeColorKey,
+            wallpaperKey = wallpaperKey,
             metadataKeys = metadataKeys,
         )
     }
@@ -7394,6 +7507,7 @@ class LiveConversationViewModel(
         canonicalKey: String,
         modeKey: String,
         themeColorKey: String,
+        wallpaperKey: String,
         metadataKeys: Set<String>,
     ): RestoredChatSettings =
         coroutineScope {
@@ -7424,6 +7538,7 @@ class LiveConversationViewModel(
                     )
                 } ?: ChatNotificationMode.fromStorageValue(metadataByKey[modeKey])
             val themeColor = ChatThemeColor.fromStorageValue(metadataByKey[themeColorKey])
+            val restoredWallpaper = resolveRestoredWallpaper(metadataByKey[wallpaperKey])
             buildRestoredChatSettings(
                 nudgeThreadKey = nudgeThreadKey,
                 canonicalKey = canonicalKey,
@@ -7433,16 +7548,19 @@ class LiveConversationViewModel(
                 triageArchived = triageArchived,
                 mode = mode,
                 themeColor = themeColor,
+                wallpaper = restoredWallpaper,
                 autoDeleteWindow = autoDeleteWindow,
                 metadataByKey = metadataByKey,
                 nowMillis = nowMillis,
             )
         }
 
+    @Suppress("LongParameterList")
     private fun collectRestoredChatMetadataKeys(
         snoozeCandidateKeys: List<String>,
         modeKey: String,
         themeColorKey: String,
+        wallpaperKey: String,
         nudgeThreadKey: String,
         canonicalKey: String,
     ): Set<String> =
@@ -7450,6 +7568,7 @@ class LiveConversationViewModel(
             addAll(snoozeCandidateKeys)
             add(modeKey)
             add(themeColorKey)
+            add(wallpaperKey)
             add(PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI)
             add(PREF_UNANSWERED_NUDGES_ENABLED)
             if (nudgeThreadKey.isNotBlank()) add(buildUnansweredNudgeMetadataKey(nudgeThreadKey))
@@ -7513,6 +7632,7 @@ class LiveConversationViewModel(
         triageArchived: Boolean,
         mode: ChatNotificationMode,
         themeColor: ChatThemeColor,
+        wallpaper: ChatWallpaperConfig = ChatWallpaperConfig.DEFAULT,
         autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
         metadataByKey: Map<String, String?>,
         nowMillis: Long = System.currentTimeMillis(),
@@ -7534,6 +7654,7 @@ class LiveConversationViewModel(
             isMuted = activeSnoozeUntil != null || (effectivePref?.isEffectivelyMutedAt(nowMillis) == true) || triageMuted,
             notificationMode = mode,
             themeColor = themeColor,
+            wallpaper = wallpaper,
             autoDeleteWindow = autoDeleteWindow,
             showIphoneReactionsAsEmoji = parseShowIphoneReactionsPreference(metadataByKey[PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI]),
             unansweredNudgesEnabled = parseUnansweredNudgesPreference(metadataByKey[PREF_UNANSWERED_NUDGES_ENABLED]),
@@ -7563,6 +7684,7 @@ class LiveConversationViewModel(
         val isMuted: Boolean,
         val notificationMode: ChatNotificationMode,
         val themeColor: ChatThemeColor,
+        val wallpaper: ChatWallpaperConfig = ChatWallpaperConfig.DEFAULT,
         val autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
         val showIphoneReactionsAsEmoji: Boolean = true,
         val unansweredNudgesEnabled: Boolean = true,
@@ -7572,6 +7694,16 @@ class LiveConversationViewModel(
     )
 
     private fun buildChatThemeColorMetadataKey(threadKey: String): String = "$CHAT_THEME_COLOR_METADATA_PREFIX$threadKey"
+
+    private fun buildChatWallpaperMetadataKey(threadKey: String): String = "$CHAT_WALLPAPER_METADATA_PREFIX$threadKey"
+
+    private fun resolveRestoredWallpaper(raw: String?): ChatWallpaperConfig {
+        val parsed = ChatWallpaperConfig.fromStorageJson(raw)
+        if (parsed.kind != ChatWallpaperKind.PHOTO) return parsed
+        val context = appContext ?: return parsed
+        val resolvedFile = ConversationWallpaperStorage.resolvePhotoFile(context, parsed.photoFileName)
+        return if (resolvedFile != null) parsed else ChatWallpaperConfig.DEFAULT
+    }
 
     private fun resolveCanonicalNotificationThreadKey(
         threadId: Long,
@@ -7640,6 +7772,7 @@ class LiveConversationViewModel(
         private const val CHAT_SNOOZE_METADATA_PREFIX = "chat_snooze:"
         private const val CHAT_NOTIF_MODE_METADATA_PREFIX = "chat_notif_mode:"
         private const val CHAT_THEME_COLOR_METADATA_PREFIX = "chat_theme_color:"
+        internal const val CHAT_WALLPAPER_METADATA_PREFIX = "chat_wallpaper:"
         private const val THREAD_GALLERY_MAX_MESSAGES = 500
         private const val BLOCK_RULE_TYPE_SENDER = "SENDER"
         private const val BLOCK_RULE_TYPE_NUMBER = "NUMBER"

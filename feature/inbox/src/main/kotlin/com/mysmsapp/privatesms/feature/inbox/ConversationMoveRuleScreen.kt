@@ -378,6 +378,9 @@ class ConversationActionBridge(
     val onSendScheduledMessageNow: (String) -> Unit,
     val onCancelScheduledMessage: (String) -> Unit,
     val onSelectChatThemeColor: (ChatThemeColor) -> Unit,
+    val onSelectChatWallpaper: ((ChatWallpaperConfig) -> Unit)? = null,
+    val onSelectChatWallpaperPhoto: ((Uri) -> Unit)? = null,
+    val onResetChatWallpaper: (() -> Unit)? = null,
     val onSelectThreadAutoDeleteWindow: ((ThreadAutoDeleteWindow) -> Unit)? = null,
     val onOpenSystemNotificationSettings: (() -> Unit)? = null,
     val onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)? = null,
@@ -495,6 +498,7 @@ data class ConversationMoveUiState(
     val unreadMessageCount: Int = 0,
     val threadId: Long = -1L,
     val chatThemeColor: ChatThemeColor = ChatThemeColor.DEFAULT,
+    val chatWallpaper: ChatWallpaperConfig = ChatWallpaperConfig.DEFAULT,
     val threadAutoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
     val recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
     val showIphoneReactionsAsEmoji: Boolean = true,
@@ -1190,6 +1194,13 @@ fun ConversationMoveRuleScreen(
         } else {
             localChatThemeColor ?: state.chatThemeColor
         }
+    val wallpaperController =
+        rememberConversationWallpaperController(
+            threadKey = state.threadHeader.rawSender,
+            stateWallpaper = state.chatWallpaper,
+            bridge = bridge,
+            reportActionFeedback = reportActionFeedback,
+        )
     val resolvedOnSelectThreadAutoDeleteWindow = state.actionBridge?.onSelectThreadAutoDeleteWindow
     val effectiveAutoDeleteWindow =
         if (resolvedOnSelectThreadAutoDeleteWindow != null) {
@@ -2504,6 +2515,10 @@ fun ConversationMoveRuleScreen(
             selectedThemeColor = effectiveChatThemeColor,
             onSelectThemeColor = handleSelectChatThemeColor,
             onDismiss = { showChatThemePickerSheet = false },
+            selectedWallpaper = wallpaperController.effectiveWallpaper,
+            onSelectWallpaper = wallpaperController.onSelectWallpaper,
+            onChooseWallpaperPhoto = wallpaperController.onChoosePhoto,
+            onResetWallpaper = wallpaperController.onResetWallpaper,
         )
     }
 
@@ -2803,6 +2818,7 @@ fun ConversationMoveRuleScreen(
                 effectiveSearchOpen = effectiveSearchOpen,
                 effectiveSearchQuery = effectiveSearchQuery,
                 chatBubblePalette = chatBubblePalette,
+                chatWallpaper = wallpaperController.effectiveWallpaper,
                 hasPhishingBanner = hasPhishingBanner,
                 activePhishingBanner = activePhishingBanner,
                 pinchToZoomEnabled = pinchToZoomEnabled,
@@ -3158,6 +3174,7 @@ private fun ConversationMessageTimelineViewport(
     effectiveSearchOpen: Boolean,
     effectiveSearchQuery: String,
     chatBubblePalette: ResolvedChatBubblePalette?,
+    chatWallpaper: ChatWallpaperConfig = ChatWallpaperConfig.DEFAULT,
     hasPhishingBanner: Boolean,
     activePhishingBanner: PhishingBanner?,
     pinchToZoomEnabled: Boolean,
@@ -3330,7 +3347,13 @@ private fun ConversationMessageTimelineViewport(
     val isGroupMmsThread = state.isGroupMmsThread
     val dateLabel = state.dateLabel
 
+    val hasActiveWallpaper = !chatWallpaper.isDefault
+
     Box(modifier = modifier) {
+        ConversationWallpaperLayer(
+            wallpaper = chatWallpaper,
+            modifier = Modifier.fillMaxSize(),
+        )
         when {
             state.isInitialLoading && state.messages.isEmpty() -> {
                 ConversationLoadingSkeleton(
@@ -3418,6 +3441,7 @@ private fun ConversationMessageTimelineViewport(
                             is ConversationTimelineItem.DayHeader -> {
                                 ConversationDateSeparator(
                                     label = timelineItem.label,
+                                    hasWallpaper = hasActiveWallpaper,
                                     modifier =
                                         Modifier.padding(
                                             top = if (timelineItem.isFirst) 2.dp else 16.dp,
@@ -4839,6 +4863,7 @@ private fun resolveMessageTopGapDp(
 @Composable
 private fun ConversationDateSeparator(
     label: String,
+    hasWallpaper: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -4857,12 +4882,13 @@ private fun ConversationDateSeparator(
             color = colors.surfaceContainerHigh,
             shape = CircleShape,
             border = BorderStroke(1.dp, controlBorder),
+            shadowElevation = if (hasWallpaper) 1.dp else 0.dp,
             modifier = Modifier.testTag("conversation_date_separator"),
         ) {
             Text(
                 text = displayLabel,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurfaceVariant,
+                color = if (hasWallpaper) colors.onSurface else colors.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -9047,7 +9073,7 @@ private fun formatThreadDateSeparator(
     }
 }
 
-private fun extractSenderInitials(
+internal fun extractSenderInitials(
     rawSender: String,
     locale: Locale = Locale.getDefault(),
 ): String? {
