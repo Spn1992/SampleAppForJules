@@ -119,34 +119,6 @@ class PreparedStreamingRestore<S>
         }
     }
 
-fun interface BackupArchiveRestorer<T> {
-    /**
-     * Invoked ONLY after Pass 1 has authenticated 100% of ciphertext segments and Tink's final
-     * end-of-stream tag in RAM, and runs inside a reversible transaction during Pass 2.
-     */
-    @Throws(IOException::class)
-    fun applyVerifiedArchive(
-        verifiedArchiveStream: InputStream,
-        metadata: RestoredBackupMetadata,
-    ): T
-}
-
-/**
- * Reversible transaction boundary (e.g., Room `runInTransaction` + Telephony rollback) wrapping
- * Pass 2 of [StreamingBackupEngine.restoreBackup]. If Pass 2 detects a byte-count or SHA-256
- * mismatch caused by external ciphertext mutation, throwing aborts and rolls back all writes.
- */
-interface RestoreTransactionRunner {
-    fun <T> runInTransaction(block: () -> T): T
-
-    companion object {
-        val NO_OP: RestoreTransactionRunner =
-            object : RestoreTransactionRunner {
-                override fun <T> runInTransaction(block: () -> T): T = block()
-            }
-    }
-}
-
 /**
  * Coroutine-friendly reversible transaction boundary (e.g., Room `withTransaction`) wrapping Pass 2
  * of [PreparedStreamingRestore.executePass2Suspend]. Any midway I/O error, cancellation, or
@@ -362,7 +334,8 @@ class StreamingBackupEngine(
      * Decrypts [encryptedInputStream] through Tink `StreamingAead` and invokes [reader], draining
      * any unread trailing bytes so Tink authenticates the final EOF segment tag before returning.
      * Suitable for read-only manifest inspection (e.g., mark-and-sweep GC); MUST NOT be used for
-     * database writes (use [restoreBackup] with staging verification for writes).
+     * database writes (use [beginRestorePass1Suspend] and
+     * [PreparedStreamingRestore.executePass2Suspend] with staging verification for writes).
      */
     @Throws(IOException::class, GeneralSecurityException::class)
     fun <T> readAuthenticatedStream(
@@ -387,154 +360,6 @@ class StreamingBackupEngine(
                 }
                 result
             }
-    }
-
-    /**
-     * Zero-disk-plaintext two-pass streaming restore:
-     *
-     * - **Pass 1**: Reads directly from ciphertext (caching ONLY encrypted `.psmsbak` bytes in
-     *   `ciphertext-cache-*.tmp` for cloud stores; zero temporary files for local SAF), verifies
-     *   every 1 MiB segment and final EOF tag through `StreamingAead.newDecryptingStream`, and
-     *   computes the expected `SHA-256` digest and plaintext byte count strictly in RAM.
-     * - **Pass 2**: Re-opens the ciphertext stream, verifies header equality and `HMAC_SHA256_256BITTAG`
-     *   via [DualSlotEnvelopeManager], streams decrypted bytes directly into [restorer] inside
-     *   [transactionRunner], and verifies exact byte count and `SHA-256` match before the
-     *   transaction commits.
-     * - Zeroizes [BackupUnlockCredential.Passphrase] buffers in `finally`.
-     */
-    @Throws(IOException::class, GeneralSecurityException::class)
-    fun <T> restoreBackup(
-        sourceStore: BackupArtifactStore,
-        credential: BackupUnlockCredential,
-        stagingDirectory: File,
-        expectedPlaintextSha256Hex: String? = null,
-        transactionRunner: RestoreTransactionRunner = RestoreTransactionRunner.NO_OP,
-        restorer: BackupArchiveRestorer<T>,
-    ): T {
-        var cloudCiphertextCache: File? = null
-        try {
-            enforceTransportPolicy(sourceStore)
-
-            // For cloud stores, cache ONLY encrypted .psmsbak ciphertext bytes so Pass 1 and Pass 2
-            // avoid double network downloads while never writing any decrypted plaintext to disk.
-            if (sourceStore.storageKind == BackupStorageKind.GOOGLE_DRIVE_APPDATA) {
-                stagingDirectory.mkdirs()
-                val cacheFile = File(stagingDirectory, "$CIPHERTEXT_CACHE_PREFIX${UUID.randomUUID()}$TMP_SUFFIX")
-                cloudCiphertextCache = cacheFile
-                val copyBuffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
-                try {
-                    sourceStore.openInputStream().use { remoteCiphertext ->
-                        FileOutputStream(cacheFile, false).use { cacheOut ->
-                            FileDescriptorSyncHelper.truncateToZero(cacheOut.fd, cacheOut)
-                            while (true) {
-                                val read = remoteCiphertext.read(copyBuffer)
-                                if (read < 0) break
-                                if (read == 0) continue
-                                cacheOut.write(copyBuffer, 0, read)
-                            }
-                            cacheOut.flush()
-                            FileDescriptorSyncHelper.fsync(cacheOut.fd)
-                        }
-                    }
-                } finally {
-                    SecretMemory.zeroize(copyBuffer)
-                }
-            }
-
-            val openCiphertextStream: () -> InputStream = {
-                val cached = cloudCiphertextCache
-                if (cached != null) FileInputStream(cached) else sourceStore.openInputStream()
-            }
-
-            // Pass 1: Authenticate every 1 MiB segment + final EOF tag + SHA-256 in RAM (zero plaintext on disk).
-            val pass1Header: BackupEnvelopeHeader
-            val pass1Opened: OpenedBackupEnvelope
-            val pass1PlaintextBytes: Long
-            val pass1Sha256: ByteArray
-            val pass1Sha256Hex: String
-
-            val pass1Buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
-            try {
-                openCiphertextStream().use { encryptedStream ->
-                    pass1Header = BackupEnvelopeHeader.readFrom(encryptedStream)
-                    pass1Opened = unlockEnvelope(pass1Header, credential)
-                    zeroizeCredentialIfPassphrase(credential)
-                    val digestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
-                    var plaintextBytes = 0L
-
-                    pass1Opened.streamingAead
-                        .newDecryptingStream(encryptedStream, pass1Opened.associatedData)
-                        .use { decryptingStream ->
-                            while (true) {
-                                val read = decryptingStream.read(pass1Buffer)
-                                if (read < 0) break
-                                if (read == 0) continue
-                                digestCalculator.update(pass1Buffer, 0, read)
-                                plaintextBytes += read
-                            }
-                        }
-
-                    pass1PlaintextBytes = plaintextBytes
-                    pass1Sha256 = digestCalculator.digest()
-                    pass1Sha256Hex = pass1Sha256.toHexLower()
-                }
-            } finally {
-                SecretMemory.zeroize(pass1Buffer)
-            }
-
-            if (expectedPlaintextSha256Hex != null &&
-                !SecretMemory.constantTimeEquals(
-                    expectedPlaintextSha256Hex.lowercase().encodeToByteArray(),
-                    pass1Sha256Hex.encodeToByteArray(),
-                )
-            ) {
-                throw GeneralSecurityException(
-                    "Restore verification failed: decrypted archive SHA-256 does not match expected checksum",
-                )
-            }
-
-            val metadata =
-                RestoredBackupMetadata(
-                    backupId = pass1Header.backupId,
-                    createdAtEpochMillis = pass1Header.createdAtEpochMillis,
-                    unlockedSlot = pass1Opened.unlockedSlot,
-                    plaintextByteCount = pass1PlaintextBytes,
-                    plaintextSha256Hex = pass1Sha256Hex,
-                )
-
-            // Pass 2: Re-open ciphertext, confirm constant-time header byte equality, reuse the unlocked
-            // Pass 1 envelope, and stream directly into BackupArchiveRestorer inside a reversible transaction.
-            return transactionRunner.runInTransaction {
-                openCiphertextStream().use { pass2CiphertextStream ->
-                    val pass2Header = BackupEnvelopeHeader.readFrom(pass2CiphertextStream)
-                    if (!SecretMemory.constantTimeEquals(pass1Header.rawHeaderBytes, pass2Header.rawHeaderBytes)) {
-                        throw GeneralSecurityException(
-                            "Pass 2 restore aborted: backup envelope header mutated between Pass 1 and Pass 2",
-                        )
-                    }
-                    pass1Opened.streamingAead
-                        .newDecryptingStream(pass2CiphertextStream, pass1Opened.associatedData)
-                        .use { pass2DecryptingStream ->
-                            val verifyingStream =
-                                Pass2VerifyingInputStream(
-                                    delegate = pass2DecryptingStream,
-                                    expectedPlaintextBytes = pass1PlaintextBytes,
-                                    expectedPlaintextSha256 = pass1Sha256,
-                                )
-                            val result = restorer.applyVerifiedArchive(verifyingStream, metadata)
-                            verifyingStream.finishAndVerify()
-                            result
-                        }
-                }
-            }
-        } finally {
-            zeroizeCredentialIfPassphrase(credential)
-            cloudCiphertextCache?.let { cacheFile ->
-                if (cacheFile.exists()) {
-                    cacheFile.delete()
-                }
-            }
-        }
     }
 
     /**
