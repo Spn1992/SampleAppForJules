@@ -20,10 +20,15 @@ internal class WrappedTinkAeadKeysetStore(
     private val wrappingKeyProvider: () -> SecretKey,
     private val onCorruptedKeyset: (() -> Unit)? = null,
 ) {
+    private data class CachedAead(
+        val stamp: FileStamp,
+        val aead: Aead,
+    )
+
     private val lock = Any()
 
     @Volatile
-    private var cachedAead: Aead? = null
+    private var cachedAead: CachedAead? = null
 
     fun invalidateCache() {
         synchronized(lock) {
@@ -32,9 +37,10 @@ internal class WrappedTinkAeadKeysetStore(
     }
 
     fun getOrCreateAead(): Aead {
-        cachedAead?.let { return it }
+        findValidCachedAead(readFileStamp(keysetFile))?.let { return it }
         return synchronized(lock) {
-            cachedAead?.let { return it }
+            findValidCachedAead(readFileStamp(keysetFile))?.let { return it }
+            cachedAead = null
             TinkInitializer.ensureRegistered()
             val wrappingKey = wrappingKeyProvider()
 
@@ -46,9 +52,15 @@ internal class WrappedTinkAeadKeysetStore(
                 }
 
             val aead = resolveAeadPrimitive(handle, wrappingKey)
-            cachedAead = aead
+            cachedAead = readFileStamp(keysetFile)?.let { CachedAead(stamp = it, aead = aead) }
             aead
         }
+    }
+
+    private fun findValidCachedAead(currentStamp: FileStamp?): Aead? {
+        if (currentStamp == null) return null
+        val cached = cachedAead ?: return null
+        return if (cached.stamp == currentStamp) cached.aead else null
     }
 
     private fun loadExistingKeyset(wrappingKey: SecretKey): KeysetHandle {
