@@ -22,11 +22,17 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -46,6 +52,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -60,6 +68,7 @@ import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class WaveN16ThreadGalleryStorageAndBulkActionsTest {
     @get:Rule(order = 0)
     val registerComponentActivityRule =
@@ -570,6 +579,255 @@ class WaveN16ThreadGalleryStorageAndBulkActionsTest {
             assertEquals(0, remainingMmsMeta.single().attachmentCount)
             assertEquals(0, remainingMmsMeta.single().mmsPhotoCount)
         }
+
+    @Test
+    fun deleteSelectedGalleryMmsParts_preservesIndexPinsAndStarsWhenParentDeletionReturnsZero() =
+        runBlocking {
+            val attachmentOnlyPart = ThreadMmsPart(20L, Uri.parse("content://mms/part/20"), "image/jpeg", "only.jpg")
+            val attachmentOnlyRecord = buildGalleryMmsRecord(providerId = 80L, body = "", parts = listOf(attachmentOnlyPart))
+            seedProviderBackedMmsMetaAndFts(providerId = 80L, previewSummary = "Photo", searchableBody = "Photo")
+            seedPinAndStar(threadId = 7L, messageId = "mms:80", previewText = "Photo", timestampMs = 1_700_000_080_000L)
+
+            val deletedUris = mutableListOf<Uri>()
+            val vm =
+                createGalleryMmsReconciliationViewModel(
+                    records = listOf(attachmentOnlyRecord),
+                    mmsPartDeleter = { uri ->
+                        deletedUris += uri
+                        if (uri == Uri.parse("content://mms/80")) 0 else 1
+                    },
+                )
+
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 7L)
+            vm.openThreadGallery()
+            assertEquals(
+                "mms:80",
+                vm.uiState.value.pinnedMessage
+                    ?.messageId,
+            )
+            assertTrue("mms:80" in vm.uiState.value.starredMessageIds)
+
+            val result = vm.deleteSelectedGalleryMmsParts(listOf(attachmentOnlyPart))
+            assertEquals(1, result.deletedCount)
+            assertTrue(Uri.parse("content://mms/80") in deletedUris)
+            assertTrue(result.deletedParentMmsMessageIds.isEmpty())
+
+            assertEquals(
+                listOf("mms:80"),
+                vm.uiState.value.messages
+                    .map { it.sms.messageId },
+            )
+            assertEquals(
+                "mms:80",
+                vm.uiState.value.pinnedMessage
+                    ?.messageId,
+            )
+            assertTrue("mms:80" in vm.uiState.value.starredMessageIds)
+
+            val remainingMeta =
+                db.boundedMessageQueryDao().getProviderBackedByProtocolAndProviderIds(
+                    protocol = MessageProtocol.MMS,
+                    providerIds = listOf(80L),
+                )
+            assertEquals(listOf(80L), remainingMeta.map { it.providerMessageId })
+            val remainingFts = db.boundedMessageQueryDao().searchProviderBackedFtsPage(ftsQuery = "Photo", limit = 10)
+            assertEquals(listOf(80L), remainingFts.map { it.providerMessageId })
+            assertNotNull(db.pinnedMessageDao().getPinnedMessage(7L))
+            assertTrue(db.starredMessageDao().isStarred("mms:80"))
+        }
+
+    @Test
+    fun deleteSelectedGalleryMmsParts_cleansUpPinnedAndStarredStateWhenParentDeletionSucceeds() =
+        runBlocking {
+            val attachmentOnlyPart = ThreadMmsPart(20L, Uri.parse("content://mms/part/20"), "image/jpeg", "only.jpg")
+            val captionedPart = ThreadMmsPart(21L, Uri.parse("content://mms/part/21"), "image/jpeg", "captioned.jpg")
+            val attachmentOnlyRecord = buildGalleryMmsRecord(providerId = 80L, body = "", parts = listOf(attachmentOnlyPart))
+            val captionedRecord =
+                buildGalleryMmsRecord(providerId = 81L, body = "Keep this caption", parts = listOf(captionedPart))
+            seedProviderBackedMmsMetaAndFts(providerId = 80L, previewSummary = "Photo", searchableBody = "Photo")
+            seedProviderBackedMmsMetaAndFts(
+                providerId = 81L,
+                previewSummary = "Keep this caption",
+                searchableBody = "Keep this caption",
+            )
+            seedPinAndStar(threadId = 7L, messageId = "mms:80", previewText = "Photo", timestampMs = 1_700_000_080_000L)
+            db.starredMessageDao().star(
+                StarredMessageEntity(messageId = "mms:81", starredAtEpochMillis = 1_700_000_081_000L),
+            )
+
+            val vm =
+                createGalleryMmsReconciliationViewModel(
+                    records = listOf(attachmentOnlyRecord, captionedRecord),
+                    mmsPartDeleter = { 1 },
+                )
+
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 7L)
+            vm.openThreadGallery()
+            assertEquals(
+                "mms:80",
+                vm.uiState.value.pinnedMessage
+                    ?.messageId,
+            )
+            assertEquals(setOf("mms:80", "mms:81"), vm.uiState.value.starredMessageIds)
+
+            val result = vm.deleteSelectedGalleryMmsParts(listOf(attachmentOnlyPart))
+            assertEquals(1, result.deletedCount)
+            assertEquals(setOf("mms:80"), result.deletedParentMmsMessageIds)
+
+            assertEquals(
+                listOf("mms:81"),
+                vm.uiState.value.messages
+                    .map { it.sms.messageId },
+            )
+            assertNull(vm.uiState.value.pinnedMessage)
+            assertEquals(setOf("mms:81"), vm.uiState.value.starredMessageIds)
+
+            val remainingMeta =
+                db.boundedMessageQueryDao().getProviderBackedByProtocolAndProviderIds(
+                    protocol = MessageProtocol.MMS,
+                    providerIds = listOf(80L, 81L),
+                )
+            assertEquals(listOf(81L), remainingMeta.map { it.providerMessageId })
+            val remainingFts = db.boundedMessageQueryDao().searchProviderBackedFtsPage(ftsQuery = "Photo", limit = 10)
+            assertTrue(remainingFts.isEmpty())
+            assertNull(db.pinnedMessageDao().getPinnedMessage(7L))
+            assertFalse(db.starredMessageDao().isStarred("mms:80"))
+            assertTrue(db.starredMessageDao().isStarred("mms:81"))
+        }
+
+    private fun buildGalleryMmsRecord(
+        providerId: Long,
+        body: String,
+        parts: List<ThreadMmsPart>,
+    ): ThreadSmsRecord =
+        ThreadSmsRecord(
+            providerId = providerId,
+            threadId = 7L,
+            address = "+919820144120",
+            body = body,
+            timestampEpochMs = 1_700_000_000_000L + providerId * 1_000L,
+            smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            subId = 1,
+            isRead = true,
+            isMms = true,
+            mmsParts = parts,
+        )
+
+    private suspend fun seedProviderBackedMmsMetaAndFts(
+        providerId: Long,
+        previewSummary: String,
+        searchableBody: String,
+    ) {
+        val vaultDao = db.vaultTrashDao()
+        val timestampMs = 1_700_000_000_000L + providerId * 1_000L
+        val rowId =
+            vaultDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 7L,
+                    address = "+919820144120",
+                    protocol = MessageProtocol.MMS,
+                    providerMessageId = providerId,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = timestampMs,
+                    isRead = true,
+                    attachmentCount = 1,
+                    mmsPhotoCount = 1,
+                    displayTitle = "+919820144120",
+                    previewSummary = previewSummary,
+                    createdAtMillis = timestampMs,
+                    updatedAtMillis = timestampMs,
+                ),
+            )
+        vaultDao.upsertFtsEntry(
+            MessageSearchFtsEntity(
+                rowId = rowId,
+                senderAddress = "+919820144120",
+                displayTitle = "+919820144120",
+                searchableBody = searchableBody,
+            ),
+        )
+    }
+
+    private suspend fun seedPinAndStar(
+        threadId: Long,
+        messageId: String,
+        previewText: String,
+        timestampMs: Long,
+    ) {
+        db.pinnedMessageDao().pinMessage(
+            PinnedMessageEntity(
+                threadId = threadId,
+                messageId = messageId,
+                previewText = previewText,
+                messageTimestampEpochMillis = timestampMs,
+                pinnedAtEpochMillis = timestampMs + 100L,
+            ),
+        )
+        db.starredMessageDao().star(
+            StarredMessageEntity(
+                messageId = messageId,
+                starredAtEpochMillis = timestampMs + 200L,
+            ),
+        )
+    }
+
+    private fun createGalleryMmsReconciliationViewModel(
+        records: List<ThreadSmsRecord>,
+        mmsPartDeleter: suspend (Uri) -> Int,
+    ): LiveConversationViewModel {
+        val repo =
+            object : TelephonyThreadRepository {
+                override suspend fun loadMessagesForThread(
+                    threadId: Long,
+                    fallbackAddress: String?,
+                ): List<ThreadSmsRecord> = records
+
+                override suspend fun loadMessagesPageForThread(
+                    threadId: Long,
+                    fallbackAddress: String?,
+                    beforeTimestampEpochMs: Long?,
+                    pageSize: Int,
+                    beforeCursor: ThreadMessageCursor?,
+                ): ThreadMessagePage = ThreadMessagePage(records = records, hasMoreOlder = false)
+
+                override suspend fun resolveThreadId(address: String): Long = 7L
+
+                override suspend fun markThreadAsRead(
+                    threadId: Long,
+                    fallbackAddress: String?,
+                ): Int = 0
+
+                override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
+            }
+        return LiveConversationViewModel(
+            scopedInboxRepository = scopedRepository,
+            offlinePassbookRepository = offlinePassbookRepository,
+            telephonyThreadRepository = repo,
+            outboundSmsCustodyHandler = outboundHandler,
+            smsRoleController =
+                object : SmsRoleController {
+                    override val packageName: String = "com.mysmsapp.privatesms"
+                    override val sdkInt: Int = 34
+
+                    override fun isSmsRoleAvailable(): Boolean = true
+
+                    override fun isSmsRoleHeld(): Boolean = true
+
+                    override fun isNotificationsPermissionGranted(): Boolean = true
+
+                    override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                    override fun createAppInfoSettingsIntent(): Intent = Intent()
+                },
+            starredMessageDao = db.starredMessageDao(),
+            ioDispatcher = Dispatchers.Unconfined,
+            draftSaveDebounceMs = 0L,
+            boundedMessageQueryDao = db.boundedMessageQueryDao(),
+            mmsPartSizeResolver = { 1024L },
+            mmsPartDeleter = mmsPartDeleter,
+            pinnedMessageDao = db.pinnedMessageDao(),
+        )
+    }
 
     @Test
     fun exportMmsPartsToZipUri_streamsDeduplicatedEntriesCleanly() =

@@ -76,6 +76,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.DefaultSystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.MessageDeletionCleanupCoordinator
 import com.mysmsapp.privatesms.core.telephony.OutboundDeliveryState
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -240,6 +241,7 @@ class LiveConversationViewModel(
     private val vaultTrashDao: VaultTrashDao? = null,
     private val threadAutoDeleteDao: ThreadAutoDeleteDao? = null,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
+    private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -276,6 +278,7 @@ class LiveConversationViewModel(
         vaultTrashDao: VaultTrashDao,
         threadAutoDeleteDao: ThreadAutoDeleteDao,
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
+        deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -311,6 +314,7 @@ class LiveConversationViewModel(
         vaultTrashDao = vaultTrashDao,
         threadAutoDeleteDao = threadAutoDeleteDao,
         systemCapabilityCoordinator = systemCapabilityCoordinator,
+        deletionCleanupCoordinator = deletionCleanupCoordinator,
     )
 
     private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
@@ -320,6 +324,13 @@ class LiveConversationViewModel(
                 smsRoleController = smsRoleController,
                 exactAlarmCapability = exactAlarmCapability,
                 ioDispatcher = ioDispatcher,
+            )
+
+    private val effectiveDeletionCleanupCoordinator: MessageDeletionCleanupCoordinator =
+        deletionCleanupCoordinator
+            ?: MessageDeletionCleanupCoordinator(
+                pinnedMessageDao = pinnedMessageDao,
+                starredMessageDao = starredMessageDao,
             )
 
     private var observeJob: Job? = null
@@ -5336,6 +5347,8 @@ class LiveConversationViewModel(
         val dao = customFolderDao ?: return
         val normalized = trimmed.lowercase(Locale.ROOT)
         val existing = dao.getByNormalizedName(normalized)
+        val sortOrder =
+            existing?.sortOrder ?: ((dao.getAllFolders().maxOfOrNull { it.sortOrder } ?: -1) + 1)
         dao.upsertFolder(
             CustomFolderEntity(
                 folderId = existing?.folderId ?: "folder_${UUID.randomUUID().toString().take(8)}",
@@ -5343,6 +5356,9 @@ class LiveConversationViewModel(
                 normalizedName = normalized,
                 createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
                 updatedAtEpochMillis = nowMillis,
+                iconKey = existing?.iconKey,
+                accentColorKey = existing?.accentColorKey,
+                sortOrder = sortOrder,
             ),
         )
     }
@@ -6259,6 +6275,11 @@ class LiveConversationViewModel(
                     )
                 }
             }
+            if (deletedParents.isNotEmpty()) {
+                runCatching {
+                    effectiveDeletionCleanupCoordinator.cleanupDeletedMessages(deletedParents)
+                }.onFailure { if (it is CancellationException) throw it }
+            }
         }
         return deletedParents
     }
@@ -6303,7 +6324,7 @@ class LiveConversationViewModel(
                     ?: appContext?.contentResolver?.delete(parentUri, null, null)
                     ?: 0
             }.onFailure { if (it is CancellationException) throw it }.getOrDefault(0)
-        if (meta != null) {
+        if (deletedRows > 0 && meta != null) {
             runCatching {
                 boundedMessageQueryDao?.deleteProviderBackedMmsMetaAndFts(meta.messageMetaId)
             }.onFailure { if (it is CancellationException) throw it }
@@ -6363,6 +6384,10 @@ class LiveConversationViewModel(
                 deletedPartUris = deletedUris,
                 deletedParentMmsMessageIds = deletedParentMmsMessageIds,
             )
+        val pinnedJumpTargetId = (pendingJumpTarget as? PendingJumpTarget.PinnedMessage)?.targetId
+        if (pinnedJumpTargetId != null && pinnedJumpTargetId in deletedParentMmsMessageIds) {
+            pendingJumpTarget = null
+        }
         _uiState.update { current ->
             val updatedGallery = pruneGalleryContent(current.threadGalleryContent, deletedUris, deletedParentMmsMessageIds)
             val updatedMmsMeta =
@@ -6371,10 +6396,14 @@ class LiveConversationViewModel(
                     .mapValues { (_, meta) ->
                         meta.copy(parts = meta.parts.filterNot { it.partUri.toString() in deletedUris })
                     }
+            val updatedPinnedMessage =
+                current.pinnedMessage?.takeUnless { it.messageId in deletedParentMmsMessageIds }
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in deletedParentMmsMessageIds },
                 mmsMetaByMessageId = updatedMmsMeta,
                 outboundMetaByMessageId = current.outboundMetaByMessageId.filterKeys { it !in deletedParentMmsMessageIds },
+                pinnedMessage = updatedPinnedMessage,
+                starredMessageIds = current.starredMessageIds - deletedParentMmsMessageIds,
                 threadGalleryContent = updatedGallery,
             )
         }

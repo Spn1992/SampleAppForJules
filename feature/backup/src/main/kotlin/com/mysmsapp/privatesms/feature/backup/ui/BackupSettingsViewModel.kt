@@ -750,6 +750,17 @@ class BackupSettingsViewModel
                     showConversationPickerSheet = true,
                     conversationSearchQuery = "",
                     isLoadingConversations = preEstimator != null,
+                    conversationLoadError = null,
+                )
+            }
+            loadAvailableConversations()
+        }
+
+        fun onRetryLoadConversations() {
+            _uiState.update {
+                it.copy(
+                    isLoadingConversations = preEstimator != null,
+                    conversationLoadError = null,
                 )
             }
             loadAvailableConversations()
@@ -763,11 +774,21 @@ class BackupSettingsViewModel
             }
             schedulePreBackupEstimateRefresh(_uiState.value.contentSelection, immediate = true)
             if (_uiState.value.showConversationPickerSheet) {
-                _uiState.update { it.copy(isLoadingConversations = preEstimator != null) }
+                _uiState.update {
+                    it.copy(
+                        isLoadingConversations = preEstimator != null,
+                        conversationLoadError = null,
+                    )
+                }
                 loadAvailableConversations()
             } else {
                 conversationPickerJob?.cancel()
-                _uiState.update { it.copy(availableConversations = emptyList()) }
+                _uiState.update {
+                    it.copy(
+                        availableConversations = emptyList(),
+                        conversationLoadError = null,
+                    )
+                }
             }
             if (!canAccessRealVault()) {
                 _uiState.update { state ->
@@ -787,6 +808,12 @@ class BackupSettingsViewModel
         private fun loadAvailableConversations() {
             val estimator = preEstimator ?: return
             conversationPickerJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isLoadingConversations = true,
+                    conversationLoadError = null,
+                )
+            }
             conversationPickerJob =
                 viewModelScope.launch {
                     try {
@@ -798,13 +825,22 @@ class BackupSettingsViewModel
                             it.copy(
                                 availableConversations = conversations,
                                 isLoadingConversations = false,
+                                conversationLoadError = null,
                             )
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
+                        val errorMessage =
+                            resources.resolveString(
+                                R.string.backup_scope_conversation_load_error,
+                                "Couldn't load conversations. Try again.",
+                            )
                         _uiState.update {
-                            it.copy(isLoadingConversations = false)
+                            it.copy(
+                                isLoadingConversations = false,
+                                conversationLoadError = errorMessage,
+                            )
                         }
                     }
                 }
@@ -816,6 +852,7 @@ class BackupSettingsViewModel
                 it.copy(
                     showConversationPickerSheet = false,
                     isLoadingConversations = false,
+                    conversationLoadError = null,
                     conversationSearchQuery = "",
                 )
             }
@@ -829,6 +866,7 @@ class BackupSettingsViewModel
             _uiState.update {
                 it.copy(
                     showConversationPickerSheet = false,
+                    conversationLoadError = null,
                     conversationSearchQuery = "",
                 )
             }

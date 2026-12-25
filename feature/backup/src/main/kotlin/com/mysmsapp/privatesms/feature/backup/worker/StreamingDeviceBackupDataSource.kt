@@ -330,6 +330,9 @@ internal class StreamingDeviceBackupDataSource(
                         normalizedName = entity.normalizedName,
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        iconKey = entity.iconKey,
+                        accentColorKey = entity.accentColorKey,
+                        sortOrder = entity.sortOrder,
                     ),
                 )
             }

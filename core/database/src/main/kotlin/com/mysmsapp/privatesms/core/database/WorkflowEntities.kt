@@ -64,6 +64,12 @@ data class CustomFolderEntity(
     val createdAtEpochMillis: Long,
     @ColumnInfo(name = "updated_at_epoch_millis")
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(name = "icon_key")
+    val iconKey: String? = null,
+    @ColumnInfo(name = "accent_color_key")
+    val accentColorKey: String? = null,
+    @ColumnInfo(name = "sort_order", defaultValue = "0")
+    val sortOrder: Int = 0,
 )
 
 @Entity(
@@ -176,10 +182,10 @@ interface BlockRuleDao {
 
 @Dao
 interface CustomFolderDao {
-    @Query("SELECT * FROM custom_folders ORDER BY display_name COLLATE NOCASE ASC")
+    @Query("SELECT * FROM custom_folders ORDER BY sort_order ASC, display_name COLLATE NOCASE ASC")
     fun observeAllFolders(): Flow<List<CustomFolderEntity>>
 
-    @Query("SELECT * FROM custom_folders ORDER BY display_name COLLATE NOCASE ASC")
+    @Query("SELECT * FROM custom_folders ORDER BY sort_order ASC, display_name COLLATE NOCASE ASC")
     suspend fun getAllFolders(): List<CustomFolderEntity>
 
     @Query("SELECT * FROM custom_folders WHERE normalized_name = :normalizedName LIMIT 1")
@@ -197,6 +203,30 @@ interface CustomFolderDao {
     suspend fun upsertFoldersInTransaction(entities: List<CustomFolderEntity>) {
         if (entities.isNotEmpty()) {
             upsertFolders(entities)
+        }
+    }
+
+    @Query(
+        "UPDATE custom_folders SET sort_order = :sortOrder, updated_at_epoch_millis = :updatedAtEpochMillis " +
+            "WHERE folder_id = :folderId",
+    )
+    suspend fun updateSortOrder(
+        folderId: String,
+        sortOrder: Int,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    @Transaction
+    suspend fun updateSortOrders(
+        orderedFolderIds: List<String>,
+        updatedAtEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        orderedFolderIds.forEachIndexed { index, folderId ->
+            updateSortOrder(
+                folderId = folderId,
+                sortOrder = index,
+                updatedAtEpochMillis = updatedAtEpochMillis,
+            )
         }
     }
 

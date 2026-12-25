@@ -740,6 +740,9 @@ class SettingsViewModel private constructor(
                             CustomFolderSummary(
                                 folderId = folder.folderId,
                                 displayName = folder.displayName,
+                                iconKey = folder.iconKey,
+                                accentColorKey = folder.accentColorKey,
+                                sortOrder = folder.sortOrder,
                             )
                         }
                     }.distinctUntilChanged()
@@ -2766,7 +2769,11 @@ class SettingsViewModel private constructor(
         }
     }
 
-    fun onCreateCustomFolder(folderName: String) {
+    fun onCreateCustomFolder(
+        folderName: String,
+        iconKey: String? = null,
+        accentColorKey: String? = null,
+    ) {
         val trimmed = folderName.trim()
         if (trimmed.isEmpty()) {
             _uiState.update {
@@ -2775,46 +2782,90 @@ class SettingsViewModel private constructor(
             return
         }
         val normalized = trimmed.lowercase(Locale.ROOT)
+        val normalizedIconKey = iconKey?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedAccentKey = accentColorKey?.trim()?.takeIf { it.isNotEmpty() }
         viewModelScope.launch {
-            val duplicateInState =
-                _uiState.value.customFolders.any { it.displayName.trim().equals(trimmed, ignoreCase = true) }
-            val duplicateInDao = customFolderDao?.getByNormalizedName(normalized) != null
-            if (duplicateInState || duplicateInDao) {
-                _uiState.update {
-                    it.copy(
-                        snackbarEvent =
-                            newSnackbarEvent(
-                                context.getString(R.string.settings_status_folder_duplicate_format, trimmed),
-                            ),
-                    )
-                }
+            if (isDuplicateCustomFolderName(normalized = normalized, excludeFolderId = null)) {
+                emitDuplicateFolderSnackbar(trimmed)
                 return@launch
             }
-            val now = System.currentTimeMillis()
-            val newId = "folder_${UUID.randomUUID().toString().take(8)}"
-            if (customFolderDao != null) {
-                customFolderDao.upsertFolder(
-                    CustomFolderEntity(
-                        folderId = newId,
-                        displayName = trimmed,
-                        normalizedName = normalized,
-                        createdAtEpochMillis = now,
-                        updatedAtEpochMillis = now,
-                    ),
-                )
-            } else {
-                _uiState.update { current ->
-                    current.copy(
-                        customFolders =
-                            (current.customFolders + CustomFolderSummary(folderId = newId, displayName = trimmed))
-                                .sortedBy { it.displayName.lowercase(Locale.ROOT) },
-                    )
-                }
-            }
+            persistCreatedCustomFolder(
+                displayName = trimmed,
+                normalizedName = normalized,
+                iconKey = normalizedIconKey,
+                accentColorKey = normalizedAccentKey,
+            )
             _uiState.update {
                 it.copy(
                     snackbarEvent =
                         newSnackbarEvent(context.getString(R.string.settings_status_folder_created_format, trimmed)),
+                )
+            }
+        }
+    }
+
+    private suspend fun isDuplicateCustomFolderName(
+        normalized: String,
+        excludeFolderId: String?,
+    ): Boolean {
+        val duplicateInState =
+            _uiState.value.customFolders.any { other ->
+                other.folderId != excludeFolderId &&
+                    other.displayName.trim().lowercase(Locale.ROOT) == normalized
+            }
+        val conflictingInDao = customFolderDao?.getByNormalizedName(normalized)
+        val duplicateInDao =
+            conflictingInDao != null && conflictingInDao.folderId != excludeFolderId
+        return duplicateInState || duplicateInDao
+    }
+
+    private fun emitDuplicateFolderSnackbar(displayName: String) {
+        _uiState.update {
+            it.copy(
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_folder_duplicate_format, displayName),
+                    ),
+            )
+        }
+    }
+
+    private suspend fun persistCreatedCustomFolder(
+        displayName: String,
+        normalizedName: String,
+        iconKey: String?,
+        accentColorKey: String?,
+    ) {
+        val now = System.currentTimeMillis()
+        val newId = "folder_${UUID.randomUUID().toString().take(8)}"
+        if (customFolderDao != null) {
+            val nextSortOrder =
+                (customFolderDao.getAllFolders().maxOfOrNull { it.sortOrder } ?: -1) + 1
+            customFolderDao.upsertFolder(
+                CustomFolderEntity(
+                    folderId = newId,
+                    displayName = displayName,
+                    normalizedName = normalizedName,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                    iconKey = iconKey,
+                    accentColorKey = accentColorKey,
+                    sortOrder = nextSortOrder,
+                ),
+            )
+        } else {
+            _uiState.update { current ->
+                val nextSortOrder = (current.customFolders.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                current.copy(
+                    customFolders =
+                        current.customFolders +
+                            CustomFolderSummary(
+                                folderId = newId,
+                                displayName = displayName,
+                                iconKey = iconKey,
+                                accentColorKey = accentColorKey,
+                                sortOrder = nextSortOrder,
+                            ),
                 )
             }
         }
@@ -2993,6 +3044,132 @@ class SettingsViewModel private constructor(
                     snackbarEvent =
                         newSnackbarEvent(context.getString(R.string.settings_status_folder_renamed_format, trimmed)),
                 )
+            }
+        }
+    }
+
+    fun onUpdateCustomFolder(
+        folderId: String,
+        oldName: String,
+        newName: String,
+        iconKey: String?,
+        accentColorKey: String?,
+    ) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val normalizedIconKey = iconKey?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedAccentKey = accentColorKey?.trim()?.takeIf { it.isNotEmpty() }
+        viewModelScope.launch {
+            val normalizedOld = oldName.trim().lowercase(Locale.ROOT)
+            val normalizedNew = trimmed.lowercase(Locale.ROOT)
+            val existing = customFolderDao?.getByNormalizedName(normalizedOld)
+            val targetFolderId = existing?.folderId ?: folderId
+            if (isDuplicateCustomFolderName(normalized = normalizedNew, excludeFolderId = targetFolderId)) {
+                emitDuplicateFolderSnackbar(trimmed)
+                return@launch
+            }
+            persistUpdatedCustomFolder(
+                folderId = folderId,
+                existing = existing,
+                newDisplayName = trimmed,
+                normalizedNew = normalizedNew,
+                iconKey = normalizedIconKey,
+                accentColorKey = normalizedAccentKey,
+            )
+            val statusMessage =
+                if (trimmed != oldName) {
+                    context.getString(R.string.settings_status_folder_renamed_format, trimmed)
+                } else {
+                    context.getString(R.string.settings_custom_folder_updated_format, trimmed)
+                }
+            _uiState.update { it.copy(snackbarEvent = newSnackbarEvent(statusMessage)) }
+        }
+    }
+
+    private suspend fun persistUpdatedCustomFolder(
+        folderId: String,
+        existing: CustomFolderEntity?,
+        newDisplayName: String,
+        normalizedNew: String,
+        iconKey: String?,
+        accentColorKey: String?,
+    ) {
+        val dao = customFolderDao
+        if (dao != null && existing != null) {
+            val styledExisting = existing.copy(iconKey = iconKey, accentColorKey = accentColorKey)
+            if (scopedInboxRepository != null && newDisplayName != existing.displayName) {
+                scopedInboxRepository.renameCustomFolderAndRules(
+                    folder = styledExisting,
+                    newDisplayName = newDisplayName,
+                )
+            } else {
+                dao.upsertFolder(
+                    styledExisting.copy(
+                        displayName = newDisplayName,
+                        normalizedName = normalizedNew,
+                        updatedAtEpochMillis = System.currentTimeMillis(),
+                    ),
+                )
+                if (newDisplayName != existing.displayName) {
+                    keywordSortingRulesStore?.renameCustomFolder(
+                        oldFolderName = existing.displayName,
+                        newFolderName = newDisplayName,
+                    )
+                }
+            }
+            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+            return
+        }
+        _uiState.update { current ->
+            current.copy(
+                customFolders =
+                    current.customFolders.map { summary ->
+                        if (summary.folderId == folderId) {
+                            summary.copy(
+                                displayName = newDisplayName,
+                                iconKey = iconKey,
+                                accentColorKey = accentColorKey,
+                            )
+                        } else {
+                            summary
+                        }
+                    },
+            )
+        }
+    }
+
+    fun onMoveCustomFolder(
+        folderId: String,
+        moveUp: Boolean,
+    ) {
+        viewModelScope.launch {
+            val dao = customFolderDao
+            if (dao != null) {
+                val current = dao.getAllFolders()
+                val index = current.indexOfFirst { it.folderId == folderId }
+                val targetIndex = if (moveUp) index - 1 else index + 1
+                if (index < 0 || targetIndex !in current.indices) return@launch
+                val reorderedIds = current.map { it.folderId }.toMutableList()
+                val moved = reorderedIds.removeAt(index)
+                reorderedIds.add(targetIndex, moved)
+                dao.updateSortOrders(
+                    orderedFolderIds = reorderedIds,
+                    updatedAtEpochMillis = System.currentTimeMillis(),
+                )
+            } else {
+                _uiState.update { state ->
+                    val current = state.customFolders
+                    val index = current.indexOfFirst { it.folderId == folderId }
+                    val targetIndex = if (moveUp) index - 1 else index + 1
+                    if (index < 0 || targetIndex !in current.indices) return@update state
+                    val mutable = current.toMutableList()
+                    val moved = mutable.removeAt(index)
+                    mutable.add(targetIndex, moved)
+                    state.copy(
+                        customFolders =
+                            mutable.mapIndexed { order, summary -> summary.copy(sortOrder = order) },
+                    )
+                }
             }
         }
     }

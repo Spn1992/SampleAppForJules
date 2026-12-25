@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -296,9 +298,9 @@ private fun ActiveFilterSummaryChip(
     item: ActiveFilterSummaryItem,
     maxLines: Int,
 ) {
+    val colors = MaterialTheme.colorScheme
     val removeAction = stringResource(R.string.offline_search_remove_filter_action, item.label)
-    PrivateSmsFilterChip(
-        selected = true,
+    PrivateSmsActionChip(
         onClick = item.onRemove,
         trailingIcon = {
             Icon(
@@ -314,6 +316,18 @@ private fun ActiveFilterSummaryChip(
                 overflow = TextOverflow.Ellipsis,
             )
         },
+        colors =
+            AssistChipDefaults.assistChipColors(
+                containerColor = colors.secondaryContainer,
+                labelColor = colors.onSecondaryContainer,
+                trailingIconContentColor = colors.onSecondaryContainer,
+            ),
+        border =
+            AssistChipDefaults.assistChipBorder(
+                enabled = true,
+                borderColor = colors.primary,
+                borderWidth = 1.5.dp,
+            ),
         modifier =
             Modifier
                 .semantics {

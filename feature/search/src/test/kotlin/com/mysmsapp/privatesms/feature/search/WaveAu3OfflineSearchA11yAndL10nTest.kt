@@ -2,6 +2,10 @@ package com.mysmsapp.privatesms.feature.search
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -52,8 +56,13 @@ class WaveAu3OfflineSearchA11yAndL10nTest {
 
         composeRule
             .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
-            .assertCountEquals(3)
-        composeRule.onNodeWithTag("search_active_filter_starred").assertIsDisplayed()
+            .assertCountEquals(0)
+        composeRule
+            .onNodeWithTag("search_active_filter_starred")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
     }
 
     @Test

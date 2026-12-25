@@ -59,6 +59,8 @@ object BackupScopeTestTags {
     const val CONVERSATION_SEARCH_INPUT = "backup_conversation_search_input"
     const val CONVERSATION_ALL_BTN = "backup_conversation_all_btn"
     const val CONVERSATION_APPLY_BTN = "backup_conversation_apply_btn"
+    const val CONVERSATION_ERROR_BOX = "backup_conversation_error_box"
+    const val CONVERSATION_RETRY_BTN = "backup_conversation_retry_btn"
     const val CUSTOM_DATE_DIALOG = "backup_custom_date_dialog"
     const val CUSTOM_DATE_RANGE_PICKER = "backup_custom_date_range_picker"
     const val CUSTOM_DATE_START_CHIP = "backup_custom_date_start_chip"
@@ -322,6 +324,8 @@ internal fun BackupConversationPickerSheet(
     onUpdateSearchQuery: (String) -> Unit,
     onApplySelection: (Set<Long>) -> Unit,
     onDismiss: () -> Unit,
+    errorMessage: String? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     ConversationSelectionPickerSheet(
         items = conversations,
@@ -350,6 +354,8 @@ internal fun BackupConversationPickerSheet(
                 itemTagPrefix = "backup_conversation_item_",
                 allButtonTag = BackupScopeTestTags.CONVERSATION_ALL_BTN,
                 applyButtonTag = BackupScopeTestTags.CONVERSATION_APPLY_BTN,
+                errorBoxTag = BackupScopeTestTags.CONVERSATION_ERROR_BOX,
+                retryButtonTag = BackupScopeTestTags.CONVERSATION_RETRY_BTN,
             ),
         copy =
             ConversationSelectionPickerCopy(
@@ -360,8 +366,11 @@ internal fun BackupConversationPickerSheet(
                 allButtonLabel = stringResource(R.string.backup_scope_conversation_all_btn),
                 applyButtonLabel = stringResource(R.string.backup_scope_conversation_apply_btn),
                 loadingText = stringResource(R.string.backup_scope_conversation_loading),
+                retryButtonLabel = stringResource(R.string.backup_status_retry),
             ),
         isLoading = isLoading,
+        errorMessage = errorMessage,
+        onRetry = onRetry,
     )
 }
 

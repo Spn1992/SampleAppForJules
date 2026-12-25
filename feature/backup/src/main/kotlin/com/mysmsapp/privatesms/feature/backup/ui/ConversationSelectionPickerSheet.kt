@@ -15,9 +15,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -43,6 +48,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -60,6 +67,8 @@ internal data class ConversationSelectionPickerTags(
     val itemTagPrefix: String,
     val allButtonTag: String,
     val applyButtonTag: String,
+    val errorBoxTag: String? = null,
+    val retryButtonTag: String? = null,
 )
 
 internal data class ConversationSelectionPickerCopy(
@@ -70,6 +79,7 @@ internal data class ConversationSelectionPickerCopy(
     val allButtonLabel: String,
     val applyButtonLabel: String,
     val loadingText: String? = null,
+    val retryButtonLabel: String? = null,
 )
 
 @Composable
@@ -143,6 +153,8 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
     tags: ConversationSelectionPickerTags,
     copy: ConversationSelectionPickerCopy,
     isLoading: Boolean = false,
+    errorMessage: String? = null,
+    onRetry: (() -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
     applyNavigationBarsPadding: Boolean = false,
     truncateItemText: Boolean = false,
@@ -235,6 +247,15 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
                         )
                     }
                 }
+                !errorMessage.isNullOrBlank() -> {
+                    ConversationSelectionPickerErrorState(
+                        errorMessage = errorMessage,
+                        retryButtonLabel = copy.retryButtonLabel,
+                        onRetry = onRetry,
+                        errorBoxTag = tags.errorBoxTag,
+                        retryButtonTag = tags.retryButtonTag,
+                    )
+                }
                 filteredItems.isEmpty() -> {
                     Text(
                         text = copy.emptyText,
@@ -287,6 +308,7 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
                 trailingContent = {
                     PrivateSmsPrimaryButton(
                         onClick = { onApplySelection(draftSelectedState.value) },
+                        enabled = !isLoading && errorMessage == null,
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
@@ -298,6 +320,63 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
             )
         }
     }
+}
+
+@Composable
+private fun ConversationSelectionPickerErrorState(
+    errorMessage: String,
+    retryButtonLabel: String?,
+    onRetry: (() -> Unit)?,
+    errorBoxTag: String?,
+    retryButtonTag: String?,
+) {
+    val bannerModifier =
+        if (errorBoxTag != null) {
+            Modifier.testTag(errorBoxTag)
+        } else {
+            Modifier
+        }
+    AccessibleStatusBanner(
+        message = errorMessage,
+        severity = AccessibleStatusBannerSeverity.Error,
+        liveRegionMode = LiveRegionMode.Polite,
+        leadingIcon = Icons.Filled.Warning,
+        modifier = bannerModifier,
+        actionsContent =
+            if (onRetry != null && !retryButtonLabel.isNullOrBlank()) {
+                {
+                    val retryModifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .let { base ->
+                                if (retryButtonTag != null) base.testTag(retryButtonTag) else base
+                            }
+                    OutlinedButton(
+                        onClick = onRetry,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        modifier = retryModifier,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = retryButtonLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+    )
 }
 
 internal var onConversationPickerItemComposedForTest: ((Any) -> Unit)? = null

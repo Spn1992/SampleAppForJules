@@ -71,6 +71,9 @@ data class SavedKeywordRuleSummary(
 data class CustomFolderSummary(
     val folderId: String,
     val displayName: String,
+    val iconKey: String? = null,
+    val accentColorKey: String? = null,
+    val sortOrder: Int = 0,
 )
 
 /**

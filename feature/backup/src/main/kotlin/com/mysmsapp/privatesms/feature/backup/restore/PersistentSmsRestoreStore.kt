@@ -636,6 +636,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         normalizedName = record.normalizedName,
                         createdAtEpochMillis = record.createdAtEpochMillis,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
+                        iconKey = record.iconKey,
+                        accentColorKey = record.accentColorKey,
+                        sortOrder = record.sortOrder,
                     )
                 }
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {

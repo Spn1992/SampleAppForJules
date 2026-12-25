@@ -15,10 +15,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -416,11 +419,7 @@ class OfflineSearchSheetAndNewFiltersTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filters_trigger").assertIsDisplayed()
         composeRule.onNodeWithText("Filters (1)").assertIsDisplayed()
-        composeRule
-            .onNodeWithTag("search_active_filter_category")
-            .assertIsDisplayed()
-            .assertIsSelected()
-            .performClick()
+        assertActiveFilterActionChipAndClick("search_active_filter_category")
         assertTrue(removedCategory)
 
         interactWithFilterSheetControls()
@@ -433,6 +432,16 @@ class OfflineSearchSheetAndNewFiltersTest {
         assertNotNull(selectedCustomRange.first)
         assertNotNull(selectedCustomRange.second)
         composeRule.onNodeWithTag("search_active_filter_date").assertIsDisplayed()
+    }
+
+    private fun assertActiveFilterActionChipAndClick(testTag: String) {
+        composeRule
+            .onNodeWithTag(testTag)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+            .performClick()
     }
 
     private fun interactWithFilterSheetControls() {
