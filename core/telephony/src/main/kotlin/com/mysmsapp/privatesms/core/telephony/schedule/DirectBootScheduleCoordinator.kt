@@ -86,6 +86,11 @@ data class ExtractedReminderRequest(
     val status: ReminderStatus = ReminderStatus.ACTIVE,
 )
 
+data class AutoReconciledBillPayment(
+    val matchedTransactionId: String,
+    val paymentEpochMillis: Long,
+)
+
 interface FallbackWorkScheduler {
     fun scheduleInexactFallbackWork(
         uniqueKey: String,
@@ -582,19 +587,42 @@ class DirectBootScheduleCoordinator(
     /**
      * Batch-completes bill reminders auto-reconciled against settled Passbook payments,
      * cancelling pending OS alarms and Direct Boot triggers, persisting `matchedTransactionId`
-     * provenance, advancing recurring bills to their next cycle, and reconciling once.
+     * provenance and reconciled payment watermarks, advancing recurring bills to their next cycle,
+     * and reconciling once.
      */
     suspend fun completeAutoReconciledBills(
         matchedTransactionIdByReminderId: Map<String, String>,
         nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int =
+        completeAutoReconciledBills(
+            matchedPaymentsByReminderId =
+                matchedTransactionIdByReminderId.mapValues { (_, transactionId) ->
+                    AutoReconciledBillPayment(
+                        matchedTransactionId = transactionId,
+                        paymentEpochMillis = nowEpochMillis,
+                    )
+                },
+            nowEpochMillis = nowEpochMillis,
+        )
+
+    /**
+     * Batch-completes bill reminders auto-reconciled against settled Passbook payments with
+     * explicit payment timestamps, cancelling pending OS alarms and Direct Boot triggers,
+     * persisting reconciled payment watermarks, advancing recurring bills to their next cycle,
+     * and reconciling once.
+     */
+    @JvmName("completeAutoReconciledBillsWithPayment")
+    suspend fun completeAutoReconciledBills(
+        matchedPaymentsByReminderId: Map<String, AutoReconciledBillPayment>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
     ): Int {
-        if (matchedTransactionIdByReminderId.isEmpty()) return 0
+        if (matchedPaymentsByReminderId.isEmpty()) return 0
         val completedCount =
             withContext(ioDispatcher) {
                 if (!userUnlockedChecker.isUserUnlocked()) return@withContext 0
                 val reminderDao = reminderDaoProvider.get()
-                val existingById = loadExistingRemindersById(reminderDao, matchedTransactionIdByReminderId.keys)
-                val eligibleEntries = selectEligibleAutoReconciledBills(matchedTransactionIdByReminderId, existingById)
+                val existingById = loadExistingRemindersById(reminderDao, matchedPaymentsByReminderId.keys)
+                val eligibleEntries = selectEligibleAutoReconciledBills(matchedPaymentsByReminderId, existingById)
                 if (eligibleEntries.isEmpty()) return@withContext 0
 
                 val schedulesByReminderId =
@@ -629,12 +657,12 @@ class DirectBootScheduleCoordinator(
     }
 
     private fun selectEligibleAutoReconciledBills(
-        matchedTransactionIdByReminderId: Map<String, String>,
+        matchedPaymentsByReminderId: Map<String, AutoReconciledBillPayment>,
         existingById: Map<String, ReminderEntity>,
-    ): List<Pair<ReminderEntity, String>> {
-        val seenIds = HashSet<String>(matchedTransactionIdByReminderId.size)
-        val eligible = ArrayList<Pair<ReminderEntity, String>>(matchedTransactionIdByReminderId.size)
-        for ((reminderId, matchedTransactionId) in matchedTransactionIdByReminderId) {
+    ): List<Pair<ReminderEntity, AutoReconciledBillPayment>> {
+        val seenIds = HashSet<String>(matchedPaymentsByReminderId.size)
+        val eligible = ArrayList<Pair<ReminderEntity, AutoReconciledBillPayment>>(matchedPaymentsByReminderId.size)
+        for ((reminderId, matchedPayment) in matchedPaymentsByReminderId) {
             val reminder = existingById[reminderId.lowercase()] ?: continue
             val status = reminder.status
             if (status != ReminderStatus.ACTIVE.name && status != ReminderStatus.SUGGESTED.name) {
@@ -643,13 +671,13 @@ class DirectBootScheduleCoordinator(
             if (!seenIds.add(reminder.reminderId.lowercase())) {
                 continue
             }
-            eligible += reminder to matchedTransactionId
+            eligible += reminder to matchedPayment
         }
         return eligible
     }
 
     private fun buildAutoReconciledBillBatchPlan(
-        eligibleEntries: List<Pair<ReminderEntity, String>>,
+        eligibleEntries: List<Pair<ReminderEntity, AutoReconciledBillPayment>>,
         schedulesByReminderId: Map<String, List<ReminderScheduleEntity>>,
         nowEpochMillis: Long,
     ): AutoReconciledBillBatchPlan {
@@ -660,7 +688,7 @@ class DirectBootScheduleCoordinator(
         val directBootKeysToRemove = mutableListOf<Pair<DirectBootItemType, String>>()
         var exactAllowed: Boolean? = null
 
-        for ((reminder, matchedTransactionId) in eligibleEntries) {
+        for ((reminder, matchedPayment) in eligibleEntries) {
             val existingSchedules = schedulesByReminderId[reminder.reminderId.lowercase()].orEmpty()
             if (existingSchedules.isNotEmpty()) {
                 alarmsToCancel += reminder.reminderType to existingSchedules
@@ -687,17 +715,14 @@ class DirectBootScheduleCoordinator(
                         nextEventEpochMillis = nextEventEpochMillis,
                         exactAllowed = resolvedExactAllowed,
                         nowEpochMillis = nowEpochMillis,
+                        reconciledPaymentEpochMillis = matchedPayment.paymentEpochMillis,
+                        reconciledTransactionId = matchedPayment.matchedTransactionId,
                     )
                 remindersToUpsert += nextReminder
                 schedulesToUpsert += nextSchedules
                 existingSchedules.mapTo(staleScheduleIdsToDelete) { it.scheduleId }
             } else {
-                remindersToUpsert +=
-                    reminder.copy(
-                        status = ReminderStatus.COMPLETED.name,
-                        matchedTransactionId = matchedTransactionId,
-                        updatedAtEpochMillis = nowEpochMillis,
-                    )
+                remindersToUpsert += completeOneTimeAutoReconciledBill(reminder, matchedPayment, nowEpochMillis)
             }
         }
         return AutoReconciledBillBatchPlan(
@@ -708,6 +733,23 @@ class DirectBootScheduleCoordinator(
             directBootKeysToRemove = directBootKeysToRemove,
         )
     }
+
+    private fun completeOneTimeAutoReconciledBill(
+        reminder: ReminderEntity,
+        matchedPayment: AutoReconciledBillPayment,
+        nowEpochMillis: Long,
+    ): ReminderEntity =
+        reminder.copy(
+            status = ReminderStatus.COMPLETED.name,
+            matchedTransactionId = matchedPayment.matchedTransactionId,
+            lastReconciledPaymentEpochMillis =
+                mergeWatermarkEpochMillis(
+                    existingEpochMillis = reminder.lastReconciledPaymentEpochMillis,
+                    candidateEpochMillis = matchedPayment.paymentEpochMillis,
+                ),
+            lastReconciledTransactionId = matchedPayment.matchedTransactionId,
+            updatedAtEpochMillis = nowEpochMillis,
+        )
 
     private data class AutoReconciledBillBatchPlan(
         val remindersToUpsert: List<ReminderEntity>,
@@ -793,6 +835,8 @@ class DirectBootScheduleCoordinator(
                 normalizedRule = normalizedRule,
                 nextEventEpochMillis = nextEventEpochMillis,
                 nowEpochMillis = nowEpochMillis,
+                reconciledPaymentEpochMillis = nowEpochMillis,
+                reconciledTransactionId = matchedTransactionId,
             )
         } else {
             bundle?.let {
@@ -808,12 +852,15 @@ class DirectBootScheduleCoordinator(
         }
     }
 
+    @Suppress("LongParameterList")
     private suspend fun rescheduleRecurringReminder(
         reminderDao: ReminderScheduleDao,
         bundle: ReminderWithSchedules,
         normalizedRule: String,
         nextEventEpochMillis: Long,
         nowEpochMillis: Long,
+        reconciledPaymentEpochMillis: Long? = null,
+        reconciledTransactionId: String? = null,
     ) {
         val reminder = bundle.reminder
         cancelReminderScheduleAlarms(reminder.reminderType, bundle.schedules)
@@ -827,6 +874,8 @@ class DirectBootScheduleCoordinator(
                 nextEventEpochMillis = nextEventEpochMillis,
                 exactAllowed = exactAllowed,
                 nowEpochMillis = nowEpochMillis,
+                reconciledPaymentEpochMillis = reconciledPaymentEpochMillis,
+                reconciledTransactionId = reconciledTransactionId,
             )
         reminderDao.deleteSchedulesForReminder(reminder.reminderId)
         reminderDao.upsertRemindersWithSchedulesBatch(listOf(nextReminder), nextSchedules)
@@ -840,6 +889,8 @@ class DirectBootScheduleCoordinator(
         nextEventEpochMillis: Long,
         exactAllowed: Boolean,
         nowEpochMillis: Long,
+        reconciledPaymentEpochMillis: Long? = null,
+        reconciledTransactionId: String? = null,
     ): Pair<ReminderEntity, List<ReminderScheduleEntity>> {
         val uniqueLeadTimesMillis =
             existingSchedules
@@ -852,6 +903,13 @@ class DirectBootScheduleCoordinator(
                 .map { leadTime -> (nextEventEpochMillis - leadTime).coerceAtLeast(nowEpochMillis + 1L) }
                 .distinct()
                 .sorted()
+        val mergedWatermarkEpochMillis =
+            mergeWatermarkEpochMillis(
+                existingEpochMillis = reminder.lastReconciledPaymentEpochMillis,
+                candidateEpochMillis = reconciledPaymentEpochMillis,
+            )
+        val mergedWatermarkTransactionId =
+            reconciledTransactionId ?: reminder.lastReconciledTransactionId
         val nextReminder =
             reminder.copy(
                 eventEpochMillis = nextEventEpochMillis,
@@ -859,6 +917,8 @@ class DirectBootScheduleCoordinator(
                 recurrenceRule = normalizedRule,
                 updatedAtEpochMillis = nowEpochMillis,
                 matchedTransactionId = null,
+                lastReconciledPaymentEpochMillis = mergedWatermarkEpochMillis,
+                lastReconciledTransactionId = mergedWatermarkTransactionId,
             )
         val canonicalReminderId =
             runCatching { UUID.fromString(reminder.reminderId).toString().lowercase() }
@@ -872,6 +932,16 @@ class DirectBootScheduleCoordinator(
             )
         return nextReminder to nextSchedules
     }
+
+    private fun mergeWatermarkEpochMillis(
+        existingEpochMillis: Long?,
+        candidateEpochMillis: Long?,
+    ): Long? =
+        when {
+            existingEpochMillis == null -> candidateEpochMillis
+            candidateEpochMillis == null -> existingEpochMillis
+            else -> maxOf(existingEpochMillis, candidateEpochMillis)
+        }
 
     private fun removeReminderDirectBootEntries(
         reminderTypeName: String,
@@ -1145,6 +1215,8 @@ class DirectBootScheduleCoordinator(
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
             updatedAtEpochMillis = nowEpochMillis,
             userModifiedAtEpochMillis = existing?.userModifiedAtEpochMillis,
+            lastReconciledPaymentEpochMillis = existing?.lastReconciledPaymentEpochMillis,
+            lastReconciledTransactionId = existing?.lastReconciledTransactionId,
         )
 
     private suspend fun persistExtractedRemindersAtomically(

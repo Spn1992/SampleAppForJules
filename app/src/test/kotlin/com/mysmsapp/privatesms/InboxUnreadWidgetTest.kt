@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -108,7 +109,7 @@ class InboxUnreadWidgetTest {
         runBlocking {
             val auth = newUnlockedAuthSession(appLockEnabled = false)
             val now = 1_760_000_000_000L
-            seedFilterTestData(now)
+            seedFilterTestData(db, now)
 
             val filter =
                 MessageNotificationPrivacyFilter(
@@ -158,52 +159,6 @@ class InboxUnreadWidgetTest {
             assertFalse(content.rows.any { it.threadId in setOf(20L, 30L, 40L, 50L, 60L) })
         }
 
-    private suspend fun seedFilterTestData(now: Long) {
-        val summaries =
-            buildList {
-                for (i in 1..7) {
-                    add(sampleSummary(i.toLong(), "+1555000000$i", "Visible unread #$i", now + i * 1_000L, i))
-                }
-                add(sampleSummary(20L, "+15550000020", "Already read", now + 99_000L, 0))
-                add(sampleSummary(30L, "+15550000030", "Secret vault text", now + 98_000L, 3))
-                add(sampleSummary(40L, "+15550000040", "Trashed message", now + 97_000L, 2))
-                add(sampleSummary(50L, "+15550000050", "Muted sender", now + 96_000L, 1))
-                add(sampleSummary(60L, "SPAM-BLOCKED", "Blocked promo", now + 95_000L, 4))
-            }
-        db.inboxThreadSummaryDao().upsertAll(summaries)
-        db.vaultTrashDao().upsertVaultedThread(
-            VaultedThreadEntity(threadId = 30L, normalizedAddressKey = "+15550000030", lockedAtMillis = now),
-        )
-        db.vaultTrashDao().insertMessageMeta(
-            MessageMetaEntity(
-                protocol = MessageProtocol.SMS,
-                providerMessageId = 140L,
-                threadId = 40L,
-                address = "+15550000040",
-                displayTitle = "+15550000040",
-                previewSummary = "Trashed message",
-                isRead = false,
-                timestampMillis = now + 97_000L,
-                storageState = MessageStorageState.TRASH_OWNED,
-                createdAtMillis = now,
-                updatedAtMillis = now,
-            ),
-        )
-        db.threadTriageStateDao().upsert(
-            ThreadTriageStateEntity(threadKey = "thread:50", isMuted = true, updatedAtMillis = now),
-        )
-        db.blockRuleDao().upsertRule(
-            BlockRuleEntity(
-                ruleId = "block-rule-1",
-                ruleType = BlockRuleType.SENDER.name,
-                pattern = "SPAM-BLOCKED",
-                normalizedPattern = "spam-blocked",
-                createdAtEpochMillis = now,
-                updatedAtEpochMillis = now,
-            ),
-        )
-    }
-
     @Test
     fun wholeAppLockRedactsAllSenderNamesAndSnippetsInRemoteViews() =
         runBlocking {
@@ -232,17 +187,27 @@ class InboxUnreadWidgetTest {
                         ),
                 )
             assertEquals(InboxUnreadWidgetState.Locked, state)
+            assertEquals(
+                InboxUnreadWidgetState.Locked,
+                loadInboxUnreadWidgetState(
+                    isUserUnlocked = false,
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = newUnlockedAuthSession(appLockEnabled = false),
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = filter,
+                        ),
+                ),
+            )
 
             val remoteViews = InboxUnreadWidgetRenderer.buildRemoteViews(context, state)
-            val inflated = remoteViews.apply(context, FrameLayout(context))
-            assertEquals(View.VISIBLE, inflated.findViewById<View>(R.id.widget_locked_container).visibility)
-            assertEquals(View.GONE, inflated.findViewById<View>(R.id.widget_rows_container).visibility)
-            assertEquals(View.GONE, inflated.findViewById<View>(R.id.widget_compose_button).visibility)
-
-            val row0Sender = inflated.findViewById<TextView>(R.id.widget_row_0_sender).text.toString()
-            val row0Snippet = inflated.findViewById<TextView>(R.id.widget_row_0_snippet).text.toString()
-            assertEquals("", row0Sender)
-            assertEquals("", row0Snippet)
+            assertRedactedWidgetView(
+                context = context,
+                inflated = remoteViews.apply(context, FrameLayout(context)),
+                expectedTitleRes = R.string.widget_locked_title,
+                expectedSubtitleRes = R.string.widget_locked_subtitle,
+                expectComposeVisible = false,
+            )
         }
 
     @Test
@@ -417,9 +382,10 @@ class InboxUnreadWidgetTest {
         }
 
     @Test
-    fun widgetTimestampFormatsWithin24HoursAndRespectsZeroGuard() {
+    fun widgetTimestampFormatsWithin24HoursFor12And24HourClocksAndRespectsZeroGuard() {
         val originalLocale = Locale.getDefault()
         val originalTimeZone = TimeZone.getDefault()
+        val originalTime1224 = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
         val utc = ZoneId.of("UTC")
         try {
             TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
@@ -436,14 +402,26 @@ class InboxUnreadWidgetTest {
                             widgetTimestampRow(3L, -5L),
                         ),
                 )
-            val inflated =
+
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+            val inflated24 =
                 InboxUnreadWidgetRenderer
                     .buildRemoteViews(context = context, state = state, nowEpochMs = messageMs + millisPerDay - 1L)
                     .apply(context, FrameLayout(context))
-            assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_0_time).text.toString())
-            assertEquals("14:05", inflated.findViewById<TextView>(R.id.widget_row_1_time).text.toString())
-            assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_2_time).text.toString())
+            assertEquals("", inflated24.findViewById<TextView>(R.id.widget_row_0_time).text.toString())
+            assertEquals("14:05", inflated24.findViewById<TextView>(R.id.widget_row_1_time).text.toString())
+            assertEquals("", inflated24.findViewById<TextView>(R.id.widget_row_2_time).text.toString())
+
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
+            val inflated12 =
+                InboxUnreadWidgetRenderer
+                    .buildRemoteViews(context = context, state = state, nowEpochMs = messageMs + millisPerDay - 1L)
+                    .apply(context, FrameLayout(context))
+            assertEquals("", inflated12.findViewById<TextView>(R.id.widget_row_0_time).text.toString())
+            assertEquals("2:05 PM", inflated12.findViewById<TextView>(R.id.widget_row_1_time).text.toString())
+            assertEquals("", inflated12.findViewById<TextView>(R.id.widget_row_2_time).text.toString())
         } finally {
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalTime1224)
             Locale.setDefault(originalLocale)
             TimeZone.setDefault(originalTimeZone)
         }
@@ -609,7 +587,7 @@ class InboxUnreadWidgetTest {
         }
 
     @Test
-    fun hideSenderAndContentRedactsWidgetToLockedWithoutExposingContent() =
+    fun hideSenderAndContentRedactsWidgetToPreviewsHiddenWithComposeVisible() =
         runBlocking {
             val auth = newUnlockedAuthSession(appLockEnabled = false)
             val now = 1_760_000_000_000L
@@ -632,16 +610,18 @@ class InboxUnreadWidgetTest {
                         ),
                 )
 
-            assertEquals(InboxUnreadWidgetState.Locked, state)
-            val inflated = InboxUnreadWidgetRenderer.buildRemoteViews(context, state).apply(context, FrameLayout(context))
-            assertEquals(View.VISIBLE, inflated.findViewById<View>(R.id.widget_locked_container).visibility)
-            assertEquals(View.GONE, inflated.findViewById<View>(R.id.widget_rows_container).visibility)
-            assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_0_sender).text.toString())
-            assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_0_snippet).text.toString())
+            assertEquals(InboxUnreadWidgetState.PreviewsHidden, state)
+            assertRedactedWidgetView(
+                context = context,
+                inflated = InboxUnreadWidgetRenderer.buildRemoteViews(context, state).apply(context, FrameLayout(context)),
+                expectedTitleRes = R.string.widget_previews_hidden_title,
+                expectedSubtitleRes = R.string.widget_previews_hidden_subtitle,
+                expectComposeVisible = true,
+            )
         }
 
     @Test
-    fun previewPreferencesStoreErrorFailsClosedToLockedAndRethrowsCancellation() =
+    fun previewPreferencesStoreErrorFailsClosedToLoadErrorAndRethrowsCancellation() =
         runBlocking {
             val auth = newUnlockedAuthSession(appLockEnabled = false)
             val now = 1_760_000_000_000L
@@ -661,7 +641,14 @@ class InboxUnreadWidgetTest {
                             threadTriageStateDao = db.threadTriageStateDao(),
                         ),
                 )
-            assertEquals(InboxUnreadWidgetState.Locked, state)
+            assertEquals(InboxUnreadWidgetState.LoadError, state)
+            assertRedactedWidgetView(
+                context = context,
+                inflated = InboxUnreadWidgetRenderer.buildRemoteViews(context, state).apply(context, FrameLayout(context)),
+                expectedTitleRes = R.string.widget_load_error_title,
+                expectedSubtitleRes = R.string.widget_load_error_subtitle,
+                expectComposeVisible = false,
+            )
 
             val cancelledStore = throwingPreviewPreferencesStore(CancellationException("cancelled"))
             try {
@@ -676,6 +663,26 @@ class InboxUnreadWidgetTest {
                             threadTriageStateDao = db.threadTriageStateDao(),
                         ),
                 )
+                fail("Expected CancellationException to be rethrown")
+            } catch (_: CancellationException) {
+                // Expected cancellation propagation.
+            }
+        }
+
+    @Test
+    fun providerResolveWidgetStateReturnsLoadErrorOnFailureAndRethrowsCancellation() =
+        runBlocking {
+            val provider = InboxUnreadWidgetProvider()
+            val errorState =
+                provider.resolveWidgetState(context, isUserUnlocked = true) { _, _ ->
+                    throw IllegalStateException("transient db failure")
+                }
+            assertEquals(InboxUnreadWidgetState.LoadError, errorState)
+
+            try {
+                provider.resolveWidgetState(context, isUserUnlocked = true) { _, _ ->
+                    throw CancellationException("cancelled")
+                }
                 fail("Expected CancellationException to be rethrown")
             } catch (_: CancellationException) {
                 // Expected cancellation propagation.
@@ -714,6 +721,84 @@ class InboxUnreadWidgetTest {
             )
             assertEquals(InboxUnreadWidgetState.Empty, loadInboxUnreadWidgetState(isUserUnlocked = true, dependencies = deps))
         }
+}
+
+private fun assertRedactedWidgetView(
+    context: Context,
+    inflated: View,
+    expectedTitleRes: Int,
+    expectedSubtitleRes: Int,
+    expectComposeVisible: Boolean,
+) {
+    assertEquals(View.VISIBLE, inflated.findViewById<View>(R.id.widget_locked_container).visibility)
+    assertEquals(
+        context.getString(expectedTitleRes),
+        inflated.findViewById<TextView>(R.id.widget_locked_title).text.toString(),
+    )
+    assertEquals(
+        context.getString(expectedSubtitleRes),
+        inflated.findViewById<TextView>(R.id.widget_locked_subtitle).text.toString(),
+    )
+    assertEquals(View.GONE, inflated.findViewById<View>(R.id.widget_rows_container).visibility)
+    assertEquals(View.GONE, inflated.findViewById<View>(R.id.widget_unread_count_badge).visibility)
+    val composeButton = inflated.findViewById<View>(R.id.widget_compose_button)
+    if (expectComposeVisible) {
+        assertEquals(View.VISIBLE, composeButton.visibility)
+        assertTrue(composeButton.hasOnClickListeners())
+    } else {
+        assertEquals(View.GONE, composeButton.visibility)
+    }
+    assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_0_sender).text.toString())
+    assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_0_snippet).text.toString())
+}
+
+private suspend fun seedFilterTestData(
+    db: PrivateSmsDatabase,
+    now: Long,
+) {
+    val summaries =
+        buildList {
+            for (i in 1..7) {
+                add(sampleSummary(i.toLong(), "+1555000000$i", "Visible unread #$i", now + i * 1_000L, i))
+            }
+            add(sampleSummary(20L, "+15550000020", "Already read", now + 99_000L, 0))
+            add(sampleSummary(30L, "+15550000030", "Secret vault text", now + 98_000L, 3))
+            add(sampleSummary(40L, "+15550000040", "Trashed message", now + 97_000L, 2))
+            add(sampleSummary(50L, "+15550000050", "Muted sender", now + 96_000L, 1))
+            add(sampleSummary(60L, "SPAM-BLOCKED", "Blocked promo", now + 95_000L, 4))
+        }
+    db.inboxThreadSummaryDao().upsertAll(summaries)
+    db.vaultTrashDao().upsertVaultedThread(
+        VaultedThreadEntity(threadId = 30L, normalizedAddressKey = "+15550000030", lockedAtMillis = now),
+    )
+    db.vaultTrashDao().insertMessageMeta(
+        MessageMetaEntity(
+            protocol = MessageProtocol.SMS,
+            providerMessageId = 140L,
+            threadId = 40L,
+            address = "+15550000040",
+            displayTitle = "+15550000040",
+            previewSummary = "Trashed message",
+            isRead = false,
+            timestampMillis = now + 97_000L,
+            storageState = MessageStorageState.TRASH_OWNED,
+            createdAtMillis = now,
+            updatedAtMillis = now,
+        ),
+    )
+    db.threadTriageStateDao().upsert(
+        ThreadTriageStateEntity(threadKey = "thread:50", isMuted = true, updatedAtMillis = now),
+    )
+    db.blockRuleDao().upsertRule(
+        BlockRuleEntity(
+            ruleId = "block-rule-1",
+            ruleType = BlockRuleType.SENDER.name,
+            pattern = "SPAM-BLOCKED",
+            normalizedPattern = "spam-blocked",
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        ),
+    )
 }
 
 private fun throwingPreviewPreferencesStore(error: Throwable): NotificationPreviewPreferencesStore =

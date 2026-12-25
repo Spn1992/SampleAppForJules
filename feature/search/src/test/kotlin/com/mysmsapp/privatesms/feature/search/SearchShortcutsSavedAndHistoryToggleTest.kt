@@ -558,8 +558,11 @@ class SearchShortcutsSavedAndHistoryToggleTest {
                 viewModel.setSearchHistoryEnabled(false)
                 advanceUntilIdle()
                 assertTrue("Failed toggle must roll back to prior persisted value", viewModel.uiState.value.isSearchHistoryEnabled)
-                assertEquals(OfflineSearchViewModel.HISTORY_TOGGLE_ERROR_MESSAGE, viewModel.uiState.value.errorMessage)
-                assertTrue(events.last() is OfflineSearchUiEvent.PersistenceError)
+                assertNull(viewModel.uiState.value.errorMessage)
+                assertEquals(
+                    R.string.offline_search_error_history_toggle,
+                    (events.last() as OfflineSearchUiEvent.PersistenceError).messageRes,
+                )
 
                 viewModel.retrySearch()
                 advanceUntilIdle()
@@ -570,8 +573,8 @@ class SearchShortcutsSavedAndHistoryToggleTest {
                 flakyDao.failNextWrite = true
                 viewModel.saveCurrentSearch("Bills")
                 advanceUntilIdle()
-                assertEquals(OfflineSearchViewModel.SAVE_PRESET_ERROR_MESSAGE, viewModel.uiState.value.errorMessage)
-                assertTrue(events.last() is OfflineSearchUiEvent.PersistenceError)
+                assertNull(viewModel.uiState.value.errorMessage)
+                assertEquals(R.string.offline_search_error_save_preset, (events.last() as OfflineSearchUiEvent.PersistenceError).messageRes)
 
                 viewModel.retrySearch()
                 advanceUntilIdle()
@@ -584,7 +587,11 @@ class SearchShortcutsSavedAndHistoryToggleTest {
                 flakyDao.failNextWrite = true
                 viewModel.deleteSavedSearch(savedPreset.id)
                 advanceUntilIdle()
-                assertEquals(OfflineSearchViewModel.DELETE_PRESET_ERROR_MESSAGE, viewModel.uiState.value.errorMessage)
+                assertNull(viewModel.uiState.value.errorMessage)
+                assertEquals(
+                    R.string.offline_search_error_delete_preset,
+                    (events.last() as OfflineSearchUiEvent.PersistenceError).messageRes,
+                )
 
                 viewModel.retrySearch()
                 advanceUntilIdle()

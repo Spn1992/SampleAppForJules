@@ -202,8 +202,8 @@ class WaveAj1AppWiringTest {
         // 2. Whole-app FLAG_SECURE callback + store reconciliation wired
         val settingsBlock =
             mainActivitySource
-                .substringAfter("composable(AppRoutes.SETTINGS)")
-                .substringBefore("composable(AppRoutes.APP_LOCK)")
+                .substringAfter("composable<AppRoutes.Settings>")
+                .substringBefore("composable<ApplockDestination>")
         assertTrue(
             "MainActivity SettingsRoute must pass onWholeAppFlagSecureChanged",
             settingsBlock.contains("onWholeAppFlagSecureChanged ="),

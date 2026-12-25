@@ -74,6 +74,8 @@ object OnboardingTestTags {
     const val CONTACTS_STATUS = "onboarding_contacts_status"
     const val BACKUP_RESTORE_STATUS = "onboarding_backup_restore_status"
     const val QUICK_SETUP_STATUS = "onboarding_quick_setup_status"
+    const val COMPLETED_STATUS = "onboarding_completed_status"
+    const val COMPLETED_PROGRESS_INDICATOR = "onboarding_completed_progress_indicator"
     const val QUICK_SETUP_THEME_CARD = "onboarding_quick_setup_theme_card"
     const val QUICK_SETUP_DEFAULT_TAB_CARD = "onboarding_quick_setup_default_tab_card"
     const val QUICK_SETUP_OTP_RETENTION_CARD = "onboarding_quick_setup_otp_retention_card"
@@ -314,10 +316,10 @@ fun OnboardingScreen(
         }
 
         OnboardingStep.COMPLETED -> {
-            Surface(
-                modifier = modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.surface,
-            ) {}
+            OnboardingCompletedStepScreen(
+                statusAnnouncement = uiState.statusAnnouncement,
+                modifier = modifier,
+            )
         }
     }
 }
@@ -692,7 +694,7 @@ private fun BackupRestoreStepScreen(
         PromiseFeatureCard(
             icon = Icons.Filled.Lock,
             title = stringResource(R.string.onboarding_backup_restore_psmsbak_title),
-            description = stringResource(R.string.onboarding_backup_restore_psmsbak_body),
+            description = stringResource(R.string.onboarding_backup_restore_psmsbak_body, uiState.appName),
         )
 
         PromiseFeatureCard(

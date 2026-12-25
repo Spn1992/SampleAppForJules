@@ -306,6 +306,7 @@ class PassbookDerivedCache {
         val merchantCategoryRules: Map<String, PassbookCategoryKey>,
         val customCategories: List<PassbookCustomCategory>,
         val budgetConfigs: List<PassbookBudgetConfig>,
+        val filteredDismissedBudgetAlerts: Set<FilteredBudgetAlertDismissalKey> = emptySet(),
         val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
         val refundLinks: List<RefundLink> = emptyList(),
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
@@ -1161,6 +1162,8 @@ class PassbookDerivedCache {
         val manualCategories = state.manualCashCategories
         val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
         val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
+        val activeFilteredDismissals =
+            if (state.selectedAccountId != null) state.filteredDismissedBudgetAlerts else emptySet()
         val key =
             BudgetSummaryKey(
                 summary = state.summary,
@@ -1171,6 +1174,7 @@ class PassbookDerivedCache {
                 merchantCategoryRules = state.merchantCategoryRules,
                 customCategories = state.customCategories,
                 budgetConfigs = state.budgetConfigs,
+                filteredDismissedBudgetAlerts = activeFilteredDismissals,
                 transactionAnnotations = state.transactionAnnotations,
                 refundLinks = state.refundLinks,
                 financialMonthStartDay = normalizedStartDay,
@@ -1184,7 +1188,7 @@ class PassbookDerivedCache {
             } else {
                 periodTotals(state).netSpendPaise
             }
-        val computed =
+        val baseComputed =
             PassbookBudgetCalculator.computeSummaryByCategoryKey(
                 activeYearMonth =
                     monthMetadata(
@@ -1197,8 +1201,67 @@ class PassbookDerivedCache {
                 budgets = state.budgetConfigs,
                 customCategories = state.customCategories,
             )
+        val computed =
+            if (state.selectedAccountId != null && activeFilteredDismissals.isNotEmpty()) {
+                applyFilteredAlertDismissals(
+                    summary = baseComputed,
+                    accountId = state.selectedAccountId,
+                    dismissals = activeFilteredDismissals,
+                )
+            } else {
+                baseComputed
+            }
         cachedBudgetSummary = BudgetSummaryResult(key = key, budgetSummary = computed)
         return computed
+    }
+
+    private fun applyFilteredAlertDismissals(
+        summary: PassbookBudgetSummary,
+        accountId: String,
+        dismissals: Set<FilteredBudgetAlertDismissalKey>,
+    ): PassbookBudgetSummary {
+        fun isLocallyDismissed(
+            scopeKey: String,
+            yearMonth: String,
+            alertLevel: BudgetAlertLevel,
+        ): Boolean =
+            alertLevel != BudgetAlertLevel.NORMAL &&
+                FilteredBudgetAlertDismissalKey(
+                    accountId = accountId,
+                    scopeKey = scopeKey,
+                    yearMonth = yearMonth,
+                    alertLevel = alertLevel,
+                ) in dismissals
+
+        val updatedOverall =
+            summary.overallProgress?.let { progress ->
+                if (!progress.isAlertDismissed &&
+                    isLocallyDismissed(progress.scopeKey, progress.yearMonth, progress.alertLevel)
+                ) {
+                    progress.copy(isAlertDismissed = true)
+                } else {
+                    progress
+                }
+            }
+        val updatedCategories =
+            summary.categoryProgresses.map { progress ->
+                if (!progress.isAlertDismissed &&
+                    isLocallyDismissed(progress.scopeKey, progress.yearMonth, progress.alertLevel)
+                ) {
+                    progress.copy(isAlertDismissed = true)
+                } else {
+                    progress
+                }
+            }
+        val updatedAlerts =
+            summary.activeAlerts.filterNot { alert ->
+                isLocallyDismissed(alert.scopeKey, alert.yearMonth, alert.alertLevel)
+            }
+        return summary.copy(
+            overallProgress = updatedOverall,
+            categoryProgresses = updatedCategories,
+            activeAlerts = updatedAlerts,
+        )
     }
 
     internal fun topMerchantSpends(state: PassbookUiState): List<PassbookTopMerchantSpendItem> {
@@ -1755,6 +1818,7 @@ data class PassbookUiState(
     val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
     val budgetAlertNotificationsEnabled: Boolean = true,
+    internal val filteredDismissedBudgetAlerts: Set<FilteredBudgetAlertDismissalKey> = emptySet(),
     val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
     val manualCashExpenses: List<ManualCashExpense> = emptyList(),
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
@@ -3729,7 +3793,8 @@ class PassbookViewModel(
         val deletedKey = PassbookCategoryKey.custom(categoryId)
         customCategoryStore.deleteCustomCategory(categoryId)
         categoryOverrideStore.clearCategoryKeyOverridesForCategory(deletedKey)
-        budgetStore.clearBudgetsForScope(PassbookMonthlyBudgetEntity.categoryScopeKey(deletedKey.rawKey))
+        val deletedScopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(deletedKey.rawKey)
+        budgetStore.clearBudgetsForScope(deletedScopeKey)
         val latestCategories = customCategoryStore.customCategories.value
         val latestRules = customCategoryStore.merchantRules.value
         val latestOverrides = categoryOverrideStore.overrides.value
@@ -3743,6 +3808,8 @@ class PassbookViewModel(
                 categoryOverrides = latestOverrides,
                 categoryKeyOverrides = latestKeyOverrides,
                 budgetConfigs = latestBudgets,
+                filteredDismissedBudgetAlerts =
+                    current.filteredDismissedBudgetAlerts.filterNot { it.scopeKey == deletedScopeKey }.toSet(),
                 selectedCategory = if (clearSelected) null else current.selectedCategory,
                 selectedCategoryKey = if (clearSelected) null else current.selectedCategoryKey,
             )
@@ -3768,7 +3835,20 @@ class PassbookViewModel(
         budgetStore.setBudget(scopeKey = scopeKey, yearMonth = ym, limitPaise = limitPaise)
         val latestBudgets = budgetStore.budgets.value
         _uiState.update { current ->
-            if (current.budgetConfigs == latestBudgets) current else current.copy(budgetConfigs = latestBudgets)
+            val updatedDismissals =
+                current.filteredDismissedBudgetAlerts
+                    .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
+                    .toSet()
+            if (current.budgetConfigs == latestBudgets &&
+                current.filteredDismissedBudgetAlerts == updatedDismissals
+            ) {
+                current
+            } else {
+                current.copy(
+                    budgetConfigs = latestBudgets,
+                    filteredDismissedBudgetAlerts = updatedDismissals,
+                )
+            }
         }
     }
 
@@ -3788,6 +3868,51 @@ class PassbookViewModel(
                 PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
             }
         budgetStore.clearBudget(scopeKey = scopeKey, yearMonth = ym)
+        val latestBudgets = budgetStore.budgets.value
+        _uiState.update { current ->
+            val updatedDismissals =
+                current.filteredDismissedBudgetAlerts
+                    .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
+                    .toSet()
+            if (current.budgetConfigs == latestBudgets &&
+                current.filteredDismissedBudgetAlerts == updatedDismissals
+            ) {
+                current
+            } else {
+                current.copy(
+                    budgetConfigs = latestBudgets,
+                    filteredDismissedBudgetAlerts = updatedDismissals,
+                )
+            }
+        }
+    }
+
+    fun dismissBudgetAlert(
+        scopeKey: String,
+        yearMonth: String,
+        level: BudgetAlertLevel,
+    ) {
+        val activeAccountId = _uiState.value.selectedAccountId
+        if (activeAccountId != null) {
+            val dismissalKey =
+                FilteredBudgetAlertDismissalKey(
+                    accountId = activeAccountId,
+                    scopeKey = scopeKey,
+                    yearMonth = yearMonth,
+                    alertLevel = level,
+                )
+            _uiState.update { current ->
+                if (dismissalKey in current.filteredDismissedBudgetAlerts) {
+                    current
+                } else {
+                    current.copy(
+                        filteredDismissedBudgetAlerts = current.filteredDismissedBudgetAlerts + dismissalKey,
+                    )
+                }
+            }
+            return
+        }
+        budgetStore.dismissAlert(scopeKey = scopeKey, yearMonth = yearMonth, level = level)
         val latestBudgets = budgetStore.budgets.value
         _uiState.update { current ->
             if (current.budgetConfigs == latestBudgets) current else current.copy(budgetConfigs = latestBudgets)

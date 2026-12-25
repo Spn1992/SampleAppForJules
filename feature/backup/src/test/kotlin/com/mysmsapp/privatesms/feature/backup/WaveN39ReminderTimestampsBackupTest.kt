@@ -394,6 +394,146 @@ class WaveN39ReminderTimestampsBackupTest {
             assertEquals(9_000L, remC.userModifiedAtEpochMillis)
         }
 
+    @Test
+    fun ndjsonCodec_roundTripsReminderWatermarkFields_andDecodesLegacyArchivesWithNullWatermarks() {
+        val watermarkedRecord =
+            NdjsonArchiveRecord.Reminder(
+                record =
+                    ReminderRecord(
+                        id = "rem-recurring-wm",
+                        title = "Airtel Broadband Bill",
+                        dueEpochMs = 1_769_000_000_000L,
+                        amountMinorUnits = 99_900L,
+                        reminderType = "BILL",
+                        status = "ACTIVE",
+                        providerName = "Airtel",
+                        recurrenceRule = "FREQ=MONTHLY;INTERVAL=1",
+                        lastReconciledPaymentEpochMillis = 1_766_500_000_000L,
+                        lastReconciledTransactionId = "txn-airtel-dec",
+                    ),
+                sourceMessageId = 15L,
+                createdAtEpochMillis = 1_766_000_000_000L,
+                updatedAtEpochMillis = 1_766_500_000_000L,
+            )
+        val baos = ByteArrayOutputStream()
+        val writer = BackupArchiveNdjsonCodec.openWriter(baos)
+        writer.writeRecord(watermarkedRecord)
+        writer.flush()
+
+        val decodedRecords = mutableListOf<NdjsonArchiveRecord>()
+        BackupArchiveNdjsonCodec.forEachRecord(ByteArrayInputStream(baos.toByteArray())) { decodedRecords.add(it) }
+        val decoded = decodedRecords.single() as NdjsonArchiveRecord.Reminder
+        assertEquals(1_766_500_000_000L, decoded.record.lastReconciledPaymentEpochMillis)
+        assertEquals("txn-airtel-dec", decoded.record.lastReconciledTransactionId)
+
+        // Legacy JSON lacking watermark fields decodes with null watermark values
+        val legacyJson =
+            """{"type":"reminder","record":{"id":"rem-legacy-wm","title":"Legacy Recurring Bill",""" +
+                """"dueEpochMs":1769000000000,"reminderType":"BILL","status":"ACTIVE",""" +
+                """"recurrenceRule":"FREQ=MONTHLY;INTERVAL=1"}}""" +
+                "\n"
+        val legacyDecoded = mutableListOf<NdjsonArchiveRecord>()
+        BackupArchiveNdjsonCodec.forEachRecord(
+            ByteArrayInputStream(legacyJson.toByteArray(StandardCharsets.UTF_8)),
+        ) { legacyDecoded.add(it) }
+        val legacyReminder = legacyDecoded.single() as NdjsonArchiveRecord.Reminder
+        assertEquals("rem-legacy-wm", legacyReminder.record.id)
+        assertNull(legacyReminder.record.lastReconciledPaymentEpochMillis)
+        assertNull(legacyReminder.record.lastReconciledTransactionId)
+    }
+
+    @Suppress("LongMethod")
+    @Test
+    fun fullRoundTrip_preservesRecurringBillWatermarkAcrossBackupAndRestore() =
+        runBlocking {
+            val safRoot = tempFolder.newFolder("saf_n530_wm_full")
+            val cryptoRoot = tempFolder.newFolder("crypto_n530_wm_full")
+            val treeUri = "content://com.android.externalstorage.documents/tree/primary%3AN530WmFull"
+            val logger = PrivacySafeLogger()
+            val safStorage =
+                SafBackupStorage(
+                    DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) },
+                    logger,
+                )
+            val providerGateway = FakeTelephonyProviderGateway()
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val passphrase = "n530-wm-roundtrip-pass!".toCharArray()
+
+            smsProvider.insertRow(
+                address = "AD-AIRTEL-S",
+                body = "Airtel Broadband Bill Rs. 999 due",
+                date = 1_766_000_000_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+            val smsId = smsProvider.rows.single().id
+
+            database.reminderDao().upsert(
+                ReminderEntity(
+                    reminderId = "rem-recurring-wm-1",
+                    sourceMessageId = smsId,
+                    reminderType = "BILL",
+                    title = "Airtel Broadband Bill",
+                    providerName = "Airtel",
+                    eventEpochMillis = 1_769_000_000_000L,
+                    amountPaise = 99_900L,
+                    status = "ACTIVE",
+                    recurrenceRule = "FREQ=MONTHLY;INTERVAL=1",
+                    createdAtEpochMillis = 1_766_000_000_000L,
+                    updatedAtEpochMillis = 1_766_500_000_000L,
+                    lastReconciledPaymentEpochMillis = 1_766_500_000_000L,
+                    lastReconciledTransactionId = "txn-airtel-dec",
+                ),
+            )
+
+            val orchestrator =
+                buildOrchestrator(
+                    treeUri = treeUri,
+                    passphrase = passphrase,
+                    safStorage = safStorage,
+                    providerGateway = providerGateway,
+                    attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper()),
+                    dispatcherProvider = dispatcherProvider,
+                    logger = logger,
+                )
+            val report = orchestrator.runBackupNow(nowEpochMs = 1_766_600_000_000L)
+            assertNotNull(report.safResult)
+
+            // Restore onto a fresh empty database
+            database.close()
+            database =
+                Room
+                    .inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor { it.run() }
+                    .setTransactionExecutor { it.run() }
+                    .build()
+
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { database },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = logger,
+                    dispatcherProvider = dispatcherProvider,
+                    providerGateway = providerGateway,
+                    attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper()),
+                )
+            val restoreManager = BackupRestoreManager(restoreStore, logger, dispatcherProvider = dispatcherProvider)
+            val latestBackup = safStorage.listBackups(treeUri).first()
+            restoreManager.restoreFromArchiveStream(
+                openArchiveStream = { safStorage.openBackupStream(treeUri, latestBackup.uriString) },
+                credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                blobSource = SafSidecarBlobSource(safStorage, treeUri),
+            ) as RestoreOutcome.Completed
+
+            val restored = database.reminderScheduleDao().getReminderWithSchedules("rem-recurring-wm-1")?.reminder
+            assertNotNull(restored)
+            assertEquals("FREQ=MONTHLY;INTERVAL=1", restored?.recurrenceRule)
+            assertEquals(1_766_500_000_000L, restored?.lastReconciledPaymentEpochMillis)
+            assertEquals("txn-airtel-dec", restored?.lastReconciledTransactionId)
+        }
+
     @Suppress("LongParameterList")
     private fun buildOrchestrator(
         treeUri: String,

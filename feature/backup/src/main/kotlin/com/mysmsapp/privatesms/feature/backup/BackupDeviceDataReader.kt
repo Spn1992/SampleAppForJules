@@ -267,6 +267,8 @@ internal fun ReminderEntity.toReminderRecord(schedules: List<ReminderScheduleEnt
                     snoozedUntilMillis = sched.snoozedUntilMillis,
                 )
             },
+        lastReconciledPaymentEpochMillis = lastReconciledPaymentEpochMillis,
+        lastReconciledTransactionId = lastReconciledTransactionId,
     )
 
 internal fun ReminderWithSchedules.toReminderRecord(): ReminderRecord = reminder.toReminderRecord(schedules)
@@ -301,4 +303,5 @@ internal fun FinancialTransactionEntity.toFinanceTransactionRecord(account: Fina
         counterpartyAccountId = counterpartyAccountId,
         supersededByTransactionId = supersededByTransactionId,
         matchedMandateId = matchedMandateId,
+        parsedAmountPaise = parsedAmountPaise,
     )

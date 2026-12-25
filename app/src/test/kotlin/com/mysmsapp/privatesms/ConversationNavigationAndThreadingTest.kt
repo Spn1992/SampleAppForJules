@@ -5,11 +5,10 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
+import androidx.navigation.toRoute
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -61,31 +60,13 @@ class ConversationNavigationAndThreadingTest {
             controller = navController
             NavHost(
                 navController = navController,
-                startDestination = AppRoutes.INBOX,
+                startDestination = AppRoutes.Inbox,
             ) {
-                composable(AppRoutes.INBOX) {}
-                composable(
-                    route = AppRoutes.CONVERSATION_PATTERN,
-                    arguments =
-                        listOf(
-                            navArgument(AppRoutes.CONVERSATION_ARG_SENDER) {
-                                type = NavType.StringType
-                                defaultValue = ""
-                            },
-                            navArgument(AppRoutes.CONVERSATION_ARG_THREAD_ID) {
-                                type = NavType.LongType
-                                defaultValue = -1L
-                            },
-                        ),
-                ) { backStackEntry ->
-                    val sender =
-                        backStackEntry.arguments
-                            ?.getString(AppRoutes.CONVERSATION_ARG_SENDER)
-                            .orEmpty()
-                    val threadId =
-                        backStackEntry.arguments
-                            ?.getLong(AppRoutes.CONVERSATION_ARG_THREAD_ID)
-                            ?: -1L
+                composable<AppRoutes.Inbox> {}
+                composable<AppRoutes.Conversation> { backStackEntry ->
+                    val route = backStackEntry.toRoute<AppRoutes.Conversation>()
+                    val sender = route.senderAddress
+                    val threadId = route.threadId
                     LaunchedEffect(sender, threadId) {
                         received += sender to threadId
                     }

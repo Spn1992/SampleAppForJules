@@ -12,9 +12,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -244,6 +246,9 @@ class WaveV11BlockingReflowTest {
             }
         }
 
+        composeRule
+            .onNodeWithTag("blocking_quarantined_list")
+            .performScrollToNode(hasTestTag("quarantined_message_q1"))
         val senderNode = composeRule.onNodeWithText(longSender)
         senderNode.assertIsDisplayed()
         senderNode.assertNoVisualTextOverflow("QuarantinedMessageCard sender")

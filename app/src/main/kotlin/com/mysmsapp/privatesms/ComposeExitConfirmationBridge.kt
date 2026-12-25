@@ -22,7 +22,7 @@ internal fun deliverComposeExitConfirmation(
     if (trimmed.isEmpty()) return
     val targetEntry =
         navController.previousBackStackEntry
-            ?: runCatching { navController.getBackStackEntry(AppRoutes.INBOX) }.getOrNull()
+            ?: runCatching { navController.getBackStackEntry<AppRoutes.Inbox>() }.getOrNull()
     targetEntry?.savedStateHandle?.set(COMPOSE_EXIT_CONFIRMATION_KEY, trimmed)
 }
 

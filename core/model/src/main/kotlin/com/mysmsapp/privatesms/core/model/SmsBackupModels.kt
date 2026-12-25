@@ -45,6 +45,8 @@ data class ReminderRecord(
     val providerName: String? = null,
     val recurrenceRule: String? = null,
     val schedules: List<ReminderScheduleRecord> = emptyList(),
+    val lastReconciledPaymentEpochMillis: Long? = null,
+    val lastReconciledTransactionId: String? = null,
 )
 
 @Serializable
@@ -84,6 +86,7 @@ data class FinanceTransactionRecord(
     val matchedMandateId: String? = null,
     val matchedMandateMessageFingerprint: String? = null,
     val matchedMandateProtocol: String? = null,
+    val parsedAmountPaise: Long? = null,
 )
 
 @Serializable

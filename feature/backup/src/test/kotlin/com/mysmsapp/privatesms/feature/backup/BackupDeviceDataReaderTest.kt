@@ -250,6 +250,7 @@ class BackupDeviceDataReaderTest {
                 userOverridden = true,
                 createdAt = 1_765_000_000_000L,
                 updatedAt = 1_765_000_000_000L,
+                parsedAmountPaise = 79_900L,
             ).toFinanceTransactionRecord()
         assertFalse(fallbackFinance.isCredit)
         assertEquals("INR", fallbackFinance.currency)
@@ -264,6 +265,7 @@ class BackupDeviceDataReaderTest {
         assertEquals(1_765_300_000_000L, fallbackFinance.scheduledDebitEpochMillis)
         assertEquals("9999", fallbackFinance.counterpartyLast4)
         assertTrue(fallbackFinance.userOverridden)
+        assertEquals(79_900L, fallbackFinance.parsedAmountPaise)
     }
 
     @Test
@@ -305,6 +307,7 @@ class BackupDeviceDataReaderTest {
         assertNull(blankMerchantCredit.merchantOrPayee)
         assertEquals("RRN999", blankMerchantCredit.referenceId)
         assertEquals(9_900_000L, blankMerchantCredit.availableBalancePaise)
+        assertNull(blankMerchantCredit.parsedAmountPaise)
     }
 
     @Test

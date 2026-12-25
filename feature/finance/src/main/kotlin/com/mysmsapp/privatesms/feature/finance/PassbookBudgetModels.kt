@@ -85,6 +85,16 @@ data class PassbookBudgetAlertBanner(
 )
 
 /**
+ * Session-local key for budget alert dismissals made while an account filter is active.
+ */
+data class FilteredBudgetAlertDismissalKey(
+    val accountId: String,
+    val scopeKey: String,
+    val yearMonth: String,
+    val alertLevel: BudgetAlertLevel,
+)
+
+/**
  * Aggregated monthly budget overview exposed in [PassbookUiState].
  */
 data class PassbookBudgetSummary(
