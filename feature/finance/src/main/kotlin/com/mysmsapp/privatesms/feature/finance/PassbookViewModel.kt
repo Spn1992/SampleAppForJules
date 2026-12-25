@@ -1851,6 +1851,8 @@ data class PassbookUiState(
     internal val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
     val savingsGoals: List<PassbookSavingsGoal> = emptyList(),
     val savingsGoalContributions: List<PassbookSavingsGoalContribution> = emptyList(),
+    val iouEntries: List<PassbookIouEntry> = emptyList(),
+    val iouSettlementLinks: List<PassbookIouSettlementLink> = emptyList(),
     internal val precomputedAnalytics: PassbookAnalyticsSnapshot? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
@@ -2065,6 +2067,17 @@ data class PassbookUiState(
                 )
             }
 
+    val iouLedgerSummary: PassbookIouLedgerSummary
+        get() =
+            if (isFinanceLocked) {
+                PassbookIouLedgerSummary.EMPTY
+            } else {
+                PassbookIouCalculator.evaluateLedger(
+                    entries = iouEntries,
+                    settlementLinks = iouSettlementLinks,
+                )
+            }
+
     internal fun toAnalyticsInputKey(): PassbookAnalyticsInputKey =
         PassbookAnalyticsInputKey(
             isFinanceLocked = isFinanceLocked,
@@ -2178,6 +2191,7 @@ class PassbookViewModel(
     private val recurringCommitmentStore: PassbookRecurringCommitmentStore = InMemoryPassbookRecurringCommitmentStore(),
     private val passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
     private val savingsGoalStore: PassbookSavingsGoalStore = InMemoryPassbookSavingsGoalStore(),
+    private val iouStore: PassbookIouStore = InMemoryPassbookIouStore(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -2192,6 +2206,7 @@ class PassbookViewModel(
         recurringCommitmentStore: PassbookRecurringCommitmentStore,
         passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore,
         savingsGoalStore: PassbookSavingsGoalStore,
+        iouStore: PassbookIouStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -2208,6 +2223,7 @@ class PassbookViewModel(
         recurringCommitmentStore = recurringCommitmentStore,
         passbookPrivacyPreferencesStore = passbookPrivacyPreferencesStore,
         savingsGoalStore = savingsGoalStore,
+        iouStore = iouStore,
     )
 
     private data class LedgerTimeConfig(
@@ -2352,6 +2368,8 @@ class PassbookViewModel(
                     recurringCommitmentOverrides = recurringCommitmentStore.overrides.value,
                     savingsGoals = savingsGoalStore.goals.value,
                     savingsGoalContributions = savingsGoalStore.contributions.value,
+                    iouEntries = iouStore.entries.value,
+                    iouSettlementLinks = iouStore.settlementLinks.value,
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
                     refundLinks = localMetadataStore.refundLinks.value,
@@ -2522,6 +2540,27 @@ class PassbookViewModel(
         }
     }
 
+    private fun observeIouStore() {
+        viewModelScope.launch {
+            iouStore.entries.collect { entries ->
+                _uiState.update { current ->
+                    if (current.iouEntries == entries) current else current.copy(iouEntries = entries)
+                }
+            }
+        }
+        viewModelScope.launch {
+            iouStore.settlementLinks.collect { links ->
+                _uiState.update { current ->
+                    if (current.iouSettlementLinks == links) {
+                        current
+                    } else {
+                        current.copy(iouSettlementLinks = links)
+                    }
+                }
+            }
+        }
+    }
+
     @Suppress("LongMethod")
     private fun observeAuxiliaryStores() {
         viewModelScope.launch {
@@ -2600,6 +2639,7 @@ class PassbookViewModel(
                 }
             }
         }
+        observeIouStore()
         viewModelScope.launch {
             budgetStore.budgetAlertNotificationsEnabled.collect { enabled ->
                 _uiState.update { current ->
@@ -3876,6 +3916,105 @@ class PassbookViewModel(
                 current.copy(
                     savingsGoals = latestGoals,
                     savingsGoalContributions = latestContributions,
+                )
+            }
+        }
+    }
+
+    @Suppress("LongParameterList")
+    fun createIouEntry(
+        counterpartyName: String,
+        direction: PassbookIouDirection,
+        principalAmountPaise: Long,
+        sourceTransactionId: String? = null,
+        dueDateEpochMillis: Long? = null,
+        note: String? = null,
+        currencyCode: String = "INR",
+    ): PassbookIouEntry? {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return null
+        val created =
+            iouStore.createEntry(
+                counterpartyName = counterpartyName,
+                direction = direction,
+                principalAmountPaise = principalAmountPaise,
+                currencyCode = currencyCode,
+                sourceTransactionId = sourceTransactionId,
+                dueDateEpochMillis = dueDateEpochMillis,
+                note = note,
+            )
+        syncIouState()
+        return created
+    }
+
+    @Suppress("LongParameterList")
+    fun updateIouEntry(
+        iouId: String,
+        counterpartyName: String,
+        direction: PassbookIouDirection,
+        principalAmountPaise: Long,
+        dueDateEpochMillis: Long? = null,
+        note: String? = null,
+        currencyCode: String = "INR",
+    ): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val updated =
+            iouStore.updateEntry(
+                iouId = iouId,
+                counterpartyName = counterpartyName,
+                direction = direction,
+                principalAmountPaise = principalAmountPaise,
+                currencyCode = currencyCode,
+                dueDateEpochMillis = dueDateEpochMillis,
+                note = note,
+            )
+        syncIouState()
+        return updated
+    }
+
+    fun deleteIouEntry(iouId: String): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val deleted = iouStore.deleteEntry(iouId = iouId)
+        syncIouState()
+        return deleted
+    }
+
+    fun recordIouSettlement(
+        iouId: String,
+        amountPaise: Long,
+        repaymentTransactionId: String? = null,
+        note: String? = null,
+        settledAtEpochMillis: Long? = null,
+    ): PassbookIouSettlementLink? {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return null
+        val recorded =
+            iouStore.recordSettlement(
+                iouId = iouId,
+                amountPaise = amountPaise,
+                repaymentTransactionId = repaymentTransactionId,
+                note = note,
+                settledAtEpochMillis = settledAtEpochMillis,
+            )
+        syncIouState()
+        return recorded
+    }
+
+    fun deleteIouSettlement(settlementId: String): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val deleted = iouStore.deleteSettlement(settlementId = settlementId)
+        syncIouState()
+        return deleted
+    }
+
+    private fun syncIouState() {
+        val latestEntries = iouStore.entries.value
+        val latestLinks = iouStore.settlementLinks.value
+        _uiState.update { current ->
+            if (current.iouEntries == latestEntries && current.iouSettlementLinks == latestLinks) {
+                current
+            } else {
+                current.copy(
+                    iouEntries = latestEntries,
+                    iouSettlementLinks = latestLinks,
                 )
             }
         }

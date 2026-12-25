@@ -452,6 +452,40 @@ internal fun FinancePassbookSection(
             onDeleteSavingsGoalContribution = { contributionId ->
                 passbookViewModel.deleteSavingsGoalContribution(contributionId = contributionId)
             },
+            onCreateIouEntry = { counterpartyName, direction, principalPaise, sourceTxId, dueDateMillis, note ->
+                passbookViewModel.createIouEntry(
+                    counterpartyName = counterpartyName,
+                    direction = direction,
+                    principalAmountPaise = principalPaise,
+                    sourceTransactionId = sourceTxId,
+                    dueDateEpochMillis = dueDateMillis,
+                    note = note,
+                )
+            },
+            onUpdateIouEntry = { iouId, counterpartyName, direction, principalPaise, dueDateMillis, note ->
+                passbookViewModel.updateIouEntry(
+                    iouId = iouId,
+                    counterpartyName = counterpartyName,
+                    direction = direction,
+                    principalAmountPaise = principalPaise,
+                    dueDateEpochMillis = dueDateMillis,
+                    note = note,
+                )
+            },
+            onDeleteIouEntry = { iouId ->
+                passbookViewModel.deleteIouEntry(iouId = iouId)
+            },
+            onRecordIouSettlement = { iouId, amountPaise, repaymentTxId, note ->
+                passbookViewModel.recordIouSettlement(
+                    iouId = iouId,
+                    amountPaise = amountPaise,
+                    repaymentTransactionId = repaymentTxId,
+                    note = note,
+                )
+            },
+            onDeleteIouSettlement = { settlementId ->
+                passbookViewModel.deleteIouSettlement(settlementId = settlementId)
+            },
         )
 
         val activeMode = passbookAuthMode

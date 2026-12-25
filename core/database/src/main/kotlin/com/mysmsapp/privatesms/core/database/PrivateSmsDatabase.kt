@@ -2991,6 +2991,76 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration from v52 to v53 (Wave N646): creates `passbook_iou_entries` and
+     * `passbook_iou_settlement_links` tables and indexes for persisting offline Passbook IOU
+     * (lent / borrowed) entries and repayment settlement links inside SQLCipher.
+     */
+    val MIGRATION_52_53: Migration =
+        object : Migration(52, 53) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_iou_entries` (
+                        `iou_id` TEXT NOT NULL,
+                        `counterparty_name` TEXT NOT NULL,
+                        `normalized_counterparty_key` TEXT NOT NULL,
+                        `direction` TEXT NOT NULL,
+                        `principal_amount_paise` INTEGER NOT NULL,
+                        `currency_code` TEXT NOT NULL DEFAULT 'INR',
+                        `source_transaction_id` TEXT,
+                        `due_date_epoch_millis` INTEGER,
+                        `note` TEXT,
+                        `settlement_status` TEXT NOT NULL DEFAULT 'OPEN',
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`iou_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_iou_entries_normalized_counterparty_key_updated_at_epoch_millis` " +
+                        "ON `passbook_iou_entries` (`normalized_counterparty_key`, `updated_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_iou_entries_settlement_status_updated_at_epoch_millis` " +
+                        "ON `passbook_iou_entries` (`settlement_status`, `updated_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_iou_entries_source_transaction_id` " +
+                        "ON `passbook_iou_entries` (`source_transaction_id`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_iou_settlement_links` (
+                        `settlement_id` TEXT NOT NULL,
+                        `iou_id` TEXT NOT NULL,
+                        `repayment_transaction_id` TEXT,
+                        `amount_paise` INTEGER NOT NULL,
+                        `note` TEXT,
+                        `settled_at_epoch_millis` INTEGER NOT NULL,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`settlement_id`),
+                        FOREIGN KEY(`iou_id`) REFERENCES `passbook_iou_entries`(`iou_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_iou_settlement_links_iou_id_settled_at_epoch_millis` " +
+                        "ON `passbook_iou_settlement_links` (`iou_id`, `settled_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_iou_settlement_links_repayment_transaction_id` " +
+                        "ON `passbook_iou_settlement_links` (`repayment_transaction_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_iou_settlement_links_updated_at_epoch_millis` " +
+                        "ON `passbook_iou_settlement_links` (`updated_at_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3044,6 +3114,7 @@ object DatabaseMigrations {
             MIGRATION_49_50,
             MIGRATION_50_51,
             MIGRATION_51_52,
+            MIGRATION_52_53,
         )
 }
 
@@ -3084,6 +3155,8 @@ object DatabaseMigrations {
         PassbookRecurringCommitmentEntity::class,
         PassbookSavingsGoalEntity::class,
         PassbookSavingsGoalContributionEntity::class,
+        PassbookIouEntryEntity::class,
+        PassbookIouSettlementLinkEntity::class,
         KeywordSortingRuleEntity::class,
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
@@ -3091,7 +3164,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 52,
+    version = 53,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -3150,6 +3223,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun passbookRecurringCommitmentDao(): PassbookRecurringCommitmentDao
 
     abstract fun passbookSavingsGoalDao(): PassbookSavingsGoalDao
+
+    abstract fun passbookIouDao(): PassbookIouDao
 
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 
@@ -3408,6 +3483,9 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookSavingsGoalDao(database: PrivateSmsDatabase): PassbookSavingsGoalDao = database.passbookSavingsGoalDao()
+
+    @Provides
+    fun providePassbookIouDao(database: PrivateSmsDatabase): PassbookIouDao = database.passbookIouDao()
 
     @Provides
     fun provideKeywordSortingRuleDao(database: PrivateSmsDatabase): KeywordSortingRuleDao = database.keywordSortingRuleDao()

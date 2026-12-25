@@ -272,6 +272,11 @@ fun PassbookScreen(
     onDeleteSavingsGoal: ((String) -> Unit)? = null,
     onLogSavingsGoalContribution: ((String, Long, String?) -> Unit)? = null,
     onDeleteSavingsGoalContribution: ((String) -> Unit)? = null,
+    onCreateIouEntry: ((String, PassbookIouDirection, Long, String?, Long?, String?) -> Unit)? = null,
+    onUpdateIouEntry: ((String, String, PassbookIouDirection, Long, Long?, String?) -> Unit)? = null,
+    onDeleteIouEntry: ((String) -> Unit)? = null,
+    onRecordIouSettlement: ((String, Long, String?, String?) -> Unit)? = null,
+    onDeleteIouSettlement: ((String) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -642,6 +647,50 @@ fun PassbookScreen(
     val effectiveOnDeleteSavingsGoalContribution: (String) -> Unit =
         onDeleteSavingsGoalContribution ?: { contributionId ->
             PassbookSavingsGoalStoreRegistry.getOrCreate(context).deleteContribution(contributionId)
+        }
+    var showIouEditor by remember { mutableStateOf(false) }
+    var editingIouEntry by remember { mutableStateOf<PassbookIouEntry?>(null) }
+    var iouEditorSourceTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
+    var activeIouCounterpartyKey by remember { mutableStateOf<String?>(null) }
+    var settlingIouId by remember { mutableStateOf<String?>(null) }
+    val effectiveOnCreateIouEntry: (String, PassbookIouDirection, Long, String?, Long?, String?) -> Unit =
+        onCreateIouEntry ?: { counterpartyName, direction, principalPaise, sourceTransactionId, dueDateMillis, note ->
+            PassbookIouStoreRegistry.getOrCreate(context).createEntry(
+                counterpartyName = counterpartyName,
+                direction = direction,
+                principalAmountPaise = principalPaise,
+                sourceTransactionId = sourceTransactionId,
+                dueDateEpochMillis = dueDateMillis,
+                note = note,
+            )
+        }
+    val effectiveOnUpdateIouEntry: (String, String, PassbookIouDirection, Long, Long?, String?) -> Unit =
+        onUpdateIouEntry ?: { iouId, counterpartyName, direction, principalPaise, dueDateMillis, note ->
+            PassbookIouStoreRegistry.getOrCreate(context).updateEntry(
+                iouId = iouId,
+                counterpartyName = counterpartyName,
+                direction = direction,
+                principalAmountPaise = principalPaise,
+                dueDateEpochMillis = dueDateMillis,
+                note = note,
+            )
+        }
+    val effectiveOnDeleteIouEntry: (String) -> Unit =
+        onDeleteIouEntry ?: { iouId ->
+            PassbookIouStoreRegistry.getOrCreate(context).deleteEntry(iouId)
+        }
+    val effectiveOnRecordIouSettlement: (String, Long, String?, String?) -> Unit =
+        onRecordIouSettlement ?: { iouId, amountPaise, repaymentTransactionId, note ->
+            PassbookIouStoreRegistry.getOrCreate(context).recordSettlement(
+                iouId = iouId,
+                amountPaise = amountPaise,
+                repaymentTransactionId = repaymentTransactionId,
+                note = note,
+            )
+        }
+    val effectiveOnDeleteIouSettlement: (String) -> Unit =
+        onDeleteIouSettlement ?: { settlementId ->
+            PassbookIouStoreRegistry.getOrCreate(context).deleteSettlement(settlementId)
         }
     var localSelectedTab by rememberSaveable { mutableStateOf(state.selectedTab) }
     var localActivityViewMode by rememberSaveable { mutableStateOf(state.activityViewMode) }
@@ -1592,6 +1641,25 @@ fun PassbookScreen(
                                             .padding(top = 12.dp),
                                 )
                             }
+
+                            item(key = "iou_ledger_card") {
+                                PassbookIouLedgerCard(
+                                    summary = effectiveState.iouLedgerSummary,
+                                    hideBalances = hideBalances,
+                                    onAddIouClick = {
+                                        editingIouEntry = null
+                                        iouEditorSourceTransaction = null
+                                        showIouEditor = true
+                                    },
+                                    onOpenCounterparty = { counterparty ->
+                                        activeIouCounterpartyKey = counterparty.normalizedCounterpartyKey
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .padding(horizontal = 16.dp)
+                                            .padding(top = 12.dp),
+                                )
+                            }
                         }
 
                         PassbookTab.ACTIVITY -> {
@@ -1951,6 +2019,100 @@ fun PassbookScreen(
             )
         }
 
+        val activeIouCounterparty =
+            activeIouCounterpartyKey?.let { key ->
+                effectiveState.iouLedgerSummary.counterparties.firstOrNull { it.normalizedCounterpartyKey == key }
+            }
+        if (activeIouCounterparty != null && !state.isFinanceLocked) {
+            PassbookIouCounterpartySheet(
+                counterparty = activeIouCounterparty,
+                hideBalances = hideBalances,
+                onDismiss = { activeIouCounterpartyKey = null },
+                onEditEntry = { entry ->
+                    editingIouEntry = entry
+                    iouEditorSourceTransaction = null
+                    showIouEditor = true
+                },
+                onOpenSettlement = { entrySummary ->
+                    settlingIouId = entrySummary.entry.iouId
+                },
+            )
+        }
+
+        val activeSettlingEntry =
+            settlingIouId?.let { iouId ->
+                effectiveState.iouLedgerSummary.counterparties
+                    .asSequence()
+                    .flatMap { it.entries.asSequence() }
+                    .firstOrNull { it.entry.iouId == iouId }
+            }
+        if (activeSettlingEntry != null && !state.isFinanceLocked) {
+            PassbookIouSettlementSheet(
+                entrySummary = activeSettlingEntry,
+                candidateTransactions = summary.allTransactions,
+                hideBalances = hideBalances,
+                onDismiss = { settlingIouId = null },
+                onRecordSettlement = { iouId, amountPaise, repaymentTxId, note ->
+                    effectiveOnRecordIouSettlement(iouId, amountPaise, repaymentTxId, note)
+                },
+                onDeleteSettlement = { settlementId ->
+                    effectiveOnDeleteIouSettlement(settlementId)
+                },
+            )
+        }
+
+        if (showIouEditor && !state.isFinanceLocked) {
+            val targetEntry = editingIouEntry
+            val sourceTx = iouEditorSourceTransaction
+            PassbookIouEditorDialog(
+                existingEntry = targetEntry,
+                prefillCounterpartyName = sourceTx?.merchantDisplayName.orEmpty(),
+                prefillDirection =
+                    if (sourceTx?.direction == TransactionDirection.CREDIT) {
+                        PassbookIouDirection.BORROWED
+                    } else {
+                        PassbookIouDirection.LENT
+                    },
+                prefillAmountPaise = sourceTx?.amountPaise,
+                hideBalances = hideBalances,
+                onDismiss = {
+                    showIouEditor = false
+                    editingIouEntry = null
+                    iouEditorSourceTransaction = null
+                },
+                onSave = { counterpartyName, direction, principalPaise, dueDateMillis, note ->
+                    if (targetEntry == null) {
+                        effectiveOnCreateIouEntry(
+                            counterpartyName,
+                            direction,
+                            principalPaise,
+                            sourceTx?.id,
+                            dueDateMillis,
+                            note,
+                        )
+                    } else {
+                        effectiveOnUpdateIouEntry(
+                            targetEntry.iouId,
+                            counterpartyName,
+                            direction,
+                            principalPaise,
+                            dueDateMillis,
+                            note,
+                        )
+                    }
+                },
+                onDelete =
+                    targetEntry?.let {
+                        { iouId ->
+                            effectiveOnDeleteIouEntry(iouId)
+                            if (settlingIouId == iouId) {
+                                settlingIouId = null
+                            }
+                        }
+                    },
+            )
+        }
+
         if (showExportCsvDialog && !state.isFinanceLocked) {
             PassbookCsvExportDialog(
                 filteredCount = state.filteredSettledActivity.size,
@@ -2062,6 +2224,13 @@ fun PassbookScreen(
                 refundLinks = state.refundLinks,
                 onLinkRefund = effectiveOnLinkRefund,
                 onUnlinkRefund = effectiveOnUnlinkRefund,
+                linkedIouSummary = effectiveState.iouLedgerSummary.entriesBySourceTransactionId[selectedTxn.id],
+                onMarkOrEditIou = {
+                    val existingIou = effectiveState.iouLedgerSummary.entriesBySourceTransactionId[selectedTxn.id]?.entry
+                    editingIouEntry = existingIou
+                    iouEditorSourceTransaction = if (existingIou == null) selectedTxn else null
+                    showIouEditor = true
+                },
                 onOpenPairedTransaction = { pairedId -> onSelectTransaction(pairedId) },
                 onSelectCategoryKeyOverride = { categoryKey ->
                     if (selectedManualExpense != null) {
@@ -3836,6 +4005,8 @@ private fun TransactionDetailOverlay(
     refundLinks: List<RefundLink> = emptyList(),
     onLinkRefund: (String, String, Long) -> Unit = { _, _, _ -> },
     onUnlinkRefund: (String, String) -> Unit = { _, _ -> },
+    linkedIouSummary: PassbookIouEntrySummary? = null,
+    onMarkOrEditIou: (() -> Unit)? = null,
     onOpenPairedTransaction: (String) -> Unit = {},
     onSelectCategoryKeyOverride: (PassbookCategoryKey?) -> Unit,
     onSetMerchantCategoryRule: (String, PassbookCategoryKey?) -> Unit = { _, _ -> },
@@ -4493,6 +4664,8 @@ private fun TransactionDetailOverlay(
                     annotation = annotation,
                     onLinkRefund = onLinkRefund,
                     onUnlinkRefund = onUnlinkRefund,
+                    linkedIouSummary = linkedIouSummary,
+                    onMarkOrEditIou = onMarkOrEditIou,
                     onOpenPairedTransaction = requestOpenPairedTransaction,
                     onSetSheetRevealed = { isSheetRevealed = it },
                     onRequestOpenSourceSms = requestOpenSourceSms,
@@ -4915,6 +5088,8 @@ private fun TransactionDetailMoreDetailsSection(
     annotation: TransactionAnnotation?,
     onLinkRefund: (String, String, Long) -> Unit,
     onUnlinkRefund: (String, String) -> Unit,
+    linkedIouSummary: PassbookIouEntrySummary? = null,
+    onMarkOrEditIou: (() -> Unit)? = null,
     onOpenPairedTransaction: (String) -> Unit,
     onSetSheetRevealed: (Boolean) -> Unit,
     onRequestOpenSourceSms: () -> Unit,
@@ -5120,6 +5295,14 @@ private fun TransactionDetailMoreDetailsSection(
                         isEffectivelyMasked = isEffectivelyMasked,
                         onSetSheetRevealed = onSetSheetRevealed,
                         onRequestOpenSourceSms = onRequestOpenSourceSms,
+                    )
+                }
+
+                if (onMarkOrEditIou != null) {
+                    PassbookTransactionIouSection(
+                        linkedIouSummary = linkedIouSummary,
+                        isEffectivelyMasked = isEffectivelyMasked,
+                        onMarkOrEditIou = onMarkOrEditIou,
                     )
                 }
             }
