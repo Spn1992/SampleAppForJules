@@ -357,20 +357,28 @@ class WaveJm1InboxLoopFindingsTest {
                 AllMessagesScreen(
                     messages = items,
                     highlightedSmsId = null,
-                    onEmptySpam = { emptySpamInvoked = true },
-                    onBulkDeleteMessages = { selected -> bulkDeletedIds = selected.map { it.smsId } },
+                    onEmptySpam = { spam ->
+                        emptySpamInvoked = true
+                        AllMessagesDeleteResult(movedSmsIds = spam.mapTo(HashSet()) { it.smsId })
+                    },
+                    onBulkDeleteMessages = { selected ->
+                        bulkDeletedIds = selected.map { it.smsId }
+                        AllMessagesDeleteResult(movedSmsIds = selected.mapTo(HashSet()) { it.smsId })
+                    },
                 )
             }
         }
         composeRule.onNodeWithTag("spam_cleanup_banner").assertIsDisplayed()
-        composeRule.onNodeWithTag("spam_cleanup_select_btn").performClick()
+        composeRule.onNodeWithTag("all_messages_select_btn").performClick()
         composeRule.onNodeWithTag("all_messages_card_spam-1").performClick()
-        composeRule.onNodeWithTag("spam_cleanup_bulk_delete_btn").performClick()
+        composeRule.onNodeWithTag("all_messages_bulk_delete_btn").performClick()
         composeRule.onNodeWithTag("all_messages_bulk_delete_confirm_btn").performClick()
+        composeRule.waitForIdle()
         assertEquals(listOf("spam-1"), bulkDeletedIds)
 
         composeRule.onNodeWithTag("spam_cleanup_empty_btn").performClick()
         composeRule.onNodeWithTag("empty_spam_confirm_btn").performClick()
+        composeRule.waitForIdle()
         assertTrue(emptySpamInvoked)
         composeRule.onNodeWithTag("spam_cleanup_banner").assertDoesNotExist()
     }

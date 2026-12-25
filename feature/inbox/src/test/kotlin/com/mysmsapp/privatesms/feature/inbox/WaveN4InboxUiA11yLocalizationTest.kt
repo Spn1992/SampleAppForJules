@@ -266,24 +266,24 @@ class WaveN4InboxUiA11yLocalizationTest {
                 AllMessagesScreen(
                     messages = listOf(record),
                     highlightedSmsId = null,
-                    onBulkDeleteMessages = {},
+                    onBulkDeleteMessages = { AllMessagesDeleteResult() },
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("spam_cleanup_select_btn").performClick()
+        composeRule.onNodeWithTag("all_messages_select_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Suspicious prize offer").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("spam_cleanup_bulk_delete_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("all_messages_bulk_delete_btn").assertIsDisplayed()
 
         composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
 
         assertEquals(
             0,
-            composeRule.onAllNodesWithTag("spam_cleanup_bulk_delete_btn").fetchSemanticsNodes().size,
+            composeRule.onAllNodesWithTag("all_messages_bulk_delete_btn").fetchSemanticsNodes().size,
         )
     }
 
