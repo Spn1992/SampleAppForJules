@@ -9,13 +9,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
@@ -32,6 +37,7 @@ import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -219,6 +225,7 @@ class ConversationReplySemanticsTest {
             "Add to contacts",
             clickableAvatar.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
         )
+        assertNull(clickableAvatar.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text))
 
         headerState.value = sampleHeader
         composeRule.waitForIdle()
@@ -227,6 +234,103 @@ class ConversationReplySemanticsTest {
             .onNodeWithTag("conversation_top_bar_avatar")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
             .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+    }
+
+    @Test
+    fun groupOverlappingAvatarBadge_exposesLocalizedNameAndRoleWithoutLeakedInitials() {
+        val participants =
+            listOf(
+                GroupParticipantUiModel(address = "+919876543210", displayName = "Aarav Kulkarni"),
+                GroupParticipantUiModel(address = "+919876543211", displayName = "Priya Nair"),
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = sampleHeader,
+                            messages = emptyList(),
+                            selectedMessageId = null,
+                            activeSheetMode = ActiveSheetMode.NONE,
+                            isGroupMmsThread = true,
+                            groupParticipants = participants,
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val badge = composeRule.onNodeWithTag("conversation_group_avatar_badge")
+        badge
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertContentDescriptionEquals("View group participants")
+
+        val badgeConfig = badge.fetchSemanticsNode().config
+        assertEquals("View group participants", badgeConfig[SemanticsActions.OnClick].label)
+        assertNull(badgeConfig.getOrNull(SemanticsProperties.Text))
+        composeRule.onAllNodesWithText("AK").assertCountEquals(0)
+        composeRule.onAllNodesWithText("PN").assertCountEquals(0)
+    }
+
+    @Test
+    fun groupParticipantRow_hidesInitialsMergesLabelsAndKeepsMessageButtonSibling() {
+        val participants =
+            listOf(
+                GroupParticipantUiModel(address = "+919876543210", displayName = "Aarav Kulkarni"),
+                GroupParticipantUiModel(address = "+919876543211", displayName = "Priya Nair"),
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = sampleHeader,
+                            messages = emptyList(),
+                            selectedMessageId = null,
+                            activeSheetMode = ActiveSheetMode.GROUP_PARTICIPANTS,
+                            isGroupMmsThread = true,
+                            groupParticipants = participants,
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText("AK").assertCountEquals(0)
+        composeRule.onAllNodesWithText("PN").assertCountEquals(0)
+
+        val rowChildren = composeRule.onNodeWithTag("group_participant_row_0").fetchSemanticsNode().children
+        val hiddenAvatar =
+            rowChildren.firstOrNull { child ->
+                SemanticsProperties.HideFromAccessibility in child.config
+            }
+        assertTrue("Expected hidden decorative initials node in group_participant_row_0", hiddenAvatar != null)
+        assertNull(hiddenAvatar?.config?.getOrNull(SemanticsProperties.Text))
+
+        val mergedLabelsNode =
+            rowChildren.firstOrNull { child ->
+                child.config.getOrNull(SemanticsProperties.Text)?.map { it.text } ==
+                    listOf("Aarav Kulkarni", "+919876543210")
+            }
+        assertTrue(
+            "Expected primary and secondary labels merged into one semantic node",
+            mergedLabelsNode != null,
+        )
+        assertTrue(
+            "Merged participant labels must not merge the trailing message button",
+            SemanticsActions.OnClick !in mergedLabelsNode!!.config,
+        )
+
+        composeRule
+            .onNodeWithTag("group_participant_message_0")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertContentDescriptionEquals("Message Aarav Kulkarni")
     }
 
     @Test
