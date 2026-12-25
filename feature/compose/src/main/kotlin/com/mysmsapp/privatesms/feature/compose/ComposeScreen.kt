@@ -729,6 +729,10 @@ class ComposeViewModel(
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
 ) : ViewModel() {
+    internal var scheduledMessageUpdaterOverride:
+        (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)? =
+        null
+
     @Inject
     @Suppress("LongParameterList")
     constructor(
@@ -2706,7 +2710,8 @@ class ComposeViewModel(
             }
         }
         val dispatcher = scheduledSmsRadioDispatcher
-        if (dispatcher == null) {
+        val updaterOverride = scheduledMessageUpdaterOverride
+        if (!canDispatchSchedule(snapshot, dispatcher, updaterOverride)) {
             _uiState.update {
                 it.copy(
                     showScheduleSheet = false,
@@ -2752,6 +2757,35 @@ class ComposeViewModel(
                 lastFailedAction = null,
             )
         }
+        launchConfirmSchedule(
+            dispatcher = dispatcher,
+            updaterOverride = updaterOverride,
+            recipientList = recipientList,
+            snapshot = snapshot,
+            effectiveSubId = effectiveSubId,
+            simLabel = simLabel,
+            scheduledEpochMillis = scheduledEpochMillis,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
+
+    private fun canDispatchSchedule(
+        snapshot: ComposeUiState,
+        dispatcher: ScheduledSmsRadioDispatcher?,
+        updaterOverride: (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)?,
+    ): Boolean = dispatcher != null || (snapshot.isEditingScheduledSms && updaterOverride != null)
+
+    @Suppress("LongParameterList")
+    private fun launchConfirmSchedule(
+        dispatcher: ScheduledSmsRadioDispatcher?,
+        updaterOverride: (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)?,
+        recipientList: List<String>,
+        snapshot: ComposeUiState,
+        effectiveSubId: Int?,
+        simLabel: String?,
+        scheduledEpochMillis: Long,
+        nowEpochMillis: Long,
+    ) {
         viewModelScope.launch {
             val outcome =
                 runCatching {
@@ -2766,10 +2800,12 @@ class ComposeViewModel(
                             nowEpochMillis = nowEpochMillis,
                             contactsResolver = contactsResolver,
                             attachmentUriLoader = mmsAttachmentUriLoader,
+                            updateScheduledMessageAction = updaterOverride,
                         )
                     }
-                }
-            if (outcome.isSuccess) {
+                }.onFailure { if (it is CancellationException) throw it }
+            val succeeded = outcome.getOrDefault(false)
+            if (succeeded) {
                 clearPersistedDraft(recipientList)
             }
             val stagingError =
@@ -2777,7 +2813,7 @@ class ComposeViewModel(
             _uiState.update {
                 ComposeViewModelHelpers.applyScheduleOutcome(
                     current = it,
-                    succeeded = outcome.isSuccess,
+                    succeeded = succeeded,
                     scheduledEpochMillis = scheduledEpochMillis,
                     isEditing = snapshot.isEditingScheduledSms,
                     errorMessage = stagingError,
@@ -3232,9 +3268,54 @@ internal object ComposeScheduledEditHelpers {
             mmsSubject = snapshot.normalizedSubject,
             updateMmsSubject = snapshot.isMmsMode,
         )
+
+    @Suppress("LongParameterList")
+    suspend fun updateScheduledMessageInLedger(
+        dispatcher: ScheduledSmsRadioDispatcher?,
+        editingUuid: String,
+        snapshot: ComposeUiState,
+        effectiveSubId: Int?,
+        simLabel: String?,
+        scheduledEpochMillis: Long,
+        nowEpochMillis: Long,
+        updateScheduledMessageAction:
+            (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)?,
+    ): Boolean {
+        val args =
+            buildUpdateArgs(
+                editingUuid = editingUuid,
+                snapshot = snapshot,
+                effectiveSubId = effectiveSubId,
+                simLabel = simLabel,
+                scheduledEpochMillis = scheduledEpochMillis,
+                nowEpochMillis = nowEpochMillis,
+            )
+        val updated =
+            if (updateScheduledMessageAction != null) {
+                updateScheduledMessageAction(args)
+            } else {
+                requireNotNull(dispatcher).updateScheduledMessage(
+                    scheduleUuid = args.scheduleUuid,
+                    scheduledForEpochMillis = args.scheduledForEpochMillis,
+                    bodyText = args.bodyText,
+                    subId = args.subId,
+                    updateSubId = true,
+                    simLabel = args.simLabel,
+                    nowEpochMillis = args.nowEpochMillis,
+                    recurrenceRule = args.recurrenceRule,
+                    updateRecurrenceRule = true,
+                    recurrenceEndEpochMillis = args.recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = args.recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = true,
+                    mmsSubject = args.mmsSubject,
+                    updateMmsSubject = args.updateMmsSubject,
+                )
+            }
+        return updated != null
+    }
 }
 
-private object ComposeViewModelHelpers {
+internal object ComposeViewModelHelpers {
     @Suppress("LongParameterList")
     fun buildInitialUiState(
         capabilitySnapshot: SystemCapabilitySnapshot,
@@ -3328,18 +3409,24 @@ private object ComposeViewModelHelpers {
                 lastFailedAction = null,
             )
         } else {
+            val defaultErrorRes =
+                if (isEditing) {
+                    R.string.compose_schedule_update_failed_error
+                } else {
+                    R.string.compose_schedule_failed_error
+                }
             current.copy(
                 isSending = false,
                 scheduledSuccessfully = false,
                 statusMessage = errorMessage,
                 statusText =
                     if (errorMessage == null) {
-                        ComposeUiText.Resource(R.string.compose_schedule_failed_error)
+                        ComposeUiText.Resource(defaultErrorRes)
                     } else {
                         null
                     },
                 isStatusError = true,
-                lastFailedAction = ComposeRetryAction.SCHEDULE,
+                lastFailedAction = if (isEditing) null else ComposeRetryAction.SCHEDULE,
             )
         }
 
@@ -3378,7 +3465,7 @@ private object ComposeViewModelHelpers {
 
     @Suppress("LongParameterList")
     suspend fun scheduleRecipientsInLedger(
-        dispatcher: ScheduledSmsRadioDispatcher,
+        dispatcher: ScheduledSmsRadioDispatcher?,
         recipientList: List<String>,
         snapshot: ComposeUiState,
         effectiveSubId: Int?,
@@ -3387,39 +3474,27 @@ private object ComposeViewModelHelpers {
         nowEpochMillis: Long,
         contactsResolver: ContactsResolver = EmptyContactsResolver,
         attachmentUriLoader: MmsAttachmentUriLoader? = null,
-    ) {
+        updateScheduledMessageAction:
+            (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)? =
+            null,
+    ): Boolean {
         val editingUuid = snapshot.editingScheduleUuid?.takeIf { it.isNotBlank() }
         if (editingUuid != null) {
-            val args =
-                ComposeScheduledEditHelpers.buildUpdateArgs(
-                    editingUuid = editingUuid,
-                    snapshot = snapshot,
-                    effectiveSubId = effectiveSubId,
-                    simLabel = simLabel,
-                    scheduledEpochMillis = scheduledEpochMillis,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            dispatcher.updateScheduledMessage(
-                scheduleUuid = args.scheduleUuid,
-                scheduledForEpochMillis = args.scheduledForEpochMillis,
-                bodyText = args.bodyText,
-                subId = args.subId,
-                updateSubId = true,
-                simLabel = args.simLabel,
-                nowEpochMillis = args.nowEpochMillis,
-                recurrenceRule = args.recurrenceRule,
-                updateRecurrenceRule = true,
-                recurrenceEndEpochMillis = args.recurrenceEndEpochMillis,
-                recurrenceMaxOccurrences = args.recurrenceMaxOccurrences,
-                updateRecurrenceEndRules = true,
-                mmsSubject = args.mmsSubject,
-                updateMmsSubject = args.updateMmsSubject,
+            return ComposeScheduledEditHelpers.updateScheduledMessageInLedger(
+                dispatcher = dispatcher,
+                editingUuid = editingUuid,
+                snapshot = snapshot,
+                effectiveSubId = effectiveSubId,
+                simLabel = simLabel,
+                scheduledEpochMillis = scheduledEpochMillis,
+                nowEpochMillis = nowEpochMillis,
+                updateScheduledMessageAction = updateScheduledMessageAction,
             )
-            return
         }
+        val activeDispatcher = requireNotNull(dispatcher)
         if (snapshot.isMmsMode) {
             scheduleMmsMessageInLedger(
-                dispatcher = dispatcher,
+                dispatcher = activeDispatcher,
                 recipientList = recipientList,
                 snapshot = snapshot,
                 effectiveSubId = effectiveSubId,
@@ -3429,10 +3504,10 @@ private object ComposeViewModelHelpers {
                 contactsResolver = contactsResolver,
                 attachmentUriLoader = attachmentUriLoader,
             )
-            return
+            return true
         }
         scheduleSmsRecipientsInLedger(
-            dispatcher = dispatcher,
+            dispatcher = activeDispatcher,
             recipientList = recipientList,
             snapshot = snapshot,
             effectiveSubId = effectiveSubId,
@@ -3441,6 +3516,7 @@ private object ComposeViewModelHelpers {
             nowEpochMillis = nowEpochMillis,
             contactsResolver = contactsResolver,
         )
+        return true
     }
 
     @Suppress("LongParameterList")
@@ -3609,7 +3685,7 @@ private object ComposeViewModelHelpers {
         }
 }
 
-private sealed interface ComposeMmsDispatchOutcome {
+internal sealed interface ComposeMmsDispatchOutcome {
     data class UnreadableAttachments(
         val errorText: ComposeUiText,
     ) : ComposeMmsDispatchOutcome

@@ -73,6 +73,7 @@
     <string name="compose_schedule_updated_confirmation">Updated scheduled SMS for %1$s.</string>
     <string name="compose_schedule_created_confirmation">Scheduled SMS for %1$s.</string>
     <string name="compose_schedule_failed_error">Unable to schedule SMS. Please try again.</string>
+    <string name="compose_schedule_update_failed_error">Unable to update scheduled message. It may have already been sent or canceled.</string>
     <string name="compose_sms_send_failed_error">Message failed to send. Saved in failed messages for retry.</string>
     <string name="compose_mms_error_too_large">This message is too large to send as MMS. Try removing an attachment or choosing a smaller file.</string>
     <string name="compose_mms_error_too_many_recipients">Too many recipients for a single MMS message. Try removing a few recipients.</string>
