@@ -25,7 +25,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -458,7 +457,7 @@ class SmsBackupRestoreXmlImporter(
 
     private fun spillMemoryBufferToTempFile(memoryOut: ByteArrayOutputStream?): Pair<File, FileOutputStream> {
         val spilled = File.createTempFile(TEMP_PART_PREFIX, TEMP_PART_SUFFIX, resolveStagingDirectory())
-        val out = FileOutputStream(spilled)
+        val out = spilled.outputStream()
         val buffered = memoryOut?.toByteArray()
         if (buffered != null && buffered.isNotEmpty()) {
             out.write(buffered)
@@ -558,7 +557,7 @@ class SmsBackupRestoreXmlImporter(
         class TempFile(
             private val file: File,
         ) : StagedXmlAttachment {
-            override fun openInputStream(): InputStream = FileInputStream(file)
+            override fun openInputStream(): InputStream = file.inputStream()
 
             override fun close() {
                 runCatching { file.delete() }

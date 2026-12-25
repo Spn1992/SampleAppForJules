@@ -7,8 +7,6 @@ import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecoderLimits
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.lang.ref.WeakReference
@@ -131,7 +129,7 @@ class MmsPduStagingStore(
         val targetFile = resolveConfinedTranscriptFile(transcriptExportDirectory(), slotId, extension)
         try {
             var totalBytes = 0L
-            FileOutputStream(targetFile).use { fileOut ->
+            targetFile.outputStream().use { fileOut ->
                 val boundedOut =
                     object : OutputStream() {
                         override fun write(b: Int) {
@@ -205,7 +203,7 @@ class MmsPduStagingStore(
                     ?: throw IOException("Unable to open MMS media part stream")
             var totalBytes = 0L
             input.use { source ->
-                FileOutputStream(targetFile).use { output ->
+                targetFile.outputStream().use { output ->
                     val buffer = ByteArray(STREAM_BUFFER_BYTES)
                     while (true) {
                         val read = source.read(buffer)
@@ -244,7 +242,7 @@ class MmsPduStagingStore(
         val slotId = generateSlotId()
         val targetFile = resolveConfinedFile(slotId)
         try {
-            FileOutputStream(targetFile).use { stream ->
+            targetFile.outputStream().use { stream ->
                 stream.write(pduBytes)
                 stream.fd.sync()
             }
@@ -268,7 +266,7 @@ class MmsPduStagingStore(
         val slotId = generateSlotId()
         val targetFile = resolveConfinedFile(slotId)
         try {
-            FileOutputStream(targetFile).use { stream ->
+            targetFile.outputStream().use { stream ->
                 stream.fd.sync()
             }
             val uri = uriResolver(context, targetFile)
@@ -300,7 +298,7 @@ class MmsPduStagingStore(
         if (length > maxBytes.toLong()) {
             throw IOException("Staged MMS PDU exceeds maximum allowed size")
         }
-        return FileInputStream(file).use { input ->
+        return file.inputStream().use { input ->
             val buffer = ByteArray(length.toInt())
             var offset = 0
             while (offset < buffer.size) {
