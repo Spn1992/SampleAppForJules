@@ -1,13 +1,22 @@
 package com.mysmsapp.privatesms.core.telephony.custody
 
+import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -20,13 +29,24 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.AppMetadataDiscreetVaultNotificationPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
+import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.AospSimulatingTelephonyProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAutoReplyEvaluator
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreferencesStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,9 +60,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -51,6 +74,9 @@ import java.io.File
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 @Suppress("LargeClass")
 class InboundMessagePostPersistenceCoordinatorTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     private lateinit var context: Context
     private lateinit var dbFile: File
     private lateinit var database: PrivateSmsDatabase
@@ -880,6 +906,563 @@ class InboundMessagePostPersistenceCoordinatorTest {
             assertNull(database.threadTriageStateDao().getByThreadKey("thread:911"))
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `auto-vaulted inbound SMS triggers discreet Vault alert and suppresses standard alert, quarantine, and auto-reply`() =
+        runTest {
+            val now = 1_750_000_100_000L
+            val sender = "+919800007001"
+            val provider = AospSimulatingTelephonyProvider(tempFolder.newFolder("sms_auto_vault_provider"))
+            val reconciler = createReconciler(provider, now)
+            val smsId = provider.seedSms(address = sender, body = "Private vault message", dateMillis = now)
+            val smsThreadId = provider.readSmsEnvelope(smsId)!!.originalThreadId
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = smsThreadId,
+                    normalizedAddressKey = sender,
+                    lockedAtMillis = now - 10_000L,
+                ),
+            )
+
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
+            var autoReplyCount = 0
+            val awayModeStore = AwayModePreferencesStore(database.appMetadataDao())
+            awayModeStore.setEnabled(true, now)
+            val awayModeEvaluator =
+                AwayModeAutoReplyEvaluator(
+                    preferencesStore = awayModeStore,
+                    sendOutboundSms = { _, _, _, _ ->
+                        autoReplyCount += 1
+                        OutboundSmsResult.Sent(emptyList())
+                    },
+                    isUserUnlocked = { true },
+                    clockMillis = { now },
+                )
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                    telephonySyncReconciler = reconciler,
+                    contactsResolver = ConfigurableContactsResolver(hasPermission = { true }),
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(quarantineUnknownSendersEnabled = true),
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    trustedSenderDao = database.trustedSenderDao(),
+                    vaultTrashDao = database.vaultTrashDao(),
+                    awayModeAutoReplyEvaluator = awayModeEvaluator,
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, smsId),
+                    sender = sender,
+                    body = "Private vault message",
+                    subId = 1,
+                    threadId = smsThreadId,
+                    receivedAtEpochMs = now,
+                ),
+            )
+
+            assertTrue(dispatcher.smsCalls.isEmpty())
+            assertEquals(0, autoReplyCount)
+            assertNull(database.passbookDao().getSmsById("sms:$smsId"))
+            assertEquals(1, dispatcher.discreetVaultCalls.size)
+            val call = dispatcher.discreetVaultCalls.single()
+            assertEquals(smsThreadId, call.threadId)
+            assertEquals(sender, call.sender)
+            assertNull("Auto-vaulted branch must pass null messageUri to bypass fresh tombstone", call.messageUri)
+            assertFalse(call.routingOptions.privacyFilterPreVerified)
+            assertEquals(1, sorter.refreshCalls)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `auto-vaulted inbound SMS posts discreet notification end-to-end only when discreet preference is enabled`() =
+        runTest {
+            val now = 1_750_000_110_000L
+            val notificationContext = prepareNotificationContext()
+            val sender = "+919800007002"
+            val provider = AospSimulatingTelephonyProvider(tempFolder.newFolder("sms_e2e_provider"))
+            val reconciler = createReconciler(provider, now)
+            val firstSmsId = provider.seedSms(address = sender, body = "Secret 1", dateMillis = now)
+            val smsThreadId = provider.readSmsEnvelope(firstSmsId)!!.originalThreadId
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = smsThreadId,
+                    normalizedAddressKey = sender,
+                    lockedAtMillis = now - 10_000L,
+                ),
+            )
+
+            val discreetStore = AppMetadataDiscreetVaultNotificationPreferencesStore(database.appMetadataDao())
+            val privacyFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = database.vaultTrashDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+                    conversationNotificationPreferenceDao = database.conversationNotificationPreferenceDao(),
+                    appMetadataDao = database.appMetadataDao(),
+                    clockMillis = { now },
+                )
+            val dispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = notificationContext,
+                    privacyFilter = privacyFilter,
+                    discreetVaultPreferencesStore = discreetStore,
+                )
+            val sorter = RecordingInboxSorter()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = notificationContext,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    telephonySyncReconciler = reconciler,
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    vaultTrashDao = database.vaultTrashDao(),
+                    isUserUnlocked = { true },
+                )
+            val manager = notificationContext.getSystemService(NotificationManager::class.java)!!
+            val shadowManager = shadowOf(manager)
+
+            // Disabled by default: posts nothing.
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, firstSmsId),
+                    sender = sender,
+                    body = "Secret 1",
+                    subId = 1,
+                    threadId = smsThreadId,
+                    receivedAtEpochMs = now,
+                ),
+            )
+            assertTrue(shadowManager.allNotifications.isEmpty())
+
+            // Enable discreet alerts and verify a fresh auto-vaulted SMS posts the discreet alert.
+            discreetStore.setEnabled(true)
+            discreetStore.setCustomLabel("Sync complete")
+            val secondSmsId = provider.seedSms(address = sender, body = "Secret 2", dateMillis = now + 1_000L)
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, secondSmsId),
+                    sender = sender,
+                    body = "Secret 2",
+                    subId = 1,
+                    threadId = smsThreadId,
+                    receivedAtEpochMs = now + 1_000L,
+                ),
+            )
+            assertEquals(1, shadowManager.allNotifications.size)
+            assertNotNull(shadowManager.getNotification(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID))
+            assertEquals(2, sorter.refreshCalls)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `vaulted SMS thread triggers discreet alert when reconciliation returns null or zero auto-vaulted rows`() =
+        runTest {
+            val now = 1_750_000_120_000L
+            val sender = "+919800007003"
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 703L,
+                    normalizedAddressKey = sender,
+                    lockedAtMillis = now - 5_000L,
+                ),
+            )
+            val privacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao())
+
+            // Case 1: reconciliation returns null (reconciler omitted).
+            val nullReconcilerDispatcher = RecordingNotificationDispatcher()
+            val nullReconcilerSorter = RecordingInboxSorter()
+            val nullReconcilerCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = nullReconcilerDispatcher,
+                    backgroundInboxSorter = nullReconcilerSorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    telephonySyncReconciler = null,
+                    vaultTrashDao = database.vaultTrashDao(),
+                    isUserUnlocked = { true },
+                )
+            val smsUri1 = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 1701L)
+            nullReconcilerCoordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = smsUri1,
+                    sender = sender,
+                    body = "Null reconciler vaulted SMS",
+                    subId = 1,
+                    threadId = 703L,
+                    receivedAtEpochMs = now,
+                ),
+            )
+            assertTrue(nullReconcilerDispatcher.smsCalls.isEmpty())
+            assertEquals(1, nullReconcilerDispatcher.discreetVaultCalls.size)
+            assertEquals(smsUri1, nullReconcilerDispatcher.discreetVaultCalls.single().messageUri)
+            assertTrue(
+                nullReconcilerDispatcher.discreetVaultCalls
+                    .single()
+                    .routingOptions.privacyFilterPreVerified,
+            )
+            assertEquals(1, nullReconcilerSorter.refreshCalls)
+
+            // Case 2: reconciler returns zero auto-vaulted rows (URI not present in provider).
+            val emptyProvider = AospSimulatingTelephonyProvider(tempFolder.newFolder("sms_zero_autovault_provider"))
+            val zeroReconciler = createReconciler(emptyProvider, now)
+            val zeroDispatcher = RecordingNotificationDispatcher()
+            val zeroSorter = RecordingInboxSorter()
+            val zeroCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = zeroDispatcher,
+                    backgroundInboxSorter = zeroSorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    telephonySyncReconciler = zeroReconciler,
+                    vaultTrashDao = database.vaultTrashDao(),
+                    isUserUnlocked = { true },
+                )
+            val smsUri2 = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 1702L)
+            zeroCoordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = smsUri2,
+                    sender = sender,
+                    body = "Zero auto-vault vaulted SMS",
+                    subId = 1,
+                    threadId = 703L,
+                    receivedAtEpochMs = now + 1_000L,
+                ),
+            )
+            assertTrue(zeroDispatcher.smsCalls.isEmpty())
+            assertEquals(1, zeroDispatcher.discreetVaultCalls.size)
+            assertEquals(smsUri2, zeroDispatcher.discreetVaultCalls.single().messageUri)
+            assertTrue(
+                zeroDispatcher.discreetVaultCalls
+                    .single()
+                    .routingOptions.privacyFilterPreVerified,
+            )
+            assertEquals(1, zeroSorter.refreshCalls)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `tombstone-suppressed SMS never triggers discreet Vault alerts`() =
+        runTest {
+            val now = 1_750_000_130_000L
+            val sender = "+919800007004"
+            val vaultDao = database.vaultTrashDao()
+            val provider = AospSimulatingTelephonyProvider(tempFolder.newFolder("sms_tombstone_provider"))
+            val reconciler = createReconciler(provider, now)
+            val smsId = provider.seedSms(address = sender, body = "Tombstoned SMS", dateMillis = now)
+            val smsThreadId = provider.readSmsEnvelope(smsId)!!.originalThreadId
+            val smsUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, smsId)
+
+            vaultDao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = smsThreadId,
+                    normalizedAddressKey = sender,
+                    lockedAtMillis = now - 5_000L,
+                ),
+            )
+            val metaId =
+                vaultDao.insertMessageMeta(
+                    MessageMetaEntity(
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = smsId,
+                        threadId = smsThreadId,
+                        address = sender,
+                        displayTitle = sender,
+                        timestampMillis = now,
+                        isRead = false,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        previewSummary = "Tombstoned SMS",
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                    ),
+                )
+            vaultDao.upsertSuppressionTombstone(
+                SuppressionTombstoneEntity(
+                    messageMetaId = metaId,
+                    protocol = MessageProtocol.SMS,
+                    suppressedProviderId = smsId,
+                    suppressedProviderUri = smsUri.toString(),
+                    envelopeFingerprint = "fp-tombstone-$smsId",
+                    ownershipState = MessageStorageState.VAULT_OWNED,
+                    createdAtMillis = now,
+                ),
+            )
+
+            val privacyFilter = MessageNotificationPrivacyFilter(vaultDao)
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
+
+            // With reconciler (suppressedTombstoneMatches > 0)
+            val reconciledCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    telephonySyncReconciler = reconciler,
+                    vaultTrashDao = vaultDao,
+                    isUserUnlocked = { true },
+                )
+            reconciledCoordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = smsUri,
+                    sender = sender,
+                    body = "Tombstoned SMS",
+                    subId = 1,
+                    threadId = smsThreadId,
+                    receivedAtEpochMs = now,
+                ),
+            )
+
+            // With null reconciler (fallback checks shouldPostDiscreetVaultNotification with messageUri)
+            val fallbackCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    telephonySyncReconciler = null,
+                    vaultTrashDao = vaultDao,
+                    isUserUnlocked = { true },
+                )
+            fallbackCoordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = smsUri,
+                    sender = sender,
+                    body = "Tombstoned SMS",
+                    subId = 1,
+                    threadId = smsThreadId,
+                    receivedAtEpochMs = now,
+                ),
+            )
+
+            assertTrue(dispatcher.smsCalls.isEmpty())
+            assertTrue(dispatcher.discreetVaultCalls.isEmpty())
+            assertEquals(2, sorter.refreshCalls)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `muted, snoozed, blocked vaulted SMS threads and non-vaulted suppressed SMS never trigger discreet alerts`() =
+        runTest {
+            val now = 1_750_000_140_000L
+            val notificationContext = prepareNotificationContext()
+            val vaultDao = database.vaultTrashDao()
+            val discreetStore = AppMetadataDiscreetVaultNotificationPreferencesStore(database.appMetadataDao())
+            discreetStore.setEnabled(true)
+
+            // 1. Muted vaulted thread
+            val mutedSender = "+919800007010"
+            vaultDao.upsertVaultedThread(VaultedThreadEntity(710L, mutedSender, now - 1_000L))
+            database.threadTriageStateDao().upsert(
+                ThreadTriageStateEntity(
+                    threadKey = "thread:710",
+                    isPinned = false,
+                    pinnedAtMillis = 0L,
+                    isStarred = false,
+                    isArchived = false,
+                    isMuted = true,
+                    updatedAtMillis = now,
+                ),
+            )
+
+            // 2. Snoozed vaulted thread
+            val snoozedSender = "+919800007011"
+            vaultDao.upsertVaultedThread(VaultedThreadEntity(711L, snoozedSender, now - 1_000L))
+            database.appMetadataDao().upsertValue(
+                key = "${PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX}thread:711",
+                value = (now + 3_600_000L).toString(),
+                nowMillis = now,
+            )
+
+            // 3. Blocked vaulted thread
+            val blockedSender = "+919800007012"
+            vaultDao.upsertVaultedThread(VaultedThreadEntity(712L, blockedSender, now - 1_000L))
+            database.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "rule-vaulted-blocked",
+                    ruleType = BlockRuleType.SENDER.name,
+                    pattern = blockedSender,
+                    normalizedPattern = blockedSender,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+
+            // 4. Non-vaulted blocked sender
+            val nonVaultedBlocked = "+919800007013"
+            database.blockRuleDao().upsertRule(
+                BlockRuleEntity(
+                    ruleId = "rule-nonvaulted-blocked",
+                    ruleType = BlockRuleType.SENDER.name,
+                    pattern = nonVaultedBlocked,
+                    normalizedPattern = nonVaultedBlocked,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+
+            val privacyFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = vaultDao,
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+                    conversationNotificationPreferenceDao = database.conversationNotificationPreferenceDao(),
+                    appMetadataDao = database.appMetadataDao(),
+                    clockMillis = { now },
+                )
+            val dispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = notificationContext,
+                    privacyFilter = privacyFilter,
+                    discreetVaultPreferencesStore = discreetStore,
+                )
+            val sorter = RecordingInboxSorter()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = notificationContext,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    vaultTrashDao = vaultDao,
+                    isUserUnlocked = { true },
+                )
+            val manager = notificationContext.getSystemService(NotificationManager::class.java)!!
+            val shadowManager = shadowOf(manager)
+
+            listOf(
+                Triple(1801L, 710L, mutedSender),
+                Triple(1802L, 711L, snoozedSender),
+                Triple(1803L, 712L, blockedSender),
+                Triple(1804L, 713L, nonVaultedBlocked),
+            ).forEach { (smsId, threadId, sender) ->
+                coordinator.processInboundSms(
+                    InboundSmsPostPersistenceRequest(
+                        messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, smsId),
+                        sender = sender,
+                        body = "Suppressed message",
+                        subId = 1,
+                        threadId = threadId,
+                        receivedAtEpochMs = now,
+                    ),
+                )
+            }
+            assertTrue(
+                "Muted, snoozed, blocked vaulted threads and non-vaulted blocked SMS must not post notifications",
+                shadowManager.allNotifications.isEmpty(),
+            )
+            assertEquals(4, sorter.refreshCalls)
+        }
+
+    @Test
+    fun `discreet Vault notification exceptions do not prevent inbox refresh while CancellationException propagates`() =
+        runTest {
+            val now = 1_750_000_150_000L
+            val sender = "+919800007020"
+            database.vaultTrashDao().upsertVaultedThread(VaultedThreadEntity(720L, sender, now - 1_000L))
+            val privacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao())
+
+            val failingDispatcher =
+                RecordingNotificationDispatcher(
+                    onNotifyDiscreet = { throw IllegalStateException("Discreet alert failure") },
+                )
+            val sorter = RecordingInboxSorter()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = failingDispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    vaultTrashDao = database.vaultTrashDao(),
+                    isUserUnlocked = { true },
+                )
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 1901L),
+                    sender = sender,
+                    body = "Failing discreet SMS",
+                    subId = 1,
+                    threadId = 720L,
+                    receivedAtEpochMs = now,
+                ),
+            )
+            assertEquals(1, sorter.refreshCalls)
+
+            val cancellingDispatcher =
+                RecordingNotificationDispatcher(
+                    onNotifyDiscreet = { throw CancellationException("Discreet alert cancelled") },
+                )
+            val cancellingSorter = RecordingInboxSorter()
+            val cancellingCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = cancellingDispatcher,
+                    backgroundInboxSorter = cancellingSorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    vaultTrashDao = database.vaultTrashDao(),
+                    isUserUnlocked = { true },
+                )
+            assertThrowsCancellation {
+                cancellingCoordinator.processInboundSms(
+                    InboundSmsPostPersistenceRequest(
+                        messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 1902L),
+                        sender = sender,
+                        body = "Cancelled discreet SMS",
+                        subId = 1,
+                        threadId = 720L,
+                        receivedAtEpochMs = now,
+                    ),
+                )
+            }
+            assertEquals(0, cancellingSorter.refreshCalls)
+        }
+
+    private fun createReconciler(
+        provider: AospSimulatingTelephonyProvider,
+        now: Long,
+    ): TelephonySyncReconciler {
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("vault_files_${System.nanoTime()}"), EphemeralAesGcmKeyWrapper())
+        val stateMachine =
+            VaultTrashStateMachine(
+                dao = database.vaultTrashDao(),
+                providerGateway = provider,
+                attachmentCrypto = crypto,
+                clockMillis = { now },
+            )
+        return TelephonySyncReconciler(
+            dao = database.vaultTrashDao(),
+            providerGateway = provider,
+            stateMachine = stateMachine,
+            clockMillis = { now },
+        )
+    }
+
+    private fun prepareNotificationContext(): Context {
+        val app = context as Application
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val pm = shadowOf(context.packageManager)
+        val activityInfo =
+            ActivityInfo().apply {
+                packageName = context.packageName
+                name = "${context.packageName}.MainActivity"
+            }
+        pm.addOrUpdateActivity(activityInfo)
+        val launcherFilter =
+            IntentFilter(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+        pm.addIntentFilterForActivity(ComponentName(context.packageName, activityInfo.name), launcherFilter)
+        return context
+    }
+
     private suspend fun assertThrowsCancellation(block: suspend () -> Unit) {
         try {
             block()
@@ -905,13 +1488,23 @@ class InboundMessagePostPersistenceCoordinatorTest {
         val routingOptions: IncomingNotificationRoutingOptions,
     )
 
+    private data class RecordedDiscreetVaultNotification(
+        val threadId: Long?,
+        val sender: String?,
+        val messageUri: Uri?,
+        val messageBody: String?,
+        val routingOptions: IncomingNotificationRoutingOptions,
+    )
+
     private class RecordingNotificationDispatcher(
         private val events: MutableList<String>? = null,
         private val onNotifySms: (() -> Unit)? = null,
         private val onNotifyMms: (() -> Unit)? = null,
+        private val onNotifyDiscreet: (() -> Unit)? = null,
     ) : SmsNotificationDispatcher {
         val smsCalls = mutableListOf<RecordedSmsNotification>()
         val mmsCalls = mutableListOf<RecordedMmsNotification>()
+        val discreetVaultCalls = mutableListOf<RecordedDiscreetVaultNotification>()
 
         override fun ensureChannelsRegistered() = Unit
 
@@ -986,6 +1579,26 @@ class InboundMessagePostPersistenceCoordinatorTest {
             messageUri: Uri?,
             recipient: String,
         ) = Unit
+
+        override suspend fun notifyDiscreetVaultMessageSuspend(
+            threadId: Long?,
+            sender: String?,
+            messageUri: Uri?,
+            messageBody: String?,
+            routingOptions: IncomingNotificationRoutingOptions,
+        ): Boolean {
+            onNotifyDiscreet?.invoke()
+            events?.add("notify_discreet_vault")
+            discreetVaultCalls +=
+                RecordedDiscreetVaultNotification(
+                    threadId = threadId,
+                    sender = sender,
+                    messageUri = messageUri,
+                    messageBody = messageBody,
+                    routingOptions = routingOptions,
+                )
+            return true
+        }
     }
 
     private class RecordingInboxSorter(
