@@ -817,7 +817,7 @@ private fun SettledActivityHeaderRow(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = stringResource(R.string.passbook_export_csv_button),
+                        text = stringResource(R.string.passbook_export_button),
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 4.dp),
                     )
