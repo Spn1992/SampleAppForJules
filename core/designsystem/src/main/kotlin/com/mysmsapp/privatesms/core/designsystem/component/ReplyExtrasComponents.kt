@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
@@ -26,8 +27,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -130,14 +135,18 @@ fun SignaturePreviewRow(
 }
 
 @Composable
+@Suppress("LongParameterList")
 fun QuickReplyTemplateStrip(
     templates: List<String>,
     onSelectTemplate: (String) -> Unit,
     stripTestTag: String,
     chipTestTag: (Int) -> String,
     modifier: Modifier = Modifier,
+    onManageTemplates: (() -> Unit)? = null,
+    manageChipTestTag: String = "${stripTestTag}_manage",
+    manageChipLabel: String = stringResource(R.string.quick_reply_manage_chip_label),
 ) {
-    if (templates.isEmpty()) return
+    if (templates.isEmpty() && onManageTemplates == null) return
     Row(
         modifier =
             modifier
@@ -168,6 +177,37 @@ fun QuickReplyTemplateStrip(
                     Modifier
                         .heightIn(min = 48.dp)
                         .testTag(chipTestTag(index)),
+            )
+        }
+        if (onManageTemplates != null) {
+            val manageChipCd = stringResource(R.string.quick_reply_manage_chip_cd)
+            AssistChip(
+                onClick = onManageTemplates,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                label = {
+                    Text(
+                        text = manageChipLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                border =
+                    AssistChipDefaults.assistChipBorder(
+                        enabled = true,
+                        borderColor = controlBorder,
+                        borderWidth = 1.dp,
+                    ),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = manageChipCd }
+                        .testTag(manageChipTestTag),
             )
         }
     }

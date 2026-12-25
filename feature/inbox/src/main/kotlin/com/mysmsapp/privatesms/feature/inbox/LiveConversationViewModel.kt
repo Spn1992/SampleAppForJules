@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceD
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
+import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
@@ -138,6 +139,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
@@ -333,6 +335,9 @@ class LiveConversationViewModel(
                 starredMessageDao = starredMessageDao,
             )
 
+    private val effectiveCustomQuickRepliesStore: CustomQuickRepliesStore? =
+        appMetadataDao?.let(::CustomQuickRepliesStore)
+
     private var observeJob: Job? = null
     private var smsChangesJob: Job? = null
     private var mmsTransferJob: Job? = null
@@ -506,6 +511,13 @@ class LiveConversationViewModel(
             onJumpToPinnedMessage = { jumpToPinnedMessage() },
             onJumpToDateEpochDay = { epochDay -> jumpToDateEpochDay(epochDay) },
             onDismissDateJumpStatus = { dismissDateJumpStatus() },
+            onAddQuickReplyTemplate = { rawText -> onAddQuickReplyTemplate(rawText) },
+            onEditQuickReplyTemplate = { index, newText -> onEditQuickReplyTemplate(index, newText) },
+            onDeleteQuickReplyTemplate = { index -> onDeleteQuickReplyTemplate(index) },
+            onReorderQuickReplyTemplate = { fromIndex, toIndex ->
+                onReorderQuickReplyTemplate(fromIndex, toIndex)
+            },
+            onResetQuickReplyTemplates = { onResetQuickReplyTemplatesToDefaults() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -552,6 +564,7 @@ class LiveConversationViewModel(
         observeSmsSendDelaySetting()
         observeRecycleBinRetentionSetting()
         observeOutgoingSendModeSetting()
+        observeCustomQuickReplies()
         customFolderDao?.let { dao ->
             viewModelScope.launch {
                 dao
@@ -607,6 +620,25 @@ class LiveConversationViewModel(
                         current.copy(
                             outgoingSendMode = current.outgoingSendMode.copy(preferences = preferences),
                         )
+                    }
+                }
+        }
+    }
+
+    private fun observeCustomQuickReplies() {
+        val store = effectiveCustomQuickRepliesStore ?: return
+        viewModelScope.launch {
+            store
+                .observeTemplates()
+                .flowOn(ioDispatcher)
+                .catch { emit(QuickReplyDefaults.DEFAULT_TEMPLATES) }
+                .collect { templates ->
+                    _uiState.update { current ->
+                        if (current.quickReplyTemplates == templates) {
+                            current
+                        } else {
+                            current.copy(quickReplyTemplates = templates)
+                        }
                     }
                 }
         }
@@ -774,6 +806,74 @@ class LiveConversationViewModel(
     fun onInsertQuickReplyTemplate(template: String) {
         val currentDraft = currentActiveDraft(_uiState.value)
         onReplyDraftChanged(QuickReplyDefaults.insertTemplate(currentDraft, template))
+    }
+
+    fun onAddQuickReplyTemplate(rawText: String) {
+        viewModelScope.launch {
+            val result =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) { store.addTemplate(rawText) }
+                } ?: CustomQuickRepliesStore.validateAndAdd(_uiState.value.quickReplyTemplates, rawText)
+            if (result.isSuccess) {
+                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
+            }
+        }
+    }
+
+    fun onEditQuickReplyTemplate(
+        index: Int,
+        newText: String,
+    ) {
+        viewModelScope.launch {
+            val result =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) { store.updateTemplate(index = index, rawText = newText) }
+                } ?: CustomQuickRepliesStore.validateAndUpdate(_uiState.value.quickReplyTemplates, index, newText)
+            if (result.isSuccess) {
+                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
+            }
+        }
+    }
+
+    fun onDeleteQuickReplyTemplate(index: Int) {
+        viewModelScope.launch {
+            val updated =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) { store.deleteTemplate(index) }
+                } ?: _uiState.value.quickReplyTemplates.filterIndexed { i, _ -> i != index }
+            _uiState.update { it.copy(quickReplyTemplates = updated) }
+        }
+    }
+
+    fun onReorderQuickReplyTemplate(
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
+        viewModelScope.launch {
+            val result =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) {
+                        store.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
+                    }
+                } ?: CustomQuickRepliesStore.validateAndReorder(
+                    _uiState.value.quickReplyTemplates,
+                    fromIndex,
+                    toIndex,
+                )
+            if (result.isSuccess) {
+                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
+            }
+        }
+    }
+
+    fun onResetQuickReplyTemplatesToDefaults() {
+        viewModelScope.launch {
+            val defaults =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) { store.resetToDefaults() }
+                } ?: QuickReplyDefaults.DEFAULT_TEMPLATES
+            _uiState.update { it.copy(quickReplyTemplates = defaults) }
+        }
     }
 
     fun onVoiceTypingTextRecognized(spokenText: String) {

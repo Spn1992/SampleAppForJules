@@ -88,6 +88,7 @@ import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
+import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
@@ -95,6 +96,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
@@ -242,6 +244,7 @@ object ComposeTestTags {
     const val SCHEDULE_ATTACHMENTS_NOTE = "compose_schedule_attachments_note"
     const val QUICK_REPLY_TOGGLE_BUTTON = "compose_quick_reply_toggle_button"
     const val QUICK_REPLY_STRIP = "compose_quick_reply_strip"
+    const val QUICK_REPLY_MANAGE_CHIP = "compose_quick_reply_manage_chip"
     const val VOICE_TYPING_BUTTON = "compose_voice_typing_button"
     const val VOICE_TYPING_HINT_BANNER = "compose_voice_typing_hint_banner"
     const val MULTI_RECIPIENT_MODE_ROW = "compose_multi_recipient_mode_row"
@@ -756,6 +759,9 @@ class ComposeViewModel(
 
     internal var scheduledMessageCreatorOverride: (suspend (ScheduledMessageCreateArgs) -> Boolean)? = null
 
+    private val effectiveCustomQuickRepliesStore: CustomQuickRepliesStore? =
+        appMetadataDao?.let(::CustomQuickRepliesStore)
+
     @Inject
     @Suppress("LongParameterList")
     constructor(
@@ -947,14 +953,13 @@ class ComposeViewModel(
     }
 
     private fun observeCustomQuickReplies() {
-        val dao = appMetadataDao ?: return
+        val store = effectiveCustomQuickRepliesStore ?: return
         viewModelScope.launch {
-            dao
-                .observeByKey(KEY_CUSTOM_QUICK_REPLIES)
+            store
+                .observeTemplates()
                 .flowOn(ioDispatcher)
-                .catch { emit(null) }
-                .collect { entity ->
-                    val templates = decodeCustomQuickRepliesOrDefault(entity?.metadataValue)
+                .catch { emit(QuickReplyDefaults.DEFAULT_TEMPLATES) }
+                .collect { templates ->
                     _uiState.update { current ->
                         if (current.quickReplyTemplates == templates) {
                             current
@@ -1433,6 +1438,79 @@ class ComposeViewModel(
         if (_uiState.value.isSendCountdownActive) return
         val nextBody = QuickReplyDefaults.insertTemplate(_uiState.value.body, template)
         onBodyChanged(nextBody)
+    }
+
+    fun onAddQuickReplyTemplate(rawText: String) {
+        if (_uiState.value.isSendCountdownActive) return
+        viewModelScope.launch {
+            val result =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) { store.addTemplate(rawText) }
+                } ?: CustomQuickRepliesStore.validateAndAdd(_uiState.value.quickReplyTemplates, rawText)
+            if (result.isSuccess) {
+                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
+            }
+        }
+    }
+
+    fun onEditQuickReplyTemplate(
+        index: Int,
+        newText: String,
+    ) {
+        if (_uiState.value.isSendCountdownActive) return
+        viewModelScope.launch {
+            val result =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) { store.updateTemplate(index = index, rawText = newText) }
+                } ?: CustomQuickRepliesStore.validateAndUpdate(_uiState.value.quickReplyTemplates, index, newText)
+            if (result.isSuccess) {
+                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
+            }
+        }
+    }
+
+    fun onDeleteQuickReplyTemplate(index: Int) {
+        if (_uiState.value.isSendCountdownActive) return
+        viewModelScope.launch {
+            val updated =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) { store.deleteTemplate(index) }
+                } ?: _uiState.value.quickReplyTemplates.filterIndexed { i, _ -> i != index }
+            _uiState.update { it.copy(quickReplyTemplates = updated) }
+        }
+    }
+
+    fun onReorderQuickReplyTemplate(
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
+        if (_uiState.value.isSendCountdownActive) return
+        viewModelScope.launch {
+            val result =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) {
+                        store.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
+                    }
+                } ?: CustomQuickRepliesStore.validateAndReorder(
+                    _uiState.value.quickReplyTemplates,
+                    fromIndex,
+                    toIndex,
+                )
+            if (result.isSuccess) {
+                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
+            }
+        }
+    }
+
+    fun onResetQuickReplyTemplatesToDefaults() {
+        if (_uiState.value.isSendCountdownActive) return
+        viewModelScope.launch {
+            val defaults =
+                effectiveCustomQuickRepliesStore?.let { store ->
+                    withContext(ioDispatcher) { store.resetToDefaults() }
+                } ?: QuickReplyDefaults.DEFAULT_TEMPLATES
+            _uiState.update { it.copy(quickReplyTemplates = defaults) }
+        }
     }
 
     fun onVoiceTypingTextRecognized(spokenText: String) {
@@ -4200,6 +4278,11 @@ fun ComposeRoute(
         onToggleSimpleCharacters = viewModel::setSimpleCharactersEnabled,
         onSelectMultiRecipientSendMode = viewModel::setMultiRecipientSendMode,
         onInsertQuickReplyTemplate = viewModel::onInsertQuickReplyTemplate,
+        onAddQuickReplyTemplate = viewModel::onAddQuickReplyTemplate,
+        onEditQuickReplyTemplate = viewModel::onEditQuickReplyTemplate,
+        onDeleteQuickReplyTemplate = viewModel::onDeleteQuickReplyTemplate,
+        onReorderQuickReplyTemplate = viewModel::onReorderQuickReplyTemplate,
+        onResetQuickReplyTemplates = viewModel::onResetQuickReplyTemplatesToDefaults,
         onVoiceTypingClick = {
             VoiceTypingSupport.launchVoiceTyping(
                 context = context,
@@ -4399,6 +4482,11 @@ fun ComposeScreen(
     onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
     onSelectMultiRecipientSendMode: ((MultiRecipientSendMode) -> Unit)? = null,
     onInsertQuickReplyTemplate: ((String) -> Unit)? = null,
+    onAddQuickReplyTemplate: ((String) -> Unit)? = null,
+    onEditQuickReplyTemplate: ((Int, String) -> Unit)? = null,
+    onDeleteQuickReplyTemplate: ((Int) -> Unit)? = null,
+    onReorderQuickReplyTemplate: ((Int, Int) -> Unit)? = null,
+    onResetQuickReplyTemplates: (() -> Unit)? = null,
     onVoiceTypingClick: (() -> Unit)? = null,
     onDismissVoiceTypingHint: () -> Unit = {},
     onToggleSubjectField: (() -> Unit)? = null,
@@ -4426,6 +4514,18 @@ fun ComposeScreen(
     val voiceTypingPrompt = stringResource(R.string.compose_voice_typing_prompt)
     val voiceTypingUnavailableHint = stringResource(R.string.compose_voice_typing_unavailable_hint)
     var showQuickReplyStrip by remember { mutableStateOf(false) }
+    var showQuickReplyManagerSheet by remember { mutableStateOf(false) }
+    val canManageQuickReplies =
+        onAddQuickReplyTemplate != null &&
+            onEditQuickReplyTemplate != null &&
+            onDeleteQuickReplyTemplate != null &&
+            onReorderQuickReplyTemplate != null &&
+            onResetQuickReplyTemplates != null
+    LaunchedEffect(uiState.isSendCountdownActive) {
+        if (uiState.isSendCountdownActive) {
+            showQuickReplyManagerSheet = false
+        }
+    }
     var localVoiceTypingHint by remember(uiState.voiceTypingHintMessage) { mutableStateOf<String?>(null) }
     val effectiveVoiceTypingHint = uiState.voiceTypingHintMessage ?: localVoiceTypingHint
     val effectiveRecipientError = uiState.recipientValidationErrorText?.asString() ?: uiState.recipientValidationError
@@ -4797,12 +4897,21 @@ fun ComposeScreen(
                         if (uiState.isSendCountdownActive) null else onToggleSignatureEnabled,
                 )
 
-                if (showQuickReplyStrip && !uiState.isSendCountdownActive && uiState.quickReplyTemplates.isNotEmpty()) {
+                val hasQuickReplyStripContent =
+                    uiState.quickReplyTemplates.isNotEmpty() || canManageQuickReplies
+                if (showQuickReplyStrip && !uiState.isSendCountdownActive && hasQuickReplyStripContent) {
                     QuickReplyTemplateStrip(
                         templates = uiState.quickReplyTemplates,
                         onSelectTemplate = handleInsertTemplate,
                         stripTestTag = ComposeTestTags.QUICK_REPLY_STRIP,
                         chipTestTag = ComposeTestTags::quickReplyChip,
+                        onManageTemplates =
+                            if (canManageQuickReplies) {
+                                { showQuickReplyManagerSheet = true }
+                            } else {
+                                null
+                            },
+                        manageChipTestTag = ComposeTestTags.QUICK_REPLY_MANAGE_CHIP,
                     )
                 }
 
@@ -4875,6 +4984,7 @@ fun ComposeScreen(
                     onAttachDocumentClick = onAttachDocumentClick,
                     showQuickReplyTemplates = showQuickReplyStrip,
                     onToggleQuickReplyTemplates = { showQuickReplyStrip = !showQuickReplyStrip },
+                    canManageQuickReplies = canManageQuickReplies,
                     onToggleSimpleCharacters = onToggleSimpleCharacters,
                 )
 
@@ -4955,6 +5065,18 @@ fun ComposeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+
+        if (showQuickReplyManagerSheet && canManageQuickReplies && !uiState.isSendCountdownActive) {
+            QuickReplyManagerBottomSheet(
+                templates = uiState.quickReplyTemplates,
+                onDismissRequest = { showQuickReplyManagerSheet = false },
+                onAddTemplate = onAddQuickReplyTemplate!!,
+                onEditTemplate = onEditQuickReplyTemplate!!,
+                onDeleteTemplate = onDeleteQuickReplyTemplate!!,
+                onReorderTemplate = onReorderQuickReplyTemplate!!,
+                onResetToDefaults = onResetQuickReplyTemplates!!,
+            )
         }
 
         if (uiState.showScheduleSheet) {

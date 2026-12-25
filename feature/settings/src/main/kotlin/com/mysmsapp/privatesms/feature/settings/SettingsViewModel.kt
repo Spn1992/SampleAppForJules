@@ -2958,6 +2958,27 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun onReorderQuickReply(
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
+        viewModelScope.launch {
+            val result =
+                if (customQuickRepliesStore != null) {
+                    customQuickRepliesStore.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
+                } else {
+                    CustomQuickRepliesStore.validateAndReorder(
+                        _uiState.value.quickReplyTemplates,
+                        fromIndex,
+                        toIndex,
+                    )
+                }
+            if (result.isSuccess) {
+                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
+            }
+        }
+    }
+
     fun onResetQuickRepliesToDefaults() {
         viewModelScope.launch {
             val defaults =

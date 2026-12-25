@@ -10,6 +10,7 @@ android {
 
 dependencies {
     api(project(":core:model"))
+    implementation(project(":core:common"))
     api(libs.androidx.room.runtime)
     api(libs.androidx.sqlite)
     implementation(project(":core:security"))
