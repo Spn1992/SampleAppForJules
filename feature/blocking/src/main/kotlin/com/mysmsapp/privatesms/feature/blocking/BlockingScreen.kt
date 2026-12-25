@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -99,10 +98,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
 import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
@@ -1042,7 +1043,7 @@ private fun QuarantinedMessageCard(
                     Icon(
                         imageVector = Icons.Outlined.Delete,
                         contentDescription =
-                            stringResource(R.string.blocking_delete_quarantined_cd_format, item.senderAddress),
+                            stringResource(R.string.blocking_delete_quarantined_cd_format, senderDisplay),
                         tint = colors.error,
                     )
                 }
@@ -1601,16 +1602,15 @@ private fun AddBlockRuleOverlay(
                 color = colors.onSurface,
                 modifier = Modifier.semantics { heading() },
             )
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp,
+                groupModifier = Modifier.testTag("add_block_rule_kind_group"),
             ) {
                 for (kind in BlockingRuleKind.entries) {
                     val isSelected = kind == selectedKind
-                    PrivateSmsFilterChip(
+                    RadioChip(
                         selected = isSelected,
                         onClick = { onSelectKind(kind) },
                         label = { Text(stringResource(kind.labelRes)) },

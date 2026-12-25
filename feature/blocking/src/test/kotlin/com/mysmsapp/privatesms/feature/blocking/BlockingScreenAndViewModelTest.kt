@@ -240,9 +240,9 @@ class BlockingScreenAndViewModelTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("add_block_rule_input").performTextInput("lottery")
+        composeRule.onNodeWithTag("add_block_rule_input").performScrollTo().performTextInput("lottery")
         assertEquals("lottery", typed)
-        composeRule.onNodeWithTag("add_block_rule_save").performClick()
+        composeRule.onNodeWithTag("add_block_rule_save").performScrollTo().performClick()
         assertTrue(saved)
     }
 
