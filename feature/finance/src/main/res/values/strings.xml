@@ -85,7 +85,7 @@
     <string name="passbook_account_credit_card_cd">%1$s, Card Liability, %2$s, Available Limit %3$s%4$s, %5$s. %6$s</string>
     <string name="passbook_account_wallet_cd">%1$s, Balance %2$s, %3$s. %4$s</string>
     <string name="passbook_account_cash_wallet_unset_cd">%1$s, Opening balance not set, %2$s. %3$s</string>
-    <string name="passbook_export_csv_button">Export CSV</string>
+    <string name="passbook_export_button">Export</string>
     <string name="passbook_save_override_button">Save changes</string>
     <string name="passbook_detail_more_details_title">More details and adjustments</string>
     <string name="passbook_detail_more_details_default_summary">Spend type, tags, split share, refunds, source SMS</string>
@@ -102,8 +102,6 @@
         <item quantity="one">%1$d tag</item>
         <item quantity="other">%1$d tags</item>
     </plurals>
-    <string name="passbook_export_csv_dialog_title">Export passbook CSV?</string>
-    <string name="passbook_export_csv_warning">Warning: CSV exports are NOT encrypted. Anyone with access to the saved file can read your exported transactions. Only masked last-4 account digits are included.</string>
     <string name="passbook_export_csv_scope_filtered">Active filtered view (%1$d transactions)</string>
     <string name="passbook_export_csv_scope_full">All settled transactions (%1$d transactions)</string>
     <string name="passbook_export_csv_confirm">Export unencrypted CSV</string>
