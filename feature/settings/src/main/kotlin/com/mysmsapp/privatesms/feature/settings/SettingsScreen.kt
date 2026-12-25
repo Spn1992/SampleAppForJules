@@ -956,6 +956,8 @@ fun SettingsScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var hasUnsavedSmsSignatureChanges by remember { mutableStateOf(false) }
     var showDiscardSmsSignatureDialog by remember { mutableStateOf(false) }
+    var hasUnsavedAwayModeChanges by remember { mutableStateOf(false) }
+    var showDiscardAwayModeDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     fun navigateToSubScreen(
@@ -964,6 +966,7 @@ fun SettingsScreen(
         targetItemKey: String? = null,
     ) {
         hasUnsavedSmsSignatureChanges = false
+        hasUnsavedAwayModeChanges = false
         parentSubScreen = from
         pendingScrollTargetKey = targetItemKey
         currentSubScreen = target
@@ -971,6 +974,7 @@ fun SettingsScreen(
 
     fun navigateBackSubScreen() {
         hasUnsavedSmsSignatureChanges = false
+        hasUnsavedAwayModeChanges = false
         pendingScrollTargetKey = null
         val target = parentSubScreen
         currentSubScreen = target
@@ -978,10 +982,14 @@ fun SettingsScreen(
     }
 
     fun requestNavigateBackSubScreen() {
-        if (currentSubScreen == SettingsSubScreen.SMS_SIGNATURES && hasUnsavedSmsSignatureChanges) {
-            showDiscardSmsSignatureDialog = true
-        } else {
-            navigateBackSubScreen()
+        when {
+            currentSubScreen == SettingsSubScreen.SMS_SIGNATURES && hasUnsavedSmsSignatureChanges -> {
+                showDiscardSmsSignatureDialog = true
+            }
+            currentSubScreen == SettingsSubScreen.AUTO_REPLY && hasUnsavedAwayModeChanges -> {
+                showDiscardAwayModeDialog = true
+            }
+            else -> navigateBackSubScreen()
         }
     }
 
@@ -1510,6 +1518,7 @@ fun SettingsScreen(
                             onSelectCooldownMinutes = onSelectAwayModeCooldownMinutes,
                             onTogglePauseWhileRoaming = onToggleAwayModePauseWhileRoaming,
                             onToggleSimEnabled = onToggleAwayModeSimEnabled,
+                            onUnsavedChangesChanged = { hasUnsavedAwayModeChanges = it },
                         )
                     }
                 }
@@ -1621,6 +1630,19 @@ fun SettingsScreen(
             dialogTestTag = SettingsWaveAj1TestTags.SMS_SIGNATURE_DISCARD_DIALOG,
             confirmTestTag = SettingsWaveAj1TestTags.SMS_SIGNATURE_DISCARD_CONFIRM_BUTTON,
             dismissTestTag = SettingsWaveAj1TestTags.SMS_SIGNATURE_DISCARD_KEEP_BUTTON,
+        )
+    }
+
+    if (showDiscardAwayModeDialog) {
+        RuleEditorDiscardDialog(
+            onConfirmDiscard = {
+                showDiscardAwayModeDialog = false
+                navigateBackSubScreen()
+            },
+            onKeepEditing = { showDiscardAwayModeDialog = false },
+            dialogTestTag = AwayModeTestTags.BACK_DISCARD_DIALOG,
+            confirmTestTag = AwayModeTestTags.BACK_DISCARD_CONFIRM_BUTTON,
+            dismissTestTag = AwayModeTestTags.BACK_DISCARD_KEEP_BUTTON,
         )
     }
 }

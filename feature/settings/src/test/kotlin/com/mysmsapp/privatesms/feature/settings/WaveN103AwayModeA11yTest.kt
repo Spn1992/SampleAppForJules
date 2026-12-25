@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -105,6 +106,8 @@ class WaveN103AwayModeA11yTest {
             onSetExpiryDurationMinutes = { confirmedMinutes = it },
         )
 
+        composeRule.onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(AwayModeTestTags.EXPIRY_CUSTOM).performScrollTo().performClick()
         composeRule.waitForIdle()
 
@@ -167,6 +170,8 @@ class WaveN103AwayModeA11yTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE).performScrollTo().performClick()
+        composeRule.waitForIdle()
 
         assertOnlyExpiryPillSelected(AwayModeTestTags.EXPIRY_MANUAL)
 
@@ -199,6 +204,8 @@ class WaveN103AwayModeA11yTest {
             fontScale = 1.0f,
         )
 
+        composeRule.onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE).performScrollTo().performClick()
+        composeRule.waitForIdle()
         assertOnlyExpiryPillSelected(AwayModeTestTags.EXPIRY_CUSTOM)
         composeRule
             .onNodeWithTag(AwayModeTestTags.EXPIRY_ACTIVE_STATUS)
@@ -207,10 +214,71 @@ class WaveN103AwayModeA11yTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
+    @Test
+    fun `disclosure toggle meets 48dp touch target, exposes expanded and collapsed state, and works at 200 percent scale`() {
+        setAwayModeCardContent(
+            settings = AwayModeSettings(isEnabled = false),
+            fontScale = 2.0f,
+        )
+
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.CONFIG_DISCLOSURE_TOGGLE)
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `preset switch discard dialog exposes heading title, 48dp actions, and stays operable at 200 percent scale in landscape`() {
+        var selectedPreset: AwayModePreset? = null
+        setAwayModeCardContent(
+            settings = AwayModeSettings(isEnabled = true, activePreset = AwayModePreset.DRIVING),
+            fontScale = 2.0f,
+            onSelectPreset = { selectedPreset = it },
+        )
+
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT).performTextInput("Draft reply")
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.presetOption(AwayModePreset.MEETING))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AwayModeTestTags.PRESET_DISCARD_DIALOG).assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Discard unsaved reply?")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.PRESET_DISCARD_KEEP_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.PRESET_DISCARD_CONFIRM_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(AwayModePreset.MEETING, selectedPreset)
+    }
+
     private fun setAwayModeCardContent(
         settings: AwayModeSettings,
         fontScale: Float,
         onConfirmCarrierCostAndEnable: () -> Unit = {},
+        onSelectPreset: (AwayModePreset) -> Unit = {},
         onSetExpiryDurationMinutes: (Int?) -> Unit = {},
     ) {
         composeRule.setContent {
@@ -223,7 +291,7 @@ class WaveN103AwayModeA11yTest {
                             activeSims = emptyList(),
                             onToggleEnabled = {},
                             onConfirmCarrierCostAndEnable = onConfirmCarrierCostAndEnable,
-                            onSelectPreset = {},
+                            onSelectPreset = onSelectPreset,
                             onSavePresetMessage = { _, _ -> },
                             onSetExpiryDurationMinutes = onSetExpiryDurationMinutes,
                             onSelectAudienceScope = {},
