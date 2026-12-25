@@ -1131,29 +1131,31 @@ open class PassbookLedgerEngine(
             if (row.occurredAtEpochMillis >= acc.latest.occurredAtEpochMillis) {
                 acc.latest = row
             }
-            if (row.reportedBalanceAfterPaise != null &&
-                (
-                    acc.latestWithBalance == null ||
-                        row.occurredAtEpochMillis >= acc.latestWithBalance!!.occurredAtEpochMillis
-                )
-            ) {
-                acc.latestWithBalance = row
-            }
-            if (row.availableLimitAfterPaise != null &&
-                (
-                    acc.latestWithLimit == null ||
-                        row.occurredAtEpochMillis >= acc.latestWithLimit!!.occurredAtEpochMillis
-                )
-            ) {
-                acc.latestWithLimit = row
-            }
-            if (row.totalLimitAfterPaise != null &&
-                (
-                    acc.latestWithTotalLimit == null ||
-                        row.occurredAtEpochMillis >= acc.latestWithTotalLimit!!.occurredAtEpochMillis
-                )
-            ) {
-                acc.latestWithTotalLimit = row
+            if (row.isInr) {
+                if (row.reportedBalanceAfterPaise != null &&
+                    (
+                        acc.latestWithBalance == null ||
+                            row.occurredAtEpochMillis >= acc.latestWithBalance!!.occurredAtEpochMillis
+                    )
+                ) {
+                    acc.latestWithBalance = row
+                }
+                if (row.availableLimitAfterPaise != null &&
+                    (
+                        acc.latestWithLimit == null ||
+                            row.occurredAtEpochMillis >= acc.latestWithLimit!!.occurredAtEpochMillis
+                    )
+                ) {
+                    acc.latestWithLimit = row
+                }
+                if (row.totalLimitAfterPaise != null &&
+                    (
+                        acc.latestWithTotalLimit == null ||
+                            row.occurredAtEpochMillis >= acc.latestWithTotalLimit!!.occurredAtEpochMillis
+                    )
+                ) {
+                    acc.latestWithTotalLimit = row
+                }
             }
             if (row.direction == TransactionDirection.DEBIT && row.isInr) {
                 val billingCycleDay =

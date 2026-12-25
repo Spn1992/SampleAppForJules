@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.finance
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -235,5 +237,45 @@ class PassbookLiquidPositionSummaryTest {
         assertEquals(0L, result.netLiquidPositionPaise)
         assertEquals(1, result.reportingLiquidAccountCount)
         assertEquals(ts, result.oldestBalanceSmsTimestampMillis)
+    }
+
+    @Test
+    fun excludesNonInrSmsBalancesFromNetLiquidPosition() {
+        val baseTs = utcEpoch(2026, 11, 25)
+        val engine = PassbookLedgerEngine()
+        val summary =
+            engine.processCorpus(
+                messages =
+                    listOf(
+                        PassbookSmsRecord(
+                            smsId = "sms_inr_bank",
+                            senderAddress = "AD-HDFCBK-T",
+                            body = "Rs 1,000.00 debited from HDFC Bank A/c XX4321 at SWIGGY on 25-11-26. Avl Bal: INR 50,000.00.",
+                            timestampEpochMillis = baseTs,
+                        ),
+                        PassbookSmsRecord(
+                            smsId = "sms_usd_same_bank",
+                            senderAddress = "AD-HDFCBK-T",
+                            body = "USD 20.00 debited from HDFC Bank A/c XX4321 at OPENAI on 25-11-26. Avl Bal: USD 1,000.00.",
+                            timestampEpochMillis = baseTs + 60_000L,
+                        ),
+                        PassbookSmsRecord(
+                            smsId = "sms_eur_only_bank",
+                            senderAddress = "AD-ICICIB-T",
+                            body = "EUR 50.00 debited from ICICI Bank A/c XX7788 at BERLIN RAIL on 25-11-26. Avl Bal: EUR 4,200.00.",
+                            timestampEpochMillis = baseTs + 120_000L,
+                        ),
+                    ),
+                referenceTimeEpochMillis = baseTs + 180_000L,
+            )
+
+        val result = computeLiquidPositionSummary(summary.accounts, emptySet(), emptyMap())
+
+        assertTrue(result.shouldDisplay)
+        assertEquals(5_000_000L, result.totalLiquidBalancePaise)
+        assertEquals(5_000_000L, result.netLiquidPositionPaise)
+        assertEquals(1, result.reportingLiquidAccountCount)
+        assertEquals(2, result.totalLiquidAccountCount)
+        assertEquals(baseTs, result.oldestBalanceSmsTimestampMillis)
     }
 }

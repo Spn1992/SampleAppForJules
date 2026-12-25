@@ -51,7 +51,16 @@ class IndianFinancialSmsExtractor(
     private data class LabeledMoneyMatch(
         val paise: Long,
         val range: IntRange,
-    )
+        val currencyCode: String,
+    ) {
+        val inrPaiseOrNull: Long?
+            get() =
+                if (currencyCode.equals(FinancialTransaction.DEFAULT_CURRENCY_CODE, ignoreCase = true)) {
+                    paise
+                } else {
+                    null
+                }
+    }
 
     fun parseTraiHeader(rawSender: String): TraiSenderHeader {
         val cleaned = rawSender.trim().uppercase(Locale.ENGLISH)
@@ -194,7 +203,7 @@ class IndianFinancialSmsExtractor(
             } else {
                 null
             }
-        val balanceAfterPaise = balanceMatch?.paise
+        val balanceAfterPaise = balanceMatch?.inrPaiseOrNull
         val limitIdx = lower.indexOf("limit")
         val limitMatch =
             if (limitIdx >= 0) {
@@ -202,14 +211,14 @@ class IndianFinancialSmsExtractor(
             } else {
                 null
             }
-        val limitAfterPaise = limitMatch?.paise
+        val limitAfterPaise = limitMatch?.inrPaiseOrNull
         val totalLimitMatch =
             if (limitIdx >= 0) {
                 extractTotalCreditLimitMatch(lower, limitMatch)
             } else {
                 null
             }
-        val totalLimitAfterPaise = totalLimitMatch?.paise
+        val totalLimitAfterPaise = totalLimitMatch?.inrPaiseOrNull
         val maxCapPaise =
             if (lower.contains("max") || SmsFastTextScanners.containsUpToToken(lower)) {
                 extractLabeledMoneyPaise(lower, MAX_CAP_REGEX)
@@ -641,7 +650,7 @@ class IndianFinancialSmsExtractor(
         val numericText = match.groups[2]?.value ?: return null
         val currencyCode = SmsFastTextScanners.normalizeCurrencyToken(currencyToken)
         val paise = SmsFastTextScanners.parseAmountToMinorUnits(numericText, currencyCode) ?: return null
-        return LabeledMoneyMatch(paise = paise, range = match.range)
+        return LabeledMoneyMatch(paise = paise, range = match.range, currencyCode = currencyCode)
     }
 
     private fun extractTotalCreditLimitMatch(
@@ -660,7 +669,7 @@ class IndianFinancialSmsExtractor(
             val currencyCode = SmsFastTextScanners.normalizeCurrencyToken(currencyToken)
             val paise = SmsFastTextScanners.parseAmountToMinorUnits(numericText, currencyCode) ?: continue
             if (paise > 0L) {
-                return LabeledMoneyMatch(paise = paise, range = match.range)
+                return LabeledMoneyMatch(paise = paise, range = match.range, currencyCode = currencyCode)
             }
         }
         return null

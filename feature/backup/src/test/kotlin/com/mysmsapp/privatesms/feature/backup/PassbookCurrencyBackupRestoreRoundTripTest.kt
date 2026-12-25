@@ -28,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -311,6 +312,96 @@ class PassbookCurrencyBackupRestoreRoundTripTest {
             assertEquals(2_400L, persisted.getValue("txn_manual_jpy_direct").amountPaise)
             assertEquals("INR", persisted.getValue("txn_manual_empty_direct").currencyCode)
             assertEquals(19_900L, persisted.getValue("txn_manual_empty_direct").amountPaise)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun replaceFinanceTransactions_ignoresNonInrBalancesAndLimitsWhenRebuildingAccountSnapshots() =
+        runBlocking {
+            val now = 1_765_600_000_000L
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { targetDb },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher()),
+                )
+
+            restoreStore.replaceFinanceTransactions(
+                listOf(
+                    FinanceTransactionRecord(
+                        id = "txn_bank_inr",
+                        institution = "HDFC Bank",
+                        isCredit = false,
+                        amountMinorUnits = 50_000L,
+                        currency = "INR",
+                        maskedAccountLast4 = "1234",
+                        timestampEpochMs = now - 30_000L,
+                        sourceMessageFingerprint = "sms_bank_inr",
+                        merchantOrPayee = "Swiggy",
+                        availableBalancePaise = 5_000_000L,
+                        accountKind = AccountKind.BANK_ACCOUNT.name,
+                    ),
+                    FinanceTransactionRecord(
+                        id = "txn_bank_usd_legacy",
+                        institution = "HDFC Bank",
+                        isCredit = false,
+                        amountMinorUnits = 2_000L,
+                        currency = "USD",
+                        maskedAccountLast4 = "1234",
+                        timestampEpochMs = now - 20_000L,
+                        sourceMessageFingerprint = "sms_bank_usd_legacy",
+                        merchantOrPayee = "OpenAI",
+                        availableBalancePaise = 99_999L,
+                        accountKind = AccountKind.BANK_ACCOUNT.name,
+                    ),
+                    FinanceTransactionRecord(
+                        id = "txn_bank_usd_only",
+                        institution = "ICICI Bank",
+                        isCredit = false,
+                        amountMinorUnits = 3_500L,
+                        currency = "USD",
+                        maskedAccountLast4 = "7788",
+                        timestampEpochMs = now - 15_000L,
+                        sourceMessageFingerprint = "sms_bank_usd_only",
+                        merchantOrPayee = "Foreign ATM",
+                        availableBalancePaise = 400_000L,
+                        accountKind = AccountKind.BANK_ACCOUNT.name,
+                    ),
+                    FinanceTransactionRecord(
+                        id = "txn_cc_inr",
+                        institution = "HDFC Credit Card",
+                        isCredit = false,
+                        amountMinorUnits = 100_000L,
+                        currency = "INR",
+                        maskedAccountLast4 = "4821",
+                        timestampEpochMs = now - 10_000L,
+                        sourceMessageFingerprint = "sms_cc_inr",
+                        merchantOrPayee = "Amazon",
+                        availableLimitAfterPaise = 12_000_000L,
+                        accountKind = AccountKind.CREDIT_CARD.name,
+                    ),
+                    FinanceTransactionRecord(
+                        id = "txn_cc_eur_legacy",
+                        institution = "HDFC Credit Card",
+                        isCredit = false,
+                        amountMinorUnits = 1_500L,
+                        currency = "EUR",
+                        maskedAccountLast4 = "4821",
+                        timestampEpochMs = now - 5_000L,
+                        sourceMessageFingerprint = "sms_cc_eur_legacy",
+                        merchantOrPayee = "Spotify EU",
+                        availableLimitAfterPaise = 88_888L,
+                        accountKind = AccountKind.CREDIT_CARD.name,
+                    ),
+                ),
+            )
+
+            val accountsByLast4 = targetDb.passbookDao().getAccountsSnapshot().associateBy { it.last4 }
+            assertEquals(5_000_000L, accountsByLast4.getValue("1234").reportedBalancePaise)
+            assertNull(accountsByLast4.getValue("7788").reportedBalancePaise)
+            assertEquals(12_000_000L, accountsByLast4.getValue("4821").availableCreditLimitPaise)
         }
 
     private suspend fun seedFinanceRows(
