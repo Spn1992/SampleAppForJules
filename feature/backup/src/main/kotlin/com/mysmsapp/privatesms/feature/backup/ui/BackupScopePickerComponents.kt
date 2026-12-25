@@ -46,6 +46,8 @@ object BackupScopeTestTags {
     const val ESTIMATE_TOTAL_SIZE_TEXT = "backup_pre_estimate_total_size"
     const val ESTIMATE_LOW_STORAGE_WARNING = "backup_pre_estimate_low_storage_warning"
     const val ESTIMATE_UNAVAILABLE_TEXT = "backup_pre_estimate_unavailable"
+    const val ESTIMATE_SCOPE_NOTE = "backup_pre_estimate_scope_note"
+    const val SCOPE_FILTER_NOTE = "backup_scope_filter_note"
     const val DATE_RANGE_CHIP_PREFIX = "backup_date_range_"
     const val CONVERSATIONS_ROW = "backup_scope_conversations_row"
     const val CONVERSATIONS_CHOOSE_BTN = "backup_scope_conversations_choose_btn"
@@ -140,6 +142,14 @@ internal fun PreBackupEstimateSection(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    if (estimate.isScopeFiltered) {
+                        Text(
+                            text = stringResource(R.string.backup_estimate_scoped_datasets_note),
+                            modifier = Modifier.testTag(BackupScopeTestTags.ESTIMATE_SCOPE_NOTE),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     val availableBytes = estimate.availableStorageBytes
                     if (availableBytes != null) {
                         val availableLabel = formatBackupEstimateBytes(availableBytes, locale)
@@ -278,6 +288,12 @@ internal fun BackupScopeFilterSection(
             buttonTestTag = BackupScopeTestTags.CONVERSATIONS_CHOOSE_BTN,
             onClick = onOpenConversationPicker,
             modifier = Modifier.testTag(BackupScopeTestTags.CONVERSATIONS_ROW),
+        )
+        Text(
+            text = stringResource(R.string.backup_scope_filter_applies_note),
+            modifier = Modifier.testTag(BackupScopeTestTags.SCOPE_FILTER_NOTE),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

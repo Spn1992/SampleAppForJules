@@ -31,6 +31,7 @@ data class BackupPreEstimate(
     val availableStorageBytes: Long? = null,
     val lowStorageThresholdBytes: Long = 0L,
     val isLowStorageWarning: Boolean = false,
+    val isScopeFiltered: Boolean = false,
 )
 
 /**
@@ -102,6 +103,7 @@ class DeviceBackupPreEstimator(
                 availableStorageBytes = availableBytes,
                 lowStorageThresholdBytes = thresholdBytes,
                 isLowStorageWarning = availableBytes != null && availableBytes < thresholdBytes,
+                isScopeFiltered = !scopeFilter.isUnfiltered,
             )
         }
 
@@ -245,7 +247,7 @@ class DeviceBackupPreEstimator(
                     counts.smsCount.toLong() * ESTIMATED_BYTES_PER_SMS +
                     counts.mmsCount.toLong() * ESTIMATED_BYTES_PER_MMS
             val optionalDatasetBytes =
-                optionalDatasetCount(selection).toLong() * OPTIONAL_DATASET_ESTIMATE_BYTES
+                optionalDatasetCount(counts, selection).toLong() * OPTIONAL_DATASET_ESTIMATE_BYTES
             val encryptedAttachmentBytes =
                 if (selection.includeMmsAttachments && counts.attachmentBytes > 0L) {
                     (counts.attachmentBytes * ATTACHMENT_ENCRYPTION_OVERHEAD_NUMERATOR) /
@@ -263,11 +265,16 @@ class DeviceBackupPreEstimator(
             return estimatedArchiveBytes + safetyMargin
         }
 
-        private fun optionalDatasetCount(selection: BackupContentSelection): Int {
+        private fun optionalDatasetCount(
+            counts: MutableEstimateAccumulator,
+            selection: BackupContentSelection,
+        ): Int {
+            val hasMatchingMessages = counts.smsCount > 0 || counts.mmsCount > 0
+            val excludeEmptyScopedDatasets = selection.includedThreadIds.isNotEmpty() && !hasMatchingMessages
             var count = 0
             if (selection.includeRules) count++
-            if (selection.includeReminders) count++
-            if (selection.includeFinance) count++
+            if (selection.includeReminders && !excludeEmptyScopedDatasets) count++
+            if (selection.includeFinance && !excludeEmptyScopedDatasets) count++
             if (selection.includeSettings) count++
             return count
         }

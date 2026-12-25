@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.backup.worker
 
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
@@ -6,6 +8,206 @@ import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeParseException
+
+private const val THREAD_KEY_PREFIX = "thread:"
+
+internal fun isCanonicalFingerprint(value: String?): Boolean {
+    val trimmed = value?.trim().orEmpty()
+    return trimmed.isNotEmpty() && CanonicalMessageIdCodec.parse(trimmed) == null
+}
+
+internal fun isParsedMessageExported(
+    parsed: ParsedCanonicalMessageId?,
+    exportedSmsProviderIds: Set<Long>,
+    exportedMmsProviderIds: Set<Long>,
+): Boolean {
+    if (parsed == null) return false
+    if (parsed.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS) {
+        return parsed.providerId in exportedMmsProviderIds
+    }
+    if (parsed.providerId in exportedSmsProviderIds) {
+        return true
+    }
+    val isProtocolAmbiguous = parsed.prefix.isEmpty() || parsed.prefix.equals("txn_", ignoreCase = true)
+    return isProtocolAmbiguous && parsed.providerId in exportedMmsProviderIds
+}
+
+internal val BackupScopeFilter.hasDateBounds: Boolean
+    get() = startEpochMs != null || endEpochMs != null
+
+internal val BackupScopeFilter.hasThreadFilter: Boolean
+    get() = includedThreadIds.isNotEmpty()
+
+internal fun BackupScopeFilter.matchesTimestamp(timestampEpochMs: Long): Boolean {
+    val afterStart = startEpochMs == null || timestampEpochMs >= startEpochMs
+    val beforeEnd = endEpochMs == null || timestampEpochMs <= endEpochMs
+    return afterStart && beforeEnd
+}
+
+internal fun BackupScopeFilter.matchesYearMonth(
+    yearMonth: String,
+    fallbackUpdatedAtEpochMs: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): Boolean {
+    if (!hasDateBounds) return true
+    val parsedYm =
+        try {
+            YearMonth.parse(yearMonth.trim())
+        } catch (_: DateTimeParseException) {
+            null
+        } ?: return matchesTimestamp(fallbackUpdatedAtEpochMs)
+    val monthStart =
+        parsedYm
+            .atDay(1)
+            .atStartOfDay(zoneId)
+            .toInstant()
+            .toEpochMilli()
+    val monthEnd =
+        parsedYm
+            .plusMonths(1)
+            .atDay(1)
+            .atStartOfDay(zoneId)
+            .toInstant()
+            .toEpochMilli() - 1L
+    val overlapsStart = startEpochMs == null || monthEnd >= startEpochMs
+    val overlapsEnd = endEpochMs == null || monthStart <= endEpochMs
+    return overlapsStart && overlapsEnd
+}
+
+internal fun parseThreadIdFromKey(threadKey: String): Long? {
+    val trimmed = threadKey.trim()
+    val numericPart =
+        if (trimmed.startsWith(THREAD_KEY_PREFIX, ignoreCase = true)) {
+            trimmed.substring(THREAD_KEY_PREFIX.length)
+        } else {
+            trimmed
+        }
+    return numericPart.toLongOrNull()?.takeIf { it > 0L }
+}
+
+internal fun matchesScopedThreadMetadata(
+    threadId: Long?,
+    timestampEpochMs: Long,
+    scopeFilter: BackupScopeFilter,
+    exportedThreadIds: Set<Long>,
+): Boolean {
+    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.hasThreadFilter) {
+        if (threadId == null || threadId !in scopeFilter.includedThreadIds) return false
+    }
+    if (scopeFilter.hasDateBounds) {
+        if (timestampEpochMs > 0L) {
+            if (!scopeFilter.matchesTimestamp(timestampEpochMs)) return false
+            if (!scopeFilter.hasThreadFilter && threadId != null && threadId !in exportedThreadIds) {
+                return false
+            }
+        } else if (threadId == null || threadId !in exportedThreadIds) {
+            return false
+        }
+    }
+    return true
+}
+
+internal fun matchesScopedStandaloneRecord(
+    timestampEpochMs: Long,
+    scopeFilter: BackupScopeFilter,
+): Boolean {
+    if (scopeFilter.isUnfiltered) return true
+    if (scopeFilter.hasThreadFilter) return false
+    return scopeFilter.matchesTimestamp(timestampEpochMs)
+}
+
+internal fun shouldExportFinanceRecord(
+    finance: FinanceTransactionRecord,
+    enrichedRecord: NdjsonArchiveRecord.Finance,
+    scopeFilter: BackupScopeFilter,
+    exportedSmsProviderIds: Set<Long>,
+    exportedMmsProviderIds: Set<Long>,
+): Boolean {
+    if (scopeFilter.isUnfiltered) return true
+    val parsedSource = CanonicalMessageIdCodec.parse(finance.sourceMessageFingerprint)
+    val parsedTxnId = CanonicalMessageIdCodec.parseTransactionId(finance.id)
+    val isTelephonyBacked = parsedTxnId != null || parsedSource != null || !finance.protocol.isNullOrBlank()
+    if (!isTelephonyBacked) {
+        return matchesScopedStandaloneRecord(finance.timestampEpochMs, scopeFilter)
+    }
+    val parsed = parsedSource ?: parsedTxnId
+    return isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds) &&
+        isCanonicalFingerprint(enrichedRecord.sourceMessageFingerprint)
+}
+
+@Suppress("LongParameterList")
+internal fun shouldExportTransactionScopedPassbookRecord(
+    transactionId: String,
+    protocol: String?,
+    enrichedFingerprint: String?,
+    updatedAtEpochMs: Long,
+    scopeFilter: BackupScopeFilter,
+    exportedSmsProviderIds: Set<Long>,
+    exportedMmsProviderIds: Set<Long>,
+): Boolean {
+    if (scopeFilter.isUnfiltered) return true
+    val parsed = CanonicalMessageIdCodec.parseTransactionId(transactionId)
+    val isTelephonyBacked = parsed != null || !protocol.isNullOrBlank()
+    if (!isTelephonyBacked) {
+        return matchesScopedStandaloneRecord(updatedAtEpochMs, scopeFilter)
+    }
+    return isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds) &&
+        isCanonicalFingerprint(enrichedFingerprint)
+}
+
+internal fun shouldExportRefundLink(
+    refundLink: PassbookRefundLinkBackupRecord,
+    enriched: PassbookRefundLinkBackupRecord,
+    scopeFilter: BackupScopeFilter,
+    exportedSmsProviderIds: Set<Long>,
+    exportedMmsProviderIds: Set<Long>,
+): Boolean {
+    if (scopeFilter.isUnfiltered) return true
+    val parsedRefund = CanonicalMessageIdCodec.parseTransactionId(refundLink.refundTransactionId)
+    val parsedDebit = CanonicalMessageIdCodec.parseTransactionId(refundLink.debitTransactionId)
+    val refundTelephony = parsedRefund != null || !refundLink.refundProtocol.isNullOrBlank()
+    val debitTelephony = parsedDebit != null || !refundLink.debitProtocol.isNullOrBlank()
+    if (!refundTelephony && !debitTelephony) {
+        return matchesScopedStandaloneRecord(refundLink.updatedAtEpochMillis, scopeFilter)
+    }
+    val refundInScope =
+        !refundTelephony ||
+            (
+                isParsedMessageExported(parsedRefund, exportedSmsProviderIds, exportedMmsProviderIds) &&
+                    isCanonicalFingerprint(enriched.refundSourceMessageFingerprint)
+            )
+    val debitInScope =
+        !debitTelephony ||
+            (
+                isParsedMessageExported(parsedDebit, exportedSmsProviderIds, exportedMmsProviderIds) &&
+                    isCanonicalFingerprint(enriched.debitSourceMessageFingerprint)
+            )
+    return refundInScope && debitInScope
+}
+
+internal fun shouldExportSmartReminder(
+    reminder: PassbookSmartReminderBackupRecord,
+    enriched: PassbookSmartReminderBackupRecord,
+    scopeFilter: BackupScopeFilter,
+    exportedSmsProviderIds: Set<Long>,
+    exportedMmsProviderIds: Set<Long>,
+): Boolean {
+    if (scopeFilter.isUnfiltered) return true
+    val parsed =
+        CanonicalMessageIdCodec.parse(reminder.sourceSmsId)
+            ?: CanonicalMessageIdCodec.parseTransactionId(reminder.linkedTransactionId)
+    val isTelephonyBacked = parsed != null || !reminder.protocol.isNullOrBlank()
+    if (!isTelephonyBacked) {
+        val effectiveTimestamp = reminder.dueAtEpochMillis.takeIf { it > 0L } ?: reminder.updatedAt
+        return matchesScopedStandaloneRecord(effectiveTimestamp, scopeFilter)
+    }
+    return isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds) &&
+        isCanonicalFingerprint(enriched.sourceMessageFingerprint)
+}
 
 internal fun collectReferencedProviderId(
     parsed: ParsedCanonicalMessageId?,
@@ -56,7 +258,7 @@ internal fun collectFinanceReferencedProviderIds(
         CanonicalMessageIdCodec.parse(finance.sourceMessageFingerprint)
             ?: CanonicalMessageIdCodec.parseTransactionId(finance.id)
     collectReferencedProviderId(parsed, referencedSmsProviderIds, referencedMmsProviderIds)
-    if (finance.pairedSourceMessageFingerprint.isNullOrBlank()) {
+    if (!isCanonicalFingerprint(finance.pairedSourceMessageFingerprint)) {
         finance.pairedSourceSmsId?.let { pairedId ->
             collectReferencedProviderId(
                 CanonicalMessageIdCodec.parse(pairedId),
@@ -65,7 +267,7 @@ internal fun collectFinanceReferencedProviderIds(
             )
         }
     }
-    if (finance.supersededByMessageFingerprint.isNullOrBlank()) {
+    if (!isCanonicalFingerprint(finance.supersededByMessageFingerprint)) {
         finance.supersededByTransactionId?.let { supersededId ->
             collectReferencedProviderId(
                 CanonicalMessageIdCodec.parseTransactionId(supersededId),
@@ -74,7 +276,7 @@ internal fun collectFinanceReferencedProviderIds(
             )
         }
     }
-    if (finance.matchedMandateMessageFingerprint.isNullOrBlank()) {
+    if (!isCanonicalFingerprint(finance.matchedMandateMessageFingerprint)) {
         finance.matchedMandateId?.let { mandateId ->
             collectReferencedProviderId(
                 CanonicalMessageIdCodec.parseTransactionId(mandateId),
@@ -92,7 +294,7 @@ private fun resolvePointerFingerprintAndProtocol(
     smsFingerprintsByProviderId: Map<Long, String>,
     mmsFingerprintsByProviderId: Map<Long, String>,
 ): Pair<String?, String?> =
-    if (!existingFingerprint.isNullOrBlank()) {
+    if (isCanonicalFingerprint(existingFingerprint)) {
         existingFingerprint to existingProtocol
     } else {
         resolveFingerprintAndProtocol(
@@ -198,7 +400,7 @@ internal fun collectSmartReminderReferencedProviderIds(
     referencedSmsProviderIds: MutableSet<Long>,
     referencedMmsProviderIds: MutableSet<Long>,
 ) {
-    if (!reminder.sourceMessageFingerprint.isNullOrBlank()) return
+    if (isCanonicalFingerprint(reminder.sourceMessageFingerprint)) return
     val parsed =
         CanonicalMessageIdCodec.parse(reminder.sourceSmsId)
             ?: CanonicalMessageIdCodec.parseTransactionId(reminder.linkedTransactionId)
