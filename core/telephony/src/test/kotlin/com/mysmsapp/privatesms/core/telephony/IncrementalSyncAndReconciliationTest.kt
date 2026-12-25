@@ -900,7 +900,7 @@ class IncrementalSyncAndReconciliationTest {
 
                 harness.stateMachine.lockToVault(listOf(smsMetaId, mmsMetaId))
 
-                // Single-message restores via rematerializeToProvider
+                // Single-message restores via rematerializeBatchToProvider
                 val restoredSms = harness.stateMachine.unvaultToInbox(listOf(smsMetaId)).single()
                 val restoredMms = harness.stateMachine.unvaultToInbox(listOf(mmsMetaId)).single()
                 val newSmsId = restoredSms.providerMessageId!!
