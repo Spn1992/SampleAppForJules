@@ -311,6 +311,8 @@ class BubbleConversationActivityTest {
     private fun openBubbleTextSizeControls() {
         composeRule.onNodeWithTag("conversation_overflow_menu_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("conversation_menu_text_size")
             .performScrollTo()

@@ -196,6 +196,8 @@ class InboxActiveInsightsRegressionTest {
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_menu_chat_theme").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_theme_color_OCEAN").performClick()

@@ -461,11 +461,13 @@ class ConversationMoveRuleScreenTest {
         }
         composeRule.waitForIdle()
 
-        // Open overflow menu and click Lock conversation to Vault
+        // Open overflow menu -> Move to Trash in primary sheet, then Thread details & privacy -> Lock conversation to Vault
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Lock conversation to Vault").assertIsDisplayed()
         composeRule.onNodeWithText("Move to Trash").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Lock conversation to Vault").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_menu_lock_to_vault").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_vault_lock_dialog").assertIsDisplayed()

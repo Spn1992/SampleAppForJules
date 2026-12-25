@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -130,11 +133,10 @@ class WaveN2InboxOverflowAndSendDelayTest {
         )
 
     @Test
-    fun overflowMenu_opensUnifiedOptionsSheetWithAllSectionsInSingleTap() {
-        var subjectToggled = false
+    fun overflowMenu_opensFocusedOptionsSheetAndDetailsPrivacySubSheet() {
         var exportClicked = false
         var trashClicked = false
-        val state = createTestState(createTestBridge(onToggleSubjectField = { subjectToggled = true }))
+        val state = createTestState(createTestBridge())
 
         composeRule.setContent {
             MySmsTheme {
@@ -149,53 +151,151 @@ class WaveN2InboxOverflowAndSendDelayTest {
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
-        assertUnifiedOptionsSheetSectionsAndRows()
+        assertFocusedPrimaryOptionsSheetWithoutScrolling()
+
+        // Tap Thread details & privacy -> dismisses primary sheet and opens secondary sheet
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
+        composeRule.waitForIdle()
+        assertDetailsAndPrivacySheetSectionsAndRows()
 
         composeRule.onNodeWithTag("conversation_menu_export_chat").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(exportClicked)
 
+        // Primary sheet exposes Move to Trash directly without scrolling
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation_menu_toggle_subject").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertTrue(subjectToggled)
-
-        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation_menu_move_to_trash").performScrollTo().performClick()
+        composeRule.onNodeWithTag("conversation_menu_move_to_trash").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertTrue(trashClicked)
     }
 
-    private fun assertUnifiedOptionsSheetSectionsAndRows() {
+    @Test
+    fun replyAttachMenu_togglesSubjectFieldVisibilityAndHidesToggleWhenUnwired() {
+        var subjectVisible by mutableStateOf(false)
+        val state =
+            createTestState(
+                createTestBridge(
+                    onToggleSubjectField = { subjectVisible = !subjectVisible },
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state = state.copy(isSubjectFieldVisible = subjectVisible),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule.onNodeWithTag("conversation_subject_input").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("conversation_attach_button").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("conversation_menu_toggle_subject")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_menu_show_subject))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_subject_input").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("conversation_attach_button").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_menu_hide_subject))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_subject_input").assertDoesNotExist()
+    }
+
+    @Test
+    fun replyAttachMenu_omitsSubjectToggleWhenCallbackIsNull() {
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationAttachPickerMenu(
+                    expanded = true,
+                    onDismissRequest = {},
+                    onFallbackAttachClick = {},
+                    onAttachVisualMediaClick = {},
+                    onAttachContactClick = null,
+                    onAttachDocumentClick = {},
+                    onToggleSubjectField = null,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_attach_menu_media").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_menu_toggle_subject").assertDoesNotExist()
+    }
+
+    private fun assertFocusedPrimaryOptionsSheetWithoutScrolling() {
         composeRule.onNodeWithTag("conversation_options_sheet").assertIsDisplayed()
         listOf(
             "conversation_menu_more_options",
             "conversation_menu_starred_messages",
-        ).forEach { tag -> composeRule.onNodeWithTag(tag).assertDoesNotExist() }
-
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        listOf(
-            R.string.inbox_options_section_thread,
-            R.string.inbox_options_section_appearance,
-            R.string.inbox_options_section_privacy,
-        ).forEach { headerRes -> composeRule.onNodeWithText(context.getString(headerRes)).performScrollTo().assertIsDisplayed() }
-
-        listOf(
-            "conversation_menu_notification_settings",
-            "conversation_menu_remind_me",
-            "conversation_menu_media_links_files",
             "conversation_menu_contact_action",
-            "conversation_menu_select_messages",
-            "conversation_menu_export_chat",
+            "conversation_menu_toggle_subject",
             "conversation_menu_text_size",
             "conversation_menu_chat_theme",
-            "conversation_menu_toggle_subject",
+            "conversation_menu_auto_delete_timer",
+            "conversation_menu_export_chat",
             "conversation_menu_lock_to_vault",
             "conversation_menu_block_sender",
             "conversation_menu_report_1909",
-            "conversation_menu_move_to_trash",
+        ).forEach { tag -> composeRule.onNodeWithTag(tag).assertDoesNotExist() }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule.onNodeWithText(context.getString(R.string.inbox_options_section_thread)).assertIsDisplayed()
+
+        val primaryRows =
+            listOf(
+                "conversation_menu_notification_settings",
+                "conversation_menu_remind_me",
+                "conversation_menu_media_links_files",
+                "conversation_menu_select_messages",
+                "conversation_menu_jump_to_date",
+                "conversation_menu_details_and_privacy",
+                "conversation_menu_move_to_trash",
+            )
+        assertTrue("1:1 non-vault primary options sheet must show at most 8 rows", primaryRows.size <= 8)
+        primaryRows.forEach { tag ->
+            composeRule
+                .onNodeWithTag(tag)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+        }
+    }
+
+    private fun assertDetailsAndPrivacySheetSectionsAndRows() {
+        composeRule.onNodeWithTag("conversation_options_sheet").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation_details_and_privacy_sheet").assertIsDisplayed()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        listOf(
+            R.string.inbox_options_section_appearance,
+            R.string.inbox_options_section_privacy,
+        ).forEach { headerRes ->
+            composeRule.onNodeWithText(context.getString(headerRes)).performScrollTo().assertIsDisplayed()
+        }
+
+        listOf(
+            "conversation_menu_text_size",
+            "conversation_menu_chat_theme",
+            "conversation_menu_auto_delete_timer",
+            "conversation_menu_export_chat",
+            "conversation_menu_lock_to_vault",
+            "conversation_menu_block_sender",
+            "conversation_menu_report_1909",
         ).forEach { tag ->
             composeRule
                 .onNodeWithTag(tag)

@@ -2961,6 +2961,7 @@ fun ConversationMoveRuleScreen(
                 fallbackSubject = state.replySubject,
                 isSubjectFieldVisible = state.isSubjectFieldVisible,
                 onSubjectChanged = state.actionBridge?.onSubjectChanged,
+                onToggleSubjectField = state.actionBridge?.onToggleSubjectField,
                 outgoingSendMode = state.outgoingSendMode,
                 forceSmsForLongDraft = state.forceSmsForLongDraft,
                 onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
@@ -5028,6 +5029,7 @@ private fun ConversationTopBar(
     val context = LocalContext.current
     val currentLocale = LocalLocale.current.platformLocale
     var showOptionsSheet by remember { mutableStateOf(false) }
+    var showDetailsAndPrivacySheet by remember { mutableStateOf(false) }
     val avatarInitials = remember(displayTitle, currentLocale) { extractSenderInitials(displayTitle, currentLocale) }
     val groupParticipantsActionLabel = stringResource(R.string.inbox_view_group_participants_action)
     val contactActionLabel =
@@ -5188,25 +5190,23 @@ private fun ConversationTopBar(
                             tint = colors.onSurface,
                         )
                     }
-                    if (showOptionsSheet) {
-                        ConversationOptionsSheet(
-                            isGroupMmsThread = isGroupMmsThread,
-                            canOpenOrAddContact = canOpenOrAddContact,
-                            isSavedContact = isSavedContact,
-                            contactActionLabel = contactActionLabel,
-                            canSelectMessages = canSelectMessages,
-                            triageActions = triageActions,
-                            onDismiss = { showOptionsSheet = false },
-                            onOpenThreadGallery = onOpenThreadGallery,
-                            onRenameGroup = onRenameGroup,
-                            onOpenOrAddContact = onOpenOrAddContact,
-                            onSelectMessages = onSelectMessages,
-                            onLockConversationToVault = onLockConversationToVault,
-                            onBlockSender = onBlockSender,
-                            onReportSpam1909 = onReportSpam1909,
-                            onMoveConversationToTrash = onMoveConversationToTrash,
-                        )
-                    }
+                    ConversationTopBarOptionsSheets(
+                        showOptionsSheet = showOptionsSheet,
+                        showDetailsAndPrivacySheet = showDetailsAndPrivacySheet,
+                        isGroupMmsThread = isGroupMmsThread,
+                        canSelectMessages = canSelectMessages,
+                        triageActions = triageActions,
+                        onDismissOptions = { showOptionsSheet = false },
+                        onDismissDetailsAndPrivacy = { showDetailsAndPrivacySheet = false },
+                        onOpenDetailsAndPrivacy = { showDetailsAndPrivacySheet = true },
+                        onOpenThreadGallery = onOpenThreadGallery,
+                        onRenameGroup = onRenameGroup,
+                        onSelectMessages = onSelectMessages,
+                        onLockConversationToVault = onLockConversationToVault,
+                        onBlockSender = onBlockSender,
+                        onReportSpam1909 = onReportSpam1909,
+                        onMoveConversationToTrash = onMoveConversationToTrash,
+                    )
                 },
                 modifier =
                     Modifier
@@ -5218,6 +5218,50 @@ private fun ConversationTopBar(
                 color = LocalPrivateSmsExtendedColors.current.cardBorder,
             )
         }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun ConversationTopBarOptionsSheets(
+    showOptionsSheet: Boolean,
+    showDetailsAndPrivacySheet: Boolean,
+    isGroupMmsThread: Boolean,
+    canSelectMessages: Boolean,
+    triageActions: ConversationTopBarTriageActions,
+    onDismissOptions: () -> Unit,
+    onDismissDetailsAndPrivacy: () -> Unit,
+    onOpenDetailsAndPrivacy: () -> Unit,
+    onOpenThreadGallery: () -> Unit,
+    onRenameGroup: () -> Unit,
+    onSelectMessages: () -> Unit,
+    onLockConversationToVault: () -> Unit,
+    onBlockSender: () -> Unit,
+    onReportSpam1909: () -> Unit,
+    onMoveConversationToTrash: () -> Unit,
+) {
+    if (showOptionsSheet) {
+        ConversationOptionsSheet(
+            isGroupMmsThread = isGroupMmsThread,
+            canSelectMessages = canSelectMessages,
+            triageActions = triageActions,
+            onDismiss = onDismissOptions,
+            onOpenThreadGallery = onOpenThreadGallery,
+            onRenameGroup = onRenameGroup,
+            onSelectMessages = onSelectMessages,
+            onOpenDetailsAndPrivacy = onOpenDetailsAndPrivacy,
+            onMoveConversationToTrash = onMoveConversationToTrash,
+        )
+    }
+    if (showDetailsAndPrivacySheet) {
+        ConversationDetailsAndPrivacySheet(
+            isGroupMmsThread = isGroupMmsThread,
+            triageActions = triageActions,
+            onDismiss = onDismissDetailsAndPrivacy,
+            onLockConversationToVault = onLockConversationToVault,
+            onBlockSender = onBlockSender,
+            onReportSpam1909 = onReportSpam1909,
+        )
     }
 }
 
@@ -7068,6 +7112,8 @@ private fun ConversationReplyAttachButton(
     onAttachContactClick: (() -> Unit)? = null,
     onInsertContactTextClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)?,
+    isSubjectFieldVisible: Boolean = false,
+    onToggleSubjectField: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var attachMenuExpanded by remember { mutableStateOf(false) }
@@ -7075,7 +7121,8 @@ private fun ConversationReplyAttachButton(
         onAttachVisualMediaClick != null ||
             onAttachContactClick != null ||
             onInsertContactTextClick != null ||
-            onAttachDocumentClick != null
+            onAttachDocumentClick != null ||
+            onToggleSubjectField != null
     Box {
         Surface(
             color = colors.surfaceContainerLow,
@@ -7112,6 +7159,8 @@ private fun ConversationReplyAttachButton(
                 onAttachContactClick = onAttachContactClick,
                 onAttachDocumentClick = onAttachDocumentClick,
                 onInsertContactTextClick = onInsertContactTextClick,
+                isSubjectFieldVisible = isSubjectFieldVisible,
+                onToggleSubjectField = onToggleSubjectField,
             )
         }
     }
@@ -7706,6 +7755,7 @@ private fun ConversationReplyBar(
     fallbackSubject: String = "",
     isSubjectFieldVisible: Boolean = false,
     onSubjectChanged: ((String) -> Unit)? = null,
+    onToggleSubjectField: (() -> Unit)? = null,
     outgoingSendMode: OutgoingSendModeSnapshot = OutgoingSendModeSnapshot(),
     forceSmsForLongDraft: Boolean = false,
     onForceSmsForLongDraft: (() -> Unit)? = null,
@@ -7911,6 +7961,8 @@ private fun ConversationReplyBar(
                         onAttachContactClick = onAttachContactClick,
                         onInsertContactTextClick = onInsertContactTextClick,
                         onAttachDocumentClick = onAttachDocumentClick,
+                        isSubjectFieldVisible = isSubjectFieldVisible || subject.isNotBlank(),
+                        onToggleSubjectField = onToggleSubjectField,
                     )
 
                     PrivateSmsLabeledTextField(

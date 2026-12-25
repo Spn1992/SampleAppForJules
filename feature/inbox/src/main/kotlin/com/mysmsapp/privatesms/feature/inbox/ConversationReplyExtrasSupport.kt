@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -154,6 +156,8 @@ internal fun ConversationAttachPickerMenu(
     onAttachContactClick: (() -> Unit)?,
     onAttachDocumentClick: (() -> Unit)?,
     onInsertContactTextClick: (() -> Unit)? = null,
+    isSubjectFieldVisible: Boolean = false,
+    onToggleSubjectField: (() -> Unit)? = null,
 ) {
     AttachmentPickerMenu(
         expanded = expanded,
@@ -164,6 +168,39 @@ internal fun ConversationAttachPickerMenu(
         onAttachDocumentClick = onAttachDocumentClick,
         testTags = ConversationAttachMenuTestTags,
         onInsertContactTextClick = onInsertContactTextClick,
+        extraItems =
+            onToggleSubjectField?.let { toggleSubject ->
+                {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text =
+                                    stringResource(
+                                        if (isSubjectFieldVisible) {
+                                            R.string.inbox_menu_hide_subject
+                                        } else {
+                                            R.string.inbox_menu_show_subject
+                                        },
+                                    ),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            onDismissRequest()
+                            toggleSubject()
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("conversation_menu_toggle_subject"),
+                    )
+                }
+            },
     )
 }
 

@@ -147,12 +147,14 @@ class WaveAk2InboxMultiSelectAndVaultTest {
         }
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
         composeRule.onNodeWithTag("conversation_menu_lock_to_vault").performClick()
         composeRule.onNodeWithTag("conversation_vault_lock_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("vault_lock_cancel_btn").performClick()
         assertEquals(0, lockAttempts)
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
         composeRule.onNodeWithTag("conversation_menu_lock_to_vault").performClick()
         composeRule.onNodeWithTag("vault_lock_confirm_btn").performClick()
         assertEquals(1, lockAttempts)
@@ -189,6 +191,7 @@ class WaveAk2InboxMultiSelectAndVaultTest {
         }
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_details_and_privacy").performClick()
         composeRule.onNodeWithTag("conversation_menu_lock_to_vault").performClick()
         composeRule.onNodeWithTag("vault_lock_confirm_btn").performClick()
         assertEquals(1, lockAttempts)
