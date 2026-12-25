@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -96,5 +97,21 @@ class EnumStringResolversTest {
         assertEquals("7 days", resolved[FolderRetentionWindow.DAYS_7])
         assertEquals("30 days", resolved[FolderRetentionWindow.DAYS_30])
         assertEquals("1 year", resolved[FolderRetentionWindow.DAYS_365])
+    }
+
+    @Test
+    fun messageProtocol_labelResCoversEveryEntryWithUniqueNonBlankStrings() {
+        val resolved =
+            MessageProtocol.entries.associateWith { protocol ->
+                val resId = protocol.labelRes()
+                assertNotEquals("Expected non-zero string resource for $protocol", 0, resId)
+                val text = context.getString(resId)
+                assertTrue("Expected non-blank label for $protocol", text.isNotBlank())
+                text
+            }
+
+        assertEquals(MessageProtocol.entries.size, resolved.values.toSet().size)
+        assertEquals("SMS", resolved[MessageProtocol.SMS])
+        assertEquals("MMS", resolved[MessageProtocol.MMS])
     }
 }

@@ -295,4 +295,12 @@
     <string name="launcher_icon_preset_calculator">Calculator</string>
     <string name="launcher_icon_preset_notes">Notes</string>
     <string name="launcher_icon_preset_weather">Weather</string>
+
+    <!-- Shared attachment media category labels -->
+    <string name="attachment_media_category_image">Image</string>
+    <string name="attachment_media_category_video">Video</string>
+    <string name="attachment_media_category_audio">Audio</string>
+    <string name="attachment_media_category_pdf">PDF document</string>
+    <string name="attachment_media_category_vcard">Contact card</string>
+    <string name="attachment_media_category_file">File</string>
 </resources>

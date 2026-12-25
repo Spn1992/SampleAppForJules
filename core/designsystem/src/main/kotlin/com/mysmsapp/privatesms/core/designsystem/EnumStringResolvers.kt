@@ -6,6 +6,7 @@ import androidx.compose.ui.res.stringResource
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 
 @StringRes
@@ -61,3 +62,13 @@ fun FolderRetentionWindow.labelRes(): Int =
 
 @Composable
 fun FolderRetentionWindow.localizedLabel(): String = stringResource(labelRes())
+
+@StringRes
+fun MessageProtocol.labelRes(): Int =
+    when (this) {
+        MessageProtocol.SMS -> R.string.message_protocol_sms
+        MessageProtocol.MMS -> R.string.message_protocol_mms
+    }
+
+@Composable
+fun MessageProtocol.localizedLabel(): String = stringResource(labelRes())

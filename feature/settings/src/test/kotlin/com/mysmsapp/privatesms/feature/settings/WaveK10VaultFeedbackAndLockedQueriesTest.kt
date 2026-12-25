@@ -128,11 +128,11 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         composeRule.onNodeWithTag("unvault_btn_$id1").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
-                .onAllNodesWithText("Conversation restored to Android SMS storage.")
+                .onAllNodesWithText("Conversation restored to your standard inbox.")
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        composeRule.onNodeWithText("Conversation restored to Android SMS storage.").assertIsDisplayed()
+        composeRule.onNodeWithText("Conversation restored to your standard inbox.").assertIsDisplayed()
 
         composeRule.onNodeWithTag("trash_vault_btn_$id2").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
@@ -182,11 +182,11 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         composeRule.onNodeWithTag("restore_inbox_btn_$id1").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
-                .onAllNodesWithText("Message restored to Android SMS storage.")
+                .onAllNodesWithText("Message restored to your standard inbox.")
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        composeRule.onNodeWithText("Message restored to Android SMS storage.").assertIsDisplayed()
+        composeRule.onNodeWithText("Message restored to your standard inbox.").assertIsDisplayed()
 
         composeRule.onNodeWithTag("restore_vault_btn_$id2").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {

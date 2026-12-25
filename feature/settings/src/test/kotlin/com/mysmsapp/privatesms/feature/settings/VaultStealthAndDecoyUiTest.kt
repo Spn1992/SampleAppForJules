@@ -500,7 +500,7 @@ class VaultStealthAndDecoyUiTest {
         composeRule.onNodeWithText("Remove Decoy PIN?").assertIsDisplayed()
         composeRule
             .onNodeWithText(
-                "Removing your Decoy PIN disables coercion protection immediately. " +
+                "Removing your Decoy PIN turns off decoy access immediately. " +
                     "Entering a decoy code will no longer open an empty Private Vault until you set a new Decoy PIN.",
             ).assertIsDisplayed()
         assertTrue(fixture.authSession.isDecoyPinConfigured.value)

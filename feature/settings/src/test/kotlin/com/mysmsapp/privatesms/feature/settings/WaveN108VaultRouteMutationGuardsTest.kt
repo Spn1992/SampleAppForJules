@@ -204,17 +204,17 @@ class WaveN108VaultRouteMutationGuardsTest {
         composeRule.onNodeWithTag("unvault_btn_$id1").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
-                .onAllNodesWithText("Couldn't restore conversation to Android SMS storage. Please try again.")
+                .onAllNodesWithText("Couldn't restore conversation to your standard inbox. Please try again.")
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
         composeRule
-            .onNodeWithText("Couldn't restore conversation to Android SMS storage. Please try again.")
+            .onNodeWithText("Couldn't restore conversation to your standard inbox. Please try again.")
             .assertIsDisplayed()
         assertEquals(
             0,
             composeRule
-                .onAllNodesWithText("Conversation restored to Android SMS storage.")
+                .onAllNodesWithText("Conversation restored to your standard inbox.")
                 .fetchSemanticsNodes()
                 .size,
         )
@@ -231,7 +231,7 @@ class WaveN108VaultRouteMutationGuardsTest {
         composeRule.onNodeWithText("Retry").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
-                .onAllNodesWithText("Conversation restored to Android SMS storage.")
+                .onAllNodesWithText("Conversation restored to your standard inbox.")
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
@@ -311,7 +311,7 @@ class WaveN108VaultRouteMutationGuardsTest {
         assertEquals(
             0,
             composeRule
-                .onAllNodesWithText("Message restored to Android SMS storage.")
+                .onAllNodesWithText("Message restored to your standard inbox.")
                 .fetchSemanticsNodes()
                 .size,
         )
@@ -321,7 +321,7 @@ class WaveN108VaultRouteMutationGuardsTest {
         composeRule.onNodeWithText("Retry").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
-                .onAllNodesWithText("Message restored to Android SMS storage.")
+                .onAllNodesWithText("Message restored to your standard inbox.")
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }

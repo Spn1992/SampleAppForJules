@@ -21,7 +21,7 @@
     <string name="private_vault_badge_unlocked">Unlocked session</string>
     <string name="private_vault_badge_loading">Loading vault status</string>
     <string name="private_vault_counts_locked_masked">Protected · Authenticate to view items</string>
-    <string name="private_vault_description">Removed from Android SMS storage and OS backups</string>
+    <string name="private_vault_description">Kept encrypted inside this app and excluded from standard phone message storage and device backups</string>
     <string name="private_vault_manage_cta">Manage vault</string>
 
     <string name="vault_stealth_card_title">Stealth Entry &amp; Decoy PIN</string>
@@ -32,13 +32,13 @@
     <string name="vault_stealth_error_requires_real_unlock">Unlock Private Vault with your primary credential before changing Stealth Entry.</string>
     <string name="vault_decoy_pin_title">Decoy Vault PIN</string>
     <string name="vault_decoy_pin_status_configured">Active · Entering this PIN opens an empty Private Vault without exposing your real messages.</string>
-    <string name="vault_decoy_pin_status_unconfigured">Optional · Set a separate PIN that opens an empty Private Vault under coercion.</string>
+    <string name="vault_decoy_pin_status_unconfigured">Optional · Set a separate PIN that opens an empty Private Vault if someone asks to see your phone.</string>
     <string name="vault_decoy_pin_requires_primary_pin">Set up a primary Vault PIN before adding a Decoy PIN.</string>
     <string name="vault_decoy_pin_setup_cta">Set up Decoy PIN</string>
     <string name="vault_decoy_pin_change_cta">Change Decoy PIN</string>
     <string name="vault_decoy_pin_remove_cta">Remove Decoy PIN</string>
     <string name="vault_decoy_pin_remove_confirm_title">Remove Decoy PIN?</string>
-    <string name="vault_decoy_pin_remove_confirm_body">Removing your Decoy PIN disables coercion protection immediately. Entering a decoy code will no longer open an empty Private Vault until you set a new Decoy PIN.</string>
+    <string name="vault_decoy_pin_remove_confirm_body">Removing your Decoy PIN turns off decoy access immediately. Entering a decoy code will no longer open an empty Private Vault until you set a new Decoy PIN.</string>
     <string name="vault_decoy_pin_sheet_title_create">Create Decoy PIN</string>
     <string name="vault_decoy_pin_sheet_title_confirm">Confirm Decoy PIN</string>
     <string name="vault_decoy_pin_sheet_subtitle_create">Choose a 4 to 8 digit PIN different from your primary Vault PIN. Entering it opens an empty Private Vault.</string>
@@ -67,18 +67,18 @@
     <string name="recycle_bin_empty_cta">Empty bin</string>
 
     <string name="offboarding_card_title">Switching default SMS app?</string>
-    <string name="offboarding_card_body">Hidden and trashed messages live only in your encrypted vault. Restore them to Android SMS storage or save an encrypted backup before switching apps.</string>
+    <string name="offboarding_card_body">Hidden and trashed messages stay encrypted inside this app. Restore them to your standard inbox or save an encrypted backup before switching apps.</string>
     <string name="offboarding_card_primary_cta">Restore or backup before switching</string>
     <string name="offboarding_card_secondary_cta">Check default SMS status</string>
 
     <string name="offboarding_flow_title">Restore hidden messages before switching default SMS app</string>
-    <string name="offboarding_flow_subtitle">Selected chats will be decrypted and restored into Android SMS/MMS storage before opening the system SMS app picker.</string>
+    <string name="offboarding_flow_subtitle">Selected chats will be decrypted and restored to your standard inbox before opening the default SMS app picker.</string>
     <string name="offboarding_select_all">Select all hidden chats</string>
     <string name="offboarding_clear_selection">Clear selection</string>
     <string name="offboarding_backup_first_cta">Save encrypted backup first</string>
     <string name="offboarding_restore_and_switch_cta">Restore %1$d selected &amp; switch SMS app</string>
     <string name="offboarding_switch_without_restore_cta">Keep encrypted &amp; open SMS app picker</string>
-    <string name="offboarding_no_hidden_items">No hidden or trashed messages remain outside Android SMS storage. It is safe to switch default SMS apps.</string>
+    <string name="offboarding_no_hidden_items">No hidden or trashed messages remain outside your standard inbox. It is safe to switch default SMS apps.</string>
     <string name="offboarding_loading_summary">Loading hidden message inventory…</string>
     <string name="offboarding_loading_title">Loading hidden conversations</string>
     <string name="offboarding_loading_body">Checking encrypted Private Vault and Recycle Bin items on this device.</string>
@@ -156,11 +156,11 @@
     <string name="bin_detail_loading_body">Checking encrypted deleted items on this device.</string>
     <string name="vault_status_default_sms_active">Default SMS status: Active</string>
     <string name="vault_status_default_sms_inactive">Default SMS status: Inactive (message sync is paused until re-enabled)</string>
-    <string name="vault_status_conversation_restored">Conversation restored to Android SMS storage.</string>
+    <string name="vault_status_conversation_restored">Conversation restored to your standard inbox.</string>
     <string name="vault_status_moved_to_bin">Moved private message to encrypted Recycle Bin.</string>
-    <string name="bin_status_restored_to_sms">Message restored to Android SMS storage.</string>
+    <string name="bin_status_restored_to_sms">Message restored to your standard inbox.</string>
     <string name="bin_status_restored_to_vault">Message restored to Private Vault.</string>
-    <string name="offboarding_status_restored_format">Restored %1$s (%2$s) to Android SMS storage.</string>
+    <string name="offboarding_status_restored_format">Restored %1$s (%2$s) to your standard inbox.</string>
     <plurals name="offboarding_restored_hidden_messages_count">
         <item quantity="one">%1$d hidden message</item>
         <item quantity="other">%1$d hidden messages</item>
@@ -744,8 +744,8 @@
     <!-- Offline Privacy Policy sections -->
     <string name="settings_privacy_policy_offline_title">100% Offline-First Operation</string>
     <string name="settings_privacy_policy_offline_body">MySMSApp works 100% offline in both the offline and standard distribution flavors. All message classification, smart sorting, spam filtering, OTP extraction, reminders, and financial passbook summaries run strictly on-device with zero analytics, zero ads, and zero telemetry servers.</string>
-    <string name="settings_privacy_policy_provider_title">Android System SMS Provider Notice</string>
-    <string name="settings_privacy_policy_provider_body">MySMSApp does NOT encrypt the Android system SMS/MMS provider (TelephonyProvider). Standard SMS and MMS messages stored in Android\'s system provider remain managed by Android so carrier delivery and switching default SMS apps continue to work. App-managed data (classifications, rules, Private Vault entries, Recycle Bin copies, and Passbook records) is encrypted locally on this device.</string>
+    <string name="settings_privacy_policy_provider_title">Standard Phone Message Storage Notice</string>
+    <string name="settings_privacy_policy_provider_body">MySMSApp does NOT encrypt your phone\'s standard SMS/MMS storage. Standard inbox messages stay in your device\'s built-in message storage managed by Android so carrier delivery and switching default SMS apps continue to work. App-managed data (classifications, rules, Private Vault entries, Recycle Bin copies, and Passbook records) is encrypted locally on this device.</string>
     <string name="settings_privacy_policy_cloud_title">Optional Cloud Backup (Standard Flavor Only)</string>
     <string name="settings_privacy_policy_cloud_body">The offline flavor has no internet permission and cannot make any network requests. In the standard flavor, network access is used solely if you explicitly sign in to Google Drive to upload or restore end-to-end encrypted (.psmsbak) backup archives.</string>
     <string name="settings_privacy_policy_diagnostics_title">Diagnostics &amp; Redacted Logs</string>
@@ -793,8 +793,8 @@
         <item quantity="other">Restore %1$d matching trashed messages back to their original folders?</item>
     </plurals>
     <plurals name="recycle_bin_cleartext_restore_body">
-        <item quantity="one">%1$d selected item originated in Private Vault. Moving it to Inbox writes cleartext to Android\'s system SMS provider.</item>
-        <item quantity="other">%1$d selected items originated in Private Vault. Moving them to Inbox writes cleartext to Android\'s system SMS provider.</item>
+        <item quantity="one">%1$d selected item came from Private Vault. Moving it to your standard inbox restores it as an unencrypted message in your phone\'s standard message storage.</item>
+        <item quantity="other">%1$d selected items came from Private Vault. Moving them to your standard inbox restores them as unencrypted messages in your phone\'s standard message storage.</item>
     </plurals>
     <plurals name="recycle_bin_restored_inbox_batch_status">
         <item quantity="one">Restored %1$d message to Inbox.</item>
@@ -820,6 +820,8 @@
     <string name="private_vault_select_all_cta">Select All</string>
     <string name="private_vault_clear_selection_cta">Clear</string>
     <string name="private_vault_reader_close_cd">Close private message reader</string>
+    <string name="private_vault_reader_date_time_format">%1$s • %2$s</string>
+    <string name="private_vault_reader_metadata_format">%1$s • %2$s • %3$s</string>
     <string name="private_vault_reader_loading">Loading encrypted message…</string>
     <string name="private_vault_reader_subject_format">Subject: %1$s</string>
     <string name="private_vault_reader_no_text">No text content in this message.</string>
@@ -827,7 +829,7 @@
     <string name="private_vault_reader_attachment_item_format">%1$s • %2$s • %3$s</string>
     <string name="private_vault_reader_attachment_unnamed">Attachment</string>
     <string name="private_vault_reader_attachment_size_unknown">Size unavailable</string>
-    <string name="private_vault_reader_secure_notice">Read-only encrypted view. Screenshots are blocked and nothing is written to Android\'s SMS provider.</string>
+    <string name="private_vault_reader_secure_notice">Read-only encrypted view. Screenshots are blocked and nothing is written to your phone\'s standard message storage.</string>
     <plurals name="private_vault_selected_count">
         <item quantity="one">%1$d selected</item>
         <item quantity="other">%1$d selected</item>
@@ -1024,7 +1026,7 @@
     <string name="vault_discreet_alerts_error_unavailable">Discreet Vault alert settings are unavailable right now.</string>
     <string name="vault_discreet_alerts_error_save_failed">Couldn\'t save discreet Vault alert settings. Please try again.</string>
     <string name="vault_action_retry">Retry</string>
-    <string name="vault_error_unvault_failed">Couldn\'t restore conversation to Android SMS storage. Please try again.</string>
+    <string name="vault_error_unvault_failed">Couldn\'t restore conversation to your standard inbox. Please try again.</string>
     <string name="vault_error_move_to_bin_failed">Couldn\'t move message to Recycle Bin. Please try again.</string>
     <string name="bin_error_restore_failed">Couldn\'t restore message from Recycle Bin. Please try again.</string>
     <string name="bin_error_empty_failed">Couldn\'t delete Recycle Bin items. Please try again.</string>
