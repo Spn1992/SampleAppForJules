@@ -2,10 +2,12 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -200,5 +202,143 @@ class WaveR1RecycleBinSearchAndBulkTest {
         composeRule.waitForIdle()
 
         assertEquals(listOf(listOf(103L) to true), restoredToInbox)
+    }
+
+    @Test
+    fun recycleBinReviewScreen_restoreAllWithSearchQueryRestoresOnlyMatchingIds() {
+        val restoredAll = mutableListOf<List<Long>>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                RecycleBinReviewScreen(
+                    trashedMessages = listOf(smsItem, mmsItem, vaultOriginItem),
+                    nowMillis = now,
+                    onNavigateBack = {},
+                    onRestoreToInbox = {},
+                    onRestoreToVault = {},
+                    onEmptyBinClick = {},
+                    isVaultUnlocked = true,
+                    onRestoreAllVisible = { restoredAll.add(it) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("recycle_bin_search_input").performTextInput("Alice")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recycle_bin_restore_all_btn").assertTextEquals("Restore Matching").performClick()
+        composeRule.onNodeWithTag("recycle_bin_restore_all_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Restore matching messages?").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Restore 1 matching trashed message back to its original folder?")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("recycle_bin_restore_all_confirm_btn")
+            .assertTextEquals("Restore Matching")
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(listOf(101L)), restoredAll)
+    }
+
+    @Test
+    fun recycleBinReviewScreen_restoreAllWithFilterChipShowsPluralMatchingCopy() {
+        val restoredAll = mutableListOf<List<Long>>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                RecycleBinReviewScreen(
+                    trashedMessages = listOf(smsItem, mmsItem, vaultOriginItem),
+                    nowMillis = now,
+                    onNavigateBack = {},
+                    onRestoreToInbox = {},
+                    onRestoreToVault = {},
+                    onEmptyBinClick = {},
+                    isVaultUnlocked = true,
+                    onRestoreAllVisible = { restoredAll.add(it) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("recycle_bin_filter_sms").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recycle_bin_restore_all_btn").assertTextEquals("Restore Matching").performClick()
+        composeRule.onNodeWithTag("recycle_bin_restore_all_dialog").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Restore 2 matching trashed messages back to their original folders?")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_restore_all_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(listOf(101L, 103L)), restoredAll)
+    }
+
+    @Test
+    fun recycleBinReviewScreen_zeroFilteredResultsHidesSelectAndRestoreAllButtons() {
+        composeRule.setContent {
+            MySmsTheme {
+                RecycleBinReviewScreen(
+                    trashedMessages = listOf(smsItem, mmsItem),
+                    nowMillis = now,
+                    onNavigateBack = {},
+                    onRestoreToInbox = {},
+                    onRestoreToVault = {},
+                    onEmptyBinClick = {},
+                    isVaultUnlocked = false,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("recycle_bin_select_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_restore_all_btn").assertTextEquals("Restore All")
+
+        composeRule.onNodeWithTag("recycle_bin_search_input").performTextInput("zzzz_nomatch")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recycle_bin_no_results_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_select_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("recycle_bin_restore_all_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("bin_review_empty_all_btn").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("recycle_bin_reset_filters_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recycle_bin_select_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_restore_all_btn").assertTextEquals("Restore All")
+    }
+
+    @Test
+    fun recycleBinReviewScreen_unfilteredRestoreAllPreservesCopyAndVaultLockGuard() {
+        val restoredAll = mutableListOf<List<Long>>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                RecycleBinReviewScreen(
+                    trashedMessages = listOf(smsItem, mmsItem, vaultOriginItem),
+                    nowMillis = now,
+                    onNavigateBack = {},
+                    onRestoreToInbox = {},
+                    onRestoreToVault = {},
+                    onEmptyBinClick = {},
+                    isVaultUnlocked = false,
+                    onRestoreAllVisible = { restoredAll.add(it) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("recycle_bin_restore_all_btn").assertTextEquals("Restore All").performClick()
+        composeRule.onNodeWithTag("recycle_bin_restore_all_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Restore all visible messages?").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Restore 2 visible trashed messages back to their original folders?")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("recycle_bin_restore_all_confirm_btn")
+            .assertTextEquals("Restore All")
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(listOf(101L, 102L)), restoredAll)
     }
 }

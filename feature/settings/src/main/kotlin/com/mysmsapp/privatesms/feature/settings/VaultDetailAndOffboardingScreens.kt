@@ -1038,6 +1038,7 @@ fun RecycleBinReviewScreen(
             if (selectedIdsState.value.isEmpty()) {
                 isSelectionMode = false
             }
+            showRestoreAllConfirm = false
             pendingCleartextRestoreIds = null
             pendingDeleteForeverIds =
                 pendingDeleteForeverIds?.filter { it in nonVaultIds }?.takeIf { it.isNotEmpty() }
@@ -1058,6 +1059,7 @@ fun RecycleBinReviewScreen(
                 isVaultUnlocked = isVaultUnlocked,
             )
         }
+    val hasActiveFilters = searchQuery.isNotBlank() || selectedFilter != RecycleBinFilter.ALL
     val visibleById = remember(visibleMessages) { visibleMessages.associateBy { it.messageMetaId } }
 
     SearchFilterBackHandler(
@@ -1100,7 +1102,7 @@ fun RecycleBinReviewScreen(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                if (visibleMessages.isNotEmpty() && !isSelectionMode) {
+                                if (filteredMessages.isNotEmpty() && !isSelectionMode) {
                                     TextButton(
                                         onClick = {
                                             onUserInteraction()
@@ -1127,7 +1129,14 @@ fun RecycleBinReviewScreen(
                                                 .testTag("recycle_bin_restore_all_btn"),
                                     ) {
                                         Text(
-                                            text = stringResource(R.string.recycle_bin_restore_all_cta),
+                                            text =
+                                                stringResource(
+                                                    if (hasActiveFilters) {
+                                                        R.string.recycle_bin_restore_matching_cta
+                                                    } else {
+                                                        R.string.recycle_bin_restore_all_cta
+                                                    },
+                                                ),
                                             style = MaterialTheme.typography.labelLarge,
                                         )
                                     }
@@ -1341,14 +1350,15 @@ fun RecycleBinReviewScreen(
         )
     }
 
-    if (showRestoreAllConfirm && visibleMessages.isNotEmpty()) {
-        val visibleIds = visibleMessages.map { it.messageMetaId }
+    if (showRestoreAllConfirm && filteredMessages.isNotEmpty()) {
+        val targetIds = filteredMessages.map { it.messageMetaId }
         RecycleBinRestoreAllConfirmDialog(
-            itemCount = visibleIds.size,
+            itemCount = targetIds.size,
+            hasActiveFilters = hasActiveFilters,
             onConfirm = {
                 showRestoreAllConfirm = false
                 onUserInteraction()
-                onRestoreAllVisible(visibleIds)
+                onRestoreAllVisible(targetIds)
             },
             onDismiss = { showRestoreAllConfirm = false },
         )

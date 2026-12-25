@@ -266,18 +266,37 @@ internal fun RecycleBinDeleteForeverConfirmDialog(
 @Composable
 internal fun RecycleBinRestoreAllConfirmDialog(
     itemCount: Int,
+    hasActiveFilters: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val titleRes =
+        if (hasActiveFilters) {
+            R.string.recycle_bin_restore_matching_dialog_title
+        } else {
+            R.string.recycle_bin_restore_all_dialog_title
+        }
+    val bodyPluralsRes =
+        if (hasActiveFilters) {
+            R.plurals.recycle_bin_restore_matching_dialog_body
+        } else {
+            R.plurals.recycle_bin_restore_all_dialog_body
+        }
+    val confirmCtaRes =
+        if (hasActiveFilters) {
+            R.string.recycle_bin_restore_matching_confirm_cta
+        } else {
+            R.string.recycle_bin_restore_all_confirm_cta
+        }
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
-        title = stringResource(R.string.recycle_bin_restore_all_dialog_title),
+        title = stringResource(titleRes),
         modifier = Modifier.testTag("recycle_bin_restore_all_dialog"),
         text = {
             Text(
                 text =
                     pluralStringResource(
-                        R.plurals.recycle_bin_restore_all_dialog_body,
+                        bodyPluralsRes,
                         itemCount,
                         itemCount,
                     ),
@@ -293,7 +312,7 @@ internal fun RecycleBinRestoreAllConfirmDialog(
                         .heightIn(min = 48.dp)
                         .testTag("recycle_bin_restore_all_confirm_btn"),
             ) {
-                Text(text = stringResource(R.string.recycle_bin_restore_all_confirm_cta))
+                Text(text = stringResource(confirmCtaRes))
             }
         },
         dismissButton = {
