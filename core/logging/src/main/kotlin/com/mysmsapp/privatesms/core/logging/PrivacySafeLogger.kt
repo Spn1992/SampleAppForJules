@@ -11,6 +11,7 @@ import dagger.hilt.components.SingletonComponent
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.roundToLong
 
 /**
  * Scrubs recovery keys, UPI handles, emails, TRAI headers, Indian currency/lakh/crore balances,
@@ -386,7 +387,7 @@ data class ClassificationAuditLogEntry(
 
         internal fun formatScoreTwoDecimals(score: Double): String {
             if (!score.isFinite()) return String.format(Locale.US, "%.2f", score)
-            val scaled = Math.round(score * SCORE_SCALE)
+            val scaled = (score * SCORE_SCALE).roundToLong()
             val negative = scaled < 0L
             val absScaled = if (negative) -scaled else scaled
             val whole = absScaled / SCORE_DIVISOR
