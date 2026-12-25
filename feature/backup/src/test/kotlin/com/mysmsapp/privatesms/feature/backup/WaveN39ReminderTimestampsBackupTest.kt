@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.restore.RestorableReminderRecord
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.SafSidecarBlobSource
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
@@ -51,6 +52,7 @@ import javax.crypto.KeyGenerator
 import javax.inject.Provider
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WaveN39ReminderTimestampsBackupTest {
@@ -532,6 +534,303 @@ class WaveN39ReminderTimestampsBackupTest {
             assertEquals("FREQ=MONTHLY;INTERVAL=1", restored?.recurrenceRule)
             assertEquals(1_766_500_000_000L, restored?.lastReconciledPaymentEpochMillis)
             assertEquals("txn-airtel-dec", restored?.lastReconciledTransactionId)
+        }
+
+    @Test
+    fun ndjsonCodec_roundTripsMatchedTransactionId_andDecodesLegacyArchivesWithNullMatch() {
+        val matchedRecord =
+            NdjsonArchiveRecord.Reminder(
+                record =
+                    ReminderRecord(
+                        id = "rem-passbook-matched",
+                        title = "BESCOM Electricity Bill",
+                        dueEpochMs = 1_769_000_000_000L,
+                        amountMinorUnits = 245_000L,
+                        reminderType = "BILL",
+                        status = "COMPLETED",
+                        providerName = "BESCOM",
+                        matchedTransactionId = "txn-passbook-bescom-dec",
+                    ),
+                sourceMessageId = 21L,
+                createdAtEpochMillis = 1_766_000_000_000L,
+                updatedAtEpochMillis = 1_766_500_000_000L,
+            )
+        val baos = ByteArrayOutputStream()
+        val writer = BackupArchiveNdjsonCodec.openWriter(baos)
+        writer.writeRecord(matchedRecord)
+        writer.flush()
+
+        val decodedRecords = mutableListOf<NdjsonArchiveRecord>()
+        BackupArchiveNdjsonCodec.forEachRecord(ByteArrayInputStream(baos.toByteArray())) { decodedRecords.add(it) }
+        val decoded = decodedRecords.single() as NdjsonArchiveRecord.Reminder
+        assertEquals("txn-passbook-bescom-dec", decoded.record.matchedTransactionId)
+
+        // Legacy JSON lacking matchedTransactionId decodes with null
+        val legacyJson =
+            """{"type":"reminder","record":{"id":"rem-legacy-match","title":"Legacy Completed Bill",""" +
+                """"dueEpochMs":1769000000000,"reminderType":"BILL","status":"COMPLETED"}}""" +
+                "\n"
+        val legacyDecoded = mutableListOf<NdjsonArchiveRecord>()
+        BackupArchiveNdjsonCodec.forEachRecord(
+            ByteArrayInputStream(legacyJson.toByteArray(StandardCharsets.UTF_8)),
+        ) { legacyDecoded.add(it) }
+        val legacyReminder = legacyDecoded.single() as NdjsonArchiveRecord.Reminder
+        assertEquals("rem-legacy-match", legacyReminder.record.id)
+        assertNull(legacyReminder.record.matchedTransactionId)
+    }
+
+    @Suppress("LongMethod")
+    @Test
+    fun fullRoundTrip_preservesMatchedTransactionIdOnCompletedBillReminders() =
+        runBlocking {
+            val safRoot = tempFolder.newFolder("saf_n567_match_full")
+            val cryptoRoot = tempFolder.newFolder("crypto_n567_match_full")
+            val treeUri = "content://com.android.externalstorage.documents/tree/primary%3AN567MatchFull"
+            val logger = PrivacySafeLogger()
+            val safStorage =
+                SafBackupStorage(
+                    DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) },
+                    logger,
+                )
+            val providerGateway = FakeTelephonyProviderGateway()
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val passphrase = "n567-match-roundtrip-pass!".toCharArray()
+
+            smsProvider.insertRow(
+                address = "AD-BESCOM-S",
+                body = "BESCOM Bill Rs. 2450 due",
+                date = 1_766_000_000_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+            val smsId = smsProvider.rows.single().id
+
+            database.reminderDao().upsert(
+                ReminderEntity(
+                    reminderId = "rem-completed-passbook-1",
+                    sourceMessageId = smsId,
+                    reminderType = "BILL",
+                    title = "BESCOM Electricity Bill",
+                    providerName = "BESCOM",
+                    eventEpochMillis = 1_769_000_000_000L,
+                    amountPaise = 245_000L,
+                    status = "COMPLETED",
+                    createdAtEpochMillis = 1_766_000_000_000L,
+                    updatedAtEpochMillis = 1_766_500_000_000L,
+                    matchedTransactionId = "txn-passbook-bescom-dec",
+                ),
+            )
+
+            val orchestrator =
+                buildOrchestrator(
+                    treeUri = treeUri,
+                    passphrase = passphrase,
+                    safStorage = safStorage,
+                    providerGateway = providerGateway,
+                    attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper()),
+                    dispatcherProvider = dispatcherProvider,
+                    logger = logger,
+                )
+            val report = orchestrator.runBackupNow(nowEpochMs = 1_766_600_000_000L)
+            assertNotNull(report.safResult)
+
+            // Restore onto a fresh empty database
+            database.close()
+            database =
+                Room
+                    .inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor { it.run() }
+                    .setTransactionExecutor { it.run() }
+                    .build()
+
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { database },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = logger,
+                    dispatcherProvider = dispatcherProvider,
+                    providerGateway = providerGateway,
+                    attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper()),
+                )
+            val restoreManager = BackupRestoreManager(restoreStore, logger, dispatcherProvider = dispatcherProvider)
+            val latestBackup = safStorage.listBackups(treeUri).first()
+            restoreManager.restoreFromArchiveStream(
+                openArchiveStream = { safStorage.openBackupStream(treeUri, latestBackup.uriString) },
+                credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                blobSource = SafSidecarBlobSource(safStorage, treeUri),
+            ) as RestoreOutcome.Completed
+
+            val restored = database.reminderScheduleDao().getReminderWithSchedules("rem-completed-passbook-1")?.reminder
+            assertNotNull(restored)
+            assertEquals("COMPLETED", restored?.status)
+            assertEquals("txn-passbook-bescom-dec", restored?.matchedTransactionId)
+        }
+
+    @Suppress("LongMethod")
+    @Test
+    fun restoreReminders_handlesMatchedTransactionIdBlankLegacyMergeAndReopenClearing() =
+        runBlocking {
+            val cryptoRoot = tempFolder.newFolder("crypto_n567_match_merge")
+            val logger = PrivacySafeLogger()
+            val providerGateway = FakeTelephonyProviderGateway()
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+
+            database.reminderDao().upsert(
+                ReminderEntity(
+                    reminderId = "rem-legacy-merge",
+                    reminderType = "BILL",
+                    title = "Water Bill",
+                    eventEpochMillis = 1_769_000_000_000L,
+                    status = "COMPLETED",
+                    createdAtEpochMillis = 1_766_000_000_000L,
+                    updatedAtEpochMillis = 1_766_500_000_000L,
+                    matchedTransactionId = "txn-existing-water",
+                ),
+            )
+            database.reminderDao().upsert(
+                ReminderEntity(
+                    reminderId = "rem-legacy-blank-merge",
+                    reminderType = "BILL",
+                    title = "Gas Bill",
+                    eventEpochMillis = 1_769_000_000_000L,
+                    status = "COMPLETED",
+                    createdAtEpochMillis = 1_766_000_000_000L,
+                    updatedAtEpochMillis = 1_766_500_000_000L,
+                    matchedTransactionId = "txn-existing-gas",
+                ),
+            )
+            database.reminderDao().upsert(
+                ReminderEntity(
+                    reminderId = "rem-reopened-active",
+                    reminderType = "BILL",
+                    title = "Broadband Bill",
+                    eventEpochMillis = 1_769_000_000_000L,
+                    status = "COMPLETED",
+                    createdAtEpochMillis = 1_766_000_000_000L,
+                    updatedAtEpochMillis = 1_766_500_000_000L,
+                    matchedTransactionId = "txn-stale-broadband",
+                ),
+            )
+            database.reminderDao().upsert(
+                ReminderEntity(
+                    reminderId = "rem-dismissed-over-completed",
+                    reminderType = "BILL",
+                    title = "Cable Bill",
+                    eventEpochMillis = 1_769_000_000_000L,
+                    status = "COMPLETED",
+                    createdAtEpochMillis = 1_766_000_000_000L,
+                    updatedAtEpochMillis = 1_766_500_000_000L,
+                    matchedTransactionId = "txn-stale-cable",
+                ),
+            )
+
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { database },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = logger,
+                    dispatcherProvider = dispatcherProvider,
+                    providerGateway = providerGateway,
+                    attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper()),
+                )
+
+            restoreStore.replaceRemindersWithSourceLinks(
+                reminders =
+                    listOf(
+                        RestorableReminderRecord(
+                            record =
+                                ReminderRecord(
+                                    id = "rem-blank-insert",
+                                    title = "Blank Match Bill",
+                                    dueEpochMs = 1_769_000_000_000L,
+                                    status = "COMPLETED",
+                                    matchedTransactionId = "   ",
+                                ),
+                        ),
+                        RestorableReminderRecord(
+                            record =
+                                ReminderRecord(
+                                    id = "rem-trimmed-insert",
+                                    title = "Trimmed Match Bill",
+                                    dueEpochMs = 1_769_000_000_000L,
+                                    status = "COMPLETED",
+                                    matchedTransactionId = "  txn-trimmed-1  ",
+                                ),
+                        ),
+                        RestorableReminderRecord(
+                            record =
+                                ReminderRecord(
+                                    id = "rem-active-insert",
+                                    title = "Active With Stale Match",
+                                    dueEpochMs = 1_769_000_000_000L,
+                                    status = "ACTIVE",
+                                    matchedTransactionId = "txn-should-not-persist",
+                                ),
+                        ),
+                        RestorableReminderRecord(
+                            record =
+                                ReminderRecord(
+                                    id = "rem-legacy-merge",
+                                    title = "Water Bill",
+                                    dueEpochMs = 1_769_000_000_000L,
+                                    status = "COMPLETED",
+                                    matchedTransactionId = null,
+                                ),
+                        ),
+                        RestorableReminderRecord(
+                            record =
+                                ReminderRecord(
+                                    id = "rem-legacy-blank-merge",
+                                    title = "Gas Bill",
+                                    dueEpochMs = 1_769_000_000_000L,
+                                    status = "COMPLETED",
+                                    matchedTransactionId = "   ",
+                                ),
+                        ),
+                        RestorableReminderRecord(
+                            record =
+                                ReminderRecord(
+                                    id = "rem-reopened-active",
+                                    title = "Broadband Bill",
+                                    dueEpochMs = 1_769_000_000_000L,
+                                    status = "ACTIVE",
+                                    matchedTransactionId = "txn-stale-broadband",
+                                ),
+                        ),
+                        RestorableReminderRecord(
+                            record =
+                                ReminderRecord(
+                                    id = "rem-dismissed-over-completed",
+                                    title = "Cable Bill",
+                                    dueEpochMs = 1_769_000_000_000L,
+                                    status = "DISMISSED",
+                                    matchedTransactionId = null,
+                                ),
+                        ),
+                    ),
+                resolveSmsProviderId = { null },
+            )
+
+            val restoredById =
+                database
+                    .reminderScheduleDao()
+                    .observeAllRemindersWithSchedules()
+                    .first()
+                    .map { it.reminder }
+                    .associateBy { it.reminderId }
+
+            assertNull(restoredById.getValue("rem-blank-insert").matchedTransactionId)
+            assertEquals("txn-trimmed-1", restoredById.getValue("rem-trimmed-insert").matchedTransactionId)
+            assertNull(restoredById.getValue("rem-active-insert").matchedTransactionId)
+            assertEquals("txn-existing-water", restoredById.getValue("rem-legacy-merge").matchedTransactionId)
+            assertEquals("txn-existing-gas", restoredById.getValue("rem-legacy-blank-merge").matchedTransactionId)
+            assertEquals("ACTIVE", restoredById.getValue("rem-reopened-active").status)
+            assertNull(restoredById.getValue("rem-reopened-active").matchedTransactionId)
+            assertEquals("DISMISSED", restoredById.getValue("rem-dismissed-over-completed").status)
+            assertNull(restoredById.getValue("rem-dismissed-over-completed").matchedTransactionId)
         }
 
     @Suppress("LongParameterList")

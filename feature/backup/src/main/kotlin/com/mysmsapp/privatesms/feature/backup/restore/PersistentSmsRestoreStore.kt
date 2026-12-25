@@ -2345,6 +2345,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
+    private fun resolveRestoredMatchedTransactionId(
+        resolvedStatus: ReminderStatus,
+        record: ReminderRecord,
+        existing: ReminderEntity?,
+    ): String? {
+        if (resolvedStatus != ReminderStatus.COMPLETED) return null
+        return record.matchedTransactionId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: existing?.matchedTransactionId?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     @Suppress("LongParameterList")
     private fun buildRestoredReminderEntity(
         item: RestorableReminderRecord,
@@ -2355,6 +2365,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         keepExistingUserEdit: Boolean,
     ): ReminderEntity {
         val record = item.record
+        val resolvedMatchedTransactionId = resolveRestoredMatchedTransactionId(resolvedStatus, record, existing)
         if (existing != null) {
             if (keepExistingUserEdit) {
                 return existing.copy(
@@ -2385,6 +2396,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 createdAtEpochMillis = mergedCreatedAt,
                 updatedAtEpochMillis = mergedUpdatedAt,
                 userModifiedAtEpochMillis = mergedUserModifiedAt,
+                matchedTransactionId = resolvedMatchedTransactionId,
                 lastReconciledPaymentEpochMillis = mergedWatermarkEpochMillis,
                 lastReconciledTransactionId = mergedWatermarkTransactionId,
             )
@@ -2403,6 +2415,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             createdAtEpochMillis = item.createdAtEpochMillis ?: record.dueEpochMs,
             updatedAtEpochMillis = item.updatedAtEpochMillis ?: record.dueEpochMs,
             userModifiedAtEpochMillis = item.userModifiedAtEpochMillis,
+            matchedTransactionId = resolvedMatchedTransactionId,
             lastReconciledPaymentEpochMillis = record.lastReconciledPaymentEpochMillis,
             lastReconciledTransactionId = record.lastReconciledTransactionId,
         )
