@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -255,4 +256,148 @@ class IndianFinancialSmsExtractorOptimizationTest {
             medianMs < 200.0,
         )
     }
+
+    @Test
+    fun `aho-corasick institution resolver outperforms legacy linear scan on fallback and non-matching inputs`() {
+        val noHeader = TraiSenderHeader(dltPrefix = null, principalCode = "", categorySuffix = null)
+        val samples =
+            listOf(
+                "inr 450.00 debited from local cooperative society a/c xx1234 to chai point via upi ref 641000000099.",
+                "rs. 1,250.00 debited from a/c xx8811 to bobbin crafts store via upi ref 641000000100. avl bal rs 14,500.00.",
+                "inr 8,000.00 debited from a/c xx5678 to cred.club@axisb for credit card bill payment. rrn 642000000002.",
+                "inr 3,200.00 paid towards sbi card bill from unknown cooperative a/c xx9012 via upi ref 642000000005.",
+                "inr 600.00 debited from india post payments bank a/c xx3311 to local grocer via upi ref 642000000009.",
+                "rs. 920.00 debited from digibank a/c xx7744 to metro rail via upi ref 642000000010.",
+                "inr 1,100.00 debited from kvb a/c xx4455 to fresh mart via upi ref 642000000011.",
+                "inr 2,400.00 spent on bajaj finserv credit card xx6677 at croma electronics. avl limit inr 50,000.00.",
+            )
+        val expected = samples.map { legacyResolveBankByText(it) ?: IndianInstitutionResolver.UNKNOWN_BANK_LABEL }
+        for (idx in samples.indices) {
+            assertEquals(
+                expected[idx],
+                IndianInstitutionResolver.resolveInstitution(noHeader, samples[idx], AccountKind.BANK_ACCOUNT, isRuPay = false),
+            )
+        }
+        val iterations = 1_500
+        repeat(2) {
+            runLegacyBankScan(samples, iterations)
+            runOptimizedBankScan(noHeader, samples, iterations)
+        }
+        val legacyTrials = DoubleArray(5)
+        val optimizedTrials = DoubleArray(5)
+        for (t in 0 until 5) {
+            val legacyStart = System.nanoTime()
+            val legacyHits = runLegacyBankScan(samples, iterations)
+            legacyTrials[t] = (System.nanoTime() - legacyStart) / 1_000_000.0
+
+            val optStart = System.nanoTime()
+            val optHits = runOptimizedBankScan(noHeader, samples, iterations)
+            optimizedTrials[t] = (System.nanoTime() - optStart) / 1_000_000.0
+            assertEquals(legacyHits, optHits)
+        }
+        val legacyMedian = legacyTrials.sorted()[2]
+        val optimizedMedian = optimizedTrials.sorted()[2]
+        println(
+            "Institution resolver fallback benchmark (ms): legacyMedian=${"%.2f".format(legacyMedian)} | " +
+                "ahoCorasickMedian=${"%.2f".format(optimizedMedian)} | speedup=${"%.2f".format(legacyMedian / optimizedMedian)}x",
+        )
+        assertTrue(
+            "Expected Aho-Corasick median (${"%.2f".format(
+                optimizedMedian,
+            )} ms) < legacy linear median (${"%.2f".format(legacyMedian)} ms)",
+            optimizedMedian < legacyMedian,
+        )
+    }
+
+    private fun runLegacyBankScan(
+        samples: List<String>,
+        iterations: Int,
+    ): Int {
+        var resolvedCount = 0
+        repeat(iterations) {
+            for (body in samples) {
+                if (legacyResolveBankByText(body) != null) resolvedCount++
+            }
+        }
+        return resolvedCount
+    }
+
+    private fun runOptimizedBankScan(
+        header: TraiSenderHeader,
+        samples: List<String>,
+        iterations: Int,
+    ): Int {
+        var resolvedCount = 0
+        repeat(iterations) {
+            for (body in samples) {
+                val res = IndianInstitutionResolver.resolveInstitution(header, body, AccountKind.BANK_ACCOUNT, isRuPay = false)
+                if (res != IndianInstitutionResolver.UNKNOWN_BANK_LABEL) resolvedCount++
+            }
+        }
+        return resolvedCount
+    }
+
+    private fun legacyResolveBankByText(lower: String): String? {
+        for (rule in legacyBankRules) {
+            if (rule.matches(lower)) return rule.value
+        }
+        return null
+    }
+
+    private data class LegacyBankRule(
+        val value: String,
+        val tokens: List<String>,
+        val wordRegex: Regex? = null,
+        val exclusions: List<String> = emptyList(),
+        val unconditionalToken: String? = null,
+    ) {
+        fun matches(lower: String): Boolean {
+            if (unconditionalToken != null && lower.contains(unconditionalToken)) return true
+            val tokenMatched = tokens.any { lower.contains(it) }
+            if (!tokenMatched) return false
+            if (wordRegex != null && !wordRegex.containsMatchIn(lower)) return false
+            return exclusions.none { lower.contains(it) }
+        }
+    }
+
+    private val legacyBankRules =
+        listOf(
+            LegacyBankRule("HDFC Bank", listOf("hdfc")),
+            LegacyBankRule("ICICI Bank", listOf("icici")),
+            LegacyBankRule("Kotak Bank", listOf("kotak")),
+            LegacyBankRule("Axis Bank", listOf("axis"), exclusions = listOf("cred.club@axis")),
+            LegacyBankRule("SBI Bank", listOf("sbi"), exclusions = listOf("sbicard@", "sbi card"), unconditionalToken = "state bank"),
+            LegacyBankRule("PNB Bank", listOf("pnb"), wordRegex = Regex("\\bpnb\\b"), unconditionalToken = "punjab national"),
+            LegacyBankRule("Bank of Baroda", listOf("bob"), wordRegex = Regex("\\bbob\\b"), unconditionalToken = "bank of baroda"),
+            LegacyBankRule("Canara Bank", listOf("canara")),
+            LegacyBankRule("Union Bank of India", listOf("union bank")),
+            LegacyBankRule("Bank of India", listOf("bank of india")),
+            LegacyBankRule("Indian Bank", listOf("indian bank")),
+            LegacyBankRule("Central Bank of India", listOf("central bank")),
+            LegacyBankRule("Indian Overseas Bank", listOf("iob"), wordRegex = Regex("\\biob\\b"), unconditionalToken = "indian overseas"),
+            LegacyBankRule("UCO Bank", listOf("uco bank")),
+            LegacyBankRule("Bank of Maharashtra", listOf("bank of maharashtra")),
+            LegacyBankRule("IndusInd Bank", listOf("indusind")),
+            LegacyBankRule("Yes Bank", listOf("yes bank")),
+            LegacyBankRule("IDFC First Bank", listOf("idfc")),
+            LegacyBankRule("Federal Bank", listOf("federal bank")),
+            LegacyBankRule("RBL Bank", listOf("rbl bank")),
+            LegacyBankRule("Bandhan Bank", listOf("bandhan")),
+            LegacyBankRule("South Indian Bank", listOf("south indian bank")),
+            LegacyBankRule("Karnataka Bank", listOf("karnataka bank")),
+            LegacyBankRule("Karur Vysya Bank", listOf("kvb"), wordRegex = Regex("\\bkvb\\b"), unconditionalToken = "karur vysya"),
+            LegacyBankRule("City Union Bank", listOf("city union bank")),
+            LegacyBankRule("IDBI Bank", listOf("idbi")),
+            LegacyBankRule("AU Small Finance Bank", listOf("au small finance", "au bank")),
+            LegacyBankRule("Equitas Small Finance Bank", listOf("equitas")),
+            LegacyBankRule("Ujjivan Small Finance Bank", listOf("ujjivan")),
+            LegacyBankRule("Standard Chartered", listOf("standard chartered", "stanchart")),
+            LegacyBankRule("HSBC", listOf("hsbc")),
+            LegacyBankRule("Citibank", listOf("citibank", "citi bank")),
+            LegacyBankRule("DBS Bank", listOf("dbs bank", "digibank")),
+            LegacyBankRule("Airtel Payments Bank", listOf("airtel payments bank")),
+            LegacyBankRule("Jio Payments Bank", listOf("jio payments bank")),
+            LegacyBankRule("Paytm Payments Bank", listOf("paytm payments bank")),
+            LegacyBankRule("India Post Payments Bank", listOf("india post payments", "ippb")),
+        )
 }
