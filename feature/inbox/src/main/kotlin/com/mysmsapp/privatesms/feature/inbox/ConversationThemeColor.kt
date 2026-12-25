@@ -51,9 +51,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +66,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRo
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
+import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlin.math.roundToInt
@@ -71,6 +74,7 @@ import kotlin.math.roundToInt
 private val SHEET_HORIZONTAL_PADDING = 20.dp
 private val SHEET_CONTENT_MIN_INLINE_WIDTH =
     AdaptiveLayoutDefaults.REFLOW_MIN_WIDTH - (SHEET_HORIZONTAL_PADDING * 2)
+private val DIM_HEADER_MIN_INLINE_WIDTH = 280.dp
 
 /**
  * Per-conversation bubble color theme presets persisted on device in encrypted `AppMetadataDao`.
@@ -493,8 +497,12 @@ private fun ChatWallpaperPickerSection(
                     modifier =
                         buttonModifier
                             .heightIn(min = 48.dp)
-                            .semantics { contentDescription = choosePhotoCd }
-                            .testTag("chat_wallpaper_choose_photo_button"),
+                            .semantics {
+                                contentDescription = choosePhotoCd
+                                if (isImportingWallpaperPhoto) {
+                                    liveRegion = LiveRegionMode.Polite
+                                }
+                            }.testTag("chat_wallpaper_choose_photo_button"),
                 ) {
                     if (isImportingWallpaperPhoto) {
                         AccessibleProgressIndicator(
@@ -504,7 +512,8 @@ private fun ChatWallpaperPickerSection(
                             modifier =
                                 Modifier
                                     .size(18.dp)
-                                    .testTag("chat_wallpaper_importing_photo_indicator"),
+                                    .testTag("chat_wallpaper_importing_photo_indicator")
+                                    .decorativeSemantics(),
                         )
                     } else {
                         Icon(
@@ -897,21 +906,55 @@ internal fun ChatWallpaperDarkDimControls(
             }
 
             if (!wallpaper.isDefault) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = dimSliderLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.onSurfaceVariant,
-                    )
-                    Text(
-                        text = dimPercentText,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                    )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val reflowDimHeader =
+                        shouldReflowAdaptiveLayout(
+                            maxWidth = maxWidth,
+                            fontScale = LocalDensity.current.fontScale,
+                            minWidthForInline = DIM_HEADER_MIN_INLINE_WIDTH,
+                            maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+                        )
+                    if (reflowDimHeader) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = dimSliderLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.testTag("chat_wallpaper_dim_slider_label"),
+                            )
+                            Text(
+                                text = dimPercentText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onSurface,
+                                modifier = Modifier.testTag("chat_wallpaper_dim_percent"),
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = dimSliderLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .testTag("chat_wallpaper_dim_slider_label"),
+                            )
+                            Text(
+                                text = dimPercentText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onSurface,
+                                modifier = Modifier.testTag("chat_wallpaper_dim_percent"),
+                            )
+                        }
+                    }
                 }
                 Slider(
                     value = effectiveDimAmount,
