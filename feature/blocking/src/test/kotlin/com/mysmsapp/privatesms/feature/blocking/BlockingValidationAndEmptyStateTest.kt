@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -371,5 +373,34 @@ class BlockingValidationAndEmptyStateTest {
         composeRule.onNodeWithText("No block rules yet").assertIsDisplayed()
         composeRule.onNodeWithTag("blocking_filtered_empty_state").assertDoesNotExist()
         composeRule.onNodeWithTag("blocking_clear_filter_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun blockRulesTab_emptyAndFilteredEmptyRenderTrustedSendersAllowlistCard() {
+        var contentState: BlockingContentState by mutableStateOf(BlockingContentState.Empty)
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state =
+                        BlockingUiState(
+                            contentState = contentState,
+                            trustedSenders = listOf("+919876543210"),
+                            trustedSenderInputError = "Enter a valid sender",
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("blocking_empty_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_trusted_senders_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Enter a valid sender").performScrollTo().assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            contentState = BlockingContentState.FilteredEmpty(BlockingRuleKind.KEYWORD)
+        }
+
+        composeRule.onNodeWithTag("blocking_filtered_empty_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_trusted_senders_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Enter a valid sender").performScrollTo().assertIsDisplayed()
     }
 }
