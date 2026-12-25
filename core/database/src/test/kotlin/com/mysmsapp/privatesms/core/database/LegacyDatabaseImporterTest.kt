@@ -12,18 +12,27 @@ import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
+import com.mysmsapp.privatesms.core.security.DatabaseMasterKeyPolicy
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 class LegacyDatabaseImporterTest {
@@ -33,6 +42,7 @@ class LegacyDatabaseImporterTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        clearLegacyRupeeVaultPrefs()
         cleanupDbFiles(
             DatabaseMigrations.DATABASE_NAME,
             LegacyDatabaseImporter.LEGACY_RUPEEVAULT_DB_NAME,
@@ -53,6 +63,7 @@ class LegacyDatabaseImporterTest {
     @After
     fun tearDown() {
         targetDb.close()
+        clearLegacyRupeeVaultPrefs()
         cleanupDbFiles(
             DatabaseMigrations.DATABASE_NAME,
             LegacyDatabaseImporter.LEGACY_RUPEEVAULT_DB_NAME,
@@ -470,6 +481,129 @@ class LegacyDatabaseImporterTest {
                 setOf("msg_legacy_override_1", "msg_legacy_personal_mixed"),
                 targetDb.singleMessageOverrideDao().getNonSpamMessageIds().toSet(),
             )
+        }
+
+    @Test
+    fun `SqlCipherLegacyDatabaseOpener unwraps legacy key from standard Base64 payloads`() {
+        val secretKey = testAes256Key()
+        val expectedPassphrase = "legacy-rupeevault-passphrase-bytes".encodeToByteArray()
+        val (ivB64, ciphertextB64) = encryptLegacyKeyEnvelope(secretKey, expectedPassphrase)
+
+        writeLegacyRupeeVaultPrefs(ivB64 = ivB64, ciphertextB64 = ciphertextB64)
+        val opener = SqlCipherLegacyDatabaseOpener(context = context, keyProvider = stubDatabaseKeyProvider())
+
+        val unwrapped = opener.unwrapRupeeVaultLegacyKey(secretKeyProvider = { secretKey })
+
+        assertArrayEquals(expectedPassphrase, unwrapped)
+    }
+
+    @Test
+    fun `SqlCipherLegacyDatabaseOpener unwraps legacy key from whitespace-wrapped Base64 payloads`() {
+        val secretKey = testAes256Key()
+        val expectedPassphrase = "legacy-rupeevault-whitespace-payload".encodeToByteArray()
+        val (ivB64, ciphertextB64) = encryptLegacyKeyEnvelope(secretKey, expectedPassphrase)
+        val wrappedIvB64 = " ${ivB64.chunked(4).joinToString("\r\n\t ")} \n"
+        val wrappedCiphertextB64 = "\n\t${ciphertextB64.chunked(8).joinToString(" \n\r\t")} "
+
+        writeLegacyRupeeVaultPrefs(ivB64 = wrappedIvB64, ciphertextB64 = wrappedCiphertextB64)
+        val opener = SqlCipherLegacyDatabaseOpener(context = context, keyProvider = stubDatabaseKeyProvider())
+
+        val unwrapped = opener.unwrapRupeeVaultLegacyKey(secretKeyProvider = { secretKey })
+
+        assertArrayEquals(expectedPassphrase, unwrapped)
+    }
+
+    @Test
+    fun `SqlCipherLegacyDatabaseOpener throws IllegalArgumentException for malformed Base64 payloads`() {
+        val secretKey = testAes256Key()
+        val (validIvB64, validCiphertextB64) =
+            encryptLegacyKeyEnvelope(secretKey, "malformed-test".encodeToByteArray())
+        val opener = SqlCipherLegacyDatabaseOpener(context = context, keyProvider = stubDatabaseKeyProvider())
+
+        writeLegacyRupeeVaultPrefs(ivB64 = "not-valid-base64!!!", ciphertextB64 = validCiphertextB64)
+        assertThrows(IllegalArgumentException::class.java) {
+            opener.unwrapRupeeVaultLegacyKey(secretKeyProvider = { secretKey })
+        }
+
+        writeLegacyRupeeVaultPrefs(ivB64 = validIvB64, ciphertextB64 = "invalid@@@base64")
+        assertThrows(IllegalArgumentException::class.java) {
+            opener.unwrapRupeeVaultLegacyKey(secretKeyProvider = { secretKey })
+        }
+    }
+
+    @Test
+    fun `SqlCipherLegacyDatabaseOpener returns null when legacy preference entries are missing before decoding`() {
+        val opener = SqlCipherLegacyDatabaseOpener(context = context, keyProvider = stubDatabaseKeyProvider())
+        val keystoreLookups = AtomicInteger(0)
+
+        writeLegacyRupeeVaultPrefs(ivB64 = "not-valid-base64!!!", ciphertextB64 = null)
+        assertNull(
+            opener.unwrapRupeeVaultLegacyKey(
+                secretKeyProvider = {
+                    keystoreLookups.incrementAndGet()
+                    testAes256Key()
+                },
+            ),
+        )
+
+        writeLegacyRupeeVaultPrefs(ivB64 = null, ciphertextB64 = "not-valid-base64!!!")
+        assertNull(
+            opener.unwrapRupeeVaultLegacyKey(
+                secretKeyProvider = {
+                    keystoreLookups.incrementAndGet()
+                    testAes256Key()
+                },
+            ),
+        )
+
+        assertEquals(0, keystoreLookups.get())
+    }
+
+    private fun testAes256Key(): SecretKeySpec = SecretKeySpec(ByteArray(32) { idx -> (idx + 1).toByte() }, "AES")
+
+    private fun encryptLegacyKeyEnvelope(
+        secretKey: SecretKeySpec,
+        plaintext: ByteArray,
+    ): Pair<String, String> {
+        val iv = ByteArray(12) { idx -> (0xA0 + idx).toByte() }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
+        val ciphertext = cipher.doFinal(plaintext)
+        val encoder = Base64.getEncoder()
+        return encoder.encodeToString(iv) to encoder.encodeToString(ciphertext)
+    }
+
+    private fun writeLegacyRupeeVaultPrefs(
+        ivB64: String?,
+        ciphertextB64: String?,
+    ) {
+        val editor =
+            context
+                .getSharedPreferences(SqlCipherLegacyDatabaseOpener.LEGACY_RUPEEVAULT_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+        if (ivB64 != null) {
+            editor.putString(SqlCipherLegacyDatabaseOpener.LEGACY_WRAPPED_IV_KEY, ivB64)
+        }
+        if (ciphertextB64 != null) {
+            editor.putString(SqlCipherLegacyDatabaseOpener.LEGACY_WRAPPED_SECRET_KEY, ciphertextB64)
+        }
+        editor.commit()
+    }
+
+    private fun clearLegacyRupeeVaultPrefs() {
+        context
+            .getSharedPreferences(SqlCipherLegacyDatabaseOpener.LEGACY_RUPEEVAULT_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+    }
+
+    private fun stubDatabaseKeyProvider(): DatabaseKeyProvider =
+        object : DatabaseKeyProvider {
+            override val policy: DatabaseMasterKeyPolicy = DatabaseMasterKeyPolicy()
+
+            override fun getOrCreateDatabaseKey(): ByteArray = ByteArray(32)
         }
 
     private fun cleanupDbFiles(vararg names: String) {
