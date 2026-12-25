@@ -2652,6 +2652,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         limitPaise = record.limitPaise,
                         dismissedAlertLevel = record.dismissedAlertLevel,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
+                        dismissedYearMonth = record.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
                     )
                 }
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
