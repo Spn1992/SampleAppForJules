@@ -47,6 +47,7 @@ data class ReminderRecord(
     val schedules: List<ReminderScheduleRecord> = emptyList(),
     val lastReconciledPaymentEpochMillis: Long? = null,
     val lastReconciledTransactionId: String? = null,
+    val matchedTransactionId: String? = null,
 )
 
 @Serializable

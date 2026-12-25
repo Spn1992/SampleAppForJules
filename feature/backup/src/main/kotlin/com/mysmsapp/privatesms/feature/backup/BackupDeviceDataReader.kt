@@ -269,6 +269,7 @@ internal fun ReminderEntity.toReminderRecord(schedules: List<ReminderScheduleEnt
             },
         lastReconciledPaymentEpochMillis = lastReconciledPaymentEpochMillis,
         lastReconciledTransactionId = lastReconciledTransactionId,
+        matchedTransactionId = matchedTransactionId,
     )
 
 internal fun ReminderWithSchedules.toReminderRecord(): ReminderRecord = reminder.toReminderRecord(schedules)
