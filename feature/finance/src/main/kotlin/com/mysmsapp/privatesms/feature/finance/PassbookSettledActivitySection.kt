@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -112,6 +113,7 @@ internal fun LazyListScope.settledActivityItems(
     minAmountPaise: Long? = null,
     maxAmountPaise: Long? = null,
     hasActiveFilters: Boolean = selectedAccount != null,
+    hasNonCalendarFilters: Boolean = hasActiveFilters,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
     onToggleCurrencyFilter: (String) -> Unit = {},
@@ -261,6 +263,9 @@ internal fun LazyListScope.settledActivityItems(
             SettledActivityEmptyCard(
                 selectedAccountLabel = selectedAccountDisplayName,
                 hasActiveFilters = hasActiveFilters,
+                hasNonCalendarFilters = hasNonCalendarFilters,
+                selectedCalendarDate = calendarMonth?.selectedDate,
+                onClearCalendarDate = onClearCalendarDate,
                 onClearAllFilters = onClearAllFilters,
             )
         }
@@ -826,8 +831,16 @@ private fun SettledActivityHeaderRow(
 private fun SettledActivityEmptyCard(
     selectedAccountLabel: String?,
     hasActiveFilters: Boolean,
+    hasNonCalendarFilters: Boolean = hasActiveFilters,
+    selectedCalendarDate: LocalDate? = null,
+    onClearCalendarDate: (() -> Unit)? = null,
     onClearAllFilters: () -> Unit,
 ) {
+    val locale = LocalLocale.current.platformLocale
+    val formattedCalendarDate =
+        remember(selectedCalendarDate, locale) {
+            selectedCalendarDate?.let { PassbookDateFormatters.formatLocalDate(it, locale = locale) }
+        }
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -845,6 +858,10 @@ private fun SettledActivityEmptyCard(
             Text(
                 text =
                     when {
+                        formattedCalendarDate != null && hasNonCalendarFilters ->
+                            stringResource(R.string.passbook_empty_calendar_day_filters, formattedCalendarDate)
+                        formattedCalendarDate != null ->
+                            stringResource(R.string.passbook_empty_calendar_day, formattedCalendarDate)
                         hasActiveFilters -> stringResource(R.string.passbook_empty_filters)
                         selectedAccountLabel != null -> stringResource(R.string.passbook_empty_account, selectedAccountLabel)
                         else -> stringResource(R.string.passbook_empty_default)
@@ -853,11 +870,46 @@ private fun SettledActivityEmptyCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
-            if (hasActiveFilters) {
-                OutlinedButton(
+            SettledActivityEmptyActions(
+                hasSelectedCalendarDate = selectedCalendarDate != null,
+                hasActiveFilters = hasActiveFilters,
+                hasNonCalendarFilters = hasNonCalendarFilters,
+                onClearCalendarDate = onClearCalendarDate,
+                onClearAllFilters = onClearAllFilters,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettledActivityEmptyActions(
+    hasSelectedCalendarDate: Boolean,
+    hasActiveFilters: Boolean,
+    hasNonCalendarFilters: Boolean,
+    onClearCalendarDate: (() -> Unit)?,
+    onClearAllFilters: () -> Unit,
+) {
+    when {
+        hasSelectedCalendarDate && hasNonCalendarFilters -> {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (onClearCalendarDate != null) {
+                    OutlinedButton(
+                        onClick = onClearCalendarDate,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("passbook_empty_show_all_days_button"),
+                    ) {
+                        Text(stringResource(R.string.passbook_calendar_show_all_days))
+                    }
+                }
+                TextButton(
                     onClick = onClearAllFilters,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -865,6 +917,34 @@ private fun SettledActivityEmptyCard(
                 ) {
                     Text(stringResource(R.string.passbook_clear_filters))
                 }
+            }
+        }
+        hasSelectedCalendarDate -> {
+            if (onClearCalendarDate != null) {
+                OutlinedButton(
+                    onClick = onClearCalendarDate,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("passbook_empty_show_all_days_button"),
+                ) {
+                    Text(stringResource(R.string.passbook_calendar_show_all_days))
+                }
+            }
+        }
+        hasActiveFilters -> {
+            OutlinedButton(
+                onClick = onClearAllFilters,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_clear_filters_button"),
+            ) {
+                Text(stringResource(R.string.passbook_clear_filters))
             }
         }
     }

@@ -1593,6 +1593,7 @@ fun PassbookScreen(
                                 minAmountPaise = effectiveState.minAmountPaise,
                                 maxAmountPaise = effectiveState.maxAmountPaise,
                                 hasActiveFilters = effectiveState.hasActiveActivityFilters,
+                                hasNonCalendarFilters = effectiveState.hasNonCalendarActivityFilters,
                                 onSearchQueryChange = onSearchQueryChange,
                                 onSelectDirectionFilter = onSelectDirectionFilter,
                                 onToggleCurrencyFilter = effectiveOnToggleCurrencyFilter,

@@ -62,6 +62,168 @@ import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
+private fun istNoon(
+    year: Int,
+    month: Int,
+    day: Int,
+    zoneId: ZoneId = ZoneId.of("Asia/Kolkata"),
+): Long =
+    LocalDate
+        .of(year, month, day)
+        .atTime(12, 0)
+        .atZone(zoneId)
+        .toInstant()
+        .toEpochMilli()
+
+private fun sampleHdfcAccount(): FinancialAccountRef =
+    FinancialAccountRef(
+        accountId = "acc_hdfc_4321",
+        institution = "HDFC Bank",
+        displayName = "HDFC Bank ••4321",
+        accountKind = AccountKind.BANK_ACCOUNT,
+        last4 = "4321",
+        reportedBalancePaise = 5_000_000L,
+        availableCreditLimitPaise = null,
+        lastSmsTimestampMillis = istNoon(2026, 3, 15),
+        lastSmsId = "sms_15",
+    )
+
+private fun sampleSbiCard(): FinancialAccountRef =
+    FinancialAccountRef(
+        accountId = "acc_sbi_9876",
+        institution = "SBI Card",
+        displayName = "SBI Card ••9876",
+        accountKind = AccountKind.CREDIT_CARD,
+        last4 = "9876",
+        reportedBalancePaise = null,
+        availableCreditLimitPaise = 4_500_000L,
+        lastSmsTimestampMillis = istNoon(2026, 3, 14),
+        lastSmsId = "sms_card",
+    )
+
+private fun sampleExpense(
+    id: String,
+    merchant: String,
+    amountPaise: Long,
+    day: Int,
+    accountId: String,
+): FinancialTransaction =
+    FinancialTransaction(
+        id = id,
+        sourceSmsId = "sms_$day",
+        accountId = accountId,
+        institution = "HDFC Bank",
+        accountKind = AccountKind.BANK_ACCOUNT,
+        last4 = "4321",
+        state = FinancialTransactionState.POSTED_EXPENSE,
+        merchantRaw = merchant.uppercase(),
+        merchantNormalized = merchant.lowercase(),
+        merchantDisplayName = merchant,
+        amountPaise = amountPaise,
+        occurredAtEpochMillis = istNoon(2026, 3, day),
+        paymentRail = PaymentRail.UPI,
+        direction = TransactionDirection.DEBIT,
+    )
+
+private fun sampleMandate(accountId: String): FinancialTransaction =
+    FinancialTransaction(
+        id = "mandate_netflix_15",
+        sourceSmsId = "sms_m15",
+        accountId = accountId,
+        institution = "HDFC Bank",
+        accountKind = AccountKind.BANK_ACCOUNT,
+        last4 = "4321",
+        state = FinancialTransactionState.UPCOMING_MANDATE,
+        mandateStatus = MandateLifecycleStatus.OPEN,
+        merchantRaw = "NETFLIX",
+        merchantNormalized = "netflix",
+        merchantDisplayName = "Netflix",
+        amountPaise = 64_900L,
+        scheduledDebitEpochMillis = istNoon(2026, 3, 15),
+        occurredAtEpochMillis = istNoon(2026, 3, 14),
+        paymentRail = PaymentRail.UPI_AUTOPAY,
+        direction = TransactionDirection.DEBIT,
+    )
+
+private fun buildSampleState(
+    hideBalances: Boolean = false,
+    periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
+): PassbookUiState {
+    val hdfcAccount = sampleHdfcAccount()
+    val sbiCard = sampleSbiCard()
+    val txnDay10 = sampleExpense("txn_swiggy_10", "Swiggy", 125_000L, 10, hdfcAccount.accountId)
+    val txnDay15 = sampleExpense("txn_dmart_15", "DMart", 240_000L, 15, hdfcAccount.accountId)
+    val mandateDay15 = sampleMandate(hdfcAccount.accountId)
+    val cardBillDay15 =
+        CardBillDueSummary(
+            accountId = sbiCard.accountId,
+            reminderId = "rem_sbi_card_15",
+            totalDuePaise = 450_000L,
+            dueEpochMillis = istNoon(2026, 3, 15),
+            providerName = "SBI Card",
+            maskedLast4 = "9876",
+        )
+    val summary =
+        MonthlyPassbookSummary(
+            monthLabel = "Mar 2026",
+            netSpendPaise = 365_000L,
+            settledExpenseCount = 2,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = listOf(hdfcAccount, sbiCard),
+            openUpcomingMandates = listOf(mandateDay15),
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = listOf(txnDay10, txnDay15),
+            allTransactions = listOf(txnDay10, txnDay15, mandateDay15),
+            syncedReminders = emptyList(),
+            spendChartBuckets = emptyList(),
+        )
+    return PassbookUiState(
+        messages = emptyList(),
+        summary = summary,
+        hideBalances = hideBalances,
+        selectedTab = PassbookTab.ACTIVITY,
+        periodScope = periodScope,
+        referenceTimeMillis = istNoon(2026, 3, 14),
+        cardBillDueByAccountId = mapOf(sbiCard.accountId to cardBillDay15),
+    )
+}
+
+private fun getTextLayoutResult(
+    node: SemanticsNodeInteraction,
+    label: String,
+): TextLayoutResult {
+    val layoutResults = mutableListOf<TextLayoutResult>()
+    val action = node.fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)
+    assertTrue("Expected GetTextLayoutResult semantics action for $label", action != null)
+    action?.action?.invoke(layoutResults)
+    assertTrue("Expected non-empty TextLayoutResult for $label", layoutResults.isNotEmpty())
+    return layoutResults.first()
+}
+
+private fun assertNoVisualOverflow(
+    layout: TextLayoutResult,
+    label: String,
+) {
+    val maxLineRight = (0 until layout.lineCount).maxOfOrNull { layout.getLineRight(it) } ?: 0f
+    val ellipsized = (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
+    val hasActualClipping =
+        layout.didOverflowHeight ||
+            ellipsized ||
+            maxLineRight > layout.size.width + 1f
+    assertFalse(
+        "$label must not clip or ellipsize at 200% fontScale / 320dp width " +
+            "(lines=${layout.lineCount}, size=${layout.size.width}x${layout.size.height}, " +
+            "maxLineRight=$maxLineRight, wOverflow=${layout.didOverflowWidth}, " +
+            "hOverflow=${layout.didOverflowHeight}, ellipsized=$ellipsized)",
+        hasActualClipping,
+    )
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
 class PassbookActivityCalendarComposeTest {
@@ -83,136 +245,6 @@ class PassbookActivityCalendarComposeTest {
     val composeRule = createComposeRule()
 
     private val indiaZone = ZoneId.of("Asia/Kolkata")
-
-    private fun istNoon(
-        year: Int,
-        month: Int,
-        day: Int,
-    ): Long =
-        LocalDate
-            .of(year, month, day)
-            .atTime(12, 0)
-            .atZone(indiaZone)
-            .toInstant()
-            .toEpochMilli()
-
-    private fun sampleHdfcAccount(): FinancialAccountRef =
-        FinancialAccountRef(
-            accountId = "acc_hdfc_4321",
-            institution = "HDFC Bank",
-            displayName = "HDFC Bank ••4321",
-            accountKind = AccountKind.BANK_ACCOUNT,
-            last4 = "4321",
-            reportedBalancePaise = 5_000_000L,
-            availableCreditLimitPaise = null,
-            lastSmsTimestampMillis = istNoon(2026, 3, 15),
-            lastSmsId = "sms_15",
-        )
-
-    private fun sampleSbiCard(): FinancialAccountRef =
-        FinancialAccountRef(
-            accountId = "acc_sbi_9876",
-            institution = "SBI Card",
-            displayName = "SBI Card ••9876",
-            accountKind = AccountKind.CREDIT_CARD,
-            last4 = "9876",
-            reportedBalancePaise = null,
-            availableCreditLimitPaise = 4_500_000L,
-            lastSmsTimestampMillis = istNoon(2026, 3, 14),
-            lastSmsId = "sms_card",
-        )
-
-    private fun sampleExpense(
-        id: String,
-        merchant: String,
-        amountPaise: Long,
-        day: Int,
-        accountId: String,
-    ): FinancialTransaction =
-        FinancialTransaction(
-            id = id,
-            sourceSmsId = "sms_$day",
-            accountId = accountId,
-            institution = "HDFC Bank",
-            accountKind = AccountKind.BANK_ACCOUNT,
-            last4 = "4321",
-            state = FinancialTransactionState.POSTED_EXPENSE,
-            merchantRaw = merchant.uppercase(),
-            merchantNormalized = merchant.lowercase(),
-            merchantDisplayName = merchant,
-            amountPaise = amountPaise,
-            occurredAtEpochMillis = istNoon(2026, 3, day),
-            paymentRail = PaymentRail.UPI,
-            direction = TransactionDirection.DEBIT,
-        )
-
-    private fun sampleMandate(accountId: String): FinancialTransaction =
-        FinancialTransaction(
-            id = "mandate_netflix_15",
-            sourceSmsId = "sms_m15",
-            accountId = accountId,
-            institution = "HDFC Bank",
-            accountKind = AccountKind.BANK_ACCOUNT,
-            last4 = "4321",
-            state = FinancialTransactionState.UPCOMING_MANDATE,
-            mandateStatus = MandateLifecycleStatus.OPEN,
-            merchantRaw = "NETFLIX",
-            merchantNormalized = "netflix",
-            merchantDisplayName = "Netflix",
-            amountPaise = 64_900L,
-            scheduledDebitEpochMillis = istNoon(2026, 3, 15),
-            occurredAtEpochMillis = istNoon(2026, 3, 14),
-            paymentRail = PaymentRail.UPI_AUTOPAY,
-            direction = TransactionDirection.DEBIT,
-        )
-
-    private fun buildSampleState(
-        hideBalances: Boolean = false,
-        periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
-    ): PassbookUiState {
-        val hdfcAccount = sampleHdfcAccount()
-        val sbiCard = sampleSbiCard()
-        val txnDay10 = sampleExpense("txn_swiggy_10", "Swiggy", 125_000L, 10, hdfcAccount.accountId)
-        val txnDay15 = sampleExpense("txn_dmart_15", "DMart", 240_000L, 15, hdfcAccount.accountId)
-        val mandateDay15 = sampleMandate(hdfcAccount.accountId)
-        val cardBillDay15 =
-            CardBillDueSummary(
-                accountId = sbiCard.accountId,
-                reminderId = "rem_sbi_card_15",
-                totalDuePaise = 450_000L,
-                dueEpochMillis = istNoon(2026, 3, 15),
-                providerName = "SBI Card",
-                maskedLast4 = "9876",
-            )
-        val summary =
-            MonthlyPassbookSummary(
-                monthLabel = "Mar 2026",
-                netSpendPaise = 365_000L,
-                settledExpenseCount = 2,
-                excludedInternalTransferPaise = 0L,
-                excludedMandateCapPaise = 0L,
-                expiredOptOutMandatePaise = 0L,
-                supersededNoticeCount = 0,
-                expiredNoticeCount = 0,
-                accounts = listOf(hdfcAccount, sbiCard),
-                openUpcomingMandates = listOf(mandateDay15),
-                expiredMandates = emptyList(),
-                mandateRegistrations = emptyList(),
-                settledActivity = listOf(txnDay10, txnDay15),
-                allTransactions = listOf(txnDay10, txnDay15, mandateDay15),
-                syncedReminders = emptyList(),
-                spendChartBuckets = emptyList(),
-            )
-        return PassbookUiState(
-            messages = emptyList(),
-            summary = summary,
-            hideBalances = hideBalances,
-            selectedTab = PassbookTab.ACTIVITY,
-            periodScope = periodScope,
-            referenceTimeMillis = istNoon(2026, 3, 14),
-            cardBillDueByAccountId = mapOf(sbiCard.accountId to cardBillDay15),
-        )
-    }
 
     private fun assertModeToggleDefaultState() {
         composeRule
@@ -461,37 +493,6 @@ class PassbookActivityCalendarComposeTest {
         assertTrue(composeRule.onAllNodesWithText("••UPI Wallet").fetchSemanticsNodes().isEmpty())
     }
 
-    private fun getTextLayoutResult(
-        node: SemanticsNodeInteraction,
-        label: String,
-    ): TextLayoutResult {
-        val layoutResults = mutableListOf<TextLayoutResult>()
-        val action = node.fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)
-        assertTrue("Expected GetTextLayoutResult semantics action for $label", action != null)
-        action?.action?.invoke(layoutResults)
-        assertTrue("Expected non-empty TextLayoutResult for $label", layoutResults.isNotEmpty())
-        return layoutResults.first()
-    }
-
-    private fun assertNoVisualOverflow(
-        layout: TextLayoutResult,
-        label: String,
-    ) {
-        val maxLineRight = (0 until layout.lineCount).maxOfOrNull { layout.getLineRight(it) } ?: 0f
-        val ellipsized = (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
-        val hasActualClipping =
-            layout.didOverflowHeight ||
-                ellipsized ||
-                maxLineRight > layout.size.width + 1f
-        assertFalse(
-            "$label must not clip or ellipsize at 200% fontScale / 320dp width " +
-                "(lines=${layout.lineCount}, size=${layout.size.width}x${layout.size.height}, " +
-                "maxLineRight=$maxLineRight, wOverflow=${layout.didOverflowWidth}, " +
-                "hOverflow=${layout.didOverflowHeight}, ellipsized=$ellipsized)",
-            hasActualClipping,
-        )
-    }
-
     private fun assertNarrowWeekdayHeadersAt200Percent() {
         val locale = Locale.getDefault()
         DayOfWeek.entries.forEach { dayOfWeek ->
@@ -711,5 +712,150 @@ class PassbookActivityCalendarComposeTest {
                     .map { it.text }
             assertEquals(listOf(label), mergedTexts)
         }
+    }
+
+    @Test
+    fun quietCalendarDay_withoutOtherFilters_showsDateCopyAndShowAllDaysOnly() {
+        val quietDate = LocalDate.of(2026, 3, 20)
+        val expectedCopy =
+            ApplicationProvider
+                .getApplicationContext<Application>()
+                .getString(R.string.passbook_empty_calendar_day, PassbookDateFormatters.formatLocalDate(quietDate))
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = buildSampleState(),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.dayCellTag(quietDate)).performClick()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_empty")
+
+        composeRule.onNodeWithTag("settled_activity_empty_card").assertIsDisplayed()
+        composeRule.onNodeWithText(expectedCopy).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("passbook_empty_show_all_days_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextEquals("Show all days")
+        composeRule.onNodeWithTag("passbook_clear_filters_button").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("passbook_empty_show_all_days_button").performClick()
+        composeRule.onNodeWithTag("settled_activity_empty_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("txn_swiggy_10")
+        composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
+    }
+
+    @Test
+    fun filteredQuietCalendarDay_showAllDaysPreservesFiltersAndClearFiltersResetsAll() {
+        val selectedDate = LocalDate.of(2026, 3, 15)
+        val expectedCopy =
+            ApplicationProvider
+                .getApplicationContext<Application>()
+                .getString(R.string.passbook_empty_calendar_day_filters, PassbookDateFormatters.formatLocalDate(selectedDate))
+        var clearAllCount = 0
+        var activeSearchQuery = "Swiggy"
+
+        composeRule.setContent {
+            var searchQuery by remember { mutableStateOf("Swiggy") }
+            activeSearchQuery = searchQuery
+            MySmsTheme {
+                PassbookScreen(
+                    state = buildSampleState().copy(searchQuery = searchQuery),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onSearchQueryChange = { searchQuery = it },
+                    onClearAllFilters = {
+                        clearAllCount += 1
+                        searchQuery = ""
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.dayCellTag(selectedDate)).performClick()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_empty")
+
+        composeRule.onNodeWithText(expectedCopy).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_empty_show_all_days_button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag("passbook_clear_filters_button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+
+        composeRule.onNodeWithTag("passbook_empty_show_all_days_button").performClick()
+        assertEquals(0, clearAllCount)
+        assertEquals("Swiggy", activeSearchQuery)
+        composeRule.onNodeWithTag("settled_activity_empty_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("txn_swiggy_10")
+        assertTrue(composeRule.onAllNodesWithText("Swiggy").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithText("DMart").fetchSemanticsNodes().isEmpty())
+
+        composeRule
+            .onNodeWithTag(
+                "passbook_lazy_list",
+            ).performScrollToNode(hasTestTag(PassbookActivityCalendarTestTags.dayCellTag(selectedDate)))
+        composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.dayCellTag(selectedDate)).performClick()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_empty")
+        composeRule.onNodeWithTag("passbook_clear_filters_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, clearAllCount)
+        assertEquals("", activeSearchQuery)
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("txn_dmart_15")
+        composeRule.onNodeWithText("DMart").assertIsDisplayed()
+    }
+
+    @Test
+    fun nonCalendarFilteredEmptyState_remainsUnchanged() {
+        val expectedCopy =
+            ApplicationProvider
+                .getApplicationContext<Application>()
+                .getString(R.string.passbook_empty_filters)
+        var clearAllCount = 0
+
+        composeRule.setContent {
+            var searchQuery by remember { mutableStateOf("NoSuchMerchant") }
+            MySmsTheme {
+                PassbookScreen(
+                    state = buildSampleState().copy(searchQuery = searchQuery),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onSearchQueryChange = { searchQuery = it },
+                    onClearAllFilters = {
+                        clearAllCount += 1
+                        searchQuery = ""
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_empty")
+        composeRule.onNodeWithTag("settled_activity_empty_card").assertIsDisplayed()
+        composeRule.onNodeWithText(expectedCopy).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_empty_show_all_days_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("passbook_clear_filters_button").assertIsDisplayed().performClick()
+
+        assertEquals(1, clearAllCount)
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("txn_swiggy_10")
+        composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
     }
 }
