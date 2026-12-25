@@ -314,7 +314,7 @@ class BackupOrchestrator
                                 val referencedSmsProviderIds = HashSet<Long>()
                                 val referencedMmsProviderIds = HashSet<Long>()
                                 for (starred in starredMessages) {
-                                    if (starred.messageFingerprint.isNullOrBlank()) {
+                                    if (!isCanonicalFingerprint(starred.messageFingerprint)) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parse(starred.messageId),
                                             referencedSmsProviderIds,
@@ -323,7 +323,7 @@ class BackupOrchestrator
                                     }
                                 }
                                 for (pinned in pinnedMessages) {
-                                    if (pinned.messageFingerprint.isNullOrBlank()) {
+                                    if (!isCanonicalFingerprint(pinned.messageFingerprint)) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parse(pinned.messageId),
                                             referencedSmsProviderIds,
@@ -332,7 +332,7 @@ class BackupOrchestrator
                                     }
                                 }
                                 for (overrideRecord in singleMessageOverrides) {
-                                    if (overrideRecord.messageFingerprint.isNullOrBlank()) {
+                                    if (!isCanonicalFingerprint(overrideRecord.messageFingerprint)) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parse(overrideRecord.messageId),
                                             referencedSmsProviderIds,
@@ -341,7 +341,7 @@ class BackupOrchestrator
                                     }
                                 }
                                 for (savedOffer in savedOfferBookmarks) {
-                                    if (savedOffer.sourceMessageFingerprint.isNullOrBlank()) {
+                                    if (!isCanonicalFingerprint(savedOffer.sourceMessageFingerprint)) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parse(savedOffer.sourceSmsId),
                                             referencedSmsProviderIds,
@@ -350,7 +350,7 @@ class BackupOrchestrator
                                     }
                                 }
                                 for (txOverride in passbookTransactionOverrides) {
-                                    if (txOverride.sourceMessageFingerprint.isNullOrBlank()) {
+                                    if (!isCanonicalFingerprint(txOverride.sourceMessageFingerprint)) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parseTransactionId(txOverride.transactionId),
                                             referencedSmsProviderIds,
@@ -359,7 +359,7 @@ class BackupOrchestrator
                                     }
                                 }
                                 for (categoryOverride in passbookCategoryOverrides) {
-                                    if (categoryOverride.sourceMessageFingerprint.isNullOrBlank()) {
+                                    if (!isCanonicalFingerprint(categoryOverride.sourceMessageFingerprint)) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parseTransactionId(categoryOverride.transactionId),
                                             referencedSmsProviderIds,
@@ -368,7 +368,7 @@ class BackupOrchestrator
                                     }
                                 }
                                 for (annotation in passbookTransactionAnnotations) {
-                                    if (annotation.sourceMessageFingerprint.isNullOrBlank()) {
+                                    if (!isCanonicalFingerprint(annotation.sourceMessageFingerprint)) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parseTransactionId(annotation.transactionId),
                                             referencedSmsProviderIds,
@@ -377,14 +377,14 @@ class BackupOrchestrator
                                     }
                                 }
                                 for (refundLink in passbookRefundLinks) {
-                                    if (refundLink.refundSourceMessageFingerprint.isNullOrBlank()) {
+                                    if (!isCanonicalFingerprint(refundLink.refundSourceMessageFingerprint)) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parseTransactionId(refundLink.refundTransactionId),
                                             referencedSmsProviderIds,
                                             referencedMmsProviderIds,
                                         )
                                     }
-                                    if (refundLink.debitSourceMessageFingerprint.isNullOrBlank()) {
+                                    if (!isCanonicalFingerprint(refundLink.debitSourceMessageFingerprint)) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parseTransactionId(refundLink.debitTransactionId),
                                             referencedSmsProviderIds,
@@ -415,18 +415,32 @@ class BackupOrchestrator
                                     dataSource.reminderLifecycleMetadata(reminder.id)?.let { lifecycle ->
                                         reminderLifecycleById[reminder.id] = lifecycle
                                     }
-                                    val srcId = dataSource.reminderSourceMessageId(reminder.id)?.takeIf { it > 0L } ?: continue
-                                    reminderSourceMessageIds[reminder.id] = srcId
-                                    referencedSmsProviderIds.add(srcId)
-                                    referencedMmsProviderIds.add(srcId)
+                                    val srcId = dataSource.reminderSourceMessageId(reminder.id)?.takeIf { it > 0L }
+                                    if (srcId != null) {
+                                        reminderSourceMessageIds[reminder.id] = srcId
+                                        referencedSmsProviderIds.add(srcId)
+                                        referencedMmsProviderIds.add(srcId)
+                                    } else {
+                                        val parsedFp = CanonicalMessageIdCodec.parse(reminder.sourceMessageFingerprint.orEmpty())
+                                        collectReferencedProviderId(
+                                            parsedFp,
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
+                                    }
                                 }
                                 val smsFingerprintsByProviderId = HashMap<Long, String>(referencedSmsProviderIds.size)
                                 val mmsFingerprintsByProviderId = HashMap<Long, String>(referencedMmsProviderIds.size)
+                                val exportedSmsProviderIds = HashSet<Long>()
+                                val exportedMmsProviderIds = HashSet<Long>()
+                                val exportedThreadIds = HashSet<Long>()
 
                                 dataSource.smsMessages().collect { sms ->
                                     val providerId = sms.providerMessageId
                                     val threadId = providerId?.let { dataSource.smsThreadId(it) }
                                     if (!scopeFilter.matchesMessage(sms.timestampEpochMs, threadId)) return@collect
+                                    if (providerId != null) exportedSmsProviderIds.add(providerId)
+                                    if (threadId != null && threadId > 0L) exportedThreadIds.add(threadId)
                                     val customFolderName = providerId?.let { dataSource.smsCustomFolderName(it) }
                                     if (providerId != null && providerId in referencedSmsProviderIds) {
                                         smsFingerprintsByProviderId[providerId] = MessageDeduplicator.messageFingerprint(sms)
@@ -442,6 +456,7 @@ class BackupOrchestrator
 
                                 dataSource.mmsMessages().collect { mmsSource ->
                                     if (!scopeFilter.matchesMessage(mmsSource.timestampEpochMs, mmsSource.threadId)) return@collect
+                                    mmsSource.threadId?.takeIf { it > 0L }?.let { exportedThreadIds.add(it) }
                                     val resolvedParts = ArrayList<MmsPartRecord>(mmsSource.parts.size)
                                     for (part in mmsSource.parts) {
                                         val streamOpener = part.openBinaryStream
@@ -507,6 +522,9 @@ class BackupOrchestrator
                                             providerMessageId = mmsSource.providerMessageId,
                                         )
                                     val mmsProviderId = mmsRecord.providerMessageId
+                                    if (mmsProviderId != null) {
+                                        exportedMmsProviderIds.add(mmsProviderId)
+                                    }
                                     if (mmsProviderId != null && mmsProviderId in referencedMmsProviderIds) {
                                         mmsFingerprintsByProviderId[mmsProviderId] = MessageDeduplicator.mmsFingerprint(mmsRecord)
                                     }
@@ -553,11 +571,16 @@ class BackupOrchestrator
                                     }
                                 }
                                 for (starred in starredMessages) {
+                                    val parsed = CanonicalMessageIdCodec.parse(starred.messageId)
+                                    if (!scopeFilter.isUnfiltered &&
+                                        !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
+                                    ) {
+                                        continue
+                                    }
                                     val enriched =
-                                        if (!starred.messageFingerprint.isNullOrBlank()) {
+                                        if (isCanonicalFingerprint(starred.messageFingerprint)) {
                                             starred
                                         } else {
-                                            val parsed = CanonicalMessageIdCodec.parse(starred.messageId)
                                             val resolvedFingerprint =
                                                 when (parsed?.protocol) {
                                                     CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
@@ -581,14 +604,22 @@ class BackupOrchestrator
                                                 protocol = resolvedProtocol,
                                             )
                                         }
+                                    if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enriched.messageFingerprint)) {
+                                        continue
+                                    }
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.StarredMessage(enriched))
                                 }
                                 for (pinned in pinnedMessages) {
+                                    val parsed = CanonicalMessageIdCodec.parse(pinned.messageId)
+                                    if (!scopeFilter.isUnfiltered &&
+                                        !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
+                                    ) {
+                                        continue
+                                    }
                                     val enriched =
-                                        if (!pinned.messageFingerprint.isNullOrBlank()) {
+                                        if (isCanonicalFingerprint(pinned.messageFingerprint)) {
                                             pinned
                                         } else {
-                                            val parsed = CanonicalMessageIdCodec.parse(pinned.messageId)
                                             val resolvedFingerprint =
                                                 when (parsed?.protocol) {
                                                     CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
@@ -612,14 +643,22 @@ class BackupOrchestrator
                                                 protocol = resolvedProtocol,
                                             )
                                         }
+                                    if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enriched.messageFingerprint)) {
+                                        continue
+                                    }
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.PinnedMessage(enriched))
                                 }
                                 for (overrideRecord in singleMessageOverrides) {
+                                    val parsed = CanonicalMessageIdCodec.parse(overrideRecord.messageId)
+                                    if (!scopeFilter.isUnfiltered &&
+                                        !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
+                                    ) {
+                                        continue
+                                    }
                                     val enriched =
-                                        if (!overrideRecord.messageFingerprint.isNullOrBlank()) {
+                                        if (isCanonicalFingerprint(overrideRecord.messageFingerprint)) {
                                             overrideRecord
                                         } else {
-                                            val parsed = CanonicalMessageIdCodec.parse(overrideRecord.messageId)
                                             val resolvedFingerprint =
                                                 when (parsed?.protocol) {
                                                     CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
@@ -643,28 +682,76 @@ class BackupOrchestrator
                                                 protocol = resolvedProtocol,
                                             )
                                         }
+                                    if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enriched.messageFingerprint)) {
+                                        continue
+                                    }
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.SingleMessageOverride(enriched))
                                 }
                                 dataSource.threadTriageStates().collect { triageState ->
+                                    if (!matchesScopedThreadMetadata(
+                                            threadId = parseThreadIdFromKey(triageState.threadKey),
+                                            timestampEpochMs = triageState.updatedAtMillis,
+                                            scopeFilter = scopeFilter,
+                                            exportedThreadIds = exportedThreadIds,
+                                        )
+                                    ) {
+                                        return@collect
+                                    }
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.ThreadTriageState(triageState))
                                 }
                                 dataSource.conversationNotificationPreferences().collect { notificationPref ->
+                                    if (!matchesScopedThreadMetadata(
+                                            threadId = parseThreadIdFromKey(notificationPref.threadKey),
+                                            timestampEpochMs = notificationPref.updatedAtEpochMillis,
+                                            scopeFilter = scopeFilter,
+                                            exportedThreadIds = exportedThreadIds,
+                                        )
+                                    ) {
+                                        return@collect
+                                    }
                                     ndjsonWriter.writeRecord(
                                         NdjsonArchiveRecord.ConversationNotificationPreference(notificationPref),
                                     )
                                 }
                                 dataSource.threadCustomizations().collect { customization ->
+                                    if (!matchesScopedThreadMetadata(
+                                            threadId = parseThreadIdFromKey(customization.threadKey),
+                                            timestampEpochMs = customization.updatedAtEpochMillis,
+                                            scopeFilter = scopeFilter,
+                                            exportedThreadIds = exportedThreadIds,
+                                        )
+                                    ) {
+                                        return@collect
+                                    }
                                     ndjsonWriter.writeRecord(
                                         NdjsonArchiveRecord.ThreadCustomization(customization),
                                     )
                                 }
                                 dataSource.threadAutoDeleteTimers().collect { timer ->
+                                    if (!matchesScopedThreadMetadata(
+                                            threadId = parseThreadIdFromKey(timer.threadKey),
+                                            timestampEpochMs = timer.updatedAtEpochMillis,
+                                            scopeFilter = scopeFilter,
+                                            exportedThreadIds = exportedThreadIds,
+                                        )
+                                    ) {
+                                        return@collect
+                                    }
                                     ndjsonWriter.writeRecord(
                                         NdjsonArchiveRecord.ThreadAutoDeleteTimer(timer),
                                     )
                                 }
                                 val scheduledMmsOpener = dataSource as? ScheduledMmsAttachmentStreamProvider
                                 dataSource.pendingScheduledSms().collect { scheduledSms ->
+                                    if (!scopeFilter.isUnfiltered) {
+                                        val matchesThread =
+                                            !scopeFilter.hasThreadFilter ||
+                                                scheduledSms.conversationId in scopeFilter.includedThreadIds
+                                        val matchesDate =
+                                            !scopeFilter.hasDateBounds ||
+                                                scopeFilter.matchesTimestamp(scheduledSms.scheduledForEpochMillis)
+                                        if (!matchesThread || !matchesDate) return@collect
+                                    }
                                     val (resolvedRecord, delta) =
                                         resolvePendingScheduledSmsForBackup(
                                             record = scheduledSms,
@@ -680,13 +767,19 @@ class BackupOrchestrator
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.PendingScheduledSms(resolvedRecord))
                                 }
                                 for (savedOffer in savedOfferBookmarks) {
+                                    val parsed = CanonicalMessageIdCodec.parse(savedOffer.sourceSmsId)
+                                    if (!scopeFilter.isUnfiltered &&
+                                        !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
+                                    ) {
+                                        continue
+                                    }
                                     val enriched =
-                                        if (!savedOffer.sourceMessageFingerprint.isNullOrBlank()) {
+                                        if (isCanonicalFingerprint(savedOffer.sourceMessageFingerprint)) {
                                             savedOffer
                                         } else {
                                             val (resolvedFp, resolvedProtocol) =
                                                 resolveFingerprintAndProtocol(
-                                                    parsed = CanonicalMessageIdCodec.parse(savedOffer.sourceSmsId),
+                                                    parsed = parsed,
                                                     existingProtocol = savedOffer.protocol,
                                                     smsFingerprintsByProviderId = smsFingerprintsByProviderId,
                                                     mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
@@ -696,24 +789,65 @@ class BackupOrchestrator
                                                 protocol = resolvedProtocol,
                                             )
                                         }
+                                    if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enriched.sourceMessageFingerprint)) {
+                                        continue
+                                    }
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.SavedOfferBookmark(enriched))
                                 }
                                 if (contentSelection.includeReminders) {
                                     for (reminder in reminders) {
                                         val srcId = reminderSourceMessageIds[reminder.id]
-                                        val (resolvedFp, resolvedProtocol) =
-                                            if (srcId != null) {
-                                                val smsFp = smsFingerprintsByProviderId[srcId]
-                                                val mmsFp = mmsFingerprintsByProviderId[srcId]
-                                                when {
-                                                    smsFp != null -> smsFp to CanonicalMessageIdCodec.PROTOCOL_SMS
-                                                    mmsFp != null -> mmsFp to CanonicalMessageIdCodec.PROTOCOL_MMS
-                                                    else -> null to null
-                                                }
+                                        val parsedFromFp =
+                                            if (srcId == null) {
+                                                CanonicalMessageIdCodec.parse(reminder.sourceMessageFingerprint.orEmpty())
                                             } else {
-                                                null to null
+                                                null
+                                            }
+                                        val (resolvedFp, resolvedProtocol) =
+                                            when {
+                                                srcId != null -> {
+                                                    val smsFp = smsFingerprintsByProviderId[srcId]
+                                                    val mmsFp = mmsFingerprintsByProviderId[srcId]
+                                                    when {
+                                                        smsFp != null -> smsFp to CanonicalMessageIdCodec.PROTOCOL_SMS
+                                                        mmsFp != null -> mmsFp to CanonicalMessageIdCodec.PROTOCOL_MMS
+                                                        else -> null to null
+                                                    }
+                                                }
+                                                parsedFromFp != null ->
+                                                    resolveFingerprintAndProtocol(
+                                                        parsed = parsedFromFp,
+                                                        existingProtocol = null,
+                                                        smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                        mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                                    )
+                                                else -> null to null
                                             }
                                         val lifecycle = reminderLifecycleById[reminder.id]
+                                        if (!scopeFilter.isUnfiltered) {
+                                            val keepReminder =
+                                                when {
+                                                    srcId != null ->
+                                                        (srcId in exportedSmsProviderIds || srcId in exportedMmsProviderIds) &&
+                                                            isCanonicalFingerprint(resolvedFp)
+                                                    parsedFromFp != null ->
+                                                        isParsedMessageExported(
+                                                            parsedFromFp,
+                                                            exportedSmsProviderIds,
+                                                            exportedMmsProviderIds,
+                                                        ) &&
+                                                            isCanonicalFingerprint(resolvedFp)
+                                                    else -> {
+                                                        val effectiveTs =
+                                                            reminder.dueEpochMs.takeIf { it > 0L }
+                                                                ?: lifecycle?.updatedAtEpochMillis
+                                                                ?: lifecycle?.createdAtEpochMillis
+                                                                ?: 0L
+                                                        matchesScopedStandaloneRecord(effectiveTs, scopeFilter)
+                                                    }
+                                                }
+                                            if (!keepReminder) continue
+                                        }
                                         ndjsonWriter.writeRecord(
                                             NdjsonArchiveRecord.Reminder(
                                                 record = reminder,
@@ -735,12 +869,22 @@ class BackupOrchestrator
                                                 smsFingerprintsByProviderId = smsFingerprintsByProviderId,
                                                 mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
                                             )
+                                        if (!shouldExportFinanceRecord(
+                                                finance = finance,
+                                                enrichedRecord = enrichedRecord,
+                                                scopeFilter = scopeFilter,
+                                                exportedSmsProviderIds = exportedSmsProviderIds,
+                                                exportedMmsProviderIds = exportedMmsProviderIds,
+                                            )
+                                        ) {
+                                            return@collect
+                                        }
                                         ndjsonWriter.writeRecord(enrichedRecord)
                                         financeRecordCount++
                                     }
                                     for (txOverride in passbookTransactionOverrides) {
                                         val enriched =
-                                            if (!txOverride.sourceMessageFingerprint.isNullOrBlank()) {
+                                            if (isCanonicalFingerprint(txOverride.sourceMessageFingerprint)) {
                                                 txOverride
                                             } else {
                                                 val (resolvedFp, resolvedProtocol) =
@@ -755,11 +899,23 @@ class BackupOrchestrator
                                                     protocol = resolvedProtocol,
                                                 )
                                             }
+                                        if (!shouldExportTransactionScopedPassbookRecord(
+                                                transactionId = txOverride.transactionId,
+                                                protocol = txOverride.protocol,
+                                                enrichedFingerprint = enriched.sourceMessageFingerprint,
+                                                updatedAtEpochMs = txOverride.updatedAtEpochMillis,
+                                                scopeFilter = scopeFilter,
+                                                exportedSmsProviderIds = exportedSmsProviderIds,
+                                                exportedMmsProviderIds = exportedMmsProviderIds,
+                                            )
+                                        ) {
+                                            continue
+                                        }
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookTransactionOverride(enriched))
                                     }
                                     for (categoryOverride in passbookCategoryOverrides) {
                                         val enriched =
-                                            if (!categoryOverride.sourceMessageFingerprint.isNullOrBlank()) {
+                                            if (isCanonicalFingerprint(categoryOverride.sourceMessageFingerprint)) {
                                                 categoryOverride
                                             } else {
                                                 val (resolvedFp, resolvedProtocol) =
@@ -774,19 +930,44 @@ class BackupOrchestrator
                                                     protocol = resolvedProtocol,
                                                 )
                                             }
+                                        if (!shouldExportTransactionScopedPassbookRecord(
+                                                transactionId = categoryOverride.transactionId,
+                                                protocol = categoryOverride.protocol,
+                                                enrichedFingerprint = enriched.sourceMessageFingerprint,
+                                                updatedAtEpochMs = categoryOverride.updatedAtEpochMillis,
+                                                scopeFilter = scopeFilter,
+                                                exportedSmsProviderIds = exportedSmsProviderIds,
+                                                exportedMmsProviderIds = exportedMmsProviderIds,
+                                            )
+                                        ) {
+                                            continue
+                                        }
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCategoryOverride(enriched))
                                     }
                                     dataSource.passbookMonthlyBudgets().collect { monthlyBudget ->
+                                        if (!scopeFilter.isUnfiltered) {
+                                            if (scopeFilter.hasThreadFilter ||
+                                                !scopeFilter.matchesYearMonth(
+                                                    yearMonth = monthlyBudget.yearMonth,
+                                                    fallbackUpdatedAtEpochMs = monthlyBudget.updatedAtEpochMillis,
+                                                )
+                                            ) {
+                                                return@collect
+                                            }
+                                        }
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookMonthlyBudget(monthlyBudget))
                                     }
                                     dataSource.passbookManualCashExpenses().collect { manualCashExpense ->
+                                        if (!matchesScopedStandaloneRecord(manualCashExpense.occurredAtEpochMillis, scopeFilter)) {
+                                            return@collect
+                                        }
                                         ndjsonWriter.writeRecord(
                                             NdjsonArchiveRecord.PassbookManualCashExpense(manualCashExpense),
                                         )
                                     }
                                     for (annotation in passbookTransactionAnnotations) {
                                         val enriched =
-                                            if (!annotation.sourceMessageFingerprint.isNullOrBlank()) {
+                                            if (isCanonicalFingerprint(annotation.sourceMessageFingerprint)) {
                                                 annotation
                                             } else {
                                                 val (resolvedFp, resolvedProtocol) =
@@ -801,12 +982,26 @@ class BackupOrchestrator
                                                     protocol = resolvedProtocol,
                                                 )
                                             }
+                                        if (!shouldExportTransactionScopedPassbookRecord(
+                                                transactionId = annotation.transactionId,
+                                                protocol = annotation.protocol,
+                                                enrichedFingerprint = enriched.sourceMessageFingerprint,
+                                                updatedAtEpochMs = annotation.updatedAtEpochMillis,
+                                                scopeFilter = scopeFilter,
+                                                exportedSmsProviderIds = exportedSmsProviderIds,
+                                                exportedMmsProviderIds = exportedMmsProviderIds,
+                                            )
+                                        ) {
+                                            continue
+                                        }
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookTransactionAnnotation(enriched))
                                     }
                                     dataSource.passbookHiddenAccounts().collect { hiddenAccount ->
+                                        if (scopeFilter.hasThreadFilter) return@collect
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookHiddenAccount(hiddenAccount))
                                     }
                                     dataSource.passbookAccountNicknames().collect { accountNickname ->
+                                        if (scopeFilter.hasThreadFilter) return@collect
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookAccountNickname(accountNickname))
                                     }
                                     for (refundLink in passbookRefundLinks) {
@@ -816,9 +1011,22 @@ class BackupOrchestrator
                                                 smsFingerprintsByProviderId = smsFingerprintsByProviderId,
                                                 mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
                                             )
+                                        if (!shouldExportRefundLink(
+                                                refundLink = refundLink,
+                                                enriched = enriched,
+                                                scopeFilter = scopeFilter,
+                                                exportedSmsProviderIds = exportedSmsProviderIds,
+                                                exportedMmsProviderIds = exportedMmsProviderIds,
+                                            )
+                                        ) {
+                                            continue
+                                        }
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookRefundLink(enriched))
                                     }
                                     dataSource.passbookRecurringCommitments().collect { commitment ->
+                                        if (!matchesScopedStandaloneRecord(commitment.updatedAtEpochMillis, scopeFilter)) {
+                                            return@collect
+                                        }
                                         ndjsonWriter.writeRecord(
                                             NdjsonArchiveRecord.PassbookRecurringCommitment(commitment),
                                         )
@@ -830,6 +1038,16 @@ class BackupOrchestrator
                                                 smsFingerprintsByProviderId = smsFingerprintsByProviderId,
                                                 mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
                                             )
+                                        if (!shouldExportSmartReminder(
+                                                reminder = smartReminder,
+                                                enriched = enriched,
+                                                scopeFilter = scopeFilter,
+                                                exportedSmsProviderIds = exportedSmsProviderIds,
+                                                exportedMmsProviderIds = exportedMmsProviderIds,
+                                            )
+                                        ) {
+                                            continue
+                                        }
                                         ndjsonWriter.writeRecord(
                                             NdjsonArchiveRecord.PassbookSmartReminder(enriched),
                                         )

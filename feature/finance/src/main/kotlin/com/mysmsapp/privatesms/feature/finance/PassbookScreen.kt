@@ -3686,10 +3686,16 @@ fun StateBadgePill(
     }
 }
 
-private enum class PendingDetailUnsavedAction {
-    DISMISS,
-    EDIT_MANUAL_CASH,
-    OPEN_SOURCE_SMS,
+private sealed interface PendingDetailUnsavedAction {
+    data object Dismiss : PendingDetailUnsavedAction
+
+    data object EditManualCash : PendingDetailUnsavedAction
+
+    data object OpenSourceSms : PendingDetailUnsavedAction
+
+    data class OpenPairedTransaction(
+        val pairedTransactionId: String,
+    ) : PendingDetailUnsavedAction
 }
 
 private enum class DetailValidationScrollTarget {
@@ -4037,7 +4043,7 @@ private fun TransactionDetailOverlay(
 
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
-            pendingUnsavedAction = PendingDetailUnsavedAction.DISMISS
+            pendingUnsavedAction = PendingDetailUnsavedAction.Dismiss
         } else {
             onDismiss()
         }
@@ -4047,7 +4053,7 @@ private fun TransactionDetailOverlay(
         if (manualCashExpense != null && onEditManualCash != null) {
             {
                 if (hasUnsavedChanges) {
-                    pendingUnsavedAction = PendingDetailUnsavedAction.EDIT_MANUAL_CASH
+                    pendingUnsavedAction = PendingDetailUnsavedAction.EditManualCash
                 } else {
                     onEditManualCash(manualCashExpense)
                 }
@@ -4060,10 +4066,18 @@ private fun TransactionDetailOverlay(
         val smsId = sourceSms?.smsId
         if (smsId != null) {
             if (hasUnsavedChanges) {
-                pendingUnsavedAction = PendingDetailUnsavedAction.OPEN_SOURCE_SMS
+                pendingUnsavedAction = PendingDetailUnsavedAction.OpenSourceSms
             } else {
                 onOpenSourceSms(smsId)
             }
+        }
+    }
+
+    val requestOpenPairedTransaction: (String) -> Unit = { pairedTransactionId ->
+        if (hasUnsavedChanges) {
+            pendingUnsavedAction = PendingDetailUnsavedAction.OpenPairedTransaction(pairedTransactionId)
+        } else {
+            onOpenPairedTransaction(pairedTransactionId)
         }
     }
 
@@ -4363,7 +4377,7 @@ private fun TransactionDetailOverlay(
                     annotation = annotation,
                     onLinkRefund = onLinkRefund,
                     onUnlinkRefund = onUnlinkRefund,
-                    onOpenPairedTransaction = onOpenPairedTransaction,
+                    onOpenPairedTransaction = requestOpenPairedTransaction,
                     onSetSheetRevealed = { isSheetRevealed = it },
                     onRequestOpenSourceSms = requestOpenSourceSms,
                     personalShareBringIntoViewRequester = personalShareBringIntoViewRequester,
@@ -4405,16 +4419,19 @@ private fun TransactionDetailOverlay(
             onDiscard = {
                 pendingUnsavedAction = null
                 when (activeUnsavedAction) {
-                    PendingDetailUnsavedAction.DISMISS -> onDismiss()
-                    PendingDetailUnsavedAction.EDIT_MANUAL_CASH -> {
+                    PendingDetailUnsavedAction.Dismiss -> onDismiss()
+                    PendingDetailUnsavedAction.EditManualCash -> {
                         if (manualCashExpense != null && onEditManualCash != null) {
                             onEditManualCash(manualCashExpense)
                         } else {
                             onDismiss()
                         }
                     }
-                    PendingDetailUnsavedAction.OPEN_SOURCE_SMS -> {
+                    PendingDetailUnsavedAction.OpenSourceSms -> {
                         sourceSms?.smsId?.let(onOpenSourceSms) ?: onDismiss()
+                    }
+                    is PendingDetailUnsavedAction.OpenPairedTransaction -> {
+                        onOpenPairedTransaction(activeUnsavedAction.pairedTransactionId)
                     }
                 }
             },
@@ -4424,8 +4441,8 @@ private fun TransactionDetailOverlay(
                 }
                 pendingUnsavedAction = null
                 when (activeUnsavedAction) {
-                    PendingDetailUnsavedAction.DISMISS -> commitBufferedChanges(true)
-                    PendingDetailUnsavedAction.EDIT_MANUAL_CASH -> {
+                    PendingDetailUnsavedAction.Dismiss -> commitBufferedChanges(true)
+                    PendingDetailUnsavedAction.EditManualCash -> {
                         if (commitBufferedChanges(false)) {
                             if (manualCashExpense != null && onEditManualCash != null) {
                                 val updatedExpense =
@@ -4442,9 +4459,14 @@ private fun TransactionDetailOverlay(
                             }
                         }
                     }
-                    PendingDetailUnsavedAction.OPEN_SOURCE_SMS -> {
+                    PendingDetailUnsavedAction.OpenSourceSms -> {
                         if (commitBufferedChanges(false)) {
                             sourceSms?.smsId?.let(onOpenSourceSms) ?: onDismiss()
+                        }
+                    }
+                    is PendingDetailUnsavedAction.OpenPairedTransaction -> {
+                        if (commitBufferedChanges(false)) {
+                            onOpenPairedTransaction(activeUnsavedAction.pairedTransactionId)
                         }
                     }
                 }

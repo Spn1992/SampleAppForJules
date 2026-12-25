@@ -16,18 +16,25 @@ internal object TravelAndEventSmartCardRules {
             ?: extractPackageDelivery(ctx)
 
     private fun extractTrain(ctx: ExtractionContext): ExtractedSmartCard? {
-        if (!ctx.entityCode.contains("IRCTC") && !TRAIN_KEYWORD_REGEX.containsMatchIn(ctx.lower)) return null
-        val eventMillis =
-            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 8, 0, ctx.zoneId) ?: return null
+        val hasDirectRailCue = ctx.entityCode.contains("IRCTC") || TRAIN_KEYWORD_REGEX.containsMatchIn(ctx.lower)
+        val hasExpressCue = !hasDirectRailCue && EXPRESS_KEYWORD_REGEX.containsMatchIn(ctx.lower)
+        if (!hasDirectRailCue && !hasExpressCue) return null
+
         val pnr = ReferenceCodeExtractor.extractTenDigitPnr(ctx.body)
         val trainNumber = TRAIN_NUMBER_REGEX.find(ctx.body)?.groupValues?.get(1)
-        val trainName = TRAIN_NAME_REGEX.find(ctx.body)?.value?.trim()
         val coach =
             COACH_REGEX
                 .find(ctx.body)
                 ?.groupValues
                 ?.get(1)
                 ?.uppercase(Locale.ROOT)
+        if (hasExpressCue && !hasCorroboratingRailSignal(ctx.lower, pnr, trainNumber, coach, TRAIN_CORROBORATING_SIGNAL_REGEX)) {
+            return null
+        }
+
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 8, 0, ctx.zoneId) ?: return null
+        val trainName = extractTrainName(ctx.body, TRAIN_NAME_REGEX, WHITESPACE_REGEX, NON_RAIL_EXPRESS_BRANDS)
         val seat =
             SEAT_REGEX
                 .find(ctx.body)
@@ -258,7 +265,20 @@ internal object TravelAndEventSmartCardRules {
     }
 
     private val TRAIN_KEYWORD_REGEX =
-        Regex("\\b(irctc|train\\s*no|train\\s*\\d{5}|shatabdi|rajdhani|vande\\s+bharat|duronto|express)\\b")
+        Regex("\\b(irctc|train\\s*no|train\\s*\\d{5}|shatabdi|rajdhani|vande\\s+bharat|duronto)\\b")
+    private val EXPRESS_KEYWORD_REGEX = Regex("\\bexpress\\b")
+    private val TRAIN_CORROBORATING_SIGNAL_REGEX = Regex("\\b(?:berth|doj)\\b")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val NON_RAIL_EXPRESS_BRANDS =
+        setOf(
+            "american express",
+            "air india express",
+            "blue dart express",
+            "dtdc express",
+            "dhl express",
+            "fedex express",
+            "delhivery express",
+        )
     private val TRAIN_NUMBER_REGEX = Regex("(?i)\\b(?:train(?:\\s*(?:no|number|#|:|-))?|trn\\s*[:\\-]?)\\s*(\\d{5})\\b")
     private val TRAIN_NAME_REGEX =
         Regex("(?i)\\b([A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?\\s+(?:Express|Shatabdi|Rajdhani|Duronto|Superfast|Mail))\\b")
@@ -334,6 +354,31 @@ internal object TravelAndEventSmartCardRules {
             ProviderMatcher(listOf("ekart"), value = "Ekart"),
         )
 }
+
+private fun hasCorroboratingRailSignal(
+    lower: String,
+    pnr: String?,
+    trainNumber: String?,
+    coach: String?,
+    railSignalRegex: Regex,
+): Boolean {
+    if (pnr != null || trainNumber != null || coach != null) return true
+    return railSignalRegex.containsMatchIn(lower)
+}
+
+private fun extractTrainName(
+    body: String,
+    trainNameRegex: Regex,
+    whitespaceRegex: Regex,
+    excludedBrands: Set<String>,
+): String? =
+    trainNameRegex
+        .findAll(body)
+        .map { it.value.trim() }
+        .firstOrNull { candidate ->
+            val normalized = whitespaceRegex.replace(candidate.lowercase(Locale.ROOT), " ")
+            excludedBrands.none { brand -> normalized == brand || normalized.endsWith(" $brand") }
+        }
 
 private fun formatTrainTitle(
     trainName: String?,

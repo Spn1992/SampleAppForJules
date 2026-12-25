@@ -127,6 +127,106 @@ class WaveW1MmsRecoveryAndShareTest {
         }
 
     @Test
+    fun `MmsColdStartRecoveryCoordinator retains stale journal entries without custody and reconciles once custody returns`() =
+        runTest {
+            val nowMs = 2_000_000_000L
+            val staleMs = nowMs - MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS - 60_000L
+            val stagingStore = createStagingStore(nowMs)
+            val outboundSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x01, 0x02))
+            val inboundSlot = stagingStore.createInboundDownloadSlot()
+
+            val journal = InMemoryMmsTransferJournal()
+            journal.record(
+                MmsTransferMetadata("tx-out-stale", MmsTransferKind.OUTBOUND_SEND, outboundSlot.slotId, 101L, 1, false, staleMs),
+            )
+            journal.record(
+                MmsTransferMetadata("tx-in-stale", MmsTransferKind.INBOUND_DOWNLOAD, inboundSlot.slotId, 202L, 2, true, staleMs),
+            )
+            journal.record(
+                MmsTransferMetadata("tx-ack-stale", MmsTransferKind.OUTBOUND_ACK, "ack-slot", 303L, 1, false, staleMs),
+            )
+            journal.record(
+                MmsTransferMetadata("tx-no-mms-stale", MmsTransferKind.OUTBOUND_SEND, "no-mms-slot", 0L, 1, false, staleMs),
+            )
+
+            val persistence = FakeMmsPersistenceAdapter()
+            val hooks = RecordingMmsLifecycleHooks()
+            val noCustodyCoordinator =
+                createRecoveryCoordinator(journal, stagingStore, persistence, hooks, holdsRole = false)
+
+            val noCustodyReport = noCustodyCoordinator.recoverInterruptedTransfersIfNeeded(nowEpochMs = nowMs)
+
+            assertEquals(0, noCustodyReport.reconciledOutboundCount)
+            assertEquals(0, noCustodyReport.reconciledInboundCount)
+            assertTrue(persistence.reconciledCalls.isEmpty())
+            assertTrue(hooks.outboundFailed.isEmpty())
+            assertTrue(hooks.inboundFailed.isEmpty())
+            assertNotNull("Stale outbound entry must be retained without custody", journal.find("tx-out-stale"))
+            assertNotNull("Stale inbound entry must be retained without custody", journal.find("tx-in-stale"))
+            assertNull("OUTBOUND_ACK entry does not require provider reconciliation", journal.find("tx-ack-stale"))
+            assertNull("Entry with mmsId <= 0 does not require provider reconciliation", journal.find("tx-no-mms-stale"))
+
+            val custodyCoordinator =
+                createRecoveryCoordinator(journal, stagingStore, persistence, hooks, holdsRole = true)
+            val custodyReport = custodyCoordinator.recoverInterruptedTransfersIfNeeded(nowEpochMs = nowMs + 60_000L)
+
+            assertEquals(1, custodyReport.reconciledOutboundCount)
+            assertEquals(1, custodyReport.reconciledInboundCount)
+            assertNull(journal.find("tx-out-stale"))
+            assertNull(journal.find("tx-in-stale"))
+            assertEquals(listOf(101L to true, 202L to false), persistence.reconciledCalls)
+            assertEquals(1, hooks.outboundFailed.size)
+            assertEquals(1, hooks.inboundFailed.size)
+        }
+
+    @Test
+    fun `MmsColdStartRecoveryCoordinator retains journal entry when reconciliation throws and removes when already resolved`() =
+        runTest {
+            val nowMs = 2_000_000_000L
+            val staleMs = nowMs - MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS - 60_000L
+            val stagingStore = createStagingStore(nowMs)
+            val outboundSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x01, 0x02))
+
+            val journal = InMemoryMmsTransferJournal()
+            journal.record(
+                MmsTransferMetadata("tx-out-throw", MmsTransferKind.OUTBOUND_SEND, outboundSlot.slotId, 404L, 1, false, staleMs),
+            )
+
+            val persistence = FakeMmsPersistenceAdapter(throwOnReconcile = true)
+            val hooks = RecordingMmsLifecycleHooks()
+            val coordinator =
+                MmsColdStartRecoveryCoordinator(
+                    transferJournal = journal,
+                    stagingStore = stagingStore,
+                    pruneScheduler =
+                        object : MmsStagedFilePruneScheduler {
+                            override fun scheduleOrphanPrune(
+                                initialDelayMinutes: Long,
+                                maxAgeMillis: Long,
+                            ) = Unit
+                        },
+                    accessGuard = authorizedAccessGuard(holdsRole = true),
+                    persistenceAdapter = persistence,
+                    lifecycleHooks = hooks,
+                )
+
+            val failedReport = coordinator.recoverInterruptedTransfersIfNeeded(nowEpochMs = nowMs)
+
+            assertEquals(0, failedReport.reconciledOutboundCount)
+            assertTrue(hooks.outboundFailed.isEmpty())
+            assertNotNull("Journal entry must be retained when reconciliation throws", journal.find("tx-out-throw"))
+
+            // When reconciliation returns false without throwing (already completed/deleted), journal entry is removed
+            persistence.throwOnReconcile = false
+            persistence.reconcileReturnValue = false
+            val resolvedReport = coordinator.recoverInterruptedTransfersIfNeeded(nowEpochMs = nowMs + 60_000L)
+
+            assertEquals(0, resolvedReport.reconciledOutboundCount)
+            assertTrue(hooks.outboundFailed.isEmpty())
+            assertNull("Journal entry must be removed when row is already resolved", journal.find("tx-out-throw"))
+        }
+
+    @Test
     fun `PrivateSmsApplication onCreate triggers cold-start MMS recovery off the main thread`() {
         val app = ApplicationProvider.getApplicationContext<PrivateSmsApplication>()
         val originalRecovery = app.mmsColdStartRecoveryCoordinator
@@ -374,6 +474,28 @@ class WaveW1MmsRecoveryAndShareTest {
         )
     }
 
+    private fun createRecoveryCoordinator(
+        journal: MmsTransferJournal,
+        stagingStore: MmsPduStagingStore,
+        persistence: MmsProviderPersistenceAdapter,
+        hooks: MmsTransferLifecycleHooks,
+        holdsRole: Boolean,
+    ): MmsColdStartRecoveryCoordinator =
+        MmsColdStartRecoveryCoordinator(
+            transferJournal = journal,
+            stagingStore = stagingStore,
+            pruneScheduler =
+                object : MmsStagedFilePruneScheduler {
+                    override fun scheduleOrphanPrune(
+                        initialDelayMinutes: Long,
+                        maxAgeMillis: Long,
+                    ) = Unit
+                },
+            accessGuard = authorizedAccessGuard(holdsRole = holdsRole),
+            persistenceAdapter = persistence,
+            lifecycleHooks = hooks,
+        )
+
     private fun createStagingStore(nowMs: Long): MmsPduStagingStore =
         MmsPduStagingStore(
             context = context,
@@ -381,7 +503,7 @@ class WaveW1MmsRecoveryAndShareTest {
             clockEpochMs = { nowMs },
         )
 
-    private fun authorizedAccessGuard(): TelephonyAccessGuard {
+    private fun authorizedAccessGuard(holdsRole: Boolean = true): TelephonyAccessGuard {
         val onboarding =
             object : OnboardingStateStore {
                 override val completionState: StateFlow<OnboardingCompletionState> =
@@ -398,7 +520,7 @@ class WaveW1MmsRecoveryAndShareTest {
 
                 override fun isSmsRoleAvailable(): Boolean = true
 
-                override fun isSmsRoleHeld(): Boolean = true
+                override fun isSmsRoleHeld(): Boolean = holdsRole
 
                 override fun isNotificationsPermissionGranted(): Boolean = true
 
@@ -457,7 +579,10 @@ class WaveW1MmsRecoveryAndShareTest {
     }
 
     @Suppress("TooManyFunctions")
-    private class FakeMmsPersistenceAdapter : MmsProviderPersistenceAdapter {
+    private class FakeMmsPersistenceAdapter(
+        var throwOnReconcile: Boolean = false,
+        var reconcileReturnValue: Boolean = true,
+    ) : MmsProviderPersistenceAdapter {
         val reconciledCalls = mutableListOf<Pair<Long, Boolean>>()
 
         override fun persistOutboundSendReq(
@@ -523,8 +648,11 @@ class WaveW1MmsRecoveryAndShareTest {
             mmsId: Long,
             isOutbound: Boolean,
         ): Boolean {
+            if (throwOnReconcile) {
+                throw IllegalStateException("Simulated provider failure")
+            }
             reconciledCalls += mmsId to isOutbound
-            return true
+            return reconcileReturnValue
         }
     }
 }

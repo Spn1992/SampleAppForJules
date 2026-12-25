@@ -521,13 +521,8 @@ fun SettingsRoute(
 
     LifecycleResumeEffect(viewModel) {
         viewModel.onForegroundResume()
-        val refreshJob =
-            coroutineScope.launch {
-                val channels = withContext(Dispatchers.IO) { NotificationChannelStatusReader.readChannels(context) }
-                viewModel.onRefreshNotificationChannels(channels)
-            }
         onPauseOrDispose {
-            refreshJob.cancel()
+            // Foreground refresh lifecycle is owned by viewModelScope.
         }
     }
 
@@ -743,13 +738,7 @@ fun SettingsRoute(
             onCreateCustomFolder = viewModel::onCreateCustomFolder,
             onOpenBatteryOptimizationSettingsClick = viewModel::onOpenBatteryOptimizationSettingsClicked,
             onOpenExactAlarmSettingsClick = viewModel::onOpenExactAlarmSettingsClicked,
-            onRefreshSystemHealthClick = {
-                coroutineScope.launch {
-                    val channels = withContext(Dispatchers.IO) { NotificationChannelStatusReader.readChannels(context) }
-                    viewModel.onRefreshNotificationChannels(channels)
-                    viewModel.onRefreshSystemHealthClicked()
-                }
-            },
+            onRefreshSystemHealthClick = viewModel::onRefreshSystemHealthClicked,
             onAddQuickReply = viewModel::onAddQuickReply,
             onEditQuickReply = viewModel::onEditQuickReply,
             onDeleteQuickReply = viewModel::onDeleteQuickReply,
@@ -1635,6 +1624,7 @@ internal fun SettingsUnifiedDiagnosticsCard(
         ) {
             SettingsSystemHealthChecklistSection(
                 checklist = uiState.systemHealthChecklist,
+                appName = uiState.appName,
                 selectedOemSkin = uiState.selectedOemSkin,
                 onRefreshClick = onRefreshSystemHealthClick,
                 onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,

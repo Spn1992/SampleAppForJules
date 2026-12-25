@@ -1,6 +1,9 @@
 package com.mysmsapp.privatesms.core.telephony.mms.staging
 
+import android.content.ContentUris
 import android.content.Context
+import android.provider.Telephony
+import android.telephony.SmsManager
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -13,14 +16,21 @@ import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
 import com.mysmsapp.privatesms.core.telephony.manifest.TelephonyReceiverEntryPoint
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.AndroidMmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
+import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsDownloadFailedEvent
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferJournal
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferKind
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferLifecycleHooks
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferMetadata
+import com.mysmsapp.privatesms.core.telephony.mms.transport.NoOpMmsTransferLifecycleHooks
+import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsFailedEvent
 import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMmsTransferJournal
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.internal.GeneratedComponentManagerHolder
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,6 +47,18 @@ class MmsStagedFilePruneWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
+    private data class PersistenceDependencies(
+        val accessGuard: TelephonyAccessGuard,
+        val persistenceAdapter: MmsProviderPersistenceAdapter,
+        val lifecycleHooks: MmsTransferLifecycleHooks,
+    )
+
+    private enum class StaleReconciliationResult {
+        RECONCILED,
+        ALREADY_RESOLVED,
+        FAILED,
+    }
+
     override suspend fun doWork(): Result {
         val maxAgeMs =
             inputData
@@ -57,12 +79,15 @@ class MmsStagedFilePruneWorker(
                     KEY_RECONCILED_COUNT to reconciled,
                 ),
             )
-        }.getOrElse {
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) {
+                throw throwable
+            }
             Result.retry()
         }
     }
 
-    private fun reconcileStaleTransfers(
+    private suspend fun reconcileStaleTransfers(
         store: MmsPduStagingStore,
         journal: MmsTransferJournal,
         maxAgeMs: Long,
@@ -71,42 +96,140 @@ class MmsStagedFilePruneWorker(
         val staleEntries = journal.listOlderThan(cutoffEpochMs = nowMs - maxAgeMs)
         if (staleEntries.isEmpty()) return 0
 
-        val (accessGuard, persistenceAdapter) = resolvePersistenceDependencies()
-        val canTouchProvider = runCatching { accessGuard.canAcceptInboundCustody() }.getOrDefault(false)
+        val dependencies = resolvePersistenceDependencies()
+        val canTouchProvider = runCatching { dependencies.accessGuard.canAcceptInboundCustody() }.getOrDefault(false)
         var reconciledCount = 0
 
         for (entry in staleEntries) {
             store.deleteSlot(entry.slotId)
-            if (canTouchProvider && entry.mmsId > 0L) {
-                val updated =
-                    runCatching {
-                        when (entry.kind) {
-                            MmsTransferKind.OUTBOUND_SEND ->
-                                persistenceAdapter.reconcileAbandonedTransfer(entry.mmsId, isOutbound = true)
-                            MmsTransferKind.INBOUND_DOWNLOAD ->
-                                persistenceAdapter.reconcileAbandonedTransfer(entry.mmsId, isOutbound = false)
-                            MmsTransferKind.OUTBOUND_ACK -> false
-                        }
-                    }.getOrDefault(false)
-                if (updated) {
-                    reconciledCount++
-                }
+            val requiresProviderReconciliation =
+                entry.mmsId > 0L && entry.kind != MmsTransferKind.OUTBOUND_ACK
+            if (!requiresProviderReconciliation) {
+                journal.remove(entry.transferId)
+                continue
             }
-            journal.remove(entry.transferId)
+            if (!canTouchProvider) {
+                continue
+            }
+
+            val outcome =
+                when (entry.kind) {
+                    MmsTransferKind.OUTBOUND_SEND ->
+                        reconcileStaleOutbound(
+                            entry = entry,
+                            persistenceAdapter = dependencies.persistenceAdapter,
+                            lifecycleHooks = dependencies.lifecycleHooks,
+                        )
+                    MmsTransferKind.INBOUND_DOWNLOAD ->
+                        reconcileStaleInbound(
+                            entry = entry,
+                            nowMs = nowMs,
+                            persistenceAdapter = dependencies.persistenceAdapter,
+                            lifecycleHooks = dependencies.lifecycleHooks,
+                        )
+                    MmsTransferKind.OUTBOUND_ACK -> StaleReconciliationResult.ALREADY_RESOLVED
+                }
+            if (outcome == StaleReconciliationResult.RECONCILED) {
+                reconciledCount++
+            }
+            if (outcome != StaleReconciliationResult.FAILED) {
+                journal.remove(entry.transferId)
+            }
         }
         return reconciledCount
     }
 
-    private fun resolvePersistenceDependencies(): Pair<TelephonyAccessGuard, MmsProviderPersistenceAdapter> {
+    private suspend fun reconcileStaleOutbound(
+        entry: MmsTransferMetadata,
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+    ): StaleReconciliationResult {
+        val row =
+            runCatching { persistenceAdapter.readTransferRowForCustody(entry.mmsId) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        val reconcileResult =
+            runCatching {
+                persistenceAdapter.reconcileAbandonedTransfer(entry.mmsId, isOutbound = true)
+            }.onFailure { if (it is CancellationException) throw it }
+        if (reconcileResult.isFailure) {
+            return StaleReconciliationResult.FAILED
+        }
+        if (!reconcileResult.getOrDefault(false)) {
+            return StaleReconciliationResult.ALREADY_RESOLVED
+        }
+
+        val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
+        val event =
+            OutboundMmsFailedEvent(
+                mmsId = entry.mmsId,
+                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, entry.mmsId),
+                subscriptionId = entry.subscriptionId,
+                recipientSummary = row?.recipientAddresses?.joinToString(", ").orEmpty(),
+                error = error,
+            )
+        runCatching { lifecycleHooks.onOutboundMmsFailedSuspend(event) }
+            .onFailure { if (it is CancellationException) throw it }
+        return StaleReconciliationResult.RECONCILED
+    }
+
+    private suspend fun reconcileStaleInbound(
+        entry: MmsTransferMetadata,
+        nowMs: Long,
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+    ): StaleReconciliationResult {
+        val row =
+            runCatching { persistenceAdapter.readTransferRowForCustody(entry.mmsId) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        val reconcileResult =
+            runCatching {
+                persistenceAdapter.reconcileAbandonedTransfer(entry.mmsId, isOutbound = false)
+            }.onFailure { if (it is CancellationException) throw it }
+        if (reconcileResult.isFailure) {
+            return StaleReconciliationResult.FAILED
+        }
+        if (!reconcileResult.getOrDefault(false)) {
+            return StaleReconciliationResult.ALREADY_RESOLVED
+        }
+
+        val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
+        val event =
+            InboundMmsDownloadFailedEvent(
+                mmsId = entry.mmsId,
+                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, entry.mmsId),
+                subscriptionId = entry.subscriptionId,
+                threadId = row?.threadId?.takeIf { it > 0L },
+                senderAddress = row?.senderAddress,
+                subject = row?.subject,
+                error = error,
+                occurredAtEpochMs = nowMs,
+            )
+        runCatching { lifecycleHooks.onInboundMmsDownloadFailedSuspend(event) }
+            .onFailure { if (it is CancellationException) throw it }
+        return StaleReconciliationResult.RECONCILED
+    }
+
+    private fun resolvePersistenceDependencies(): PersistenceDependencies {
         val overrideGuard = testAccessGuardOverride
         val overrideAdapter = testPersistenceAdapterOverride
-        if (overrideGuard != null && overrideAdapter != null) {
-            return overrideGuard to overrideAdapter
+        val overrideHooks = testLifecycleHooksOverride
+        if (overrideGuard != null && overrideAdapter != null && overrideHooks != null) {
+            return PersistenceDependencies(
+                accessGuard = overrideGuard,
+                persistenceAdapter = overrideAdapter,
+                lifecycleHooks = overrideHooks,
+            )
         }
         val app = applicationContext
         if (app is GeneratedComponentManagerHolder) {
             val ep = EntryPointAccessors.fromApplication(app, TelephonyReceiverEntryPoint::class.java)
-            return (overrideGuard ?: ep.accessGuard()) to (overrideAdapter ?: ep.mmsProviderPersistenceAdapter())
+            return PersistenceDependencies(
+                accessGuard = overrideGuard ?: ep.accessGuard(),
+                persistenceAdapter = overrideAdapter ?: ep.mmsProviderPersistenceAdapter(),
+                lifecycleHooks = overrideHooks ?: ep.mmsTransferLifecycleHooks(),
+            )
         }
         val fallbackGuard = overrideGuard ?: TelephonyReceiverFallbackFactory.create(app).accessGuard
         val fallbackAdapter =
@@ -115,7 +238,12 @@ class MmsStagedFilePruneWorker(
                 accessGuard = fallbackGuard,
                 activeSimProvider = AndroidActiveSimProvider(app),
             )
-        return fallbackGuard to fallbackAdapter
+        val fallbackHooks = overrideHooks ?: NoOpMmsTransferLifecycleHooks
+        return PersistenceDependencies(
+            accessGuard = fallbackGuard,
+            persistenceAdapter = fallbackAdapter,
+            lifecycleHooks = fallbackHooks,
+        )
     }
 
     companion object {
@@ -130,6 +258,9 @@ class MmsStagedFilePruneWorker(
 
         @Volatile
         internal var testPersistenceAdapterOverride: MmsProviderPersistenceAdapter? = null
+
+        @Volatile
+        internal var testLifecycleHooksOverride: MmsTransferLifecycleHooks? = null
 
         @Volatile
         internal var testTransferJournalOverride: MmsTransferJournal? = null

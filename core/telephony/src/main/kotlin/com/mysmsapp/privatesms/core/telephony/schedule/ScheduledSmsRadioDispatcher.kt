@@ -898,6 +898,8 @@ class ScheduledSmsRadioDispatcher(
                             recurrenceEndEpochMillis = resolvedEndEpochMillis,
                             recurrenceMaxOccurrences = resolvedMaxOccurrences,
                             recurrenceCompletedCount = resolvedCompletedCount,
+                            mmsTransferId = null,
+                            providerMmsId = null,
                         )
                     updatedParts =
                         listOf(
@@ -1806,6 +1808,9 @@ class ScheduledSmsRadioDispatcher(
             val canonicalUuid = matched.message.scheduleUuid
             withMessageDispatchLock(canonicalUuid) {
                 val current = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock null
+                if (shouldIgnoreMmsTransferOutcome(current.message, mmsId)) {
+                    return@withMessageDispatchLock null
+                }
                 if (current.message.state == ScheduledMessageState.SENT.name) {
                     return@withMessageDispatchLock ScheduledMessageState.SENT
                 }
@@ -1864,6 +1869,14 @@ class ScheduledSmsRadioDispatcher(
                 targetState
             }
         }
+
+    private fun shouldIgnoreMmsTransferOutcome(
+        message: ScheduledMessageEntity,
+        mmsId: Long,
+    ): Boolean =
+        message.providerMmsId != mmsId ||
+            message.state == ScheduledMessageState.SCHEDULED.name ||
+            message.state == ScheduledMessageState.PAUSED.name
 
     private suspend fun dispatchConvertedSmsAsMmsLocked(
         dao: ScheduledMessageLedgerDao,

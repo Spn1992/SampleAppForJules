@@ -330,6 +330,8 @@ object PassbookActivityCalendarCalculator {
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
         excludedIncomeSmsIds: Set<String> = emptySet(),
         linkedRefundCreditIds: Set<String> = emptySet(),
+        selectedCategoryKey: PassbookCategoryKey? = null,
+        customCategoriesById: Map<String, PassbookCustomCategory> = emptyMap(),
         zoneId: ZoneId = INDIA_ZONE,
     ): PassbookCalendarBaseIndex {
         val bucketsByDate =
@@ -341,6 +343,8 @@ object PassbookActivityCalendarCalculator {
                         refundTotalsByDebitId = refundTotalsByDebitId,
                         excludedIncomeSmsIds = excludedIncomeSmsIds,
                         linkedRefundCreditIds = linkedRefundCreditIds,
+                        selectedCategoryKey = selectedCategoryKey,
+                        customCategoriesById = customCategoriesById,
                     ),
                 zoneId = zoneId,
             )
@@ -465,7 +469,37 @@ object PassbookActivityCalendarCalculator {
         val refundTotalsByDebitId: Map<String, Long>,
         val excludedIncomeSmsIds: Set<String>,
         val linkedRefundCreditIds: Set<String>,
+        val selectedCategoryKey: PassbookCategoryKey? = null,
+        val customCategoriesById: Map<String, PassbookCustomCategory> = emptyMap(),
     )
+
+    private fun resolveTransactionCalendarSpend(
+        txn: FinancialTransaction,
+        context: SpendAggregationContext,
+    ): Long {
+        val annotation = context.annotations[txn.id]
+        val linkedRefundPaise = context.refundTotalsByDebitId[txn.id] ?: 0L
+        val selectedCategoryKey = context.selectedCategoryKey
+        val hasPositiveSplits =
+            selectedCategoryKey != null &&
+                annotation?.categorySplits?.any { it.amountPaise > 0L } == true
+        if (!hasPositiveSplits) {
+            return effectiveSpendPaise(
+                transaction = txn,
+                annotation = annotation,
+                linkedRefundPaise = linkedRefundPaise,
+            )
+        }
+        return resolveCategoryAllocationsPaise(
+            transaction = txn,
+            annotation = annotation,
+            fallbackCategory = PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategory.OTHER),
+            customCategoriesById = context.customCategoriesById,
+            linkedRefundPaise = linkedRefundPaise,
+        ).sumOf { allocation ->
+            if (allocation.categoryKey == selectedCategoryKey) allocation.amountPaise else 0L
+        }
+    }
 
     private fun aggregateTransactionsByDate(
         transactions: List<FinancialTransaction>,
@@ -483,12 +517,7 @@ object PassbookActivityCalendarCalculator {
                     bucket.incomePaise += txn.amountPaise
                 }
             }
-            val effectiveSpend =
-                effectiveSpendPaise(
-                    transaction = txn,
-                    annotation = context.annotations[txn.id],
-                    linkedRefundPaise = context.refundTotalsByDebitId[txn.id] ?: 0L,
-                )
+            val effectiveSpend = resolveTransactionCalendarSpend(txn, context)
             if (effectiveSpend > 0L) {
                 if (txn.isInr) {
                     bucket.inrNetSpendPaise += effectiveSpend

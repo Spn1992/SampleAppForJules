@@ -5,6 +5,12 @@
     <string name="destructive_dialog_cancel_default">Cancel</string>
     <string name="destructive_dialog_confirm_cd_format">%1$s: %2$s</string>
 
+    <!-- UnsavedChangesDiscardDialog -->
+    <string name="discard_changes_dialog_title">Discard unsaved changes?</string>
+    <string name="discard_changes_dialog_body">Your unsaved edits will be lost if you leave now.</string>
+    <string name="discard_changes_dialog_confirm_cta">Discard</string>
+    <string name="discard_changes_dialog_keep_cta">Keep editing</string>
+
     <!-- AttachmentPickerMenu -->
     <string name="attachment_picker_menu_media">Photos &amp; videos</string>
     <string name="attachment_picker_menu_contact_text">Contact as text (SMS)</string>
