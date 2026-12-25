@@ -603,6 +603,7 @@ class ConversationMoveRuleScreenTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
         composeRule.onNodeWithText("AS", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals("AS", extractSenderInitials("Aarav Sharma"))
         composeRule.onNodeWithText("On my way!").assertIsDisplayed()
         composeRule.onNodeWithText("10:13 AM · SIM 1 · Sent").assertIsDisplayed()
         composeRule.onNodeWithText("Failed to send · SIM 1").assertIsDisplayed()
@@ -812,6 +813,7 @@ class ConversationMoveRuleScreenTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assertContentDescriptionEquals("Ananya Sharma")
         composeRule.onNodeWithText("AS", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals("AS", extractSenderInitials("Ananya Sharma"))
     }
 
     private fun SemanticsNodeInteraction.assertMinTouchTarget48dp(label: String): SemanticsNodeInteraction {
