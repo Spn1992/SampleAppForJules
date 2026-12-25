@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.RadioButtonChecked
@@ -129,6 +130,47 @@ fun Modifier.disclosureState(expanded: Boolean): Modifier {
  * node hidden from accessibility.
  */
 fun Modifier.decorativeSemantics(): Modifier = clearAndSetSemantics { hideFromAccessibility() }
+
+/**
+ * Shared purely decorative circular initials avatar satisfying WCAG 2.2 SC 1.1.1 (Situation F).
+ *
+ * Applies [Modifier.decorativeSemantics] to both the outer [Surface] and the inner [Text] so
+ * assistive technologies ignore raw initials text and initials do not appear in the unmerged
+ * semantics tree. Interactive containers wrapping this composable must own `clickable` or
+ * `toggleable`, [Role], and a localized `contentDescription`.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun DecorativeInitialsCircle(
+    initials: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+    textStyle: TextStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+    border: BorderStroke? = null,
+) {
+    Surface(
+        color = containerColor,
+        shape = CircleShape,
+        border = border,
+        modifier =
+            modifier
+                .size(size)
+                .decorativeSemantics(),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = initials,
+                style = textStyle,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.decorativeSemantics(),
+            )
+        }
+    }
+}
 
 /**
  * Merges descendant semantics into a single focusable TalkBack stop so logically paired elements

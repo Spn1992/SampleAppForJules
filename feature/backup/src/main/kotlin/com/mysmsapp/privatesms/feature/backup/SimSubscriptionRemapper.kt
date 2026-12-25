@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeMetadataKeys
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
@@ -258,6 +259,16 @@ class SimSubscriptionRemapper(
         )
     }
 
+    fun remapThreadCustomizationRecord(record: ThreadCustomizationBackupRecord): ThreadCustomizationBackupRecord {
+        val sourceSubId = record.pinnedSubscriptionId ?: return record
+        val target = resolveTargetSim(sourceSubId) ?: return record
+        return if (target.subscriptionId == sourceSubId) {
+            record
+        } else {
+            record.copy(pinnedSubscriptionId = target.subscriptionId)
+        }
+    }
+
     fun remapSettings(settings: Map<String, String>): Map<String, String> {
         if (settings.isEmpty() || !isActive()) return settings
         val result = LinkedHashMap<String, String>(settings.size)
@@ -265,6 +276,10 @@ class SimSubscriptionRemapper(
         val prefix = BackupSettingsAllowlist.SIM_SIGNATURE_KEY_PREFIX
 
         for ((key, value) in settings) {
+            if (key == AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS) {
+                result[key] = remapDisabledSubscriptionIds(value, ::resolveTargetSim)
+                continue
+            }
             if (!key.startsWith(prefix)) {
                 result[key] = value
                 continue
@@ -424,4 +439,18 @@ fun evaluateSimRemapping(
         hasPhoneStatePermission = true,
         mappings = entries,
     )
+}
+
+private fun remapDisabledSubscriptionIds(
+    rawValue: String,
+    resolveTargetSim: (Int) -> SimSubscriptionBackupRecord?,
+): String {
+    val remapped =
+        rawValue
+            .split(',')
+            .mapNotNull { token -> token.trim().toIntOrNull()?.takeIf { it > 0 } }
+            .map { sourceSubId -> resolveTargetSim(sourceSubId)?.subscriptionId ?: sourceSubId }
+            .distinct()
+            .sorted()
+    return if (remapped.isEmpty()) rawValue else remapped.joinToString(separator = ",")
 }

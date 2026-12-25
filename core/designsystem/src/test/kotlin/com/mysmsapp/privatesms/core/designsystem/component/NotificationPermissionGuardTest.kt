@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -19,7 +20,13 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -39,6 +46,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -51,6 +59,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -211,6 +224,211 @@ class NotificationPermissionGuardTest {
         button.assertHeightIsAtLeast(48.dp)
         button.performClick()
         assertEquals(1, openSettingsClicks)
+    }
+
+    @Test
+    fun rememberNotificationPermissionGuard_neverCallsAreNotificationsEnabledOnMainThread() {
+        val notificationManager = prepareGrantedPermissionWithOsToggleDisabled()
+        val isMainThread = { Looper.myLooper() == Looper.getMainLooper() }
+        val checkThreadsIsMain = Collections.synchronizedList(mutableListOf<Boolean>())
+        val trackingContext = createTrackingNotificationContext { checkThreadsIsMain.add(isMainThread()) }
+        val requestedPermissions = mutableListOf<String>()
+        val registryOwner = createPermissionRegistryOwner(requestedPermissions) { true }
+        val (lifecycleRegistry, fakeLifecycleOwner) = createResumedLifecycleOwner()
+        val refreshedEvents = mutableListOf<Pair<Boolean, Boolean>>()
+        val requestCallbackEvents = mutableListOf<Pair<Boolean, Boolean>>()
+        var initialCompositionCanPost: Boolean? = null
+        var observedGuard: NotificationPermissionGuardState? = null
+        val ioDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+        try {
+            composeRule.setContent {
+                CompositionLocalProvider(
+                    LocalContext provides trackingContext,
+                    LocalActivityResultRegistryOwner provides registryOwner,
+                    LocalLifecycleOwner provides fakeLifecycleOwner,
+                ) {
+                    val guard =
+                        rememberNotificationPermissionGuard(
+                            onPermissionRefreshed = { allowed -> refreshedEvents.add(allowed to isMainThread()) },
+                            ioDispatcher = ioDispatcher,
+                        )
+                    if (initialCompositionCanPost == null) initialCompositionCanPost = guard.canPostNotifications
+                    observedGuard = guard
+                    Button(
+                        onClick = {
+                            guard.requestPermission { granted -> requestCallbackEvents.add(granted to isMainThread()) }
+                        },
+                        modifier = Modifier.testTag("request_notifications_bg"),
+                    ) { Text("Request") }
+                }
+            }
+            composeRule.waitForIdle()
+            assertEquals("Initial composition must default optimistically to true", true, initialCompositionCanPost)
+            assertFalse(observedGuard!!.canPostNotifications)
+            assertEquals(listOf(false to true), refreshedEvents)
+
+            composeRule.onNodeWithTag("request_notifications_bg").performClick()
+            composeRule.waitForIdle()
+            assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), requestedPermissions)
+            assertEquals(listOf(false to true), requestCallbackEvents)
+
+            Shadows.shadowOf(notificationManager).setNotificationsEnabled(true)
+            dispatchPauseAndResume(lifecycleRegistry)
+            assertTrue(observedGuard!!.canPostNotifications)
+            assertEquals(listOf(false to true, true to true), refreshedEvents)
+            assertTrue("Expected at least 3 notification checks to run", checkThreadsIsMain.size >= 3)
+            assertTrue("areNotificationsEnabled must never run on Main: $checkThreadsIsMain", checkThreadsIsMain.none { it })
+        } finally {
+            ioDispatcher.close()
+        }
+    }
+
+    @Test
+    fun rememberNotificationPermissionGuard_coalescesInitialMountAndImmediateOnResumeIntoSingleCheck() {
+        val notificationManager = prepareGrantedPermissionWithOsToggleDisabled()
+        val notificationChecks = AtomicInteger(0)
+        val mainThreadChecks = AtomicInteger(0)
+        val trackingContext =
+            createTrackingNotificationContext {
+                notificationChecks.incrementAndGet()
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    mainThreadChecks.incrementAndGet()
+                }
+            }
+        val (lifecycleRegistry, fakeLifecycleOwner) = createResumedLifecycleOwner()
+        val refreshedValues = mutableListOf<Boolean>()
+        var observedGuard: NotificationPermissionGuardState? = null
+        val ioDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+        try {
+            composeRule.setContent {
+                CompositionLocalProvider(
+                    LocalContext provides trackingContext,
+                    LocalLifecycleOwner provides fakeLifecycleOwner,
+                ) {
+                    observedGuard =
+                        rememberNotificationPermissionGuard(
+                            onPermissionRefreshed = { allowed -> refreshedValues.add(allowed) },
+                            ioDispatcher = ioDispatcher,
+                        )
+                }
+            }
+            composeRule.waitForIdle()
+
+            assertEquals("Already-resumed Activity must perform only one background check", 1, notificationChecks.get())
+            assertEquals(0, mainThreadChecks.get())
+            assertFalse(observedGuard!!.canPostNotifications)
+            assertEquals(listOf(false), refreshedValues)
+
+            Shadows.shadowOf(notificationManager).setNotificationsEnabled(true)
+            dispatchPauseAndResume(lifecycleRegistry)
+            assertEquals(2, notificationChecks.get())
+            assertEquals(0, mainThreadChecks.get())
+            assertTrue(observedGuard!!.canPostNotifications)
+            assertEquals(listOf(false, true), refreshedValues)
+        } finally {
+            ioDispatcher.close()
+        }
+    }
+
+    @Test
+    fun rememberNotificationPermissionGuard_cancelsInFlightRefreshWhenLeavingComposition() {
+        val notificationManager = prepareGrantedPermissionWithOsToggleDisabled()
+        val checkNumber = AtomicInteger(0)
+        val secondCheckStarted = CountDownLatch(1)
+        val allowSecondCheckToFinish = CountDownLatch(1)
+        val trackingContext =
+            createTrackingNotificationContext {
+                if (checkNumber.incrementAndGet() == 2) {
+                    secondCheckStarted.countDown()
+                    allowSecondCheckToFinish.await(5, TimeUnit.SECONDS)
+                }
+            }
+        val (lifecycleRegistry, fakeLifecycleOwner) = createResumedLifecycleOwner()
+        var showGuard by mutableStateOf(true)
+        val guardDisposed = CountDownLatch(1)
+        val refreshedValues = mutableListOf<Boolean>()
+        val ioDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+        try {
+            composeRule.setContent {
+                CompositionLocalProvider(
+                    LocalContext provides trackingContext,
+                    LocalLifecycleOwner provides fakeLifecycleOwner,
+                ) {
+                    if (showGuard) {
+                        DisposableEffect(Unit) { onDispose { guardDisposed.countDown() } }
+                        rememberNotificationPermissionGuard(
+                            onPermissionRefreshed = { allowed -> refreshedValues.add(allowed) },
+                            ioDispatcher = ioDispatcher,
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            assertEquals(listOf(false), refreshedValues)
+
+            Shadows.shadowOf(notificationManager).setNotificationsEnabled(true)
+            composeRule.runOnUiThread {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            }
+            assertTrue("Second background check should start", secondCheckStarted.await(5, TimeUnit.SECONDS))
+
+            composeRule.mainClock.autoAdvance = false
+            composeRule.runOnUiThread {
+                showGuard = false
+                Snapshot.sendApplyNotifications()
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+            assertTrue("Guard must leave composition", guardDisposed.await(5, TimeUnit.SECONDS))
+            allowSecondCheckToFinish.countDown()
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitForIdle()
+
+            assertEquals("Stale callback must not fire after leaving composition", listOf(false), refreshedValues)
+        } finally {
+            allowSecondCheckToFinish.countDown()
+            composeRule.mainClock.autoAdvance = true
+            ioDispatcher.close()
+        }
+    }
+
+    private fun prepareGrantedPermissionWithOsToggleDisabled(): NotificationManager {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val notificationManager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        Shadows.shadowOf(notificationManager).setNotificationsEnabled(false)
+        return notificationManager
+    }
+
+    private fun createTrackingNotificationContext(onNotificationServiceQueried: () -> Unit): Context =
+        object : ContextWrapper(composeRule.activity) {
+            override fun getSystemService(name: String): Any? {
+                if (name == Context.NOTIFICATION_SERVICE) {
+                    onNotificationServiceQueried()
+                }
+                return super.getSystemService(name)
+            }
+        }
+
+    private fun createResumedLifecycleOwner(): Pair<LifecycleRegistry, LifecycleOwner> {
+        val lifecycleRegistry = LifecycleRegistry(composeRule.activity).apply { currentState = Lifecycle.State.RESUMED }
+        val owner =
+            object : LifecycleOwner {
+                override val lifecycle: Lifecycle
+                    get() = lifecycleRegistry
+            }
+        return lifecycleRegistry to owner
+    }
+
+    private fun dispatchPauseAndResume(lifecycleRegistry: LifecycleRegistry) {
+        composeRule.runOnUiThread {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+        composeRule.waitForIdle()
     }
 
     private fun createPermissionRegistryOwner(

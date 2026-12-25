@@ -1791,11 +1791,16 @@ sealed interface PassbookCsvExportFeedback {
     data class Success(
         val exportedCount: Int,
         val scope: PassbookCsvExportScope,
+        val format: PassbookExportFormat = PassbookExportFormat.CSV,
     ) : PassbookCsvExportFeedback
 
     data object OpenFileError : PassbookCsvExportFeedback
 
     data object Failed : PassbookCsvExportFeedback
+
+    data object PdfOpenFileError : PassbookCsvExportFeedback
+
+    data object PdfFailed : PassbookCsvExportFeedback
 }
 
 data class PassbookUiState(
@@ -1850,6 +1855,7 @@ data class PassbookUiState(
     val showExportCsvDialog: Boolean = false,
     val fullSettledExportCount: Int? = null,
     val isExportingCsv: Boolean = false,
+    val activeExportFormat: PassbookExportFormat? = null,
     val csvExportFeedbackMessage: String? = null,
     val csvExportFeedback: PassbookCsvExportFeedback? = null,
     val isLoading: Boolean = false,
@@ -4760,26 +4766,44 @@ class PassbookViewModel(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught", "LongMethod")
     fun exportCsvToStream(
         scope: PassbookCsvExportScope,
+        openOutputStream: () -> OutputStream?,
+    ) {
+        exportStatementToStream(
+            scope = scope,
+            format = PassbookExportFormat.CSV,
+            openOutputStream = openOutputStream,
+        )
+    }
+
+    fun exportPdfToStream(
+        scope: PassbookCsvExportScope,
+        openOutputStream: () -> OutputStream?,
+    ) {
+        exportStatementToStream(
+            scope = scope,
+            format = PassbookExportFormat.PDF,
+            openOutputStream = openOutputStream,
+        )
+    }
+
+    @Suppress("TooGenericExceptionCaught", "LongMethod")
+    fun exportStatementToStream(
+        scope: PassbookCsvExportScope,
+        format: PassbookExportFormat,
         openOutputStream: () -> OutputStream?,
     ) {
         if (isFinanceCurrentlyLocked() || _uiState.value.isExportingCsv) return
         fullSettledExportCountJob?.cancel()
         fullSettledExportCountJob = null
         val snapshot = _uiState.value
-        val categoryOverrides = snapshot.categoryOverrides
-        val categoryKeyOverrides = snapshot.effectiveCategoryKeyOverrides
-        val merchantCategoryRules = snapshot.merchantCategoryRules
-        val customCategories = snapshot.customCategories
-        val refundLinks = snapshot.refundLinks
-        val annotations = snapshot.transactionAnnotations
         _uiState.update {
             it.copy(
                 showExportCsvDialog = false,
                 fullSettledExportCount = null,
                 isExportingCsv = true,
+                activeExportFormat = format,
                 csvExportFeedbackMessage = null,
                 csvExportFeedback = null,
             )
@@ -4796,55 +4820,118 @@ class PassbookViewModel(
                         if (isFinanceCurrentlyLocked()) {
                             return@withContext EXPORT_ABORTED_LOCKED
                         }
-                        val output = openOutputStream()
-                        if (output == null) {
-                            return@withContext null
-                        }
+                        val output = openOutputStream() ?: return@withContext null
                         output.use { stream ->
-                            PassbookCsvExporter.writeTransactionsToStream(
+                            writeExportStream(
+                                format = format,
+                                scope = scope,
+                                snapshot = snapshot,
                                 transactions = transactions,
                                 outputStream = stream,
-                                categoryOverrides = categoryOverrides,
-                                categoryKeyOverrides = categoryKeyOverrides,
-                                merchantCategoryRules = merchantCategoryRules,
-                                customCategories = customCategories,
-                                refundLinks = refundLinks,
-                                annotations = annotations,
                             )
                         }
                     }
-                when (exportedCount) {
-                    EXPORT_ABORTED_LOCKED -> {
-                        _uiState.update { it.copy(isExportingCsv = false) }
-                    }
-                    null -> {
-                        _uiState.update {
-                            it.copy(
-                                isExportingCsv = false,
-                                csvExportFeedbackMessage = "Could not open CSV export file",
-                                csvExportFeedback = PassbookCsvExportFeedback.OpenFileError,
-                            )
-                        }
-                    }
-                    else -> {
-                        _uiState.update {
-                            it.copy(
-                                isExportingCsv = false,
-                                csvExportFeedbackMessage =
-                                    "Exported $exportedCount settled entries to unencrypted CSV (${scope.label}).",
-                                csvExportFeedback = PassbookCsvExportFeedback.Success(exportedCount, scope),
-                            )
-                        }
-                    }
-                }
+                applyExportCompletionState(exportedCount, scope, format)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 _uiState.update {
                     it.copy(
                         isExportingCsv = false,
-                        csvExportFeedbackMessage = "CSV export failed",
-                        csvExportFeedback = PassbookCsvExportFeedback.Failed,
+                        activeExportFormat = null,
+                        csvExportFeedbackMessage =
+                            if (format == PassbookExportFormat.PDF) "PDF statement export failed" else "CSV export failed",
+                        csvExportFeedback =
+                            if (format == PassbookExportFormat.PDF) {
+                                PassbookCsvExportFeedback.PdfFailed
+                            } else {
+                                PassbookCsvExportFeedback.Failed
+                            },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun writeExportStream(
+        format: PassbookExportFormat,
+        scope: PassbookCsvExportScope,
+        snapshot: PassbookUiState,
+        transactions: List<FinancialTransaction>,
+        outputStream: OutputStream,
+    ): Int =
+        when (format) {
+            PassbookExportFormat.CSV ->
+                PassbookCsvExporter.writeTransactionsToStream(
+                    transactions = transactions,
+                    outputStream = outputStream,
+                    categoryOverrides = snapshot.categoryOverrides,
+                    categoryKeyOverrides = snapshot.effectiveCategoryKeyOverrides,
+                    merchantCategoryRules = snapshot.merchantCategoryRules,
+                    customCategories = snapshot.customCategories,
+                    refundLinks = snapshot.refundLinks,
+                    annotations = snapshot.transactionAnnotations,
+                )
+            PassbookExportFormat.PDF ->
+                PassbookPdfStatementExporter.writeStatementToStream(
+                    transactions = transactions,
+                    outputStream = outputStream,
+                    options =
+                        PassbookPdfStatementOptions(
+                            periodLabel = resolveExportPeriodLabel(snapshot),
+                            scope = scope,
+                            categoryOverrides = snapshot.categoryOverrides,
+                            categoryKeyOverrides = snapshot.effectiveCategoryKeyOverrides,
+                            merchantCategoryRules = snapshot.merchantCategoryRules,
+                            customCategories = snapshot.customCategories,
+                            refundLinks = snapshot.refundLinks,
+                            annotations = snapshot.transactionAnnotations,
+                            excludedIncomeSmsIds = resolveExcludedIncomeSmsIds(snapshot),
+                        ),
+                )
+        }
+
+    private fun applyExportCompletionState(
+        exportedCount: Int?,
+        scope: PassbookCsvExportScope,
+        format: PassbookExportFormat,
+    ) {
+        when (exportedCount) {
+            EXPORT_ABORTED_LOCKED -> {
+                _uiState.update { it.copy(isExportingCsv = false, activeExportFormat = null) }
+            }
+            null -> {
+                _uiState.update {
+                    it.copy(
+                        isExportingCsv = false,
+                        activeExportFormat = null,
+                        csvExportFeedbackMessage =
+                            if (format == PassbookExportFormat.PDF) {
+                                "Could not open PDF statement file"
+                            } else {
+                                "Could not open CSV export file"
+                            },
+                        csvExportFeedback =
+                            if (format == PassbookExportFormat.PDF) {
+                                PassbookCsvExportFeedback.PdfOpenFileError
+                            } else {
+                                PassbookCsvExportFeedback.OpenFileError
+                            },
+                    )
+                }
+            }
+            else -> {
+                _uiState.update {
+                    it.copy(
+                        isExportingCsv = false,
+                        activeExportFormat = null,
+                        csvExportFeedbackMessage =
+                            if (format == PassbookExportFormat.PDF) {
+                                "Exported $exportedCount settled entries to unencrypted PDF statement (${scope.label})."
+                            } else {
+                                "Exported $exportedCount settled entries to unencrypted CSV (${scope.label})."
+                            },
+                        csvExportFeedback = PassbookCsvExportFeedback.Success(exportedCount, scope, format),
                     )
                 }
             }

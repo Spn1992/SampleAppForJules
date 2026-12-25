@@ -232,12 +232,18 @@ fun OnboardingScreen(
     onSkipToInboxClick: () -> Unit = {},
     cloudBackupEnabled: Boolean = uiState.cloudBackupEnabled,
 ) {
-    when (uiState.step) {
+    val effectiveUiState =
+        if (uiState.cloudBackupEnabled == cloudBackupEnabled) {
+            uiState
+        } else {
+            uiState.copy(cloudBackupEnabled = cloudBackupEnabled)
+        }
+    when (effectiveUiState.step) {
         OnboardingStep.EXPLANATION,
         OnboardingStep.ROLE_TRIGGER,
         -> {
             RoleExplanationScreen(
-                uiState = uiState,
+                uiState = effectiveUiState,
                 onRequestSmsRoleClick = onRequestInitialSmsRoleClick,
                 modifier = modifier,
             )
@@ -288,7 +294,7 @@ fun OnboardingScreen(
 
         OnboardingStep.QUICK_SETUP -> {
             QuickSetupStepScreen(
-                uiState = uiState,
+                uiState = effectiveUiState,
                 callbacks =
                     QuickSetupCallbacks(
                         onFinishClick = onFinishQuickSetupClick,
@@ -440,10 +446,22 @@ private fun RoleExplanationScreen(
             }
         },
     ) {
+        val promiseTitleRes =
+            if (uiState.cloudBackupEnabled) {
+                R.string.onboarding_promise_standard_title
+            } else {
+                R.string.onboarding_promise_offline_title
+            }
+        val promiseBodyRes =
+            if (uiState.cloudBackupEnabled) {
+                R.string.onboarding_promise_standard_body
+            } else {
+                R.string.onboarding_promise_offline_body
+            }
         PromiseFeatureCard(
             icon = Icons.Filled.Lock,
-            title = stringResource(R.string.onboarding_promise_offline_title),
-            description = stringResource(R.string.onboarding_promise_offline_body),
+            title = stringResource(promiseTitleRes),
+            description = stringResource(promiseBodyRes),
         )
 
         PromiseFeatureCard(

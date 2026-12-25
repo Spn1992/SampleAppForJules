@@ -5,7 +5,6 @@ package com.mysmsapp.privatesms.feature.finance
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -156,9 +155,7 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
@@ -201,7 +198,7 @@ fun PassbookScreen(
     onClearAllFilters: () -> Unit = {},
     onRequestExportCsv: (() -> Unit)? = null,
     onDismissExportCsvDialog: (() -> Unit)? = null,
-    onConfirmExportCsvToStream: ((PassbookCsvExportScope, () -> OutputStream?) -> Unit)? = null,
+    onConfirmExportToStream: ((PassbookCsvExportScope, PassbookExportFormat, () -> OutputStream?) -> Unit)? = null,
     onRetryLoad: () -> Unit = {},
     onDismissCsvExportFeedback: (() -> Unit)? = null,
     onSetCategoryOverride: ((String, PassbookExpenseCategory?) -> Unit)? = null,
@@ -382,7 +379,12 @@ fun PassbookScreen(
                         alertLevel = level,
                     )
             } else {
-                PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(scopeKey, yearMonth, level)
+                PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(
+                    scopeKey = scopeKey,
+                    yearMonth = yearMonth,
+                    level = level,
+                    dismissedYearMonth = activeYearMonth,
+                )
             }
         }
     val effectiveOnSetBudgetAlertNotificationsEnabled: (Boolean) -> Unit =
@@ -584,7 +586,7 @@ fun PassbookScreen(
     var openManageAccountsInCashEditMode by remember { mutableStateOf(false) }
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
-    var localCsvFeedback by remember { mutableStateOf<String?>(null) }
+    var pendingExportFormat by remember { mutableStateOf<PassbookExportFormat?>(null) }
     var showCustomRangeDialog by remember { mutableStateOf(false) }
     var showAmountFilterDialog by remember { mutableStateOf(false) }
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
@@ -914,55 +916,19 @@ fun PassbookScreen(
     val selectedAccount = remember(summary, effectiveState.selectedAccountId) { effectiveState.selectedAccount }
     val createCsvDocumentLauncher =
         rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.CreateDocument("text/csv"),
+            contract = CreatePassbookExportDocumentContract(),
         ) { targetUri: Uri? ->
             val scope = pendingCsvScope
+            val format = pendingExportFormat ?: PassbookExportFormat.CSV
             pendingCsvScope = null
+            pendingExportFormat = null
             if (targetUri != null && scope != null) {
-                val opener: () -> OutputStream? = { context.contentResolver.openOutputStream(targetUri) }
-                if (onConfirmExportCsvToStream != null) {
-                    onConfirmExportCsvToStream(scope, opener)
-                } else {
-                    val txns =
-                        when (scope) {
-                            PassbookCsvExportScope.ACTIVE_FILTERED -> state.filteredSettledActivity
-                            PassbookCsvExportScope.FULL_SETTLED -> summary.settledActivity
-                        }
-                    coroutineScope.launch {
-                        localCsvFeedback =
-                            runSuspendCatching {
-                                withContext(Dispatchers.IO) {
-                                    val out =
-                                        opener()
-                                            ?: error(resources.getString(R.string.passbook_csv_export_open_error))
-                                    out.use { stream ->
-                                        PassbookCsvExporter.writeTransactionsToStream(
-                                            transactions = txns,
-                                            outputStream = stream,
-                                            categoryOverrides = state.categoryOverrides,
-                                            categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
-                                            merchantCategoryRules = state.merchantCategoryRules,
-                                            customCategories = state.customCategories,
-                                            refundLinks = state.refundLinks,
-                                            annotations = state.transactionAnnotations,
-                                        )
-                                    }
-                                }
-                            }.fold(
-                                onSuccess = { count ->
-                                    resources.getQuantityString(
-                                        R.plurals.passbook_csv_export_success_plural,
-                                        count,
-                                        count,
-                                        resources.getString(scope.labelResId),
-                                    )
-                                },
-                                onFailure = {
-                                    resources.getString(R.string.passbook_csv_export_failed)
-                                },
-                            )
-                    }
+                val opener: () -> OutputStream? = {
+                    runSuspendCatching {
+                        context.contentResolver.openOutputStream(targetUri)
+                    }.getOrNull()
                 }
+                onConfirmExportToStream?.invoke(scope, format, opener)
             }
         }
     val resolvedLoadErrorMessage =
@@ -971,7 +937,11 @@ fun PassbookScreen(
         when (val feedback = state.csvExportFeedback) {
             is PassbookCsvExportFeedback.Success ->
                 pluralStringResource(
-                    R.plurals.passbook_csv_export_success_plural,
+                    if (feedback.format == PassbookExportFormat.PDF) {
+                        R.plurals.passbook_pdf_export_success_plural
+                    } else {
+                        R.plurals.passbook_csv_export_success_plural
+                    },
                     feedback.exportedCount,
                     feedback.exportedCount,
                     stringResource(feedback.scope.labelResId),
@@ -980,9 +950,13 @@ fun PassbookScreen(
                 stringResource(R.string.passbook_csv_export_open_error)
             PassbookCsvExportFeedback.Failed ->
                 stringResource(R.string.passbook_csv_export_failed)
+            PassbookCsvExportFeedback.PdfOpenFileError ->
+                stringResource(R.string.passbook_pdf_export_open_error)
+            PassbookCsvExportFeedback.PdfFailed ->
+                stringResource(R.string.passbook_pdf_export_failed)
             null -> state.csvExportFeedbackMessage
         }
-    val effectiveCsvFeedback = resolvedCsvFeedback ?: localCsvFeedback
+    val effectiveCsvFeedback = resolvedCsvFeedback
     val showExportCsvDialog = state.showExportCsvDialog || showLocalExportDialog
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
     val selectedAccountDisplayName =
@@ -1294,7 +1268,14 @@ fun PassbookScreen(
                     if (state.isExportingCsv) {
                         item(key = "csv_exporting_banner") {
                             AccessibleStatusBanner(
-                                message = stringResource(R.string.passbook_csv_exporting),
+                                message =
+                                    stringResource(
+                                        if (state.activeExportFormat == PassbookExportFormat.PDF) {
+                                            R.string.passbook_pdf_exporting
+                                        } else {
+                                            R.string.passbook_csv_exporting
+                                        },
+                                    ),
                                 severity = AccessibleStatusBannerSeverity.Progress,
                                 modifier =
                                     Modifier
@@ -1333,7 +1314,6 @@ fun PassbookScreen(
                                     )
                                     IconButton(
                                         onClick = {
-                                            localCsvFeedback = null
                                             onDismissCsvExportFeedback?.invoke()
                                         },
                                         modifier =
@@ -1856,11 +1836,23 @@ fun PassbookScreen(
                     showLocalExportDialog = false
                     onDismissExportCsvDialog?.invoke()
                 },
-                onConfirm = { scope ->
+                onConfirm = { scope, format ->
                     showLocalExportDialog = false
                     onDismissExportCsvDialog?.invoke()
                     pendingCsvScope = scope
-                    createCsvDocumentLauncher.launch("privatesms-passbook.csv")
+                    pendingExportFormat = format
+                    val fileName =
+                        buildPassbookExportFileName(
+                            format = format,
+                            scope = scope,
+                            periodLabel = resolveExportPeriodLabel(state),
+                        )
+                    createCsvDocumentLauncher.launch(
+                        CreatePassbookExportDocumentRequest(
+                            format = format,
+                            fileName = fileName,
+                        ),
+                    )
                 },
             )
         }
@@ -5636,55 +5628,125 @@ private fun PassbookCsvExportDialog(
     filteredCount: Int,
     fullSettledCount: Int,
     onDismiss: () -> Unit,
-    onConfirm: (PassbookCsvExportScope) -> Unit,
+    onConfirm: (PassbookCsvExportScope, PassbookExportFormat) -> Unit,
 ) {
     var selectedScope by remember { mutableStateOf(PassbookCsvExportScope.ACTIVE_FILTERED) }
+    var selectedFormat by remember { mutableStateOf(PassbookExportFormat.CSV) }
+    val isPdf = selectedFormat == PassbookExportFormat.PDF
     DestructiveActionConfirmDialog(
-        title = stringResource(R.string.passbook_export_csv_dialog_title),
-        impactSummary = stringResource(R.string.passbook_export_csv_warning),
-        confirmLabel = stringResource(R.string.passbook_export_csv_confirm),
+        title = stringResource(R.string.passbook_export_dialog_title),
+        impactSummary = stringResource(R.string.passbook_export_warning),
+        confirmLabel =
+            stringResource(
+                if (isPdf) R.string.passbook_export_pdf_confirm else R.string.passbook_export_csv_confirm,
+            ),
         cancelLabel = stringResource(R.string.passbook_cancel),
-        onConfirm = { onConfirm(selectedScope) },
+        onConfirm = { onConfirm(selectedScope, selectedFormat) },
         onDismiss = onDismiss,
         dialogTestTag = "passbook_export_csv_dialog",
         confirmTestTag = "passbook_export_csv_confirm_btn",
         extraContent = {
             Column(
-                modifier = Modifier.selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val options =
-                    listOf(
-                        PassbookCsvExportScope.ACTIVE_FILTERED to
-                            stringResource(R.string.passbook_export_csv_scope_filtered, filteredCount),
-                        PassbookCsvExportScope.FULL_SETTLED to
-                            stringResource(R.string.passbook_export_csv_scope_full, fullSettledCount),
-                    )
-                options.forEach { (scope, label) ->
-                    val isSelected = selectedScope == scope
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.RadioButton,
-                                    onClick = { selectedScope = scope },
-                                ).testTag("passbook_export_scope_${scope.name.lowercase()}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = isSelected, onClick = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodyMedium,
+                Text(
+                    text = stringResource(R.string.passbook_export_format_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(
+                    modifier = Modifier.selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val formatOptions =
+                        listOf(
+                            Triple(
+                                PassbookExportFormat.CSV,
+                                stringResource(PassbookExportFormat.CSV.labelResId),
+                                stringResource(R.string.passbook_export_format_csv_cd),
+                            ),
+                            Triple(
+                                PassbookExportFormat.PDF,
+                                stringResource(PassbookExportFormat.PDF.labelResId),
+                                stringResource(R.string.passbook_export_format_pdf_cd),
+                            ),
+                        )
+                    formatOptions.forEach { (format, label, cd) ->
+                        ExportDialogRadioOption(
+                            label = label,
+                            contentDescriptionText = cd,
+                            selected = selectedFormat == format,
+                            testTag = "passbook_export_format_${format.name.lowercase()}",
+                            onClick = { selectedFormat = format },
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.passbook_export_scope_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(
+                    modifier = Modifier.selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val scopeOptions =
+                        listOf(
+                            Triple(
+                                PassbookCsvExportScope.ACTIVE_FILTERED,
+                                stringResource(R.string.passbook_export_csv_scope_filtered, filteredCount),
+                                stringResource(R.string.passbook_export_scope_filtered_cd, filteredCount),
+                            ),
+                            Triple(
+                                PassbookCsvExportScope.FULL_SETTLED,
+                                stringResource(R.string.passbook_export_csv_scope_full, fullSettledCount),
+                                stringResource(R.string.passbook_export_scope_full_cd, fullSettledCount),
+                            ),
+                        )
+                    scopeOptions.forEach { (scope, label, cd) ->
+                        ExportDialogRadioOption(
+                            label = label,
+                            contentDescriptionText = cd,
+                            selected = selectedScope == scope,
+                            testTag = "passbook_export_scope_${scope.name.lowercase()}",
+                            onClick = { selectedScope = scope },
                         )
                     }
                 }
             }
         },
     )
+}
+
+@Composable
+private fun ExportDialogRadioOption(
+    label: String,
+    contentDescriptionText: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .selectable(
+                    selected = selected,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ).semantics(mergeDescendants = true) {
+                    contentDescription = contentDescriptionText
+                }.testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
 }
 
 @Composable

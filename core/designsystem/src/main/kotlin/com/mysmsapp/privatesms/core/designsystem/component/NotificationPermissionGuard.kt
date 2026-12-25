@@ -27,12 +27,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,9 +52,18 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mysmsapp.privatesms.core.designsystem.R
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 
 object NotificationPermissionGuardTestTags {
     const val BLOCKED_BANNER = "notification_permission_blocked_banner"
@@ -116,6 +130,8 @@ object NotificationPermissionGuard {
 @Stable
 class NotificationPermissionGuardState internal constructor(
     initialCanPostNotifications: Boolean,
+    private val coroutineScope: CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher,
     private val evaluateCanPost: () -> Boolean,
     private val launchPermissionRequest: ((Boolean) -> Unit) -> Unit,
     private val launchSettings: () -> Unit,
@@ -123,22 +139,65 @@ class NotificationPermissionGuardState internal constructor(
     var canPostNotifications: Boolean by mutableStateOf(initialCanPostNotifications)
         private set
 
-    fun refresh(): Boolean {
-        val allowed = evaluateCanPost()
-        canPostNotifications = allowed
-        return allowed
+    private var pendingChecksCount: Int by mutableIntStateOf(0)
+    internal val hasPendingChecks: Boolean
+        get() = pendingChecksCount > 0
+
+    private var refreshJob: Job? = null
+    private var requestJob: Job? = null
+    private var permissionResultJob: Job? = null
+
+    private suspend fun evaluateOnIo(): Boolean = runIoCheck(evaluateCanPost)
+
+    internal suspend fun runIoCheck(check: () -> Boolean): Boolean {
+        pendingChecksCount++
+        return try {
+            withContext(ioDispatcher) { check() }
+        } finally {
+            pendingChecksCount--
+        }
+    }
+
+    fun refresh(onRefreshed: ((Boolean) -> Unit)? = null) {
+        refreshJob?.cancel()
+        refreshJob =
+            coroutineScope.launch(Dispatchers.Main.immediate) {
+                val allowed = evaluateOnIo()
+                canPostNotifications = allowed
+                onRefreshed?.invoke(allowed)
+            }
+    }
+
+    internal fun cancelInFlightRefresh() {
+        refreshJob?.cancel()
+        refreshJob = null
     }
 
     fun requestPermission(onResult: (granted: Boolean) -> Unit) {
-        if (refresh()) {
-            onResult(true)
-            return
-        }
-        launchPermissionRequest { granted ->
-            val effectiveGranted = granted || evaluateCanPost()
-            canPostNotifications = effectiveGranted
-            onResult(effectiveGranted)
-        }
+        requestJob?.cancel()
+        requestJob =
+            coroutineScope.launch(Dispatchers.Main.immediate) {
+                val allowed = evaluateOnIo()
+                canPostNotifications = allowed
+                if (allowed) {
+                    onResult(true)
+                    return@launch
+                }
+                launchPermissionRequest { granted ->
+                    permissionResultJob?.cancel()
+                    permissionResultJob =
+                        coroutineScope.launch(Dispatchers.Main.immediate) {
+                            val effectiveGranted =
+                                if (granted) {
+                                    true
+                                } else {
+                                    evaluateOnIo()
+                                }
+                            canPostNotifications = effectiveGranted
+                            onResult(effectiveGranted)
+                        }
+                }
+            }
     }
 
     fun openSettings() {
@@ -151,28 +210,51 @@ fun rememberNotificationPermissionGuard(
     onRequestPermission: (((Boolean) -> Unit) -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
     onPermissionRefreshed: ((Boolean) -> Unit)? = null,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): NotificationPermissionGuardState {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
     val latestOnRequestPermission by rememberUpdatedState(onRequestPermission)
     val latestOnOpenSettings by rememberUpdatedState(onOpenSettings)
     val latestOnPermissionRefreshed by rememberUpdatedState(onPermissionRefreshed)
+    val latestIoDispatcher by rememberUpdatedState(ioDispatcher)
     val pendingCallback = remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    val guardStateRef = remember { AtomicReference<NotificationPermissionGuardState?>(null) }
 
     val permissionLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
-            val effectiveGranted = granted && NotificationPermissionGuard.areNotificationsEnabled(context)
             val callback = pendingCallback.value
             pendingCallback.value = null
-            callback?.invoke(effectiveGranted)
+            if (callback == null) return@rememberLauncherForActivityResult
+            coroutineScope.launch(Dispatchers.Main.immediate) {
+                val effectiveGranted =
+                    if (granted) {
+                        val activeGuard = guardStateRef.get()
+                        if (activeGuard != null) {
+                            activeGuard.runIoCheck {
+                                NotificationPermissionGuard.areNotificationsEnabled(context)
+                            }
+                        } else {
+                            withContext(latestIoDispatcher) {
+                                NotificationPermissionGuard.areNotificationsEnabled(context)
+                            }
+                        }
+                    } else {
+                        false
+                    }
+                callback(effectiveGranted)
+            }
         }
 
     val guardState =
-        remember(context, permissionLauncher) {
+        remember(context, permissionLauncher, coroutineScope, ioDispatcher) {
             NotificationPermissionGuardState(
-                initialCanPostNotifications = NotificationPermissionGuard.canPostNotifications(context),
+                initialCanPostNotifications = true,
+                coroutineScope = coroutineScope,
+                ioDispatcher = ioDispatcher,
                 evaluateCanPost = { NotificationPermissionGuard.canPostNotifications(context) },
                 launchPermissionRequest = { callback ->
                     val override = latestOnRequestPermission
@@ -195,22 +277,68 @@ fun rememberNotificationPermissionGuard(
                 },
             )
         }
+    guardStateRef.set(guardState)
 
+    LaunchedEffect(guardState) {
+        snapshotFlow { guardState.hasPendingChecks }
+            .collectLatest { hasPending ->
+                if (hasPending) {
+                    while (guardState.hasPendingChecks) {
+                        withFrameNanos { }
+                    }
+                }
+            }
+    }
+
+    NotificationPermissionLifecycleRefreshEffect(
+        lifecycleOwner = lifecycleOwner,
+        guardState = guardState,
+        onPermissionRefreshed = { allowed -> latestOnPermissionRefreshed?.invoke(allowed) },
+    )
+
+    return guardState
+}
+
+@Composable
+private fun NotificationPermissionLifecycleRefreshEffect(
+    lifecycleOwner: LifecycleOwner,
+    guardState: NotificationPermissionGuardState,
+    onPermissionRefreshed: (Boolean) -> Unit,
+) {
+    val latestOnPermissionRefreshed by rememberUpdatedState(onPermissionRefreshed)
     DisposableEffect(lifecycleOwner, guardState) {
+        var hasTriggeredInitialRefresh = false
+        var hasPausedSinceLastRefresh = false
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    val allowed = guardState.refresh()
-                    latestOnPermissionRefreshed?.invoke(allowed)
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE -> {
+                        hasPausedSinceLastRefresh = true
+                    }
+                    Lifecycle.Event.ON_RESUME -> {
+                        if (!hasTriggeredInitialRefresh || hasPausedSinceLastRefresh) {
+                            hasTriggeredInitialRefresh = true
+                            hasPausedSinceLastRefresh = false
+                            guardState.refresh { allowed ->
+                                latestOnPermissionRefreshed(allowed)
+                            }
+                        }
+                    }
+                    else -> Unit
                 }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (!hasTriggeredInitialRefresh) {
+            hasTriggeredInitialRefresh = true
+            guardState.refresh { allowed ->
+                latestOnPermissionRefreshed(allowed)
+            }
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            guardState.cancelInFlightRefresh()
         }
     }
-
-    return guardState
 }
 
 @Composable

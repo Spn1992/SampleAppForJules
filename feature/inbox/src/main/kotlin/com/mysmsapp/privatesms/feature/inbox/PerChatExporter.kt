@@ -1153,28 +1153,14 @@ private fun ChatExportDialogFooter(
     onConfirmExport: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    if (isCountingMatches || matchedMessageCount != null) {
-        ExportMatchCountBanner(
-            matchedMessageCount = matchedMessageCount,
-            isCountingMatches = isCountingMatches,
-            countingText = stringResource(R.string.inbox_export_counting_matches),
-            zeroMatchText = stringResource(R.string.inbox_export_zero_match_notice),
-            matchCountText =
-                matchedMessageCount
-                    ?.takeIf { it > 0 }
-                    ?.let { count ->
-                        pluralStringResource(
-                            R.plurals.inbox_export_match_count_preview,
-                            count,
-                            count,
-                        )
-                    }.orEmpty(),
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-            loadingTestTag = "export_match_count_loading",
-            zeroMatchTestTag = "export_zero_match_notice",
-            matchCountTestTag = "export_match_count_preview",
-        )
-    }
+    ExportMatchCountBanner(
+        matchedMessageCount = matchedMessageCount,
+        isCountingMatches = isCountingMatches,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+        loadingTestTag = "export_match_count_loading",
+        zeroMatchTestTag = "export_zero_match_notice",
+        matchCountTestTag = "export_match_count_preview",
+    )
     HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
     AdaptiveActionRow(
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),

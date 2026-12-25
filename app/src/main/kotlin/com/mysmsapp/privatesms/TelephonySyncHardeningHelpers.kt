@@ -7,7 +7,8 @@ import android.os.Bundle
 import android.provider.Telephony
 import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
-import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.ProviderBackedAddressIdProjection
+import com.mysmsapp.privatesms.core.database.ProviderBackedThreadIdProjection
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import java.util.concurrent.atomic.AtomicLong
@@ -307,19 +308,24 @@ private suspend fun queryConversationMetaIds(
     boundedMessageQueryDao: BoundedMessageQueryDao,
     normalizedAddress: String,
     threadId: Long,
-): List<Long> {
-    val candidates =
-        if (threadId > 0L) {
-            boundedMessageQueryDao.getProviderBackedByThreadIds(listOf(threadId))
-        } else {
-            boundedMessageQueryDao.getProviderBackedByAddress(normalizedAddress)
-        }
-    return selectConversationMetaIdsForVaultTrash(
-        providerBackedMessages = candidates,
-        senderAddress = normalizedAddress,
-        threadId = threadId,
-    )
-}
+): List<Long> =
+    if (threadId > 0L) {
+        boundedMessageQueryDao
+            .getProviderBackedIdsByThreadIds(listOf(threadId))
+            .asSequence()
+            .filter { it.threadId == threadId }
+            .map { it.messageMetaId }
+            .distinct()
+            .toList()
+    } else {
+        boundedMessageQueryDao
+            .getProviderBackedIdsByAddresses(listOf(normalizedAddress))
+            .asSequence()
+            .filter { it.address.equals(normalizedAddress, ignoreCase = true) }
+            .map { it.messageMetaId }
+            .distinct()
+            .toList()
+    }
 
 internal suspend fun resolveThreadsMetaIdsBounded(
     boundedMessageQueryDao: BoundedMessageQueryDao,
@@ -336,40 +342,77 @@ internal suspend fun resolveThreadsMetaIdsBounded(
             .distinctBy { it.lowercase() }
     if (targetThreadIds.isEmpty() && fallbackAddresses.isEmpty()) return emptyList()
 
-    val initial = queryThreadsMetaRows(boundedMessageQueryDao, targetThreadIds, fallbackAddresses)
-    if (!hasMissingThreadMatches(initial, targetThreadIds, fallbackAddresses)) {
-        return initial.map { it.messageMetaId }.distinct()
+    val initial = queryThreadsMetaIdProjections(boundedMessageQueryDao, targetThreadIds, fallbackAddresses)
+    val missing = findMissingThreadTargets(initial, targetThreadIds, fallbackAddresses)
+    if (!missing.hasMissing) {
+        return initial.distinctMetaIds()
     }
     runCatching { reconcileFull() }
-    return queryThreadsMetaRows(boundedMessageQueryDao, targetThreadIds, fallbackAddresses)
-        .map { it.messageMetaId }
-        .distinct()
+    val delta =
+        queryThreadsMetaIdProjections(
+            boundedMessageQueryDao = boundedMessageQueryDao,
+            targetThreadIds = missing.threadIds,
+            fallbackAddresses = missing.fallbackAddresses,
+        )
+    return initial.distinctMetaIds(delta)
 }
 
-private suspend fun queryThreadsMetaRows(
+private data class ThreadMetaIdQueryResult(
+    val threadRows: List<ProviderBackedThreadIdProjection>,
+    val addressRows: List<ProviderBackedAddressIdProjection>,
+) {
+    fun distinctMetaIds(other: ThreadMetaIdQueryResult? = null): List<Long> {
+        val totalCapacity =
+            threadRows.size +
+                addressRows.size +
+                (other?.let { it.threadRows.size + it.addressRows.size } ?: 0)
+        val ids = LinkedHashSet<Long>(totalCapacity)
+        threadRows.forEach { ids += it.messageMetaId }
+        addressRows.forEach { ids += it.messageMetaId }
+        other?.threadRows?.forEach { ids += it.messageMetaId }
+        other?.addressRows?.forEach { ids += it.messageMetaId }
+        return ids.toList()
+    }
+}
+
+private data class MissingThreadTargets(
+    val threadIds: List<Long>,
+    val fallbackAddresses: List<String>,
+) {
+    val hasMissing: Boolean
+        get() = threadIds.isNotEmpty() || fallbackAddresses.isNotEmpty()
+}
+
+private suspend fun queryThreadsMetaIdProjections(
     boundedMessageQueryDao: BoundedMessageQueryDao,
     targetThreadIds: List<Long>,
     fallbackAddresses: List<String>,
-): List<MessageMetaEntity> {
-    val rows = ArrayList<MessageMetaEntity>()
+): ThreadMetaIdQueryResult {
+    val threadRows = ArrayList<ProviderBackedThreadIdProjection>()
     for (chunk in targetThreadIds.chunked(THREAD_ID_QUERY_CHUNK_SIZE)) {
-        rows += boundedMessageQueryDao.getProviderBackedByThreadIds(chunk)
+        threadRows += boundedMessageQueryDao.getProviderBackedIdsByThreadIds(chunk)
     }
-    for (address in fallbackAddresses) {
-        rows += boundedMessageQueryDao.getProviderBackedByAddress(address)
+    val addressRows = ArrayList<ProviderBackedAddressIdProjection>()
+    for (chunk in fallbackAddresses.chunked(THREAD_ID_QUERY_CHUNK_SIZE)) {
+        addressRows += boundedMessageQueryDao.getProviderBackedIdsByAddresses(chunk)
     }
-    return rows
+    return ThreadMetaIdQueryResult(
+        threadRows = threadRows,
+        addressRows = addressRows,
+    )
 }
 
-private fun hasMissingThreadMatches(
-    rows: List<MessageMetaEntity>,
+private fun findMissingThreadTargets(
+    result: ThreadMetaIdQueryResult,
     targetThreadIds: List<Long>,
     fallbackAddresses: List<String>,
-): Boolean {
-    if (rows.isEmpty()) return true
-    val matchedThreadIds = rows.map { it.threadId }.toSet()
-    if (targetThreadIds.any { it !in matchedThreadIds }) return true
-    return fallbackAddresses.any { addr ->
-        rows.none { it.address.equals(addr, ignoreCase = true) }
-    }
+): MissingThreadTargets {
+    val matchedThreadIds = result.threadRows.mapTo(HashSet(result.threadRows.size)) { it.threadId }
+    val missingThreadIds = targetThreadIds.filter { it !in matchedThreadIds }
+    val matchedAddressesLower = result.addressRows.mapTo(HashSet(result.addressRows.size)) { it.address.lowercase() }
+    val missingFallbackAddresses = fallbackAddresses.filter { it.lowercase() !in matchedAddressesLower }
+    return MissingThreadTargets(
+        threadIds = missingThreadIds,
+        fallbackAddresses = missingFallbackAddresses,
+    )
 }

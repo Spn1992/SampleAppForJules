@@ -177,6 +177,12 @@
     <string name="settings_appearance_mode_light">Light</string>
     <string name="settings_appearance_mode_dark">Dark</string>
     <string name="settings_appearance_mode_amoled">AMOLED</string>
+    <string name="settings_appearance_preview_incoming_message">Hey! How does this look?</string>
+    <string name="settings_appearance_preview_incoming_time">9:41 AM</string>
+    <string name="settings_appearance_preview_outgoing_message">Clean and easy to read.</string>
+    <string name="settings_appearance_preview_outgoing_time">9:42 AM</string>
+    <string name="settings_appearance_preview_cd_format">Live chat preview. Theme: %1$s. Text size: %2$s.</string>
+    <string name="settings_appearance_preview_dynamic_cd_format">Live chat preview. Theme: %1$s with dynamic colour. Text size: %2$s.</string>
     <string name="settings_dynamic_color_title">Dynamic colour</string>
     <string name="settings_dynamic_color_subtitle">Match wallpaper colours on Android 12+</string>
     <string name="settings_summary_network_access_offline">Network access: Disabled (offline-only build)</string>
@@ -755,6 +761,7 @@
     <string name="recycle_bin_filter_vault_origin">Vault Origin</string>
     <string name="recycle_bin_select_cta">Select</string>
     <string name="recycle_bin_restore_all_cta">Restore All</string>
+    <string name="recycle_bin_restore_matching_cta">Restore Matching</string>
     <string name="recycle_bin_select_all_cta">Select All</string>
     <string name="recycle_bin_clear_selection_cta">Clear</string>
     <string name="recycle_bin_delete_forever_cta">Delete Forever</string>
@@ -765,6 +772,8 @@
     <string name="recycle_bin_delete_forever_confirm_cta">Delete Forever</string>
     <string name="recycle_bin_restore_all_dialog_title">Restore all visible messages?</string>
     <string name="recycle_bin_restore_all_confirm_cta">Restore All</string>
+    <string name="recycle_bin_restore_matching_dialog_title">Restore matching messages?</string>
+    <string name="recycle_bin_restore_matching_confirm_cta">Restore Matching</string>
     <string name="recycle_bin_cleartext_restore_title">Move Private Vault items to Inbox?</string>
     <string name="recycle_bin_cleartext_restore_confirm_cta">Move to Inbox</string>
     <plurals name="recycle_bin_selected_count">
@@ -778,6 +787,10 @@
     <plurals name="recycle_bin_restore_all_dialog_body">
         <item quantity="one">Restore %1$d visible trashed message back to its original folder?</item>
         <item quantity="other">Restore %1$d visible trashed messages back to their original folders?</item>
+    </plurals>
+    <plurals name="recycle_bin_restore_matching_dialog_body">
+        <item quantity="one">Restore %1$d matching trashed message back to its original folder?</item>
+        <item quantity="other">Restore %1$d matching trashed messages back to their original folders?</item>
     </plurals>
     <plurals name="recycle_bin_cleartext_restore_body">
         <item quantity="one">%1$d selected item originated in Private Vault. Moving it to Inbox writes cleartext to Android\'s system SMS provider.</item>

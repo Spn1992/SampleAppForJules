@@ -174,6 +174,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -243,6 +244,7 @@ import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import com.mysmsapp.privatesms.feature.inbox.AllMessagesDeleteResult
 import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
 import com.mysmsapp.privatesms.feature.inbox.DefaultSmsRoleBanner
 import com.mysmsapp.privatesms.feature.inbox.InboxConfirmationDialog
@@ -280,6 +282,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1788,27 +1791,48 @@ class MainActivity : FragmentActivity() {
                                             )
                                         },
                                         highlightedAllMessagesContent = { smsId ->
-                                            val movePassbookRecordsToTrash: (List<PassbookSmsRecord>) -> Unit = { records ->
-                                                val messageIds = records.map { it.smsId }.distinct()
-                                                if (messageIds.isNotEmpty()) {
-                                                    preLockScope.launch(Dispatchers.IO) {
-                                                        val movedMetaIds =
-                                                            runCatchingNonCancellation {
-                                                                vaultTrashCoordinator
-                                                                    .moveMessagesToTrashBatch(messageIds)
-                                                                    .values
-                                                                    .flatten()
-                                                                    .distinct()
-                                                            }.getOrDefault(emptyList())
-                                                        if (movedMetaIds.isNotEmpty()) {
-                                                            backgroundInboxSorter.refreshInboxIfAuthorized()
-                                                            withContext(Dispatchers.Main) {
-                                                                showTrashUndoSnackbar(movedMetaIds)
-                                                            }
-                                                        }
-                                                    }
+                                            val movePassbookRecordsToTrash: suspend (List<PassbookSmsRecord>) -> AllMessagesDeleteResult =
+                                                { records ->
+                                                    preLockScope
+                                                        .async(Dispatchers.IO) {
+                                                            movePassbookRecordsToTrashBatch(
+                                                                records = records,
+                                                                moveMessagesToTrashBatch = { ids ->
+                                                                    vaultTrashCoordinator.moveMessagesToTrashBatch(ids)
+                                                                },
+                                                                refreshInbox = {
+                                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                                },
+                                                                onShowUndoSnackbar = { movedMetaIds ->
+                                                                    withContext(Dispatchers.Main) {
+                                                                        showTrashUndoSnackbar(movedMetaIds)
+                                                                    }
+                                                                },
+                                                                onClearStatus = {
+                                                                    withContext(Dispatchers.Main) {
+                                                                        clearInboxStatus()
+                                                                    }
+                                                                },
+                                                                onShowErrorStatus = { errorMessage ->
+                                                                    withContext(Dispatchers.Main) {
+                                                                        showInboxStatus(
+                                                                            message = errorMessage,
+                                                                            isError = true,
+                                                                        )
+                                                                    }
+                                                                },
+                                                                totalFailureMessage =
+                                                                    getString(R.string.inbox_feedback_move_trash_failed),
+                                                                partialFailureMessage = { failedCount ->
+                                                                    resources.getQuantityString(
+                                                                        R.plurals.inbox_feedback_move_trash_partial_failed,
+                                                                        failedCount,
+                                                                        failedCount,
+                                                                    )
+                                                                },
+                                                            )
+                                                        }.await()
                                                 }
-                                            }
                                             HighlightedAllMessagesSection(
                                                 highlightedSmsId = smsId,
                                                 contactsResolver = contactsResolver,
@@ -3503,6 +3527,70 @@ internal fun buildAllMessagesSubIdBySmsId(
     return result
 }
 
+@Suppress("LongParameterList")
+internal suspend fun movePassbookRecordsToTrashBatch(
+    records: List<PassbookSmsRecord>,
+    moveMessagesToTrashBatch: suspend (List<String>) -> Map<String, List<Long>>,
+    refreshInbox: suspend () -> Unit,
+    onShowUndoSnackbar: suspend (List<Long>) -> Unit,
+    onClearStatus: suspend () -> Unit,
+    onShowErrorStatus: suspend (String) -> Unit,
+    totalFailureMessage: String,
+    partialFailureMessage: (Int) -> String,
+): AllMessagesDeleteResult {
+    val messageIds = records.map { it.smsId }.distinct()
+    if (messageIds.isEmpty()) return AllMessagesDeleteResult()
+    val requestedIdSet = messageIds.toSet()
+    val batchResult =
+        runCatchingNonCancellation {
+            moveMessagesToTrashBatch(messageIds)
+        }
+    if (batchResult.isFailure) {
+        onShowErrorStatus(totalFailureMessage)
+        return AllMessagesDeleteResult(
+            movedSmsIds = emptySet(),
+            failedSmsIds = requestedIdSet,
+            errorMessage = totalFailureMessage,
+        )
+    }
+    val movedMap = batchResult.getOrDefault(emptyMap())
+    val movedSmsIds = movedMap.filterValues { it.isNotEmpty() }.keys.intersect(requestedIdSet)
+    val movedMetaIds =
+        movedMap
+            .filterKeys { it in movedSmsIds }
+            .values
+            .flatten()
+            .distinct()
+    val failedSmsIds = requestedIdSet - movedSmsIds
+    if (movedSmsIds.isEmpty() || movedMetaIds.isEmpty()) {
+        onShowErrorStatus(totalFailureMessage)
+        return AllMessagesDeleteResult(
+            movedSmsIds = emptySet(),
+            failedSmsIds = requestedIdSet,
+            errorMessage = totalFailureMessage,
+        )
+    }
+    runCatchingNonCancellation { refreshInbox() }
+    return if (failedSmsIds.isEmpty()) {
+        onClearStatus()
+        onShowUndoSnackbar(movedMetaIds)
+        AllMessagesDeleteResult(
+            movedSmsIds = movedSmsIds,
+            failedSmsIds = emptySet(),
+            errorMessage = null,
+        )
+    } else {
+        val partialError = partialFailureMessage(failedSmsIds.size)
+        onShowErrorStatus(partialError)
+        onShowUndoSnackbar(movedMetaIds)
+        AllMessagesDeleteResult(
+            movedSmsIds = movedSmsIds,
+            failedSmsIds = failedSmsIds,
+            errorMessage = partialError,
+        )
+    }
+}
+
 @Suppress("CyclomaticComplexMethod")
 @Composable
 internal fun HighlightedAllMessagesSection(
@@ -3512,8 +3600,8 @@ internal fun HighlightedAllMessagesSection(
     contactsResolver: ContactsResolver = EmptyContactsResolver,
     availableSims: List<ActiveSimSlot> = emptyList(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
-    onEmptySpam: ((List<PassbookSmsRecord>) -> Unit)? = null,
-    onBulkDeleteMessages: ((List<PassbookSmsRecord>) -> Unit)? = null,
+    onEmptySpam: (suspend (List<PassbookSmsRecord>) -> AllMessagesDeleteResult)? = null,
+    onBulkDeleteMessages: (suspend (List<PassbookSmsRecord>) -> AllMessagesDeleteResult)? = null,
     passbookViewModel: PassbookViewModel = hiltViewModel(),
 ) {
     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
@@ -5719,10 +5807,12 @@ internal fun InboxThreadRow(
                                     .clip(CircleShape),
                         )
                     } else {
-                        Text(
-                            text = thread.avatarInitials,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = avatarFg,
+                        DecorativeInitialsCircle(
+                            initials = thread.avatarInitials,
+                            size = 48.dp,
+                            containerColor = avatarBg,
+                            contentColor = avatarFg,
+                            textStyle = MaterialTheme.typography.titleMedium,
                         )
                     }
                 }

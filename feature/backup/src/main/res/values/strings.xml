@@ -138,12 +138,6 @@
     <string name="backup_export_plaintext_unlock_vault_hint">Unlock Private Vault first to include Vault &amp; Recycle Bin messages.</string>
     <string name="backup_auth_required_plaintext_vault_export_error">Unlock Private Vault before exporting Vault and Recycle Bin messages.</string>
     <string name="backup_export_plaintext_confirm_btn">Export unencrypted</string>
-    <string name="backup_export_plaintext_counting_matches">Checking matching messages…</string>
-    <plurals name="backup_export_plaintext_match_count">
-        <item quantity="one">1 message matches</item>
-        <item quantity="other">%1$d messages match</item>
-    </plurals>
-    <string name="backup_export_plaintext_zero_match_notice">No messages match this date range. Choose a wider range to export.</string>
     <string name="backup_restore_summary_sms">Restored %1$d SMS</string>
     <plurals name="backup_restore_summary_items">
         <item quantity="one">Restored %1$d item</item>

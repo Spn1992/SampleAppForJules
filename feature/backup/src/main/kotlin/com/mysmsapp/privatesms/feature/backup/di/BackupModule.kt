@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.feature.backup.AndroidBackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.R
+import com.mysmsapp.privatesms.feature.backup.SharedPreferencesOffersAutoRemindBackupContributor
 import com.mysmsapp.privatesms.feature.backup.SharedPreferencesOtpExpiryBackupContributor
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClientFactory
@@ -72,6 +73,13 @@ object BackupModule {
     fun provideOtpExpiryBackupContributor(
         @ApplicationContext context: Context,
     ): BackupExternalPreferencesContributor = SharedPreferencesOtpExpiryBackupContributor(context)
+
+    @Provides
+    @IntoSet
+    @Singleton
+    fun provideOffersAutoRemindBackupContributor(
+        @ApplicationContext context: Context,
+    ): BackupExternalPreferencesContributor = SharedPreferencesOffersAutoRemindBackupContributor(context)
 
     @Provides
     @Singleton

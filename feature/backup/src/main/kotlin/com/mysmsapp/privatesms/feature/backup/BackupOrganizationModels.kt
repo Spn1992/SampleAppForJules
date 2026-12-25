@@ -5,6 +5,8 @@ import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeMetadataKeys
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
@@ -29,6 +31,9 @@ object BackupSettingsAllowlist {
     const val CHAT_THEME_COLOR_KEY_PREFIX: String = "chat_theme_color:"
     const val CHAT_WALLPAPER_KEY_PREFIX: String = "chat_wallpaper:"
     const val CHAT_REPEAT_INTERVAL_KEY_PREFIX: String = "chat_repeat_interval_minutes:"
+    const val THREAD_SIM_KEY_PREFIX: String = "thread_sim:"
+    const val COMPOSE_SAVED_RECIPIENT_LISTS_KEY: String = "compose_saved_recipient_lists_v1"
+    const val AUTO_REMIND_BOOKMARKED_OFFERS_KEY: String = "auto_remind_bookmarked_offers"
     const val VAULT_DISCREET_NOTIFICATION_LABEL_KEY: String = "vault_discreet_notification_label"
     const val NOTIFICATION_REPEAT_UNREAD_INTERVAL_MINUTES_KEY: String = "notification_repeat_unread_interval_minutes"
     const val NOTIFICATION_REPEAT_UNREAD_MAX_COUNT_KEY: String = "notification_repeat_unread_max_count"
@@ -130,7 +135,9 @@ object BackupSettingsAllowlist {
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
-        )
+            COMPOSE_SAVED_RECIPIENT_LISTS_KEY,
+            AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
+        ) + AwayModeMetadataKeys.ALL_SETTING_KEYS
 
     fun isAllowedKey(key: String): Boolean =
         key in ALLOWED_KEYS ||
@@ -161,6 +168,10 @@ object BackupSettingsAllowlist {
             RETENTION_KEEP_UNREAD_KEY,
             INCOGNITO_KEYBOARD_ENABLED_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
+            AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
+            AwayModeMetadataKeys.KEY_ENABLED,
+            AwayModeMetadataKeys.KEY_PAUSE_WHILE_ROAMING,
+            AwayModeMetadataKeys.KEY_CARRIER_COST_ACKNOWLEDGED,
             -> normalizeBooleanValue(value)
             RETENTION_RECYCLE_BIN_WINDOW_KEY -> normalizeRecycleBinRetentionWindow(value)
             VAULT_DISCREET_NOTIFICATION_LABEL_KEY,
@@ -169,7 +180,7 @@ object BackupSettingsAllowlist {
             NOTIFICATION_ACTION_SLOT_3_KEY,
             NOTIFICATION_SHADE_MUTE_DURATION_KEY,
             -> value.trim().takeIf { it.isNotEmpty() }
-            else -> value
+            else -> normalizeAwayModeOrDefaultValue(key = key, value = value)
         }
     }
 
@@ -396,6 +407,7 @@ data class PassbookMonthlyBudgetBackupRecord(
     val limitPaise: Long,
     val dismissedAlertLevel: String? = null,
     val updatedAtEpochMillis: Long,
+    val dismissedYearMonth: String? = null,
 )
 
 @Serializable
@@ -533,6 +545,7 @@ data class ThreadCustomizationBackupRecord(
     val normalizedAddressKey: String? = null,
     val repeatUnreadIntervalMinutes: Int? = null,
     val chatWallpaper: String? = null,
+    val pinnedSubscriptionId: Int? = null,
 )
 
 @Serializable
@@ -768,3 +781,36 @@ internal fun canonicalMmsThreadAddressKey(
         participants.joinToString(GROUP_PARTICIPANT_SEPARATOR)
     }
 }
+
+private fun normalizeAwayModeOrDefaultValue(
+    key: String,
+    value: String,
+): String? =
+    when (key) {
+        AwayModeMetadataKeys.KEY_COOLDOWN_MINUTES -> {
+            val validRange = AwayModeSettings.MIN_COOLDOWN_MINUTES..AwayModeSettings.MAX_COOLDOWN_MINUTES
+            value
+                .trim()
+                .toIntOrNull()
+                ?.takeIf { it in validRange }
+                ?.toString()
+        }
+        AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS ->
+            value
+                .trim()
+                .toLongOrNull()
+                ?.takeIf { it > 0L }
+                ?.toString()
+        AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS ->
+            normalizeDisabledSubscriptionIds(value)
+        else -> value
+    }
+
+private fun normalizeDisabledSubscriptionIds(value: String): String? =
+    value
+        .split(',')
+        .mapNotNull { token -> token.trim().toIntOrNull()?.takeIf { it > 0 } }
+        .distinct()
+        .sorted()
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString(separator = ",")

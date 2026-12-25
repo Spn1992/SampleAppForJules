@@ -66,11 +66,17 @@ internal fun QuickSetupStepScreen(
     modifier: Modifier = Modifier,
 ) {
     val prefs = uiState.quickSetup
+    val bodyRes =
+        if (uiState.cloudBackupEnabled) {
+            R.string.onboarding_quick_setup_body_standard
+        } else {
+            R.string.onboarding_quick_setup_body
+        }
     MySmsTheme(themePreference = prefs.themePreference) {
         OnboardingStepScaffold(
             stepLabel = uiState.stepLabel.asString(),
             headline = stringResource(R.string.onboarding_quick_setup_headline),
-            body = stringResource(R.string.onboarding_quick_setup_body),
+            body = stringResource(bodyRes),
             statusAnnouncement = uiState.statusAnnouncement?.asString(),
             statusTestTag = OnboardingTestTags.QUICK_SETUP_STATUS,
             onBackClick = callbacks.onBackClick,

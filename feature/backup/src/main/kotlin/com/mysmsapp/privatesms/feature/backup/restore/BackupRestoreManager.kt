@@ -1891,7 +1891,9 @@ private fun bufferSecondaryOrganizationRecord(
     when (record) {
         is NdjsonArchiveRecord.ThreadCustomization ->
             if (contentSelection.includeSettings || contentSelection.includeSms) {
-                acc.threadCustomizationBuffer.add(record.record)
+                acc.threadCustomizationBuffer.add(
+                    acc.simRemapper.remapThreadCustomizationRecord(record.record),
+                )
             }
         is NdjsonArchiveRecord.TrustedSender ->
             if (contentSelection.includeRules) acc.trustedSenderBuffer.add(record.record)

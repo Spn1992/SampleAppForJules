@@ -182,6 +182,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MultiNumberContactPickerDialog
@@ -209,6 +210,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -4347,21 +4349,19 @@ private fun GroupParticipantRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Surface(
-            color = colors.secondaryContainer,
-            shape = CircleShape,
-            modifier = Modifier.size(40.dp),
+        DecorativeInitialsCircle(
+            initials = participant.initials,
+            size = 40.dp,
+            containerColor = colors.secondaryContainer,
+            contentColor = colors.onSecondaryContainer,
+            textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+        )
+        Column(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .mergedSemanticGroup(),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = participant.initials,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSecondaryContainer,
-                    maxLines = 1,
-                )
-            }
-        }
-        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = participant.primaryLabel,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -4930,13 +4930,13 @@ private fun ConversationTopBarContactAvatar(
                     },
                 ),
     ) {
-        Surface(
-            color = colors.secondaryContainer,
-            shape = CircleShape,
-            modifier = Modifier.size(40.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (contactBitmap != null) {
+        if (contactBitmap != null) {
+            Surface(
+                color = colors.secondaryContainer,
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     Image(
                         bitmap = contactBitmap,
                         contentDescription = null,
@@ -4947,14 +4947,23 @@ private fun ConversationTopBarContactAvatar(
                                 .clip(CircleShape)
                                 .decorativeSemantics(),
                     )
-                } else if (avatarInitials != null) {
-                    Text(
-                        text = avatarInitials,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = colors.onSecondaryContainer,
-                        modifier = Modifier.decorativeSemantics(),
-                    )
-                } else {
+                }
+            }
+        } else if (avatarInitials != null) {
+            DecorativeInitialsCircle(
+                initials = avatarInitials,
+                size = 40.dp,
+                containerColor = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+                textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            )
+        } else {
+            Surface(
+                color = colors.secondaryContainer,
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Outlined.Person,
                         contentDescription = null,
@@ -5479,6 +5488,9 @@ private fun GroupOverlappingAvatarBadge(
     val badgeWidth = (44f * fontScale).dp
     val firstInitials = participants.getOrNull(0)?.initials ?: "G"
     val secondInitials = participants.getOrNull(1)?.initials ?: "+"
+    val actionLabel = stringResource(R.string.inbox_view_group_participants_action)
+    val badgeBorder = BorderStroke(1.5.dp, colors.surfaceContainerLow)
+    val initialsStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
     Box(
         modifier =
             modifier
@@ -5487,9 +5499,11 @@ private fun GroupOverlappingAvatarBadge(
                 .clip(MaterialTheme.shapes.medium)
                 .clickable(
                     role = Role.Button,
-                    onClickLabel = stringResource(R.string.inbox_view_group_participants_action),
+                    onClickLabel = actionLabel,
                     onClick = onClick,
-                ).testTag("conversation_group_avatar_badge"),
+                ).semantics {
+                    contentDescription = actionLabel
+                }.testTag("conversation_group_avatar_badge"),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -5498,44 +5512,24 @@ private fun GroupOverlappingAvatarBadge(
                     .width(badgeWidth)
                     .height(avatarSize),
         ) {
-            Surface(
-                color = colors.tertiaryContainer,
-                shape = CircleShape,
-                border = BorderStroke(1.5.dp, colors.surfaceContainerLow),
-                modifier =
-                    Modifier
-                        .size(avatarSize)
-                        .align(Alignment.CenterEnd),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = secondInitials,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onTertiaryContainer,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-            Surface(
-                color = colors.secondaryContainer,
-                shape = CircleShape,
-                border = BorderStroke(1.5.dp, colors.surfaceContainerLow),
-                modifier =
-                    Modifier
-                        .size(avatarSize)
-                        .align(Alignment.CenterStart),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = firstInitials,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSecondaryContainer,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
+            DecorativeInitialsCircle(
+                initials = secondInitials,
+                size = avatarSize,
+                containerColor = colors.tertiaryContainer,
+                contentColor = colors.onTertiaryContainer,
+                textStyle = initialsStyle,
+                border = badgeBorder,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+            DecorativeInitialsCircle(
+                initials = firstInitials,
+                size = avatarSize,
+                containerColor = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+                textStyle = initialsStyle,
+                border = badgeBorder,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
         }
     }
 }
@@ -6162,20 +6156,48 @@ private fun MmsPartsBlock(
                         isOutbound = isOutbound,
                         onSaveClick = { onSaveMmsAttachment(part) },
                     )
-                part.isVCard ->
-                    MmsVCardAttachmentCard(
-                        part = part,
+                part.isVCard -> {
+                    val contactDisplayName = rememberCachedVCardName(part.partUri)
+                    val subtitle =
+                        part.filename
+                            ?.takeIf { contactDisplayName != null && it != contactDisplayName }
+                            ?.let { stringResource(R.string.inbox_media_contact_card_named_subtitle, it) }
+                            ?: stringResource(R.string.inbox_media_contact_card_default_subtitle)
+                    MmsAttachmentRowCard(
+                        partId = part.partId,
                         isOutbound = isOutbound,
+                        icon = Icons.Outlined.ContactPage,
+                        badgeShape = CircleShape,
+                        title = contactDisplayName ?: part.filename ?: stringResource(R.string.inbox_media_contact_card_cd),
+                        subtitle = subtitle,
+                        saveContentDescription =
+                            resolveOptionalNamedMediaCd(
+                                filename = part.filename,
+                                namedResId = R.string.inbox_media_save_contact_card_named_cd,
+                                fallbackResId = R.string.inbox_media_save_contact_card_cd,
+                            ),
                         onClick = { onOpenMmsAttachment(part) },
                         onSaveClick = { onSaveMmsAttachment(part) },
                     )
-                else ->
-                    MmsAttachmentFileChip(
-                        part = part,
+                }
+                else -> {
+                    val (icon, typeLabel) = attachmentFileIconAndLabel(part)
+                    MmsAttachmentRowCard(
+                        partId = part.partId,
                         isOutbound = isOutbound,
+                        icon = icon,
+                        badgeShape = MaterialTheme.shapes.small,
+                        title = part.filename ?: typeLabel,
+                        subtitle = typeLabel,
+                        saveContentDescription =
+                            stringResource(
+                                R.string.inbox_media_save_generic_format,
+                                friendlyMediaTypeLabel(MmsPduStagingStore.normalizeBaseMimeType(part.contentType)),
+                            ),
                         onClick = { onOpenMmsAttachment(part) },
                         onSaveClick = { onSaveMmsAttachment(part) },
                     )
+                }
             }
         }
     }
@@ -6686,14 +6708,18 @@ private fun resolveOptionalNamedMediaCd(
 }
 
 @Composable
-private fun MmsVCardAttachmentCard(
-    part: ThreadMmsPart,
+private fun MmsAttachmentRowCard(
+    partId: Long,
     isOutbound: Boolean,
+    icon: ImageVector,
+    badgeShape: Shape,
+    title: String,
+    subtitle: String,
+    saveContentDescription: String,
     onClick: () -> Unit = {},
     onSaveClick: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    val contactDisplayName = rememberCachedVCardName(part.partUri)
     val extended = LocalPrivateSmsExtendedColors.current
     val outboundAttachment = extended.outboundAttachment
     val cardBg = if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow
@@ -6719,18 +6745,18 @@ private fun MmsVCardAttachmentCard(
                         .clickable(
                             role = Role.Button,
                             onClick = onClick,
-                        ).testTag("mms_attachment_chip_${part.partId}"),
+                        ).testTag("mms_attachment_chip_$partId"),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
                     color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
-                    shape = CircleShape,
+                    shape = badgeShape,
                     modifier = Modifier.size(36.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Outlined.ContactPage,
+                            imageVector = icon,
                             contentDescription = null,
                             tint = if (isOutbound) outboundAttachment.content else colors.primary,
                             modifier = Modifier.size(20.dp),
@@ -6739,18 +6765,14 @@ private fun MmsVCardAttachmentCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = contactDisplayName ?: part.filename ?: stringResource(R.string.inbox_media_contact_card_cd),
+                        text = title,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                         color = cardFg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text =
-                            part.filename
-                                ?.takeIf { contactDisplayName != null && it != contactDisplayName }
-                                ?.let { stringResource(R.string.inbox_media_contact_card_named_subtitle, it) }
-                                ?: stringResource(R.string.inbox_media_contact_card_default_subtitle),
+                        text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = subFg,
                         maxLines = 1,
@@ -6763,15 +6785,11 @@ private fun MmsVCardAttachmentCard(
                 modifier =
                     Modifier
                         .size(48.dp)
-                        .testTag("mms_save_part_${part.partId}"),
+                        .testTag("mms_save_part_$partId"),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Download,
-                    contentDescription =
-                        part.filename
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { stringResource(R.string.inbox_media_save_contact_card_named_cd, it) }
-                            ?: stringResource(R.string.inbox_media_save_contact_card_cd),
+                    contentDescription = saveContentDescription,
                     tint = subFg,
                     modifier = Modifier.size(20.dp),
                 )
@@ -6888,103 +6906,6 @@ private fun attachmentFileIconAndLabel(part: ThreadMmsPart): Pair<ImageVector, S
             Icons.Outlined.Description to stringResource(R.string.inbox_media_pdf_document_label)
         else -> Icons.Outlined.Description to part.contentType
     }
-
-@Composable
-private fun MmsAttachmentFileChip(
-    part: ThreadMmsPart,
-    isOutbound: Boolean,
-    onClick: () -> Unit = {},
-    onSaveClick: () -> Unit = {},
-) {
-    val colors = MaterialTheme.colorScheme
-    val extended = LocalPrivateSmsExtendedColors.current
-    val outboundAttachment = extended.outboundAttachment
-    val chipBg = if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow
-    val chipFg = if (isOutbound) outboundAttachment.content else colors.onSurface
-    val subFg = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant
-    val (icon, typeLabel) = attachmentFileIconAndLabel(part)
-
-    Surface(
-        color = chipBg,
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, if (isOutbound) extended.outboundAttachmentBorder else extended.controlBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clickable(
-                            role = Role.Button,
-                            onClick = onClick,
-                        ).testTag("mms_attachment_chip_${part.partId}"),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (isOutbound) outboundAttachment.content else colors.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = part.filename ?: typeLabel,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                        color = chipFg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = typeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = subFg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            IconButton(
-                onClick = onSaveClick,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("mms_save_part_${part.partId}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Download,
-                    contentDescription =
-                        stringResource(
-                            R.string.inbox_media_save_generic_format,
-                            friendlyMediaTypeLabel(MmsPduStagingStore.normalizeBaseMimeType(part.contentType)),
-                        ),
-                    tint = subFg,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                contentDescription = null,
-                tint = subFg,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
 
 internal fun formatAttachmentSizeText(sizeBytes: Long): String? =
     when {
