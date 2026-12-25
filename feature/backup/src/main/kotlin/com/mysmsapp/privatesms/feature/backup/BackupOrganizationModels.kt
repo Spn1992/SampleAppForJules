@@ -611,6 +611,30 @@ data class PendingScheduledSmsBackupRecord(
     val recurrenceBoundsRecorded: Boolean = false,
 )
 
+@Serializable
+data class PassbookSavingsGoalBackupRecord(
+    val goalId: String,
+    val name: String,
+    val targetAmountPaise: Long,
+    val currencyCode: String = "INR",
+    val targetDateEpochMillis: Long? = null,
+    val note: String? = null,
+    val isArchived: Boolean = false,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PassbookSavingsGoalContributionBackupRecord(
+    val contributionId: String,
+    val goalId: String,
+    val amountPaise: Long,
+    val note: String? = null,
+    val occurredAtEpochMillis: Long,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
 data class RestoredOrganizationCounts(
     val blockRulesRestored: Int = 0,
     val keywordSortingRulesRestored: Int = 0,
@@ -635,6 +659,8 @@ data class RestoredOrganizationCounts(
     val passbookRefundLinksRestored: Int = 0,
     val passbookRecurringCommitmentsRestored: Int = 0,
     val passbookSmartRemindersRestored: Int = 0,
+    val passbookSavingsGoalsRestored: Int = 0,
+    val passbookSavingsGoalContributionsRestored: Int = 0,
 ) {
     val totalItems: Int
         get() =
@@ -660,7 +686,9 @@ data class RestoredOrganizationCounts(
                 threadCustomizationsRestored +
                 passbookRefundLinksRestored +
                 passbookRecurringCommitmentsRestored +
-                passbookSmartRemindersRestored
+                passbookSmartRemindersRestored +
+                passbookSavingsGoalsRestored +
+                passbookSavingsGoalContributionsRestored
 }
 
 internal data class ParsedCanonicalMessageId(

@@ -28,6 +28,8 @@ import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
+import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalContributionEntity
+import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalEntity
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
@@ -108,6 +110,8 @@ import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRec
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalContributionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
@@ -2780,6 +2784,104 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             restored
         }
     }
+
+    override suspend fun restorePassbookSavingsGoalsBatch(goals: List<PassbookSavingsGoalBackupRecord>): Int {
+        if (goals.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookSavingsGoalDao()
+            val existingById = dao.getAllGoalsSnapshot().associateByTo(mutableMapOf()) { it.goalId }
+            val pendingById = LinkedHashMap<String, PassbookSavingsGoalEntity>()
+            var restored = 0
+            for (record in goals) {
+                val entity = toSanitizedSavingsGoalEntity(record, existingById) ?: continue
+                existingById[entity.goalId] = entity
+                pendingById[entity.goalId] = entity
+                restored++
+            }
+            for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertGoals(chunk)
+            }
+            restored
+        }
+    }
+
+    private fun toSanitizedSavingsGoalEntity(
+        record: PassbookSavingsGoalBackupRecord,
+        existingById: Map<String, PassbookSavingsGoalEntity>,
+    ): PassbookSavingsGoalEntity? {
+        val goalId = record.goalId.trim()
+        val sanitizedName = AccountMaskValidator.redactAccountRuns(record.name).trim()
+        if (goalId.isEmpty() || sanitizedName.isEmpty() || record.targetAmountPaise <= 0L) return null
+        val existing = existingById[goalId]
+        if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
+        val currencyCode =
+            record.currencyCode
+                .trim()
+                .uppercase()
+                .takeIf { it.length == 3 && it.all(Char::isLetter) }
+                ?: "INR"
+        return PassbookSavingsGoalEntity(
+            goalId = goalId,
+            name = sanitizedName,
+            targetAmountPaise = record.targetAmountPaise,
+            currencyCode = currencyCode,
+            targetDateEpochMillis = record.targetDateEpochMillis,
+            note = sanitizeOptionalSavingsNote(record.note),
+            isArchived = record.isArchived,
+            createdAtEpochMillis = record.createdAtEpochMillis,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+        )
+    }
+
+    override suspend fun restorePassbookSavingsGoalContributionsBatch(
+        contributions: List<PassbookSavingsGoalContributionBackupRecord>,
+    ): Int {
+        if (contributions.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookSavingsGoalDao()
+            val existingGoalIds = dao.getAllGoalsSnapshot().mapTo(HashSet()) { it.goalId }
+            if (existingGoalIds.isEmpty()) return@withRestoreIoContext 0
+            val existingById = dao.getAllContributionsSnapshot().associateByTo(mutableMapOf()) { it.contributionId }
+            val pendingById = LinkedHashMap<String, PassbookSavingsGoalContributionEntity>()
+            var restored = 0
+            for (record in contributions) {
+                val entity = toSanitizedSavingsGoalContributionEntity(record, existingGoalIds, existingById) ?: continue
+                existingById[entity.contributionId] = entity
+                pendingById[entity.contributionId] = entity
+                restored++
+            }
+            for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertContributions(chunk)
+            }
+            restored
+        }
+    }
+
+    private fun toSanitizedSavingsGoalContributionEntity(
+        record: PassbookSavingsGoalContributionBackupRecord,
+        existingGoalIds: Set<String>,
+        existingById: Map<String, PassbookSavingsGoalContributionEntity>,
+    ): PassbookSavingsGoalContributionEntity? {
+        val contributionId = record.contributionId.trim()
+        val goalId = record.goalId.trim()
+        if (contributionId.isEmpty() || goalId !in existingGoalIds || record.amountPaise == 0L) return null
+        val existing = existingById[contributionId]
+        if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
+        return PassbookSavingsGoalContributionEntity(
+            contributionId = contributionId,
+            goalId = goalId,
+            amountPaise = record.amountPaise,
+            note = sanitizeOptionalSavingsNote(record.note),
+            occurredAtEpochMillis = record.occurredAtEpochMillis,
+            createdAtEpochMillis = record.createdAtEpochMillis,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+        )
+    }
+
+    private fun sanitizeOptionalSavingsNote(rawNote: String?): String? =
+        rawNote
+            ?.let { AccountMaskValidator.redactAccountRuns(it).trim() }
+            ?.takeIf { it.isNotEmpty() }
 
     override suspend fun restorePassbookSmartRemindersBatch(
         reminders: List<PassbookSmartReminderBackupRecord>,

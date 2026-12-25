@@ -2933,6 +2933,64 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v51 -> v52: Non-destructive additive migration creating `passbook_savings_goals` and
+     * `passbook_savings_goal_contributions` (with cascading foreign-key delete) to persist
+     * target-based Passbook savings goals and contribution logs inside SQLCipher.
+     */
+    val MIGRATION_51_52: Migration =
+        object : Migration(51, 52) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_savings_goals` (
+                        `goal_id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `target_amount_paise` INTEGER NOT NULL,
+                        `currency_code` TEXT NOT NULL DEFAULT 'INR',
+                        `target_date_epoch_millis` INTEGER,
+                        `note` TEXT,
+                        `is_archived` INTEGER NOT NULL DEFAULT 0,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`goal_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_savings_goals_is_archived_updated_at_epoch_millis` " +
+                        "ON `passbook_savings_goals` (`is_archived`, `updated_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_savings_goals_target_date_epoch_millis` " +
+                        "ON `passbook_savings_goals` (`target_date_epoch_millis`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_savings_goal_contributions` (
+                        `contribution_id` TEXT NOT NULL,
+                        `goal_id` TEXT NOT NULL,
+                        `amount_paise` INTEGER NOT NULL,
+                        `note` TEXT,
+                        `occurred_at_epoch_millis` INTEGER NOT NULL,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`contribution_id`),
+                        FOREIGN KEY(`goal_id`) REFERENCES `passbook_savings_goals`(`goal_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_savings_goal_contributions_goal_id_occurred_at_epoch_millis` " +
+                        "ON `passbook_savings_goal_contributions` (`goal_id`, `occurred_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_savings_goal_contributions_updated_at_epoch_millis` " +
+                        "ON `passbook_savings_goal_contributions` (`updated_at_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2985,6 +3043,7 @@ object DatabaseMigrations {
             MIGRATION_48_49,
             MIGRATION_49_50,
             MIGRATION_50_51,
+            MIGRATION_51_52,
         )
 }
 
@@ -3023,6 +3082,8 @@ object DatabaseMigrations {
         PassbookCategoryOverrideEntity::class,
         PassbookMonthlyBudgetEntity::class,
         PassbookRecurringCommitmentEntity::class,
+        PassbookSavingsGoalEntity::class,
+        PassbookSavingsGoalContributionEntity::class,
         KeywordSortingRuleEntity::class,
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
@@ -3030,7 +3091,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 51,
+    version = 52,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -3087,6 +3148,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun passbookMonthlyBudgetDao(): PassbookMonthlyBudgetDao
 
     abstract fun passbookRecurringCommitmentDao(): PassbookRecurringCommitmentDao
+
+    abstract fun passbookSavingsGoalDao(): PassbookSavingsGoalDao
 
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 
@@ -3342,6 +3405,9 @@ object DatabaseModule {
     @Provides
     fun providePassbookRecurringCommitmentDao(database: PrivateSmsDatabase): PassbookRecurringCommitmentDao =
         database.passbookRecurringCommitmentDao()
+
+    @Provides
+    fun providePassbookSavingsGoalDao(database: PrivateSmsDatabase): PassbookSavingsGoalDao = database.passbookSavingsGoalDao()
 
     @Provides
     fun provideKeywordSortingRuleDao(database: PrivateSmsDatabase): KeywordSortingRuleDao = database.keywordSortingRuleDao()

@@ -266,6 +266,12 @@ fun PassbookScreen(
     onToggleCalendarDate: ((LocalDate) -> Unit)? = null,
     onClearCalendarDate: (() -> Unit)? = null,
     onNavigateCalendarMonth: ((Int) -> Unit)? = null,
+    onCreateSavingsGoal: ((String, Long, Long?, String?) -> Unit)? = null,
+    onUpdateSavingsGoal: ((String, String, Long, Long?, String?) -> Unit)? = null,
+    onSetSavingsGoalArchived: ((String, Boolean) -> Unit)? = null,
+    onDeleteSavingsGoal: ((String) -> Unit)? = null,
+    onLogSavingsGoalContribution: ((String, Long, String?) -> Unit)? = null,
+    onDeleteSavingsGoalContribution: ((String) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -595,6 +601,48 @@ fun PassbookScreen(
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
     var showFinancialMonthStartDayDialog by remember { mutableStateOf(false) }
     var managingRecurringCommitment by remember { mutableStateOf<PassbookRecurringBillItem?>(null) }
+    var showSavingsGoalEditor by remember { mutableStateOf(false) }
+    var editingSavingsGoal by remember { mutableStateOf<PassbookSavingsGoal?>(null) }
+    var contributingGoalId by remember { mutableStateOf<String?>(null) }
+    val effectiveOnCreateSavingsGoal: (String, Long, Long?, String?) -> Unit =
+        onCreateSavingsGoal ?: { name, targetPaise, targetDateMillis, note ->
+            PassbookSavingsGoalStoreRegistry.getOrCreate(context).createGoal(
+                name = name,
+                targetAmountPaise = targetPaise,
+                targetDateEpochMillis = targetDateMillis,
+                note = note,
+            )
+        }
+    val effectiveOnUpdateSavingsGoal: (String, String, Long, Long?, String?) -> Unit =
+        onUpdateSavingsGoal ?: { goalId, name, targetPaise, targetDateMillis, note ->
+            PassbookSavingsGoalStoreRegistry.getOrCreate(context).updateGoal(
+                goalId = goalId,
+                name = name,
+                targetAmountPaise = targetPaise,
+                targetDateEpochMillis = targetDateMillis,
+                note = note,
+            )
+        }
+    val effectiveOnSetSavingsGoalArchived: (String, Boolean) -> Unit =
+        onSetSavingsGoalArchived ?: { goalId, archived ->
+            PassbookSavingsGoalStoreRegistry.getOrCreate(context).setGoalArchived(goalId, archived)
+        }
+    val effectiveOnDeleteSavingsGoal: (String) -> Unit =
+        onDeleteSavingsGoal ?: { goalId ->
+            PassbookSavingsGoalStoreRegistry.getOrCreate(context).deleteGoal(goalId)
+        }
+    val effectiveOnLogSavingsGoalContribution: (String, Long, String?) -> Unit =
+        onLogSavingsGoalContribution ?: { goalId, amountPaise, note ->
+            PassbookSavingsGoalStoreRegistry.getOrCreate(context).logContribution(
+                goalId = goalId,
+                amountPaise = amountPaise,
+                note = note,
+            )
+        }
+    val effectiveOnDeleteSavingsGoalContribution: (String) -> Unit =
+        onDeleteSavingsGoalContribution ?: { contributionId ->
+            PassbookSavingsGoalStoreRegistry.getOrCreate(context).deleteContribution(contributionId)
+        }
     var localSelectedTab by rememberSaveable { mutableStateOf(state.selectedTab) }
     var localActivityViewMode by rememberSaveable { mutableStateOf(state.activityViewMode) }
     var localSelectedCalendarDate by remember { mutableStateOf<LocalDate?>(null) }
@@ -1727,6 +1775,31 @@ fun PassbookScreen(
                                 }
                             }
 
+                            item(key = "savings_goals_card") {
+                                PassbookSavingsGoalsCard(
+                                    goalProgresses = effectiveState.savingsGoalProgresses,
+                                    hideBalances = hideBalances,
+                                    onAddGoalClick = {
+                                        editingSavingsGoal = null
+                                        showSavingsGoalEditor = true
+                                    },
+                                    onContributeClick = { progress ->
+                                        contributingGoalId = progress.goal.goalId
+                                    },
+                                    onEditGoalClick = { goal ->
+                                        editingSavingsGoal = goal
+                                        showSavingsGoalEditor = true
+                                    },
+                                    onToggleArchiveGoal = { goal ->
+                                        effectiveOnSetSavingsGoalArchived(goal.goalId, !goal.isArchived)
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .padding(horizontal = 16.dp)
+                                            .padding(bottom = 12.dp),
+                                )
+                            }
+
                             item(key = "recurring_bills_card") {
                                 PassbookRecurringBillsCard(
                                     summary = activePrecomputedAnalytics?.recurringBillsSummary ?: effectiveState.recurringBillsSummary,
@@ -1828,6 +1901,53 @@ fun PassbookScreen(
                     effectiveState.selectedAccountId?.let { activeAccountId ->
                         { onToggleAccountFilter(activeAccountId) }
                     },
+            )
+        }
+
+        if (showSavingsGoalEditor && !state.isFinanceLocked) {
+            val targetGoal = editingSavingsGoal
+            PassbookSavingsGoalEditorDialog(
+                existingGoal = targetGoal,
+                hideBalances = hideBalances,
+                referenceTimeMillis = effectiveState.referenceTimeMillis,
+                onDismiss = {
+                    showSavingsGoalEditor = false
+                    editingSavingsGoal = null
+                },
+                onSave = { name, targetPaise, targetDateMillis, note ->
+                    if (targetGoal == null) {
+                        effectiveOnCreateSavingsGoal(name, targetPaise, targetDateMillis, note)
+                    } else {
+                        effectiveOnUpdateSavingsGoal(targetGoal.goalId, name, targetPaise, targetDateMillis, note)
+                    }
+                },
+                onDelete =
+                    targetGoal?.let {
+                        { goalId ->
+                            effectiveOnDeleteSavingsGoal(goalId)
+                            if (contributingGoalId == goalId) {
+                                contributingGoalId = null
+                            }
+                        }
+                    },
+            )
+        }
+
+        val activeContributingProgress =
+            contributingGoalId?.let { goalId ->
+                effectiveState.savingsGoalProgresses.firstOrNull { it.goal.goalId == goalId }
+            }
+        if (activeContributingProgress != null && !state.isFinanceLocked) {
+            PassbookSavingsGoalContributionSheet(
+                progress = activeContributingProgress,
+                hideBalances = hideBalances,
+                onDismiss = { contributingGoalId = null },
+                onLogContribution = { goalId, amountPaise, note ->
+                    effectiveOnLogSavingsGoalContribution(goalId, amountPaise, note)
+                },
+                onDeleteContribution = { contributionId ->
+                    effectiveOnDeleteSavingsGoalContribution(contributionId)
+                },
             )
         }
 
