@@ -69,6 +69,30 @@ validate_staged_yaml() {
   fi
 }
 
+validate_staged_json() {
+  file_path="$1"
+  tmp_json="$(mktemp "${HOOK_TMP_DIR}/json.XXXXXX")"
+  if ! git show ":${file_path}" > "$tmp_json"; then
+    echo "[pre-commit] ERROR: Unable to read staged file '${file_path}'." >&2
+    return 1
+  fi
+
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import json' >/dev/null 2>&1; then
+    if ! python3 -m json.tool "$tmp_json" >/dev/null; then
+      echo "[pre-commit] ERROR: Invalid JSON syntax in staged file '${file_path}'." >&2
+      return 1
+    fi
+  elif command -v ruby >/dev/null 2>&1 && ruby -rjson -e 'exit 0' >/dev/null 2>&1; then
+    if ! ruby -rjson -e 'JSON.parse(File.read(ARGV[0]))' "$tmp_json"; then
+      echo "[pre-commit] ERROR: Invalid JSON syntax in staged file '${file_path}'." >&2
+      return 1
+    fi
+  else
+    echo "[pre-commit] ERROR: Cannot validate staged JSON '${file_path}': neither 'python3' (with stdlib json) nor 'ruby' (with stdlib json) is available." >&2
+    return 1
+  fi
+}
+
 validate_staged_bash() {
   file_path="$1"
   tmp_sh="$(mktemp "${HOOK_TMP_DIR}/bash.XXXXXX")"
@@ -140,12 +164,45 @@ verify_staged_action_pins() {
   "$pin_checker" "$staged_github_root"
 }
 
+verify_staged_branch_protection() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "[pre-commit] ERROR: Cannot verify staged branch-protection ruleset: 'python3' is not installed or not on PATH." >&2
+    return 1
+  fi
+
+  staged_bp_root="${HOOK_TMP_DIR}/staged-branch-protection-root"
+  mkdir -p "$staged_bp_root"
+
+  git ls-files --cached -- .github/rulesets .github/workflows/ci.yml | while IFS= read -r bp_file; do
+    [ -z "$bp_file" ] && continue
+    mkdir -p "${staged_bp_root}/$(dirname "$bp_file")"
+    if ! git show ":${bp_file}" > "${staged_bp_root}/${bp_file}"; then
+      echo "[pre-commit] ERROR: Unable to read staged branch-protection file '${bp_file}'." >&2
+      return 1
+    fi
+  done
+
+  if [ -n "$STAGED_EXISTING" ] && printf '%s\n' "$STAGED_EXISTING" | grep -Fxq 'scripts/ci/verify_branch_protection.sh'; then
+    bp_checker="${HOOK_TMP_DIR}/verify_branch_protection.sh"
+    materialize_staged_executable "scripts/ci/verify_branch_protection.sh" "$bp_checker"
+  else
+    bp_checker="${REPO_ROOT}/scripts/ci/verify_branch_protection.sh"
+  fi
+
+  echo "[pre-commit] Verifying default-branch protection ruleset on staged .github/ snapshot..."
+  "$bp_checker" "$staged_bp_root"
+}
+
 if [ -n "$STAGED_EXISTING" ]; then
   printf '%s\n' "$STAGED_EXISTING" | while IFS= read -r file; do
     case "$file" in
       .github/*.yml|.github/*.yaml)
         echo "[pre-commit] Validating YAML syntax: ${file}"
         validate_staged_yaml "$file"
+        ;;
+      .github/rulesets/*.json)
+        echo "[pre-commit] Validating JSON syntax: ${file}"
+        validate_staged_json "$file"
         ;;
       scripts/*.sh)
         echo "[pre-commit] Validating shell script syntax (bash -n): ${file}"
@@ -170,6 +227,10 @@ fi
 
 if printf '%s\n' "$STAGED_ALL" | grep -Eq '^(\.github/workflows/.*\.ya?ml|\.github/actions/.*|scripts/ci/verify_action_pins\.sh)$'; then
   verify_staged_action_pins
+fi
+
+if printf '%s\n' "$STAGED_ALL" | grep -Eq '^(\.github/rulesets/.*\.json|\.github/workflows/ci\.yml|scripts/ci/verify_branch_protection\.sh)$'; then
+  verify_staged_branch_protection
 fi
 
 if printf '%s\n' "$STAGED_ALL" | grep -Eq '(\.kt|\.java|\.gradle|\.gradle\.kts)$|^config/detekt/|^\.editorconfig$|^gradle/libs\.versions\.toml$|^gradle/verification-metadata\.xml$|^gradle\.properties$'; then

@@ -123,7 +123,7 @@ All changes in this repository must follow these rules:
   ./gradlew --dependency-verification=strict :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest
   ./scripts/ci/verify_restricted_onboarding.sh --flavor standard --mode both
   ```
-- Install and run the tracked local pre-commit hook (configures `git config core.hooksPath .githooks` and runs `gitleaks`, `.github/` YAML and commit-SHA pin validation on staged snapshots, staged shell script syntax and `--self-test` suites, and fast strict Gradle static guardrails including Detekt, Detekt baseline verification (`verifyDetektBaseline`), and Spotless for Kotlin/Java/Gradle/Detekt/EditorConfig/version-catalog/verification-metadata/gradle.properties changes):
+- Install and run the tracked local pre-commit hook (configures `git config core.hooksPath .githooks` and runs `gitleaks`, `.github/` YAML, `.github/rulesets/*.json` JSON, commit-SHA pin, and `verify_branch_protection.sh` branch-protection ruleset validation on staged snapshots, staged shell script syntax and `--self-test` suites, and fast strict Gradle static guardrails including Detekt, Detekt baseline verification (`verifyDetektBaseline`), and Spotless for Kotlin/Java/Gradle/Detekt/EditorConfig/version-catalog/verification-metadata/gradle.properties changes):
   ```bash
   ./gradlew installGitHooks
   ./.githooks/pre-commit
