@@ -58,6 +58,44 @@ internal fun resolveContactSafely(
     }.getOrNull()
 }
 
+private suspend fun dispatchDiscreetVaultNotificationSuspend(
+    request: InboundPostPersistenceRequest,
+    checkPrivacyFilter: Boolean,
+    notificationDispatcher: SmsNotificationDispatcher,
+    notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
+    isMuted: suspend () -> Boolean,
+) {
+    if (isMuted()) return
+    if (checkPrivacyFilter) {
+        val permitted =
+            notificationPrivacyFilterProvider?.let { provider ->
+                runCatchingNonCancellation {
+                    provider.invoke()?.let { filter ->
+                        filter.shouldPostDiscreetVaultNotification(
+                            threadId = request.threadId,
+                            senderAddress = request.senderAddress,
+                            providerMessageUri = request.messageUri.toString(),
+                            messageBody = request.previewText,
+                        )
+                    }
+                }.getOrNull()
+            } ?: false
+        if (!permitted) return
+    }
+    runCatchingNonCancellation {
+        notificationDispatcher.notifyDiscreetVaultMessageSuspend(
+            threadId = request.threadId,
+            sender = request.senderAddress,
+            messageUri = if (checkPrivacyFilter) request.messageUri else null,
+            messageBody = request.previewText,
+            routingOptions =
+                IncomingNotificationRoutingOptions(
+                    privacyFilterPreVerified = checkPrivacyFilter,
+                ),
+        )
+    }
+}
+
 internal sealed interface InboundPostPersistenceRequest {
     val messageUri: Uri
     val quarantineIdPrefix: String
@@ -233,10 +271,25 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
 
     suspend fun process(request: InboundPostPersistenceRequest) {
         val reconciliationReport = reconcileVaultSafelySuspend(request.messageUri)
-        val suppressedByVault =
+        val isTombstoneSuppressed =
+            reconciliationReport != null && reconciliationReport.suppressedTombstoneMatches > 0
+        val isNewlyAutoVaulted =
             reconciliationReport != null &&
-                (reconciliationReport.autoVaultedIncomingMessages > 0 || reconciliationReport.suppressedTombstoneMatches > 0)
-        if (!suppressedByVault) {
+                reconciliationReport.autoVaultedIncomingMessages > 0 &&
+                !isTombstoneSuppressed
+        val suppressedByVault = isTombstoneSuppressed || isNewlyAutoVaulted
+        val isMuted: suspend () -> Boolean = {
+            isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, request.threadId, request.senderAddress, isUserUnlocked)
+        }
+        if (isNewlyAutoVaulted) {
+            dispatchDiscreetVaultNotificationSuspend(
+                request = request,
+                checkPrivacyFilter = false,
+                notificationDispatcher = notificationDispatcher,
+                notificationPrivacyFilterProvider = notificationPrivacyFilterProvider,
+                isMuted = isMuted,
+            )
+        } else if (!suppressedByVault) {
             if (request is InboundSmsPostPersistenceRequest) {
                 matchTrai1909CarrierAckSafelySuspend(request)
             }
@@ -258,6 +311,14 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                         evaluation = dispatchResult.evaluation,
                     )
                 }
+            } else if (!isQuarantined) {
+                dispatchDiscreetVaultNotificationSuspend(
+                    request = request,
+                    checkPrivacyFilter = true,
+                    notificationDispatcher = notificationDispatcher,
+                    notificationPrivacyFilterProvider = notificationPrivacyFilterProvider,
+                    isMuted = isMuted,
+                )
             }
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
