@@ -99,11 +99,11 @@
     <string name="inbox_wallpaper_preview_incoming">Hey! Are we still on for dinner tonight?</string>
     <string name="inbox_wallpaper_preview_outgoing">Yes, see you at 7 PM!</string>
     <string name="inbox_wallpaper_choose_photo">Choose photo</string>
-    <string name="inbox_wallpaper_choose_photo_cd">Choose a custom photo from your device as chat wallpaper</string>
+    <string name="inbox_wallpaper_choose_photo_cd">Choose photo from your device as chat wallpaper</string>
     <string name="inbox_wallpaper_importing_photo">Importing photo…</string>
-    <string name="inbox_wallpaper_importing_photo_cd">Importing selected photo as chat wallpaper</string>
+    <string name="inbox_wallpaper_importing_photo_cd">Importing photo as chat wallpaper</string>
     <string name="inbox_wallpaper_reset_default">Reset to default</string>
-    <string name="inbox_wallpaper_reset_default_cd">Reset conversation wallpaper to default</string>
+    <string name="inbox_wallpaper_reset_default_cd">Reset to default conversation wallpaper</string>
     <string name="inbox_wallpaper_section_solids">Solids</string>
     <string name="inbox_wallpaper_section_gradients">Gradients</string>
     <string name="inbox_wallpaper_section_patterns">Patterns</string>

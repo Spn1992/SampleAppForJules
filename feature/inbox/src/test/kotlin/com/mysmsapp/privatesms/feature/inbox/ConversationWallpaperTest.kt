@@ -675,6 +675,83 @@ class ChatThemeColorPickerSheetAdaptiveScaleTest {
     }
 
     @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h900dp-xxhdpi", fontScale = 2.0f)
+    fun `dim controls header stacks cleanly without crushing or clipping percentage readout at 200 percent scale and 320dp`() {
+        renderWallpaperSheet(fontScale = 2.0f)
+
+        val labelNode =
+            composeRule
+                .onNodeWithTag("chat_wallpaper_dim_slider_label", useUnmergedTree = true)
+                .performScrollTo()
+                .assertIsDisplayed()
+        val percentNode =
+            composeRule
+                .onNodeWithTag("chat_wallpaper_dim_percent", useUnmergedTree = true)
+                .performScrollTo()
+                .assertIsDisplayed()
+
+        val labelBounds = labelNode.getUnclippedBoundsInRoot()
+        val percentBounds = percentNode.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected dim percentage to stack below dim label at 320dp / 200% scale, got label=$labelBounds percent=$percentBounds",
+            percentBounds.top >= labelBounds.bottom,
+        )
+        labelNode.assertNoVisualTextOverflow("Dim slider label")
+        percentNode.assertNoVisualTextOverflow("Dim percentage readout", requireSingleLine = true)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h900dp-xxhdpi")
+    fun `wallpaper picker buttons preserve visible labels in contentDescription and deduplicate importing indicator semantics`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var importing by mutableStateOf(false)
+        renderWallpaperSheet(fontScale = 1.0f, isImportingProvider = { importing })
+
+        val chooseVisible = context.getString(R.string.inbox_wallpaper_choose_photo)
+        val chooseCd = context.getString(R.string.inbox_wallpaper_choose_photo_cd)
+        val resetVisible = context.getString(R.string.inbox_wallpaper_reset_default)
+        val resetCd = context.getString(R.string.inbox_wallpaper_reset_default_cd)
+
+        val chooseButtonConfig = composeRule.onNodeWithTag("chat_wallpaper_choose_photo_button").fetchSemanticsNode().config
+        assertEquals(listOf(chooseCd), chooseButtonConfig[SemanticsProperties.ContentDescription])
+        assertTrue(
+            "Choose photo contentDescription must include visible label '$chooseVisible'",
+            chooseCd.contains(chooseVisible, ignoreCase = true),
+        )
+        assertFalse(SemanticsProperties.LiveRegion in chooseButtonConfig)
+
+        val resetButtonConfig = composeRule.onNodeWithTag("chat_wallpaper_reset_button").fetchSemanticsNode().config
+        assertEquals(listOf(resetCd), resetButtonConfig[SemanticsProperties.ContentDescription])
+        assertTrue(
+            "Reset contentDescription must include visible label '$resetVisible'",
+            resetCd.contains(resetVisible, ignoreCase = true),
+        )
+
+        importing = true
+        composeRule.waitForIdle()
+
+        val importingVisible = context.getString(R.string.inbox_wallpaper_importing_photo).trimEnd('…')
+        val importingCd = context.getString(R.string.inbox_wallpaper_importing_photo_cd)
+        val importingButtonConfig = composeRule.onNodeWithTag("chat_wallpaper_choose_photo_button").fetchSemanticsNode().config
+        assertEquals(listOf(importingCd), importingButtonConfig[SemanticsProperties.ContentDescription])
+        assertTrue(
+            "Importing photo contentDescription must include visible label '$importingVisible'",
+            importingCd.contains(importingVisible, ignoreCase = true),
+        )
+        assertEquals(LiveRegionMode.Polite, importingButtonConfig[SemanticsProperties.LiveRegion])
+
+        val indicatorConfig =
+            composeRule
+                .onNodeWithTag("chat_wallpaper_importing_photo_indicator", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .config
+        assertTrue(SemanticsProperties.HideFromAccessibility in indicatorConfig)
+        assertFalse(SemanticsProperties.ContentDescription in indicatorConfig)
+        assertFalse(SemanticsProperties.LiveRegion in indicatorConfig)
+    }
+
+    @Test
     @Config(sdk = [34], qualifiers = "w360dp-h900dp-xxhdpi")
     fun `theme picker preserves inline tabs action row and multi-column swatch grids at 100 percent scale and 360dp`() {
         renderWallpaperSheet(fontScale = 1.0f)
@@ -686,6 +763,15 @@ class ChatThemeColorPickerSheetAdaptiveScaleTest {
         val choosePhotoBounds = composeRule.onNodeWithTag("chat_wallpaper_choose_photo_button").getUnclippedBoundsInRoot()
         val resetBounds = composeRule.onNodeWithTag("chat_wallpaper_reset_button").getUnclippedBoundsInRoot()
         assertTrue("Expected side-by-side action buttons at 360dp / 1.0x", resetBounds.left >= choosePhotoBounds.right)
+
+        val dimLabelNode = composeRule.onNodeWithTag("chat_wallpaper_dim_slider_label", useUnmergedTree = true).performScrollTo()
+        val dimPercentNode = composeRule.onNodeWithTag("chat_wallpaper_dim_percent", useUnmergedTree = true).performScrollTo()
+        assertTrue(
+            "Expected side-by-side dim label and percentage at 360dp / 1.0x",
+            dimPercentNode.getUnclippedBoundsInRoot().left >= dimLabelNode.getUnclippedBoundsInRoot().right,
+        )
+        dimLabelNode.assertNoVisualTextOverflow("Dim slider label inline")
+        dimPercentNode.assertNoVisualTextOverflow("Dim percentage inline", requireSingleLine = true)
 
         val sandBounds = composeRule.onNodeWithTag("chat_wallpaper_solid_SAND").performScrollTo().getUnclippedBoundsInRoot()
         val sageBounds = composeRule.onNodeWithTag("chat_wallpaper_solid_SAGE").performScrollTo().getUnclippedBoundsInRoot()
@@ -704,7 +790,10 @@ class ChatThemeColorPickerSheetAdaptiveScaleTest {
         assertTrue("Expected 2-column pattern swatches at 360dp / 1.0x", linesBounds.left >= dotsBounds.right)
     }
 
-    private fun renderWallpaperSheet(fontScale: Float) {
+    private fun renderWallpaperSheet(
+        fontScale: Float,
+        isImportingProvider: () -> Boolean = { false },
+    ) {
         composeRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
@@ -719,6 +808,7 @@ class ChatThemeColorPickerSheetAdaptiveScaleTest {
                         onSelectWallpaper = {},
                         onChooseWallpaperPhoto = {},
                         onResetWallpaper = {},
+                        isImportingWallpaperPhoto = isImportingProvider(),
                         initialSection = ChatAppearanceSection.WALLPAPER,
                     )
                 }
@@ -763,7 +853,10 @@ class ChatThemeColorPickerSheetAdaptiveScaleTest {
             .assertNoVisualTextOverflow(labelTag)
     }
 
-    private fun SemanticsNodeInteraction.assertNoVisualTextOverflow(label: String) {
+    private fun SemanticsNodeInteraction.assertNoVisualTextOverflow(
+        label: String,
+        requireSingleLine: Boolean = false,
+    ) {
         val node = fetchSemanticsNode()
         val action = node.config[SemanticsActions.GetTextLayoutResult].action
         val results = mutableListOf<TextLayoutResult>()
@@ -772,6 +865,7 @@ class ChatThemeColorPickerSheetAdaptiveScaleTest {
         val hasClipping =
             results.any { result ->
                 result.didOverflowHeight ||
+                    (requireSingleLine && result.lineCount > 1) ||
                     (0 until result.lineCount).any { line ->
                         result.isLineEllipsized(line) || result.getLineRight(line) > result.size.width + 1f
                     }
