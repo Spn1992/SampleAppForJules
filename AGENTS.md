@@ -84,7 +84,7 @@ All changes in this repository must follow these rules:
   # Re-record golden baselines after an intentional Compose UI change (pass -ProborazziOnly=true or ROBORAZZI_ONLY=true to scope to screenshot test classes)
   ./gradlew --dependency-verification=strict -ProborazziOnly=true :feature:inbox:recordRoborazziDebug :feature:finance:recordRoborazziDebug :feature:settings:recordRoborazziStandardDebug --max-workers=2
   ```
-- Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, GitHub Actions commit-SHA pin verification, shell/hook/YAML syntax verification, JUnit XML step summary publisher, and CI cache pruning):
+- Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, GitHub Actions commit-SHA pin verification, shell/hook/YAML syntax verification, default-branch protection ruleset manifest & live drift auditing, JUnit XML step summary publisher, and CI cache pruning):
   ```bash
   ./scripts/ci/install_security_scanners.sh --self-test
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
@@ -92,9 +92,20 @@ All changes in this repository must follow these rules:
   ./scripts/ci/verify_action_pins.sh --self-test
   ./scripts/ci/verify_ci_syntax.sh
   ./scripts/ci/verify_ci_syntax.sh --self-test
+  ./scripts/ci/verify_branch_protection.sh
+  ./scripts/ci/verify_branch_protection.sh --self-test
   ./scripts/ci/publish_junit_summary.sh --self-test
   ./scripts/ci/prune_stale_caches.sh --self-test
   ```
+  - **Default-Branch Protection Ruleset & Live Drift Audit**: `.github/rulesets/default-branch-protection.json` is the versioned source of truth for the `~DEFAULT_BRANCH` (`feat/calculator-spa-10429529913694183197`) GitHub repository ruleset requiring the GitHub Actions `build-and-verify` gate (`integration_id: 15368`) with `strict_required_status_checks_policy: true`, blocking direct commits (`pull_request`), branch deletion (`deletion`), and force-pushes (`non_fast_forward`), while leaving PR-skipped jobs (`instrumented-sideload-matrix`, `build-offline-release-apk`) unrequired. Maintainers can audit live GitHub settings for drift (fail-closed) or apply the tracked policy with:
+    ```bash
+    # Audit live repository rulesets and allow_auto_merge against the tracked manifest (requires gh auth)
+    ./scripts/ci/verify_branch_protection.sh --live --repo Spn1992/SampleAppForJules
+
+    # Apply ruleset and enable auto-merge (requires repository admin permissions)
+    gh api --method POST repos/Spn1992/SampleAppForJules/rulesets --input .github/rulesets/default-branch-protection.json
+    gh api --method PATCH repos/Spn1992/SampleAppForJules -F allow_auto_merge=true
+    ```
 - Refresh `gradle/verification-metadata.xml` SHA-256 checksums after updating dependencies in `gradle/libs.versions.toml` (or trigger `.github/workflows/refresh-gradle-verification.yml` via `workflow_dispatch` with the Dependabot `pr_number`):
   ```bash
   ./scripts/ci/refresh_verification_metadata.sh --max-workers=2

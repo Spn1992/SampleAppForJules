@@ -151,6 +151,7 @@ if [ -n "$STAGED_EXISTING" ]; then
         echo "[pre-commit] Validating shell script syntax (bash -n): ${file}"
         validate_staged_bash "$file"
         if [ "$file" = "scripts/ci/verify_action_pins.sh" ] || \
+           [ "$file" = "scripts/ci/verify_branch_protection.sh" ] || \
            [ "$file" = "scripts/ci/verify_restricted_onboarding.sh" ] || \
            [ "$file" = "scripts/ci/install_security_scanners.sh" ] || \
            [ "$file" = "scripts/ci/verify_ci_syntax.sh" ] || \

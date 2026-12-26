@@ -75,6 +75,12 @@ jobs:
           chmod +x scripts/ci/prune_stale_caches.sh
           ./scripts/ci/prune_stale_caches.sh --self-test
 
+      - name: Verify default-branch protection ruleset manifest and script self-test
+        run: |
+          chmod +x scripts/ci/verify_branch_protection.sh
+          ./scripts/ci/verify_branch_protection.sh
+          ./scripts/ci/verify_branch_protection.sh --self-test
+
   build-debug-apks:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest

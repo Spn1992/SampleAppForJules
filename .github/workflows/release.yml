@@ -169,6 +169,13 @@ jobs:
           chmod +x scripts/ci/prune_stale_caches.sh
           ./scripts/ci/prune_stale_caches.sh --self-test
 
+      - name: Verify default-branch protection ruleset manifest and script self-test
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci/verify_branch_protection.sh
+          ./scripts/ci/verify_branch_protection.sh
+          ./scripts/ci/verify_branch_protection.sh --self-test
+
   verify-unit-tests:
     name: Verify Unit Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
