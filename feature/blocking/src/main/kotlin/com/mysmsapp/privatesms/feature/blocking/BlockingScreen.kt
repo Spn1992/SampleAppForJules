@@ -587,7 +587,6 @@ fun BlockingScreen(
             activeOverlay = state.activeOverlay,
             isQuarantinedSenderBlocked = state::isQuarantinedSenderBlocked,
             report1909HistoryState = state.report1909HistoryState,
-            filteredReport1909History = state.filteredReport1909History,
             report1909HistoryFilterQuery = state.report1909HistoryFilterQuery,
             onDraftRuleKindSelected = handleDraftRuleKindSelected,
             onDraftPatternChanged = onDraftPatternChanged,
@@ -635,7 +634,6 @@ private fun BlockingOverlays(
     activeOverlay: BlockingOverlayState,
     isQuarantinedSenderBlocked: (QuarantinedMessageItem) -> Boolean,
     report1909HistoryState: Report1909HistoryContentState,
-    filteredReport1909History: List<Trai1909ReportItem>,
     report1909HistoryFilterQuery: String,
     onDraftRuleKindSelected: (BlockingRuleKind) -> Unit,
     onDraftPatternChanged: (String) -> Unit,
@@ -787,10 +785,14 @@ private fun BlockingOverlays(
         }
 
         is BlockingOverlayState.Report1909History -> {
+            val filteredReports =
+                remember(report1909HistoryState, report1909HistoryFilterQuery) {
+                    filterReport1909HistoryState(report1909HistoryState, report1909HistoryFilterQuery)
+                }
             Report1909HistoryOverlay(
                 overlay = activeOverlay,
                 historyState = report1909HistoryState,
-                filteredReports = filteredReport1909History,
+                filteredReports = filteredReports,
                 filterQuery = report1909HistoryFilterQuery,
                 onDismissStatusBanner = onDismissReport1909HistoryStatusBanner,
                 onRetryLoad = onRetryReport1909HistoryLoad,
@@ -804,6 +806,18 @@ private fun BlockingOverlays(
                 onDismiss = onDismissReport1909History,
             )
         }
+    }
+}
+
+private fun filterReport1909HistoryState(
+    historyState: Report1909HistoryContentState,
+    query: String,
+): List<Trai1909ReportItem> {
+    val reports = (historyState as? Report1909HistoryContentState.Populated)?.reports
+    return if (reports.isNullOrEmpty()) {
+        emptyList()
+    } else {
+        filterTrai1909Reports(reports, query)
     }
 }
 
@@ -1421,11 +1435,16 @@ private fun BlockRulesTabContent(
 ) {
     val resolvedTrustedSenderError =
         state.trustedSenderInputErrorRes?.resolve() ?: state.trustedSenderInputError
+    val effectiveSpamStats =
+        remember(state.spamStats, state.contentState, state.quarantinedState) {
+            state.effectiveSpamStats
+        }
 
     when (val content = state.contentState) {
         BlockingContentState.Loading -> {
             BlockRulesScrollableStateContainer(
                 state = state,
+                effectiveSpamStats = effectiveSpamStats,
                 onSelectRuleKindFilter = onSelectRuleKindFilter,
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                 onRequestContactsPermission = onRequestContactsPermission,
@@ -1446,6 +1465,7 @@ private fun BlockRulesTabContent(
         is BlockingContentState.Error -> {
             BlockRulesScrollableStateContainer(
                 state = state,
+                effectiveSpamStats = effectiveSpamStats,
                 onSelectRuleKindFilter = onSelectRuleKindFilter,
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                 onRequestContactsPermission = onRequestContactsPermission,
@@ -1470,6 +1490,7 @@ private fun BlockRulesTabContent(
         BlockingContentState.Empty -> {
             BlockRulesScrollableStateContainer(
                 state = state,
+                effectiveSpamStats = effectiveSpamStats,
                 onSelectRuleKindFilter = onSelectRuleKindFilter,
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                 onRequestContactsPermission = onRequestContactsPermission,
@@ -1501,6 +1522,7 @@ private fun BlockRulesTabContent(
             val filterLabel = stringResource(content.activeFilter.labelRes).lowercase(locale)
             BlockRulesScrollableStateContainer(
                 state = state,
+                effectiveSpamStats = effectiveSpamStats,
                 onSelectRuleKindFilter = onSelectRuleKindFilter,
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                 onRequestContactsPermission = onRequestContactsPermission,
@@ -1557,6 +1579,7 @@ private fun BlockRulesTabContent(
                 ) {
                     BlockRulesHeaderSection(
                         state = state,
+                        effectiveSpamStats = effectiveSpamStats,
                         onSelectRuleKindFilter = onSelectRuleKindFilter,
                         onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                         onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
@@ -1571,7 +1594,7 @@ private fun BlockRulesTabContent(
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         BlockRuleCard(
                             rule = rule,
-                            hitCount = state.effectiveSpamStats.ruleHitCounts[rule.ruleId] ?: 0,
+                            hitCount = effectiveSpamStats.ruleHitCounts[rule.ruleId] ?: 0,
                             onToggleEnabled = { enabled -> onToggleRuleEnabled(rule.ruleId, enabled) },
                             onEditClick = { onEditRule(rule) },
                             onRemoveClick = { onRemoveRule(rule) },

@@ -321,8 +321,9 @@ data class BlockingUiState(
     val report1909History: List<Trai1909ReportItem>
         get() = (report1909HistoryState as? Report1909HistoryContentState.Populated)?.reports.orEmpty()
 
-    val filteredReport1909History: List<Trai1909ReportItem>
-        get() = filterTrai1909Reports(report1909History, report1909HistoryFilterQuery)
+    val filteredReport1909History: List<Trai1909ReportItem> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        filterTrai1909Reports(report1909History, report1909HistoryFilterQuery)
+    }
 
     val effectiveFilterKind: BlockingRuleKind?
         get() = selectedRuleKindFilter ?: selectedFilter?.let(BlockingRuleKind::fromBlockRuleType)
@@ -330,12 +331,12 @@ data class BlockingUiState(
     val hasActiveQuarantineFilters: Boolean
         get() = quarantineSearchQuery.isNotBlank() || selectedQuarantineReasonFilter != QuarantineReasonFilter.ALL
 
-    val effectiveSpamStats: SpamProtectionStats
-        get() =
-            spamStats ?: computeSpamProtectionStats(
-                rules = (contentState as? BlockingContentState.Populated)?.rules.orEmpty(),
-                quarantinedMessages = (quarantinedState as? QuarantinedContentState.Populated)?.messages.orEmpty(),
-            )
+    val effectiveSpamStats: SpamProtectionStats by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        spamStats ?: computeSpamProtectionStats(
+            rules = (contentState as? BlockingContentState.Populated)?.rules.orEmpty(),
+            quarantinedMessages = (quarantinedState as? QuarantinedContentState.Populated)?.messages.orEmpty(),
+        )
+    }
 }
 
 @HiltViewModel

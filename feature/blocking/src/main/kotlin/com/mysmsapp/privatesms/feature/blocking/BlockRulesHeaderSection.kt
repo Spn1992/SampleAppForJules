@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMod
 @Composable
 internal fun BlockRulesHeaderSection(
     state: BlockingUiState,
+    effectiveSpamStats: SpamProtectionStats = state.effectiveSpamStats,
     onSelectRuleKindFilter: (BlockingRuleKind?) -> Unit,
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit,
     onRequestContactsPermission: () -> Unit = {},
@@ -77,7 +78,7 @@ internal fun BlockRulesHeaderSection(
 
         if (state.contentState !is BlockingContentState.Error) {
             SpamProtectionSummaryCard(
-                stats = state.effectiveSpamStats,
+                stats = effectiveSpamStats,
             )
             UnknownSenderQuarantineCard(
                 mode = state.unknownSenderQuarantineMode,
@@ -134,6 +135,7 @@ internal fun BlockRulesHeaderSection(
 @Composable
 internal fun BlockRulesScrollableStateContainer(
     state: BlockingUiState,
+    effectiveSpamStats: SpamProtectionStats = state.effectiveSpamStats,
     onSelectRuleKindFilter: (BlockingRuleKind?) -> Unit,
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit,
     onRequestContactsPermission: () -> Unit = {},
@@ -150,6 +152,7 @@ internal fun BlockRulesScrollableStateContainer(
     ) {
         BlockRulesHeaderSection(
             state = state,
+            effectiveSpamStats = effectiveSpamStats,
             onSelectRuleKindFilter = onSelectRuleKindFilter,
             onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
             onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
