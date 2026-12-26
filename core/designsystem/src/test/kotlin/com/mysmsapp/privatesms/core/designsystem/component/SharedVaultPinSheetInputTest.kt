@@ -8,6 +8,9 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.input.InputMode
@@ -29,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -393,6 +397,89 @@ class SharedVaultPinSheetInputTest {
 
         assertEquals(1, closeCount)
         assertEquals(0, submitCount)
+    }
+
+    @Test
+    fun secureTextInputMode_invalidPasteAndValidRecovery_updatesErrorSemantics() {
+        composeRule.setContent {
+            MySmsTheme {
+                SharedVaultPinSheet(
+                    isPinConfigured = true,
+                    remainingThrottleSeconds = 0L,
+                    errorMessage = null,
+                    isBusy = false,
+                    onClose = {},
+                    onRequestBiometricUnlock = {},
+                    onRequestDeviceLockRecovery = {},
+                    onSubmitPinForUnlock = {},
+                    onConfigureNewPin = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_pin_input_mode_toggle_btn").performClick()
+        composeRule.waitForIdle()
+
+        val secureField = composeRule.onNodeWithTag("vault_pin_secure_text_field")
+        secureField.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+
+        secureField.performTextInput("12ab56")
+        composeRule.waitForIdle()
+
+        secureField.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.Error,
+                "Enter 4 to 8 digits (0–9 only).",
+            ),
+        )
+
+        secureField.performTextClearance()
+        secureField.performTextInput("1234")
+        composeRule.waitForIdle()
+
+        secureField.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+    }
+
+    @Test
+    fun secureTextInputMode_callerSuppliedErrorMessage_setsAndClearsErrorSemantics() {
+        var errorMessage by mutableStateOf<String?>("Incorrect PIN. Try again.")
+
+        composeRule.setContent {
+            MySmsTheme {
+                SharedVaultPinSheet(
+                    isPinConfigured = true,
+                    remainingThrottleSeconds = 0L,
+                    errorMessage = errorMessage,
+                    isBusy = false,
+                    onClose = {},
+                    onRequestBiometricUnlock = {},
+                    onRequestDeviceLockRecovery = {},
+                    onSubmitPinForUnlock = {},
+                    onConfigureNewPin = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_pin_input_mode_toggle_btn").performClick()
+        composeRule.waitForIdle()
+
+        val secureField = composeRule.onNodeWithTag("vault_pin_secure_text_field")
+        secureField.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.Error,
+                "Incorrect PIN. Try again.",
+            ),
+        )
+
+        composeRule.runOnIdle { errorMessage = "   " }
+        composeRule.waitForIdle()
+        secureField.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+
+        composeRule.runOnIdle { errorMessage = null }
+        composeRule.waitForIdle()
+        secureField.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
     }
 
     private fun saveRootScreenshot(outputFile: File) {
