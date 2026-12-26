@@ -53,7 +53,21 @@ class WaveN709MerchantBudgetScopeTest {
     @Test
     fun `PassbookMonthlyBudgetDao persists recurring and month-only MERCHANT scopes without schema bump`() =
         runBlocking {
-            assertEquals(55, db.openHelper.readableDatabase.version)
+            val readableDb = db.openHelper.readableDatabase
+            assertTrue(readableDb.version >= 55)
+
+            val columns =
+                readableDb.query("PRAGMA table_info(passbook_monthly_budgets)").use { cursor ->
+                    buildSet {
+                        val nameIndex = cursor.getColumnIndexOrThrow("name")
+                        while (cursor.moveToNext()) {
+                            add(cursor.getString(nameIndex))
+                        }
+                    }
+                }
+            assertTrue("scope_key" in columns)
+            assertTrue("year_month" in columns)
+            assertTrue(columns.none { it.contains("merchant", ignoreCase = true) })
 
             val dao = db.passbookMonthlyBudgetDao()
             val scopeKey = PassbookMonthlyBudgetEntity.merchantScopeKey("Swiggy")
