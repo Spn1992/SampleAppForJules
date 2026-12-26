@@ -562,3 +562,196 @@ class ConversationLinksAndTopBarActionsTest {
         )
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ConversationOptionsMarkUnreadTest {
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val appContext = ApplicationProvider.getApplicationContext<Context>()
+                val shadowPm = Shadows.shadowOf(appContext.packageManager)
+                val info =
+                    ActivityInfo().apply {
+                        packageName = appContext.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                shadowPm.addOrUpdateActivity(info)
+                assertTrue(ComponentName(appContext, ComponentActivity::class.java).className.isNotEmpty())
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `options sheet renders Mark as unread for eligible thread and invokes unread callback and back exit`() {
+        var markedUnread = false
+        var exited = false
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = listOf(sampleMessage("m1", "+919820144510", "Please reply later")),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isSmsRoleHeld = true,
+                isVaultOwnedThread = false,
+                actionBridge = createMarkUnreadBridge(onMarkThreadAsUnread = { markedUnread = true }),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = state,
+                        onBackClick = { exited = true },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule
+            .onNodeWithTag("conversation_menu_mark_unread")
+            .assertIsDisplayed()
+            .performClick()
+
+        assertTrue(markedUnread)
+        assertTrue(exited)
+    }
+
+    @Test
+    fun `options sheet hides Mark as unread for vault-owned threads`() {
+        val vaultState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = listOf(sampleMessage("m1", "+919820144510", "Vault message")),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isSmsRoleHeld = true,
+                isVaultOwnedThread = true,
+                actionBridge = createMarkUnreadBridge(onMarkThreadAsUnread = {}),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(state = vaultState)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_mark_unread").assertDoesNotExist()
+    }
+
+    @Test
+    fun `options sheet hides Mark as unread when default SMS role is not held`() {
+        val nonDefaultState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = listOf(sampleMessage("m1", "+919820144510", "Read-only thread")),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isSmsRoleHeld = false,
+                isVaultOwnedThread = false,
+                actionBridge = createMarkUnreadBridge(onMarkThreadAsUnread = {}),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(state = nonDefaultState)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_mark_unread").assertDoesNotExist()
+    }
+
+    @Test
+    fun `options sheet hides Mark as unread when thread has no messages`() {
+        val emptyState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = emptyList(),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isSmsRoleHeld = true,
+                isVaultOwnedThread = false,
+                actionBridge = createMarkUnreadBridge(onMarkThreadAsUnread = {}),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(state = emptyState)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_mark_unread").assertDoesNotExist()
+    }
+
+    private fun createMarkUnreadBridge(onMarkThreadAsUnread: () -> Unit): ConversationActionBridge =
+        ConversationActionBridge(
+            onToggleMuteChat = {},
+            onSelectNotificationMode = {},
+            onSnoozeChat = {},
+            onClearChatSnooze = {},
+            onScheduleRemindMe = { _, _ -> },
+            onReportNotSpam = {},
+            onEmptySpam = {},
+            onSetCustomScheduleEpochMillis = {},
+            onEditScheduledMessage = { _, _, _ -> },
+            onSendScheduledMessageNow = {},
+            onCancelScheduledMessage = {},
+            onSelectChatThemeColor = {},
+            onMarkThreadAsUnread = onMarkThreadAsUnread,
+        )
+
+    private fun sampleMessage(
+        id: String,
+        sender: String,
+        body: String,
+    ): EvaluatedSmsMessage {
+        val header = TraiHeaderParser.parse(sender)
+        return EvaluatedSmsMessage(
+            sms =
+                IncomingSms(
+                    messageId = id,
+                    sender = sender,
+                    body = body,
+                    timestampEpochMs = 1_700_000_000_000L,
+                    formattedTime = "10:15 AM",
+                ),
+            decision =
+                ClassificationDecision(
+                    messageId = id,
+                    category = SmsCategory.PERSONAL,
+                    labels = emptySet(),
+                    transactionScore = 0.0,
+                    promotionScore = 0.0,
+                    confidence = 1.0,
+                    traiHeader = header,
+                    normalizedTemplateHash = "tpl-$id",
+                    winningRuleId = "rule-personal",
+                    rulePackVersion = "1.0",
+                    whyIsThisHere =
+                        WhyIsThisHereInfo(
+                            traiSuffix = header.suffix,
+                            traiSignalSummary = "Personal conversation.",
+                            traiPriorWeight = 0.0,
+                            winningRuleId = "rule-personal",
+                            winningSignalSummary = "Personal message.",
+                            compactCardSummary = "Personal message",
+                            passbookNote = "Not a financial transaction.",
+                        ),
+                ),
+            financialTransaction = null,
+        )
+    }
+}

@@ -423,6 +423,7 @@ class ConversationActionBridge(
     val onReorderQuickReplyTemplate: ((Int, Int) -> Unit)? = null,
     val onResetQuickReplyTemplates: (() -> Unit)? = null,
     val onSelectConversationSignatureOverride: ((ConversationSignatureOverride) -> Unit)? = null,
+    val onMarkThreadAsUnread: (() -> Unit)? = null,
 )
 
 data class SubjectRemovalUndoEvent(
@@ -2790,6 +2791,15 @@ fun ConversationMoveRuleScreen(
                                     },
                                 conversationSignatureOverride = signatureOverrideController.effectiveOverride,
                                 onOpenSignatureOverrideSheet = signatureOverrideController.openSheet,
+                                onMarkAsUnread =
+                                    if (state.isSmsRoleHeld && !state.isVaultOwnedThread && state.messages.isNotEmpty()) {
+                                        {
+                                            state.actionBridge?.onMarkThreadAsUnread?.invoke()
+                                            onBackClick()
+                                        }
+                                    } else {
+                                        null
+                                    },
                             ),
                     )
                 }
@@ -5091,6 +5101,7 @@ internal data class ConversationTopBarTriageActions(
     val onOpenAutoDeleteTimerSheet: (() -> Unit)? = null,
     val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     val onOpenSignatureOverrideSheet: (() -> Unit)? = null,
+    val onMarkAsUnread: (() -> Unit)? = null,
 )
 
 @Composable

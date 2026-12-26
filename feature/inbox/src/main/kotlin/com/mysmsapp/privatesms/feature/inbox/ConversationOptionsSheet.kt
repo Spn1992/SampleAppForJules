@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
@@ -277,6 +278,17 @@ private fun ConversationOptionsThreadActionsSection(
     ConversationOptionsSectionHeader(
         title = stringResource(R.string.inbox_options_section_thread),
     )
+    triageActions.onMarkAsUnread?.let { onMarkAsUnread ->
+        ConversationOptionsActionRow(
+            label = stringResource(R.string.inbox_menu_mark_unread),
+            icon = Icons.Outlined.MarkEmailUnread,
+            testTag = "conversation_menu_mark_unread",
+            onClick = {
+                onDismiss()
+                onMarkAsUnread()
+            },
+        )
+    }
     ConversationOptionsActionRow(
         label =
             if (triageActions.isMuted) {
