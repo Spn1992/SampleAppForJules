@@ -222,6 +222,62 @@ class WaveN643ComposeQuickReplyManagerTest {
         composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_STRIP).assertDoesNotExist()
     }
 
+    @Test
+    fun composeInlineManager_surfacesPersistenceErrorWithRetryAndRecovers() {
+        val dao = FakeComposeMetadataDao()
+        val viewModel = buildViewModel(dao)
+
+        composeRule.setContent {
+            val uiState by viewModel.uiState.collectAsState()
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = uiState,
+                    onRecipientsChanged = viewModel::onRecipientsChanged,
+                    onBodyChanged = viewModel::onBodyChanged,
+                    onSendClick = viewModel::onSendClicked,
+                    onBackClick = {},
+                    onInsertQuickReplyTemplate = viewModel::onInsertQuickReplyTemplate,
+                    onAddQuickReplyTemplate = viewModel::onAddQuickReplyTemplate,
+                    onEditQuickReplyTemplate = viewModel::onEditQuickReplyTemplate,
+                    onDeleteQuickReplyTemplate = viewModel::onDeleteQuickReplyTemplate,
+                    onReorderQuickReplyTemplate = viewModel::onReorderQuickReplyTemplate,
+                    onResetQuickReplyTemplates = viewModel::onResetQuickReplyTemplatesToDefaults,
+                    onRetryQuickReplyMutation = viewModel::onRetryQuickReplyMutation,
+                    onDismissQuickReplyError = viewModel::onDismissQuickReplyError,
+                )
+            }
+        }
+
+        // Open strip and verify pinned Manage chip is immediately visible without horizontal scrolling
+        composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_TOGGLE_BUTTON).performClick()
+        composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_MANAGE_CHIP).assertIsDisplayed().performClick()
+
+        // Simulate store failure on add
+        dao.failNextWrite = IllegalStateException("Disk full")
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ADD_BUTTON).performClick()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DIALOG_INPUT).performTextInput("Saved after retry")
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DIALOG_SAVE_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // Previous list preserved and inline error banner with Retry displayed
+        assertEquals(
+            false,
+            viewModel.uiState.value.quickReplyTemplates
+                .contains("Saved after retry"),
+        )
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ERROR_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ERROR_RETRY_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Retry succeeds and clears error banner
+        assertEquals(
+            true,
+            viewModel.uiState.value.quickReplyTemplates
+                .contains("Saved after retry"),
+        )
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ERROR_BANNER).assertDoesNotExist()
+    }
+
     private fun buildViewModel(dao: AppMetadataDao): ComposeViewModel {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val roleController =
@@ -309,6 +365,7 @@ class WaveN643ComposeQuickReplyManagerTest {
 
     private class FakeComposeMetadataDao(
         initial: Map<String, AppMetadataEntity> = emptyMap(),
+        var failNextWrite: Throwable? = null,
     ) : AppMetadataDao {
         private val entries = MutableStateFlow(initial)
 
@@ -317,10 +374,18 @@ class WaveN643ComposeQuickReplyManagerTest {
         override suspend fun getByKey(key: String): AppMetadataEntity? = entries.value[key]
 
         override suspend fun upsert(entity: AppMetadataEntity) {
+            failNextWrite?.let { error ->
+                failNextWrite = null
+                throw error
+            }
             entries.value = entries.value + (entity.metadataKey to entity)
         }
 
         override suspend fun deleteByKey(key: String) {
+            failNextWrite?.let { error ->
+                failNextWrite = null
+                throw error
+            }
             entries.value = entries.value - key
         }
     }

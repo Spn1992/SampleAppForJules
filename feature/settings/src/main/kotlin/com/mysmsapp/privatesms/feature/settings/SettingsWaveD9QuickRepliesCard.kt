@@ -39,7 +39,11 @@ private val SettingsQuickReplyManagerTags =
     QuickReplyManagerTags(
         emptyState = null,
         addButton = SettingsWaveD9TestTags.QUICK_REPLIES_ADD_BUTTON,
+        capacityHint = SettingsWaveD9TestTags.QUICK_REPLIES_CAPACITY_HINT,
         resetButton = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_BUTTON,
+        errorBanner = SettingsWaveD9TestTags.QUICK_REPLIES_ERROR_BANNER,
+        errorRetryButton = SettingsWaveD9TestTags.QUICK_REPLIES_ERROR_RETRY_BUTTON,
+        errorDismissButton = SettingsWaveD9TestTags.QUICK_REPLIES_ERROR_DISMISS_BUTTON,
         dialogInput = SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_INPUT,
         dialogSaveButton = SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_SAVE_BUTTON,
         dialogCancelButton = SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_CANCEL_BUTTON,
@@ -97,6 +101,13 @@ private fun settingsQuickReplyManagerCopy(): QuickReplyManagerCopy =
         discardBody = stringResource(R.string.settings_discard_changes_body),
         discardConfirmCta = stringResource(R.string.settings_discard_changes_confirm_cta),
         discardKeepCta = stringResource(R.string.settings_discard_changes_keep_cta),
+        capacityHint =
+            stringResource(
+                DesignSystemR.string.quick_reply_manager_capacity_hint,
+                CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
+            ),
+        retryCta = stringResource(DesignSystemR.string.quick_reply_manager_retry_cta),
+        dismissCta = stringResource(DesignSystemR.string.quick_reply_manager_dismiss_cta),
     )
 
 @Composable
@@ -112,6 +123,9 @@ internal fun SettingsCustomQuickRepliesCard(
     showCollapseToggle: Boolean = !initialExpanded,
     showTitle: Boolean = true,
     onReorderQuickReply: ((fromIndex: Int, toIndex: Int) -> Unit)? = null,
+    quickReplyErrorMessage: String? = null,
+    onRetryQuickReplyMutation: (() -> Unit)? = null,
+    onDismissQuickReplyError: (() -> Unit)? = null,
 ) {
     val effectiveOnReorderQuickReply = onReorderQuickReply ?: LocalSettingsQuickReplyReorderHandler.current
     var isManagerExpanded by remember(initialExpanded) { mutableStateOf(initialExpanded) }
@@ -191,6 +205,9 @@ internal fun SettingsCustomQuickRepliesCard(
                     rowContentSpacing = 2.dp,
                     templateListSpacing = 12.dp,
                     emptyStateTextStyle = MaterialTheme.typography.bodySmall,
+                    errorMessage = quickReplyErrorMessage,
+                    onRetryError = onRetryQuickReplyMutation,
+                    onDismissError = onDismissQuickReplyError,
                 )
             }
         }

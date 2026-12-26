@@ -53,6 +53,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,6 +69,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -88,6 +90,7 @@ import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
@@ -786,6 +789,8 @@ fun SettingsRoute(
             onEditQuickReply = viewModel::onEditQuickReply,
             onDeleteQuickReply = viewModel::onDeleteQuickReply,
             onResetQuickRepliesToDefaults = viewModel::onResetQuickRepliesToDefaults,
+            onRetryQuickReplyMutation = viewModel::onRetryQuickReplyMutation,
+            onDismissQuickReplyError = viewModel::onDismissQuickReplyError,
             onSelectInboxPreviewLineDensity = viewModel::onSelectInboxPreviewLineDensity,
             onSelectInboxSortMode = viewModel::onSelectInboxSortMode,
             onToggleShowIphoneReactionsAsEmoji = viewModel::onToggleShowIphoneReactionsAsEmoji,
@@ -957,6 +962,8 @@ fun SettingsScreen(
     onEditQuickReply: (index: Int, newText: String) -> Unit = { _, _ -> },
     onDeleteQuickReply: (index: Int) -> Unit = {},
     onResetQuickRepliesToDefaults: () -> Unit = {},
+    onRetryQuickReplyMutation: (() -> Unit)? = null,
+    onDismissQuickReplyError: (() -> Unit)? = null,
     onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit = {},
     onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit = {},
@@ -975,6 +982,7 @@ fun SettingsScreen(
     onSnackbarEventConsumed: (Long) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val accessibilityManager = LocalAccessibilityManager.current
     val latestOnSnackbarEventConsumed by rememberUpdatedState(onSnackbarEventConsumed)
     LaunchedEffect(uiState.snackbarEvent?.id) {
         val event = uiState.snackbarEvent ?: return@LaunchedEffect
@@ -982,7 +990,20 @@ fun SettingsScreen(
         try {
             if (message != null) {
                 snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar(message)
+                if (event.actionLabel != null && event.onAction != null) {
+                    val result =
+                        showAccessibleActionSnackbar(
+                            snackbarHostState = snackbarHostState,
+                            accessibilityManager = accessibilityManager,
+                            message = message,
+                            actionLabel = event.actionLabel,
+                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        event.onAction.invoke()
+                    }
+                } else {
+                    snackbarHostState.showSnackbar(message)
+                }
             }
         } finally {
             latestOnSnackbarEventConsumed(event.id)
@@ -1607,6 +1628,9 @@ fun SettingsScreen(
                             onResetQuickRepliesToDefaults = onResetQuickRepliesToDefaults,
                             initialExpanded = true,
                             showTitle = false,
+                            quickReplyErrorMessage = uiState.quickReplyErrorMessage,
+                            onRetryQuickReplyMutation = onRetryQuickReplyMutation,
+                            onDismissQuickReplyError = onDismissQuickReplyError,
                         )
                     }
                 }

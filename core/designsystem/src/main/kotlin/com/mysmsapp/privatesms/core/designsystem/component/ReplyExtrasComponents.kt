@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Draw
@@ -145,39 +146,51 @@ fun QuickReplyTemplateStrip(
     onManageTemplates: (() -> Unit)? = null,
     manageChipTestTag: String = "${stripTestTag}_manage",
     manageChipLabel: String = stringResource(R.string.quick_reply_manage_chip_label),
+    templatesRowTestTag: String = "${stripTestTag}_templates",
 ) {
     if (templates.isEmpty() && onManageTemplates == null) return
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .testTag(stripTestTag),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
-        templates.forEachIndexed { index, template ->
-            AssistChip(
-                onClick = { onSelectTemplate(template) },
-                label = {
-                    Text(
-                        text = template,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                border =
-                    AssistChipDefaults.assistChipBorder(
-                        enabled = true,
-                        borderColor = controlBorder,
-                        borderWidth = 1.dp,
-                    ),
+        if (templates.isNotEmpty()) {
+            Row(
                 modifier =
                     Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(chipTestTag(index)),
-            )
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .testTag(templatesRowTestTag),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                templates.forEachIndexed { index, template ->
+                    AssistChip(
+                        onClick = { onSelectTemplate(template) },
+                        label = {
+                            Text(
+                                text = template,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        border =
+                            AssistChipDefaults.assistChipBorder(
+                                enabled = true,
+                                borderColor = controlBorder,
+                                borderWidth = 1.dp,
+                            ),
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(chipTestTag(index)),
+                    )
+                }
+            }
         }
         if (onManageTemplates != null) {
             val manageChipCd = stringResource(R.string.quick_reply_manage_chip_cd)
@@ -205,7 +218,7 @@ fun QuickReplyTemplateStrip(
                     ),
                 modifier =
                     Modifier
-                        .heightIn(min = 48.dp)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .semantics { contentDescription = manageChipCd }
                         .testTag(manageChipTestTag),
             )
