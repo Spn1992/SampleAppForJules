@@ -44,7 +44,7 @@ fun AdaptiveHeaderRow(
         if (reflow) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(verticalSpacing),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
@@ -98,7 +98,7 @@ fun AdaptiveKeyValueRow(
         if (reflow) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(verticalSpacing),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {

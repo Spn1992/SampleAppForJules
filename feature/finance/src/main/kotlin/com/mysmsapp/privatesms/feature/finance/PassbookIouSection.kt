@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -51,6 +53,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractive
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.TransactionDirection
@@ -649,7 +652,8 @@ internal fun PassbookIouEditorDialog(
     }
     val initialNote = existingEntry?.note.orEmpty()
     var noteInput by remember(existingEntry?.iouId) { mutableStateOf(initialNote) }
-    var errorMessage by remember(existingEntry?.iouId) { mutableStateOf<String?>(null) }
+    var counterpartyError by remember(existingEntry?.iouId) { mutableStateOf<String?>(null) }
+    var amountError by remember(existingEntry?.iouId) { mutableStateOf<String?>(null) }
     var showDatePicker by remember(existingEntry?.iouId) { mutableStateOf(false) }
     var showDeleteConfirm by remember(existingEntry?.iouId) { mutableStateOf(false) }
     var showDiscardConfirm by remember(existingEntry?.iouId) { mutableStateOf(false) }
@@ -729,10 +733,12 @@ internal fun PassbookIouEditorDialog(
                 value = counterpartyInput,
                 onValueChange = {
                     counterpartyInput = it
-                    errorMessage = null
+                    counterpartyError = null
                 },
                 label = stringResource(R.string.passbook_iou_editor_counterparty_label),
                 placeholder = stringResource(R.string.passbook_iou_editor_counterparty_placeholder),
+                errorMessage = counterpartyError,
+                errorTestTag = PassbookIouTestTags.EDITOR_ERROR,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.EDITOR_COUNTERPARTY_INPUT),
             )
@@ -744,7 +750,9 @@ internal fun PassbookIouEditorDialog(
                 privacyHint = stringResource(R.string.passbook_iou_editor_amount_privacy_hint),
                 revealContentDescription = stringResource(R.string.passbook_iou_editor_amount_reveal_cd),
                 hideContentDescription = stringResource(R.string.passbook_iou_editor_amount_hide_cd),
-                onUserValueChange = { errorMessage = null },
+                errorMessage = amountError,
+                errorTestTag = PassbookIouTestTags.EDITOR_ERROR,
+                onUserValueChange = { amountError = null },
                 inputTestTag = PassbookIouTestTags.EDITOR_AMOUNT_INPUT,
                 revealButtonTestTag = PassbookIouTestTags.EDITOR_AMOUNT_REVEAL_BUTTON,
                 modifier = Modifier.fillMaxWidth(),
@@ -763,7 +771,6 @@ internal fun PassbookIouEditorDialog(
                 clearButtonTestTag = PassbookIouTestTags.EDITOR_DUE_DATE_CLEAR_BUTTON,
                 onClearDate = {
                     selectedDueDateMillis = null
-                    errorMessage = null
                 },
             )
 
@@ -775,18 +782,6 @@ internal fun PassbookIouEditorDialog(
                 singleLine = false,
                 modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.EDITOR_NOTE_INPUT),
             )
-
-            if (errorMessage != null) {
-                Text(
-                    text = errorMessage.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag(PassbookIouTestTags.EDITOR_ERROR),
-                )
-            }
 
             if (existingEntry != null && onDelete != null) {
                 PrivateSmsOutlinedButton(
@@ -810,14 +805,18 @@ internal fun PassbookIouEditorDialog(
                 onPrimaryClick = {
                     val sanitizedCounterparty = PassbookIouCalculator.sanitizeCounterpartyName(counterpartyInput)
                     if (sanitizedCounterparty.isEmpty()) {
-                        errorMessage = errorCounterparty
+                        counterpartyError = errorCounterparty
+                        amountError = null
                         return@PassbookSheetActionFooter
                     }
                     val parsedAmountPaise = amountState.resolveRequiredPaise()
                     if (parsedAmountPaise == null || parsedAmountPaise <= 0L) {
-                        errorMessage = errorAmount
+                        counterpartyError = null
+                        amountError = errorAmount
                         return@PassbookSheetActionFooter
                     }
+                    counterpartyError = null
+                    amountError = null
                     onSave(
                         sanitizedCounterparty,
                         direction,
@@ -845,7 +844,6 @@ internal fun PassbookIouEditorDialog(
             onDismiss = { showDatePicker = false },
             onConfirmEpochMillis = { pickedMillis ->
                 selectedDueDateMillis = pickedMillis
-                errorMessage = null
                 showDatePicker = false
             },
             zoneId = systemZone,
@@ -907,7 +905,8 @@ internal fun PassbookIouSettlementSheet(
         mutableStateOf(initialAmountInput)
     }
     var noteInput by remember(entry.iouId) { mutableStateOf("") }
-    var errorMessage by remember(entry.iouId) { mutableStateOf<String?>(null) }
+    var amountError by remember(entry.iouId) { mutableStateOf<String?>(null) }
+    var transactionError by remember(entry.iouId) { mutableStateOf<String?>(null) }
     var pendingDeleteSettlement by remember(entry.iouId) { mutableStateOf<PassbookIouSettlementLink?>(null) }
     var showDiscardConfirm by remember(entry.iouId) { mutableStateOf(false) }
 
@@ -1045,7 +1044,8 @@ internal fun PassbookIouSettlementSheet(
                         onClick = {
                             linkTransactionMode = false
                             selectedTxId = null
-                            errorMessage = null
+                            amountError = null
+                            transactionError = null
                         },
                         label = { Text(stringResource(R.string.passbook_iou_settlement_mode_cash)) },
                         modifier = Modifier.testTag(PassbookIouTestTags.SETTLEMENT_MODE_CASH),
@@ -1054,7 +1054,8 @@ internal fun PassbookIouSettlementSheet(
                         selected = linkTransactionMode,
                         onClick = {
                             linkTransactionMode = true
-                            errorMessage = null
+                            amountError = null
+                            transactionError = null
                         },
                         label = { Text(stringResource(R.string.passbook_iou_settlement_mode_tx)) },
                         modifier = Modifier.testTag(PassbookIouTestTags.SETTLEMENT_MODE_TX),
@@ -1074,7 +1075,10 @@ internal fun PassbookIouSettlementSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            modifier = Modifier.selectableGroup(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             repaymentCandidates.forEach { tx ->
                                 val isSelected = selectedTxId == tx.id
                                 val txAmountDisplay =
@@ -1083,10 +1087,14 @@ internal fun PassbookIouSettlementSheet(
                                         hideBalances = hideBalances,
                                         currencyCode = tx.currencyCode,
                                     )
-                                PrivateSmsInteractiveRowSurface(
-                                    onClick = {
+                                SelectableActionCard(
+                                    isSelected = isSelected,
+                                    isSelectionMode = true,
+                                    selectionRole = Role.RadioButton,
+                                    onToggleSelect = {
                                         selectedTxId = tx.id
-                                        errorMessage = null
+                                        transactionError = null
+                                        amountError = null
                                         if (!hideBalances) {
                                             val suggested =
                                                 if (entrySummary.remainingPaise > 0L) {
@@ -1098,20 +1106,12 @@ internal fun PassbookIouSettlementSheet(
                                         }
                                     },
                                     shape = MaterialTheme.shapes.small,
-                                    color =
-                                        if (isSelected) {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerLow
-                                        },
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag(PassbookIouTestTags.repaymentCandidateRow(tx.id)),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    contentModifier =
+                                        Modifier.testTag(PassbookIouTestTags.repaymentCandidateRow(tx.id)),
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -1134,16 +1134,29 @@ internal fun PassbookIouSettlementSheet(
                             }
                         }
                     }
+                    if (transactionError != null) {
+                        Text(
+                            text = transactionError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier =
+                                Modifier
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag(PassbookIouTestTags.SETTLEMENT_ERROR),
+                        )
+                    }
                 }
 
                 PrivateSmsLabeledTextField(
                     value = amountInput,
                     onValueChange = {
                         amountInput = it
-                        errorMessage = null
+                        amountError = null
                     },
                     label = stringResource(R.string.passbook_iou_settlement_amount_label),
                     placeholder = stringResource(R.string.passbook_iou_settlement_amount_placeholder),
+                    errorMessage = amountError,
+                    errorTestTag = PassbookIouTestTags.SETTLEMENT_ERROR,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT),
                 )
@@ -1152,7 +1165,7 @@ internal fun PassbookIouSettlementSheet(
                     TextButton(
                         onClick = {
                             amountInput = PassbookBudgetCalculator.formatPaiseForInput(entrySummary.remainingPaise)
-                            errorMessage = null
+                            amountError = null
                         },
                         modifier =
                             Modifier
@@ -1172,35 +1185,28 @@ internal fun PassbookIouSettlementSheet(
                     modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.SETTLEMENT_NOTE_INPUT),
                 )
 
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag(PassbookIouTestTags.SETTLEMENT_ERROR),
-                    )
-                }
-
                 PassbookSheetActionFooter(
                     primaryLabel = stringResource(R.string.passbook_iou_settlement_record_cta),
                     onDismiss = requestDismiss,
                     onPrimaryClick = {
                         val parsedPaise = PassbookBudgetCalculator.parseRupeeInputToPaise(amountInput)
                         if (parsedPaise == null || parsedPaise <= 0L) {
-                            errorMessage = errorInvalidAmount
+                            amountError = errorInvalidAmount
+                            transactionError = null
                             return@PassbookSheetActionFooter
                         }
                         if (parsedPaise > entrySummary.remainingPaise) {
-                            errorMessage = errorExceedsRemaining
+                            amountError = errorExceedsRemaining
+                            transactionError = null
                             return@PassbookSheetActionFooter
                         }
                         if (linkTransactionMode && selectedTxId.isNullOrBlank()) {
-                            errorMessage = errorTxRequired
+                            amountError = null
+                            transactionError = errorTxRequired
                             return@PassbookSheetActionFooter
                         }
+                        amountError = null
+                        transactionError = null
                         onRecordSettlement(
                             entry.iouId,
                             parsedPaise,
@@ -1221,6 +1227,7 @@ internal fun PassbookIouSettlementSheet(
                 text = stringResource(R.string.passbook_iou_settlement_history_title),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
             )
             if (entrySummary.settlements.isEmpty()) {
                 Text(

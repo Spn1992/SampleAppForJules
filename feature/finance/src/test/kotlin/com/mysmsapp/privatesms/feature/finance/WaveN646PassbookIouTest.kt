@@ -830,7 +830,7 @@ class WaveN646PassbookIouSettlementFlowTest {
 
         assertEquals(0, recordCalls)
         assertEquals(0, dismissCalls)
-        val errorNode = composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_ERROR)
+        val errorNode = composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_ERROR, useUnmergedTree = true)
         errorNode.assertIsDisplayed()
         val errorText =
             errorNode
@@ -873,7 +873,7 @@ class WaveN646PassbookIouSettlementFlowTest {
         assertEquals(0, recordCalls)
         val errorText =
             composeRule
-                .onNodeWithTag(PassbookIouTestTags.SETTLEMENT_ERROR)
+                .onNodeWithTag(PassbookIouTestTags.SETTLEMENT_ERROR, useUnmergedTree = true)
                 .assertIsDisplayed()
                 .fetchSemanticsNode()
                 .config[SemanticsProperties.Text]

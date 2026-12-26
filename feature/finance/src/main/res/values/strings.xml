@@ -499,6 +499,30 @@
     <string name="passbook_insights_cashflow_in_short">In %1$s</string>
     <string name="passbook_insights_cashflow_out_short">Out %1$s</string>
     <string name="passbook_insights_cashflow_row_cd">%1$s: Income %2$s, Spend %3$s, Net cashflow %4$s</string>
+    <string name="passbook_cashflow_mode_history">History</string>
+    <string name="passbook_cashflow_mode_forecast">Forecast</string>
+    <string name="passbook_cashflow_mode_history_cd">Show historical monthly cashflow</string>
+    <string name="passbook_cashflow_mode_forecast_cd">Show forward cashflow projection</string>
+    <string name="passbook_cashflow_forecast_horizon_30d">30d</string>
+    <string name="passbook_cashflow_forecast_horizon_60d">60d</string>
+    <string name="passbook_cashflow_forecast_horizon_90d">90d</string>
+    <string name="passbook_cashflow_forecast_horizon_cd">Project cashflow for next %1$d days</string>
+    <string name="passbook_cashflow_forecast_include_income">Include recurring income</string>
+    <string name="passbook_cashflow_forecast_include_income_cd">Include inferred recurring income baseline in forecast</string>
+    <string name="passbook_cashflow_forecast_bills_only_note">Bills-only projection from local mandates, recurring bills, and card dues.</string>
+    <string name="passbook_cashflow_forecast_income_baseline_note">Includes estimated monthly income of %1$s from recent settled credits.</string>
+    <string name="passbook_cashflow_forecast_income_unavailable_note">No settled income credits found for an income baseline yet.</string>
+    <string name="passbook_cashflow_forecast_projected_bills_label">Projected bills</string>
+    <string name="passbook_cashflow_forecast_projected_income_label">Est. income</string>
+    <string name="passbook_cashflow_forecast_net_label">Projected net</string>
+    <string name="passbook_cashflow_forecast_ending_balance_label">Est. ending liquid</string>
+    <string name="passbook_cashflow_forecast_shortfall_warning">Projected shortfall · Upcoming bills exceed liquid cash</string>
+    <string name="passbook_cashflow_forecast_bills_short">Bills %1$s</string>
+    <string name="passbook_cashflow_forecast_income_short">Est. in %1$s</string>
+    <string name="passbook_cashflow_forecast_balance_short">Bal %1$s</string>
+    <string name="passbook_cashflow_forecast_row_cd">%1$s: Projected bills %2$s, Estimated income %3$s, Net %4$s, Ending balance %5$s</string>
+    <string name="passbook_cashflow_forecast_row_bills_only_cd">%1$s: Projected bills %2$s, Net %3$s, Ending balance %4$s</string>
+    <string name="passbook_cashflow_forecast_empty">No upcoming bills projected in the next %1$d days.</string>
 
     <!-- Spend exclusion and split expense controls -->
     <string name="passbook_detail_exclude_from_spend_label">Exclude from spend</string>
@@ -582,6 +606,11 @@
     <string name="passbook_liquid_position_net_label">Net Liquid Position</string>
     <string name="passbook_liquid_position_total_liquid_label">Total Liquid Balance</string>
     <string name="passbook_liquid_position_card_dues_label">Total Card Dues</string>
+    <string name="passbook_liquid_position_safe_to_spend_label">30-day Safe to Spend</string>
+    <string name="passbook_liquid_position_safe_to_spend_after_bills">After %1$s in upcoming 30-day bills</string>
+    <string name="passbook_liquid_position_safe_to_spend_no_bills">No upcoming bills due in the next 30 days</string>
+    <string name="passbook_liquid_position_safe_to_spend_shortfall">Shortfall · Upcoming 30-day bills exceed liquid cash</string>
+    <string name="passbook_liquid_position_safe_to_spend_cd">30-day safe to spend: %1$s. %2$s</string>
     <plurals name="passbook_liquid_position_coverage">
         <item quantity="one">Based on %1$d of %2$d account</item>
         <item quantity="other">Based on %1$d of %2$d accounts</item>
