@@ -177,10 +177,11 @@ class WaveN644PassbookSavingsGoalsTest {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val db = PrivateSmsDatabase.buildInMemoryForTest(context)
             try {
+                val dao = db.passbookSavingsGoalDao()
                 val dispatcher = UnconfinedTestDispatcher(testScheduler)
                 val store =
                     RoomPassbookSavingsGoalStore(
-                        dao = db.passbookSavingsGoalDao(),
+                        dao = dao,
                         ioDispatcher = dispatcher,
                         clockMillis = { 1_796_000_000_000L },
                     )
@@ -192,17 +193,18 @@ class WaveN644PassbookSavingsGoalsTest {
                         note = "Transfer to 987654321098",
                     )
                 assertNotNull(created)
+                val createdGoalId = created!!.goalId
                 store.awaitPendingWrites()
 
-                val persistedGoal = db.passbookSavingsGoalDao().getGoalById(created!!.goalId)
+                val persistedGoal = dao.getAllGoalsSnapshot().firstOrNull { it.goalId == createdGoalId }
                 assertNotNull(persistedGoal)
                 assertFalse(persistedGoal!!.name.contains("123456789012"))
                 assertFalse(persistedGoal.note.orEmpty().contains("987654321098"))
 
-                val contrib = store.logContribution(created.goalId, 1_000_000L, note = "From 456789012345")
+                val contrib = store.logContribution(createdGoalId, 1_000_000L, note = "From 456789012345")
                 assertNotNull(contrib)
                 store.awaitPendingWrites()
-                val persistedContribs = db.passbookSavingsGoalDao().getContributionsForGoal(created.goalId)
+                val persistedContribs = dao.getAllContributionsSnapshot().filter { it.goalId == createdGoalId }
                 assertEquals(1, persistedContribs.size)
                 assertFalse(
                     persistedContribs
@@ -212,14 +214,14 @@ class WaveN644PassbookSavingsGoalsTest {
                         .contains("456789012345"),
                 )
 
-                assertTrue(store.setGoalArchived(created.goalId, true))
+                assertTrue(store.setGoalArchived(createdGoalId, true))
                 store.awaitPendingWrites()
-                assertTrue(db.passbookSavingsGoalDao().getGoalById(created.goalId)!!.isArchived)
+                assertTrue(dao.getAllGoalsSnapshot().first { it.goalId == createdGoalId }.isArchived)
 
-                assertTrue(store.deleteGoal(created.goalId))
+                assertTrue(store.deleteGoal(createdGoalId))
                 store.awaitPendingWrites()
-                assertNull(db.passbookSavingsGoalDao().getGoalById(created.goalId))
-                assertTrue(db.passbookSavingsGoalDao().getAllContributionsSnapshot().isEmpty())
+                assertNull(dao.getAllGoalsSnapshot().firstOrNull { it.goalId == createdGoalId })
+                assertTrue(dao.getAllContributionsSnapshot().isEmpty())
             } finally {
                 db.close()
             }

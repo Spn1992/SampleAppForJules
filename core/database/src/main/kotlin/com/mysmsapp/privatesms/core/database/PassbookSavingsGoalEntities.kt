@@ -85,16 +85,12 @@ data class PassbookSavingsGoalContributionEntity(
 )
 
 @Dao
-@Suppress("TooManyFunctions")
 interface PassbookSavingsGoalDao {
     @Query("SELECT * FROM passbook_savings_goals ORDER BY is_archived ASC, updated_at_epoch_millis DESC, goal_id ASC")
     fun observeAllGoals(): Flow<List<PassbookSavingsGoalEntity>>
 
     @Query("SELECT * FROM passbook_savings_goals ORDER BY is_archived ASC, updated_at_epoch_millis DESC, goal_id ASC")
     suspend fun getAllGoalsSnapshot(): List<PassbookSavingsGoalEntity>
-
-    @Query("SELECT * FROM passbook_savings_goals WHERE goal_id = :goalId LIMIT 1")
-    suspend fun getGoalById(goalId: String): PassbookSavingsGoalEntity?
 
     @Upsert
     suspend fun upsertGoal(entity: PassbookSavingsGoalEntity)
@@ -117,13 +113,6 @@ interface PassbookSavingsGoalDao {
     )
     suspend fun getAllContributionsSnapshot(): List<PassbookSavingsGoalContributionEntity>
 
-    @Query(
-        "SELECT * FROM passbook_savings_goal_contributions " +
-            "WHERE goal_id = :goalId " +
-            "ORDER BY occurred_at_epoch_millis DESC, updated_at_epoch_millis DESC, contribution_id ASC",
-    )
-    suspend fun getContributionsForGoal(goalId: String): List<PassbookSavingsGoalContributionEntity>
-
     @Upsert
     suspend fun upsertContribution(entity: PassbookSavingsGoalContributionEntity)
 
@@ -132,10 +121,4 @@ interface PassbookSavingsGoalDao {
 
     @Query("DELETE FROM passbook_savings_goal_contributions WHERE contribution_id = :contributionId")
     suspend fun deleteContributionById(contributionId: String)
-
-    @Query("DELETE FROM passbook_savings_goal_contributions")
-    suspend fun clearAllContributions()
-
-    @Query("DELETE FROM passbook_savings_goals")
-    suspend fun clearAllGoals()
 }

@@ -158,7 +158,7 @@ class WaveN644PassbookSavingsGoalMigration51To52Test {
                 dao.deleteGoalById("goal-1")
 
                 assertEquals(listOf("goal-2"), dao.getAllGoalsSnapshot().map { it.goalId })
-                assertEquals(emptyList<String>(), dao.getContributionsForGoal("goal-1").map { it.contributionId })
+                assertTrue(dao.getAllContributionsSnapshot().none { it.goalId == "goal-1" })
                 assertEquals(listOf("c-2a"), dao.getAllContributionsSnapshot().map { it.contributionId })
             } finally {
                 db.close()

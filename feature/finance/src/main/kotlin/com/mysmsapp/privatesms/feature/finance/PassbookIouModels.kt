@@ -149,20 +149,6 @@ object PassbookIouCalculator {
             ?.takeIf { it.length == 3 && it.all(Char::isLetter) }
             ?: "INR"
 
-    fun computeEffectiveStatus(
-        principalAmountPaise: Long,
-        totalSettledPaise: Long,
-        storedStatus: PassbookIouStatus = PassbookIouStatus.OPEN,
-    ): PassbookIouStatus {
-        val principal = principalAmountPaise.coerceAtLeast(1L)
-        val settled = totalSettledPaise.coerceAtLeast(0L)
-        return if (settled >= principal || storedStatus == PassbookIouStatus.SETTLED) {
-            PassbookIouStatus.SETTLED
-        } else {
-            PassbookIouStatus.OPEN
-        }
-    }
-
     fun evaluateEntry(
         entry: PassbookIouEntry,
         settlements: List<PassbookIouSettlementLink>,
