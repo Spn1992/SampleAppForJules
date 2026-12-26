@@ -1,44 +1,28 @@
 package com.mysmsapp.privatesms.feature.finance
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -48,7 +32,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.ZoneId
@@ -93,13 +76,7 @@ internal fun formatEpochMillisForCashDateDisplay(
 ): String = PassbookDateFormatters.formatCashDate(epochMillis, locale = locale, zoneId = CASH_DATE_ZONE)
 
 internal fun toUtcCashDatePickerInitialMillis(epochMillis: Long): Long =
-    Instant
-        .ofEpochMilli(epochMillis)
-        .atZone(CASH_DATE_ZONE)
-        .toLocalDate()
-        .atStartOfDay(ZoneOffset.UTC)
-        .toInstant()
-        .toEpochMilli()
+    toUtcDatePickerInitialMillis(epochMillis = epochMillis, zoneId = CASH_DATE_ZONE)
 
 internal fun fromUtcCashDatePickerSelectedMillis(utcMillis: Long): Long =
     Instant
@@ -112,13 +89,7 @@ internal fun fromUtcCashDatePickerSelectedMillis(utcMillis: Long): Long =
         .toEpochMilli()
 
 internal fun fromUtcCashDatePickerStartOfDayMillis(utcMillis: Long): Long =
-    Instant
-        .ofEpochMilli(utcMillis)
-        .atZone(ZoneOffset.UTC)
-        .toLocalDate()
-        .atStartOfDay(CASH_DATE_ZONE)
-        .toInstant()
-        .toEpochMilli()
+    fromUtcDatePickerStartOfDayMillis(utcMillis = utcMillis, zoneId = CASH_DATE_ZONE)
 
 internal fun toCashDateStartOfDayMillis(epochMillis: Long): Long =
     Instant
@@ -463,52 +434,16 @@ internal fun ManualCashDateSelectorField(
             formatEpochMillisForCashDateDisplay(selectedEpochMillis, locale = locale)
         }
     val dateButtonCd = stringResource(R.string.passbook_cash_date_button_cd, formattedDate)
-    val buttonBorder = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SectionHeader(
-            title = stringResource(R.string.passbook_cash_date_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedButton(
-            onClick = onOpenDatePicker,
-            border = buttonBorder,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = dateButtonCd }
-                    .testTag(PassbookManualCashTestTags.DATE_PICKER_BUTTON),
-        ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(end = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CalendarToday,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = formattedDate,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.testTag(PassbookManualCashTestTags.DATE_INPUT),
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.passbook_cash_pick_date_button),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
-    }
+    PassbookDateSelectorField(
+        label = stringResource(R.string.passbook_cash_date_label),
+        selectedEpochMillis = selectedEpochMillis,
+        unsetPlaceholder = formattedDate,
+        buttonContentDescription = dateButtonCd,
+        onOpenDatePicker = onOpenDatePicker,
+        pickerButtonTestTag = PassbookManualCashTestTags.DATE_PICKER_BUTTON,
+        valueTextTestTag = PassbookManualCashTestTags.DATE_INPUT,
+        zoneId = CASH_DATE_ZONE,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -521,42 +456,15 @@ internal fun CashDatePickerModal(
     onDismiss: () -> Unit,
     onConfirmEpochMillis: (Long) -> Unit,
 ) {
-    val initialUtcMillis = remember(initialEpochMillis) { toUtcCashDatePickerInitialMillis(initialEpochMillis) }
-    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
-    DatePickerDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val selectedUtc = datePickerState.selectedDateMillis
-                    if (selectedUtc != null) {
-                        onConfirmEpochMillis(mapSelectedUtcMillis(selectedUtc))
-                    } else {
-                        onDismiss()
-                    }
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(confirmButtonTestTag),
-            ) {
-                Text(stringResource(R.string.passbook_cash_date_picker_ok))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(cancelButtonTestTag),
-            ) {
-                Text(stringResource(R.string.passbook_cancel))
-            }
-        },
-    ) {
-        DatePicker(state = datePickerState)
-    }
+    PassbookDatePickerModal(
+        initialEpochMillis = initialEpochMillis,
+        confirmButtonTestTag = confirmButtonTestTag,
+        cancelButtonTestTag = cancelButtonTestTag,
+        mapSelectedUtcMillis = mapSelectedUtcMillis,
+        onDismiss = onDismiss,
+        onConfirmEpochMillis = onConfirmEpochMillis,
+        zoneId = CASH_DATE_ZONE,
+    )
 }
 
 @Composable
