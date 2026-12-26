@@ -127,6 +127,7 @@ data class PassbookAnalyticsSnapshot(
     val recurringBillsSummary: PassbookRecurringBillsSummary? = null,
     val cashflowTrendSummary: PassbookCashflowTrendSummary? = null,
     val forwardCashflowSummary: PassbookForwardCashflowSummary? = null,
+    val visibleAccounts30dObligations: Pair<Long, Int>? = null,
     val activityCalendarMonth: PassbookActivityCalendarMonth? = null,
 )
 
@@ -411,6 +412,24 @@ class PassbookDerivedCache {
         val summary: PassbookForwardCashflowSummary,
     )
 
+    private data class VisibleAccounts30dObligationsResult(
+        val key: ForwardCashflowKey,
+        val obligations: Pair<Long, Int>,
+    )
+
+    private data class LiquidPositionSummaryKey(
+        val isFinanceLocked: Boolean,
+        val accounts: List<FinancialAccountRef>,
+        val hiddenAccountIds: Set<String>,
+        val cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+        val upcoming30dObligations: Pair<Long, Int>,
+    )
+
+    private data class LiquidPositionSummaryResult(
+        val key: LiquidPositionSummaryKey,
+        val summary: PassbookLiquidPositionSummary,
+    )
+
     private data class RecurringBillsResult(
         val key: RecurringBillsKey,
         val summary: PassbookRecurringBillsSummary,
@@ -475,6 +494,8 @@ class PassbookDerivedCache {
     internal val spendTrendComparisonComputeCount = AtomicInteger(0)
     internal val cashflowTrendSummaryComputeCount = AtomicInteger(0)
     internal val forwardCashflowSummaryComputeCount = AtomicInteger(0)
+    internal val visibleAccounts30dObligationsComputeCount = AtomicInteger(0)
+    internal val liquidPositionSummaryComputeCount = AtomicInteger(0)
     internal val recurringBillsSummaryComputeCount = AtomicInteger(0)
     internal val excludedIncomeSmsIdsComputeCount = AtomicInteger(0)
     internal val refundDisplayInfoComputeCount = AtomicInteger(0)
@@ -544,6 +565,12 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedForwardCashflowSummary: ForwardCashflowResult? = null
+
+    @Volatile
+    private var cachedVisibleAccounts30dObligations: VisibleAccounts30dObligationsResult? = null
+
+    @Volatile
+    private var cachedLiquidPositionSummary: LiquidPositionSummaryResult? = null
 
     @Volatile
     private var cachedRecurringBillsSummary: RecurringBillsResult? = null
@@ -1636,10 +1663,13 @@ class PassbookDerivedCache {
         return computed
     }
 
-    private fun buildForwardCashflowKey(state: PassbookUiState): ForwardCashflowKey =
+    private fun buildForwardCashflowKey(
+        state: PassbookUiState,
+        selectedAccountId: String? = state.selectedAccountId,
+    ): ForwardCashflowKey =
         ForwardCashflowKey(
             summary = state.summary,
-            selectedAccountId = state.selectedAccountId,
+            selectedAccountId = selectedAccountId,
             hiddenAccountIds = state.hiddenAccountIds,
             cardBillDueByAccountId = state.cardBillDueByAccountId,
             today = PassbookActivityCalendarCalculator.localDateOf(state.referenceTimeMillis),
@@ -1691,14 +1721,48 @@ class PassbookDerivedCache {
                 ),
             )
         cachedForwardCashflowSummary = ForwardCashflowResult(key = key, summary = computed)
+        if (key.selectedAccountId == null && !state.isFinanceLocked) {
+            val obligations = computed.billsOnly30d.totalProjectedBillsPaise to computed.billsOnly30d.billCount
+            cachedVisibleAccounts30dObligations = VisibleAccounts30dObligationsResult(key = key, obligations = obligations)
+        }
         return computed
     }
 
     internal fun visibleAccounts30dObligations(state: PassbookUiState): Pair<Long, Int> {
-        if (state.selectedAccountId == null) {
-            val horizon = forwardCashflowSummary(state).billsOnly30d
-            return horizon.totalProjectedBillsPaise to horizon.billCount
+        if (state.isFinanceLocked) {
+            return 0L to 0
         }
+        val key = buildForwardCashflowKey(state, selectedAccountId = null)
+        val cached = cachedVisibleAccounts30dObligations?.takeIf { it.key == key }
+        return cached?.obligations ?: resolveVisibleAccounts30dObligations(state, key)
+    }
+
+    private fun resolveVisibleAccounts30dObligations(
+        state: PassbookUiState,
+        key: ForwardCashflowKey,
+    ): Pair<Long, Int> {
+        val obligations =
+            if (state.selectedAccountId == null) {
+                val horizon = forwardCashflowSummary(state).billsOnly30d
+                horizon.totalProjectedBillsPaise to horizon.billCount
+            } else {
+                val cachedAllAccountsForecast = cachedForwardCashflowSummary?.takeIf { it.key == key }
+                if (cachedAllAccountsForecast != null) {
+                    val horizon = cachedAllAccountsForecast.summary.billsOnly30d
+                    horizon.totalProjectedBillsPaise to horizon.billCount
+                } else {
+                    computeVisibleAccounts30dObligations(state, key)
+                }
+            }
+        cachedVisibleAccounts30dObligations = VisibleAccounts30dObligationsResult(key = key, obligations = obligations)
+        return obligations
+    }
+
+    private fun computeVisibleAccounts30dObligations(
+        state: PassbookUiState,
+        key: ForwardCashflowKey,
+    ): Pair<Long, Int> {
+        visibleAccounts30dObligationsComputeCount.incrementAndGet()
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
         val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
         val categoryKey = buildCategoryTotalsKey(state, periodBounds = null)
@@ -1711,7 +1775,7 @@ class PassbookDerivedCache {
                 maxItems = Int.MAX_VALUE,
                 annotations = state.transactionAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
-                financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
+                financialMonthStartDay = key.financialMonthStartDay,
                 commitmentOverrides = state.recurringCommitmentOverrides,
                 cadenceHistory = state.recurringCadenceHistory,
             )
@@ -1726,12 +1790,70 @@ class PassbookDerivedCache {
                         recurringBills = allRecurringSummary.items,
                         cardBillDueByAccountId = state.cardBillDueByAccountId,
                         settledActivity = state.summary.settledActivity,
-                        excludedIncomeSmsIds = excludedIncomeSmsIds(state),
+                        excludedIncomeSmsIds = key.excludedIncomeSmsIds,
                         linkedRefundTransactionIds = linkedRefundCreditIds,
                         referenceTimeMillis = state.referenceTimeMillis,
                     ),
                 ).billsOnly30d
         return horizon.totalProjectedBillsPaise to horizon.billCount
+    }
+
+    internal fun liquidPositionSummary(
+        state: PassbookUiState,
+        upcoming30dObligations: Pair<Long, Int>,
+    ): PassbookLiquidPositionSummary {
+        val key =
+            LiquidPositionSummaryKey(
+                isFinanceLocked = state.isFinanceLocked,
+                accounts = state.summary.accounts,
+                hiddenAccountIds = state.hiddenAccountIds,
+                cardBillDueByAccountId = state.cardBillDueByAccountId,
+                upcoming30dObligations = upcoming30dObligations,
+            )
+        cachedLiquidPositionSummary?.takeIf { it.key == key }?.let { return it.summary }
+        liquidPositionSummaryComputeCount.incrementAndGet()
+        val computed =
+            computeLiquidPositionSummary(
+                accounts = state.summary.accounts,
+                hiddenAccountIds = state.hiddenAccountIds,
+                cardBillDueByAccountId = state.cardBillDueByAccountId,
+                upcoming30dObligationsPaise = upcoming30dObligations.first,
+                upcoming30dObligationCount = upcoming30dObligations.second,
+            )
+        cachedLiquidPositionSummary = LiquidPositionSummaryResult(key = key, summary = computed)
+        return computed
+    }
+
+    internal fun isVisibleAccounts30dObligationsSnapshotValid(
+        state: PassbookUiState,
+        snapshot: Pair<Long, Int>,
+    ): Boolean {
+        val cached = cachedVisibleAccounts30dObligations
+        return !state.isFinanceLocked &&
+            cached != null &&
+            cached.obligations == snapshot &&
+            cached.key == buildForwardCashflowKey(state, selectedAccountId = null)
+    }
+
+    internal fun isForwardCashflowSnapshotValid(
+        state: PassbookUiState,
+        snapshot: PassbookForwardCashflowSummary,
+    ): Boolean {
+        val cached = cachedForwardCashflowSummary
+        return !state.isFinanceLocked &&
+            cached != null &&
+            cached.summary === snapshot &&
+            cached.key == buildForwardCashflowKey(state)
+    }
+
+    private fun cachedVisibleAccounts30dObligationsIfValid(state: PassbookUiState): Pair<Long, Int>? {
+        val cached = cachedVisibleAccounts30dObligations
+        return if (state.isFinanceLocked || cached == null) {
+            null
+        } else {
+            val key = buildForwardCashflowKey(state, selectedAccountId = null)
+            cached.takeIf { it.key == key }?.obligations
+        }
     }
 
     private fun cachedForwardCashflowSummaryIfValid(state: PassbookUiState): PassbookForwardCashflowSummary? {
@@ -1827,7 +1949,39 @@ class PassbookDerivedCache {
             recurringBillsSummary = recurringBills,
             cashflowTrendSummary = spendKey?.let { key -> cachedCashflowTrendSummaryIfValid(state, key) },
             forwardCashflowSummary = cachedForwardCashflowSummaryIfValid(state),
+            visibleAccounts30dObligations = cachedVisibleAccounts30dObligationsIfValid(state),
             activityCalendarMonth = activityCalendarMonth,
+        )
+    }
+
+    private fun precomputeOverviewAnalytics(
+        state: PassbookUiState,
+        onBeforeSlice: () -> Unit,
+    ): PassbookAnalyticsSnapshot {
+        onBeforeSlice()
+        val categoryBreakdown = categorySpendBreakdown(state)
+        onBeforeSlice()
+        val topMerchants = topMerchantSpends(state)
+        onBeforeSlice()
+        val tagBreakdown = tagSpendBreakdown(state)
+        onBeforeSlice()
+        val spendTrend = spendTrendComparison(state)
+        onBeforeSlice()
+        val cashflowTrend = cashflowTrendSummary(state)
+        onBeforeSlice()
+        val forwardCashflow = forwardCashflowSummary(state)
+        onBeforeSlice()
+        val visibleObligations = visibleAccounts30dObligations(state)
+        return PassbookAnalyticsSnapshot(
+            categorySpendBreakdown = categoryBreakdown,
+            topMerchantSpends = topMerchants,
+            tagSpendBreakdown = tagBreakdown,
+            spendTrendComparison = spendTrend,
+            recurringBillsSummary = cachedRecurringBillsSummaryIfValid(state),
+            cashflowTrendSummary = cashflowTrend,
+            forwardCashflowSummary = forwardCashflow,
+            visibleAccounts30dObligations = visibleObligations,
+            activityCalendarMonth = cachedCalendarMonthIfValid(state),
         )
     }
 
@@ -1839,30 +1993,7 @@ class PassbookDerivedCache {
             return PassbookAnalyticsSnapshot()
         }
         return when (state.selectedTab) {
-            PassbookTab.OVERVIEW -> {
-                onBeforeSlice()
-                val categoryBreakdown = categorySpendBreakdown(state)
-                onBeforeSlice()
-                val topMerchants = topMerchantSpends(state)
-                onBeforeSlice()
-                val tagBreakdown = tagSpendBreakdown(state)
-                onBeforeSlice()
-                val spendTrend = spendTrendComparison(state)
-                onBeforeSlice()
-                val cashflowTrend = cashflowTrendSummary(state)
-                onBeforeSlice()
-                val forwardCashflow = forwardCashflowSummary(state)
-                PassbookAnalyticsSnapshot(
-                    categorySpendBreakdown = categoryBreakdown,
-                    topMerchantSpends = topMerchants,
-                    tagSpendBreakdown = tagBreakdown,
-                    spendTrendComparison = spendTrend,
-                    recurringBillsSummary = cachedRecurringBillsSummaryIfValid(state),
-                    cashflowTrendSummary = cashflowTrend,
-                    forwardCashflowSummary = forwardCashflow,
-                    activityCalendarMonth = cachedCalendarMonthIfValid(state),
-                )
-            }
+            PassbookTab.OVERVIEW -> precomputeOverviewAnalytics(state, onBeforeSlice)
             PassbookTab.BUDGETS_AND_BILLS -> {
                 onBeforeSlice()
                 val recurringBills = recurringBillsSummary(state)
@@ -2266,21 +2397,23 @@ data class PassbookUiState(
     }
 
     val liquidPositionSummary: PassbookLiquidPositionSummary by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val (upcoming30dPaise, upcoming30dCount) =
+        val upcoming30dObligations =
             if (isFinanceLocked) {
                 0L to 0
-            } else if (selectedAccountId == null) {
-                val forecast = precomputedAnalytics?.forwardCashflowSummary ?: derivedCache.forwardCashflowSummary(this)
-                forecast.billsOnly30d.totalProjectedBillsPaise to forecast.billsOnly30d.billCount
             } else {
-                derivedCache.visibleAccounts30dObligations(this)
+                precomputedAnalytics?.visibleAccounts30dObligations?.takeIf { precomputed ->
+                    derivedCache.isVisibleAccounts30dObligationsSnapshotValid(this, precomputed)
+                } ?: precomputedAnalytics
+                    ?.forwardCashflowSummary
+                    ?.takeIf { precomputed ->
+                        selectedAccountId == null && derivedCache.isForwardCashflowSnapshotValid(this, precomputed)
+                    }?.let { forecast ->
+                        forecast.billsOnly30d.totalProjectedBillsPaise to forecast.billsOnly30d.billCount
+                    } ?: derivedCache.visibleAccounts30dObligations(this)
             }
-        computeLiquidPositionSummary(
-            accounts = summary.accounts,
-            hiddenAccountIds = hiddenAccountIds,
-            cardBillDueByAccountId = cardBillDueByAccountId,
-            upcoming30dObligationsPaise = upcoming30dPaise,
-            upcoming30dObligationCount = upcoming30dCount,
+        derivedCache.liquidPositionSummary(
+            state = this,
+            upcoming30dObligations = upcoming30dObligations,
         )
     }
 
