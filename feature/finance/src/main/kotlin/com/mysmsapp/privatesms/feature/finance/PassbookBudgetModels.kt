@@ -252,40 +252,21 @@ object PassbookBudgetCalculator {
         }
     }
 
-    @Suppress("CyclomaticComplexMethod")
     fun computeRolloverLookbackYearMonths(
         activeYearMonth: String,
         budgets: List<PassbookBudgetConfig>,
     ): List<YearMonth> {
         val activeYm = parseYearMonthOrNull(activeYearMonth) ?: return emptyList()
         if (budgets.isEmpty()) return emptyList()
-        val effectiveByScope = resolveEffectiveBudgets(activeYearMonth, budgets)
-        val recurringByScope =
-            budgets
-                .filter { it.yearMonth.isBlank() && it.limitPaise > 0L }
-                .associateBy { it.scopeKey }
-        val minAllowedStart = activeYm.minusMonths(MAX_ROLLOVER_LOOKBACK_CYCLES)
-        var earliestStart: YearMonth? = null
-        for (config in effectiveByScope.values) {
-            if (!config.rolloverPolicy.isEnabled) continue
-            val rawStart =
-                config.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: recurringByScope[config.scopeKey]?.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
-            val startYm = rawStart?.let(::parseYearMonthOrNull) ?: minAllowedStart
-            if (!startYm.isBefore(activeYm)) continue
-            val bounded = if (startYm.isBefore(minAllowedStart)) minAllowedStart else startYm
-            if (earliestStart == null || bounded.isBefore(earliestStart)) {
-                earliestStart = bounded
-            }
-        }
-        val start = earliestStart ?: return emptyList()
-        return buildList {
-            var cursor = start
-            while (cursor.isBefore(activeYm)) {
-                add(cursor)
-                cursor = cursor.plusMonths(1)
-            }
-        }
+        val requirement =
+            BudgetRolloverHistoryResolver.resolveWindowRequirement(
+                budgets = budgets,
+                activeYearMonth = activeYm,
+            )
+        return BudgetRolloverHistoryResolver.resolveLookbackYearMonths(
+            activeYearMonth = activeYm,
+            requirement = requirement,
+        )
     }
 
     @Suppress("LongParameterList")
@@ -296,6 +277,7 @@ object PassbookBudgetCalculator {
         candidateStartYearMonth: String?,
         budgets: List<PassbookBudgetConfig>,
         historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>,
+        loadedLookbackMonths: Set<YearMonth>? = null,
     ): Long {
         if (!candidateRolloverPolicy.isEnabled || scopeKey.isBlank()) return 0L
         val previewConfig =
@@ -312,6 +294,7 @@ object PassbookBudgetCalculator {
             allBudgets = budgets,
             historicalSpendByYearMonth = historicalSpendByYearMonth,
             overrideCyclePolicy = candidateRolloverPolicy,
+            loadedLookbackMonths = loadedLookbackMonths,
         )
     }
 
@@ -323,6 +306,7 @@ object PassbookBudgetCalculator {
         budgets: List<PassbookBudgetConfig>,
         customCategories: List<PassbookCustomCategory> = emptyList(),
         historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot> = emptyMap(),
+        loadedLookbackMonths: Set<YearMonth>? = null,
     ): PassbookBudgetSummary {
         if (budgets.isEmpty()) {
             return PassbookBudgetSummary(activeYearMonth = activeYearMonth)
@@ -338,6 +322,7 @@ object PassbookBudgetCalculator {
                         activeYearMonth = activeYearMonth,
                         allBudgets = budgets,
                         historicalSpendByYearMonth = historicalSpendByYearMonth,
+                        loadedLookbackMonths = loadedLookbackMonths,
                     )
                 buildProgress(
                     config = cfg,
@@ -367,6 +352,7 @@ object PassbookBudgetCalculator {
                             activeYearMonth = activeYearMonth,
                             allBudgets = budgets,
                             historicalSpendByYearMonth = historicalSpendByYearMonth,
+                            loadedLookbackMonths = loadedLookbackMonths,
                         )
                     buildProgress(
                         config = cfg,
@@ -396,15 +382,17 @@ object PassbookBudgetCalculator {
         )
     }
 
-    @Suppress("CyclomaticComplexMethod")
+    @Suppress("CyclomaticComplexMethod", "LongParameterList")
     private fun computeCarryoverForConfig(
         config: PassbookBudgetConfig,
         activeYearMonth: String,
         allBudgets: List<PassbookBudgetConfig>,
         historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>,
         overrideCyclePolicy: BudgetRolloverPolicy? = null,
+        loadedLookbackMonths: Set<YearMonth>? = null,
     ): Long {
         if (!config.rolloverPolicy.isEnabled) return 0L
+        if (loadedLookbackMonths != null && loadedLookbackMonths.isEmpty()) return 0L
         val activeYm = parseYearMonthOrNull(activeYearMonth) ?: return 0L
         val scopeBudgets = allBudgets.filter { it.scopeKey == config.scopeKey && it.limitPaise > 0L }
         val recurring = scopeBudgets.lastOrNull { it.yearMonth.isBlank() }
@@ -417,7 +405,7 @@ object PassbookBudgetCalculator {
                 ?: recurring?.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
         val startYm =
             rawStart?.let(::parseYearMonthOrNull)
-                ?: earliestHistoricalPriorMonth(activeYm, historicalSpendByYearMonth)
+                ?: earliestHistoricalPriorMonth(activeYm, historicalSpendByYearMonth, loadedLookbackMonths)
                 ?: return 0L
         if (!startYm.isBefore(activeYm)) return 0L
         val minAllowedStart = activeYm.minusMonths(MAX_ROLLOVER_LOOKBACK_CYCLES)
@@ -426,6 +414,10 @@ object PassbookBudgetCalculator {
         var runningCarry = 0L
         var cursor = boundedStart
         while (cursor.isBefore(activeYm)) {
+            if (loadedLookbackMonths != null && cursor !in loadedLookbackMonths) {
+                cursor = cursor.plusMonths(1)
+                continue
+            }
             val ymStr = cursor.toString()
             val cycleConfig = overridesByYm[ymStr] ?: recurring
             runningCarry =
@@ -457,10 +449,11 @@ object PassbookBudgetCalculator {
     private fun earliestHistoricalPriorMonth(
         activeYm: YearMonth,
         historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>,
+        loadedLookbackMonths: Set<YearMonth>? = null,
     ): YearMonth? =
         historicalSpendByYearMonth.keys
             .mapNotNull(::parseYearMonthOrNull)
-            .filter { it.isBefore(activeYm) }
+            .filter { it.isBefore(activeYm) && (loadedLookbackMonths == null || it in loadedLookbackMonths) }
             .minOrNull()
 
     private fun parseYearMonthOrNull(raw: String?): YearMonth? =

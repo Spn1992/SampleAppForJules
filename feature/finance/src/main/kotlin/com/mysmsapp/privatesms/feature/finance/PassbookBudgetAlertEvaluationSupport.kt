@@ -101,14 +101,23 @@ object PassbookBudgetAlertEvaluationSupport {
             )
         val validCustomIds = customMeta.customCategories.mapTo(HashSet(customMeta.customCategories.size)) { it.id }
 
-        val lookbackMonths = PassbookBudgetCalculator.computeRolloverLookbackYearMonths(activeYearMonth, initialBudgets)
+        val rolloverRequirement =
+            BudgetRolloverHistoryResolver.resolveWindowRequirement(
+                budgets = initialBudgets,
+                activeYearMonth = yearMonth,
+            )
+        val lookbackMonths =
+            BudgetRolloverHistoryResolver.resolveLookbackYearMonths(
+                activeYearMonth = yearMonth,
+                requirement = rolloverRequirement,
+            )
         val allBudgets: List<PassbookBudgetConfig>
-        val historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>
+        val rolloverHistory: RolloverHistoryResult
         val categoryKeyOverrides: Map<String, PassbookCategoryKey>
 
         if (lookbackMonths.isEmpty()) {
             allBudgets = initialBudgets
-            historicalSpendByYearMonth = emptyMap()
+            rolloverHistory = RolloverHistoryResult.EMPTY
             categoryKeyOverrides =
                 loadCategoryKeyOverrides(
                     categoryOverrideDao = daos.categoryOverrideDao,
@@ -127,20 +136,25 @@ object PassbookBudgetAlertEvaluationSupport {
                     zoneId = zoneId,
                     financialMonthStartDay = resolvedStartDay,
                 )
+            val hasHistoricalLoader = loadHistoricalTransactions != null
             val rawHistoricalTxns =
                 if (loadHistoricalTransactions != null) {
                     loadHistoricalTransactions(earliestBounds.first, effectiveBounds.first)
                 } else {
-                    monthTransactions
+                    emptyList()
                 }
             val historicalWindow = earliestBounds.first until effectiveBounds.first
             val eligibleHistoricalTxns =
-                collectEligibleTransactions(
-                    monthTransactions = rawHistoricalTxns,
-                    manualExpenses = localMeta.expenses,
-                    hiddenAccountIds = localMeta.hiddenAccountIds,
-                    window = historicalWindow,
-                )
+                if (hasHistoricalLoader) {
+                    collectEligibleTransactions(
+                        monthTransactions = rawHistoricalTxns,
+                        manualExpenses = localMeta.expenses,
+                        hiddenAccountIds = localMeta.hiddenAccountIds,
+                        window = historicalWindow,
+                    )
+                } else {
+                    emptyList()
+                }
             val allTxnIds =
                 buildList(eligibleTransactions.size + eligibleHistoricalTxns.size) {
                     eligibleTransactions.forEach { add(it.id) }
@@ -152,17 +166,27 @@ object PassbookBudgetAlertEvaluationSupport {
                     transactionIds = allTxnIds,
                     validCustomIds = validCustomIds,
                 )
-            historicalSpendByYearMonth =
-                aggregateHistoricalSpendByYearMonth(
-                    lookbackMonths = lookbackMonths,
-                    eligibleHistoricalTxns = eligibleHistoricalTxns,
-                    zoneId = zoneId,
-                    financialMonthStartDay = resolvedStartDay,
-                    customMeta = customMeta,
-                    localMeta = localMeta,
-                    categoryKeyOverrides = categoryKeyOverrides,
-                    validCustomIds = validCustomIds,
-                )
+            rolloverHistory =
+                if (hasHistoricalLoader) {
+                    BudgetRolloverHistoryResolver.resolveHistoricalSpend(
+                        RolloverHistoryResolutionInput(
+                            lookbackMonths = lookbackMonths,
+                            transactions = eligibleHistoricalTxns,
+                            manualCashExpenses = localMeta.expenses,
+                            hiddenAccountIds = localMeta.hiddenAccountIds,
+                            categoryKeyOverrides = categoryKeyOverrides,
+                            merchantCategoryRules = customMeta.merchantRules,
+                            customCategories = customMeta.customCategories,
+                            transactionAnnotations = localMeta.annotations,
+                            refundLinks = localMeta.refundLinks,
+                            financialMonthStartDay = resolvedStartDay,
+                            zoneId = zoneId,
+                            loadedWindowBounds = earliestBounds.first to effectiveBounds.first,
+                        ),
+                    )
+                } else {
+                    RolloverHistoryResult.EMPTY
+                }
         }
 
         val (netSpendPaise, categoryTotalsByKeyPaise) =
@@ -180,52 +204,9 @@ object PassbookBudgetAlertEvaluationSupport {
             categoryTotalsByKeyPaise = categoryTotalsByKeyPaise,
             budgets = allBudgets,
             customCategories = customMeta.customCategories,
-            historicalSpendByYearMonth = historicalSpendByYearMonth,
+            historicalSpendByYearMonth = rolloverHistory.snapshotsByYearMonth,
+            loadedLookbackMonths = rolloverHistory.loadedLookbackMonths,
         )
-    }
-
-    @Suppress("LongParameterList")
-    private fun aggregateHistoricalSpendByYearMonth(
-        lookbackMonths: List<YearMonth>,
-        eligibleHistoricalTxns: List<FinancialTransaction>,
-        zoneId: ZoneId,
-        financialMonthStartDay: Int,
-        customMeta: PersistedPassbookCustomCategoryMetadata,
-        localMeta: PersistedPassbookLocalMetadata,
-        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
-        validCustomIds: Set<String>,
-    ): Map<String, PassbookMonthlySpendSnapshot> {
-        if (lookbackMonths.isEmpty() || eligibleHistoricalTxns.isEmpty()) return emptyMap()
-        val lookbackSet = lookbackMonths.toHashSet()
-        val txnsByYearMonth = LinkedHashMap<String, MutableList<FinancialTransaction>>()
-        for (txn in eligibleHistoricalTxns) {
-            val cycleYm =
-                yearMonthOf(
-                    epochMillis = txn.occurredAtEpochMillis,
-                    zoneId = zoneId,
-                    financialMonthStartDay = financialMonthStartDay,
-                )
-            if (cycleYm in lookbackSet) {
-                txnsByYearMonth.getOrPut(cycleYm.toString()) { mutableListOf() }.add(txn)
-            }
-        }
-        val snapshots = LinkedHashMap<String, PassbookMonthlySpendSnapshot>(txnsByYearMonth.size)
-        for ((ymKey, txns) in txnsByYearMonth) {
-            val (cycleNetSpend, cycleCategoryTotals) =
-                aggregateMonthlySpend(
-                    eligibleTransactions = txns,
-                    customMeta = customMeta,
-                    localMeta = localMeta,
-                    categoryKeyOverrides = categoryKeyOverrides,
-                    validCustomIds = validCustomIds,
-                )
-            snapshots[ymKey] =
-                PassbookMonthlySpendSnapshot(
-                    netSpendPaise = cycleNetSpend,
-                    categoryTotalsByKeyPaise = cycleCategoryTotals,
-                )
-        }
-        return snapshots
     }
 
     private suspend fun readEvaluationMetadata(
