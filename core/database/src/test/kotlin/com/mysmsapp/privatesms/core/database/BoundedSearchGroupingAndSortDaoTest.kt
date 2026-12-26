@@ -353,4 +353,135 @@ class BoundedSearchGroupingAndSortDaoTest {
                 planDetails.none { it.contains("USE TEMP B-TREE FOR ORDER BY") },
             )
         }
+
+    private fun explainGroupedQueryPlan(
+        sql: String,
+        isOutbound: String = "NULL",
+        cursorThreadId: Long = Long.MAX_VALUE,
+    ): List<String> {
+        val explainSql =
+            "EXPLAIN QUERY PLAN " +
+                sql
+                    .replace(":minTimestampMillis", "NULL")
+                    .replace(":maxTimestampMillis", "NULL")
+                    .replace(":simSlot", "NULL")
+                    .replace(":hasFallbackSubIds", "0")
+                    .replace(":fallbackSubIds", "-1")
+                    .replace(":attachmentsOnly", "0")
+                    .replace(":imagesOnly", "0")
+                    .replace(":unreadOnly", "0")
+                    .replace(":contactFilterPattern", "NULL")
+                    .replace(":isOutbound", isOutbound)
+                    .replace(":category", "NULL")
+                    .replace(":customFolderName", "NULL")
+                    .replace(":starredOnly", "0")
+                    .replace(":cursorTimestampMillis", "NULL")
+                    .replace(":cursorThreadId", cursorThreadId.toString())
+                    .replace(":limit", "50")
+        val planDetails = mutableListOf<String>()
+        db.openHelper.readableDatabase.query(SimpleSQLiteQuery(explainSql)).use { cursor ->
+            val detailIndex = cursor.getColumnIndexOrThrow("detail")
+            while (cursor.moveToNext()) {
+                planDetails += cursor.getString(detailIndex)
+            }
+        }
+        return planDetails
+    }
+
+    @Test
+    fun explainQueryPlan_metadataOnlyGroupedQueriesDoNotReferenceFtsTable() =
+        runTest {
+            val base = 1_765_000_000_000L
+            insertMessage(1L, "Alice", "hello world", base + 1_000L, isOutbound = false)
+            insertMessage(2L, "Bob", "sent message", base + 2_000L, isOutbound = true)
+
+            val metadataQueries =
+                listOf(
+                    "DESC" to
+                        explainGroupedQueryPlan(
+                            BoundedMessageQueryDao.QUERY_PROVIDER_BACKED_FILTERED_GROUPED_PAGE_DESC_SQL,
+                            cursorThreadId = Long.MAX_VALUE,
+                        ),
+                    "ASC" to
+                        explainGroupedQueryPlan(
+                            BoundedMessageQueryDao.QUERY_PROVIDER_BACKED_FILTERED_GROUPED_PAGE_ASC_SQL,
+                            cursorThreadId = Long.MIN_VALUE,
+                        ),
+                    "OUTBOUND_DESC" to
+                        explainGroupedQueryPlan(
+                            BoundedMessageQueryDao.QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_GROUPED_PAGE_DESC_SQL,
+                            isOutbound = "1",
+                            cursorThreadId = Long.MAX_VALUE,
+                        ),
+                    "OUTBOUND_ASC" to
+                        explainGroupedQueryPlan(
+                            BoundedMessageQueryDao.QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_GROUPED_PAGE_ASC_SQL,
+                            isOutbound = "1",
+                            cursorThreadId = Long.MIN_VALUE,
+                        ),
+                )
+
+            for ((label, planDetails) in metadataQueries) {
+                assertTrue(
+                    "Expected $label metadata-only grouped query plan to avoid message_search_fts, got: $planDetails",
+                    planDetails.none { it.contains("message_search_fts", ignoreCase = true) },
+                )
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun metadataOnlyGroupedQueries_matchBodyFilteredParityAndPreserveIsolationAndBodyFilters() =
+        runTest {
+            val base = 1_765_000_000_000L
+            insertMessage(10L, "Bank", "paid $50.00", base + 1_000L, isOutbound = false)
+            insertMessage(10L, "Bank", "balance alert", base + 6_000L, isOutbound = true)
+            insertMessage(10L, "Bank", "vault hidden", base + 9_000L, storageState = MessageStorageState.VAULT_OWNED)
+            insertMessage(20L, "Shop", "visit https://shop.example.com", base + 3_000L, isOutbound = false)
+            insertMessage(20L, "Shop", "order delivered", base + 5_000L, isOutbound = true)
+            insertMessage(20L, "Shop", "trash hidden", base + 500L, storageState = MessageStorageState.TRASH_OWNED)
+            insertMessage(30L, "Cafe", "coffee ready", base + 4_000L, isOutbound = false)
+            insertMessage(40L, "Secret", "vault only", base + 10_000L, storageState = MessageStorageState.VAULT_OWNED)
+
+            val dao = db.boundedMessageQueryDao()
+
+            val metaDesc1 = dao.queryProviderBackedFilteredGroupedPageDesc(limit = 2)
+            val bodyDesc1 = dao.queryProviderBackedFilteredWithBodyGroupedPageDesc(limit = 2)
+            assertEquals(bodyDesc1, metaDesc1)
+            assertEquals(listOf(10L, 20L), metaDesc1.map { it.representative.threadId })
+
+            val metaDesc2 =
+                dao.queryProviderBackedFilteredGroupedPageDesc(
+                    cursorTimestampMillis = metaDesc1.last().groupTimestampMillis,
+                    cursorThreadId = metaDesc1.last().representative.threadId,
+                    limit = 2,
+                )
+            val bodyDesc2 =
+                dao.queryProviderBackedFilteredWithBodyGroupedPageDesc(
+                    cursorTimestampMillis = bodyDesc1.last().groupTimestampMillis,
+                    cursorThreadId = bodyDesc1.last().representative.threadId,
+                    limit = 2,
+                )
+            assertEquals(bodyDesc2, metaDesc2)
+            assertEquals(listOf(30L), metaDesc2.map { it.representative.threadId })
+
+            assertEquals(
+                dao.queryProviderBackedFilteredWithBodyGroupedPageAsc(limit = 5),
+                dao.queryProviderBackedFilteredGroupedPageAsc(limit = 5),
+            )
+            assertEquals(
+                dao.queryProviderBackedOutboundFilteredWithBodyGroupedPageDesc(isOutbound = true, limit = 5),
+                dao.queryProviderBackedOutboundFilteredGroupedPageDesc(isOutbound = true, limit = 5),
+            )
+            assertEquals(
+                dao.queryProviderBackedOutboundFilteredWithBodyGroupedPageAsc(isOutbound = false, limit = 5),
+                dao.queryProviderBackedOutboundFilteredGroupedPageAsc(isOutbound = false, limit = 5),
+            )
+
+            val amountRows = dao.queryProviderBackedFilteredWithBodyGroupedPageDesc(amountOnly = true, limit = 5)
+            assertEquals(listOf(10L), amountRows.map { it.representative.threadId })
+            val linkRows = dao.queryProviderBackedFilteredWithBodyGroupedPageDesc(linksOnly = true, limit = 5)
+            assertEquals(listOf(20L), linkRows.map { it.representative.threadId })
+            assertTrue((metaDesc1 + metaDesc2).all { it.representative.storageState == MessageStorageState.PROVIDER_BACKED })
+        }
 }
