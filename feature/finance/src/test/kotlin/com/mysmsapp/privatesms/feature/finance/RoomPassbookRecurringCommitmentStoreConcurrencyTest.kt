@@ -12,8 +12,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -48,10 +53,11 @@ class RoomPassbookRecurringCommitmentStoreConcurrencyTest {
                     ioDispatcher = Dispatchers.IO,
                     clockMillis = { 1_800_000_000_000L },
                 )
+            withTimeout(5_000L) { fakeDao.subscriptionCount.first { it > 0 } }
 
             // Back-to-back mutations on the same merchantKey while the first Room write is suspended
             store.setLifecycleState("hdfc-emi", PassbookCommitmentLifecycleState.PAUSED)
-            firstWriteStarted.await()
+            withTimeout(5_000L) { firstWriteStarted.await() }
 
             store.setRemainingInstallments("hdfc-emi", 0)
             store.setCadenceOverride("hdfc-emi", PassbookRecurringCadence.QUARTERLY)
@@ -91,18 +97,30 @@ class RoomPassbookRecurringCommitmentStoreConcurrencyTest {
                 remainingInstallments = 3,
                 cadenceOverride = PassbookRecurringCadence.MONTHLY,
             )
+            fakeDao.suppressDeleteEmissions = true
             store.clearOverride("hdfc-emi")
             store.awaitPendingWrites()
+            fakeDao.suppressDeleteEmissions = false
 
             // Stale emission after clearOverride must not resurrect deleted row
-            fakeDao.emitStaleSnapshot(listOf(persisted))
-            store.awaitPendingWrites()
+            emitAndAwaitSnapshotVerification(fakeDao, listOf(persisted))
+            // Deliver fresh post-delete snapshot and confirm verification completes with deleted row intact
+            emitAndAwaitSnapshotVerification(fakeDao, emptyList())
 
             assertNull(fakeDao.getByMerchantKey("hdfc-emi"))
             assertNull(store.overrides.value["hdfc-emi"])
             // updateCommitmentOverride issued exactly one additional upsert (total 4)
             assertEquals(4, fakeDao.upsertCount)
         }
+
+    private suspend fun emitAndAwaitSnapshotVerification(
+        fakeDao: ControlledFakeRecurringCommitmentDao,
+        snapshot: List<PassbookRecurringCommitmentEntity>,
+    ) {
+        val before = fakeDao.snapshotVerificationCount.value
+        fakeDao.emitStaleSnapshot(snapshot)
+        withTimeout(5_000L) { fakeDao.snapshotVerificationCount.first { it > before } }
+    }
 
     @Test
     fun roomStore_realInMemoryRoomPersistsRapidBackToBackEditsInCallOrder() =
@@ -299,7 +317,15 @@ private class ControlledFakeRecurringCommitmentDao(
     private val lock = Any()
     private val rows = LinkedHashMap<String, PassbookRecurringCommitmentEntity>()
     private val emissions = MutableSharedFlow<List<PassbookRecurringCommitmentEntity>>(replay = 1)
+    private val snapshotFetchCount = MutableStateFlow(0)
     private var firstUpsertHandled = false
+    val subscriptionCount: StateFlow<Int>
+        get() = emissions.subscriptionCount
+    val snapshotVerificationCount: StateFlow<Int>
+        get() = snapshotFetchCount.asStateFlow()
+
+    @Volatile
+    var suppressDeleteEmissions: Boolean = false
     var upsertCount: Int = 0
         private set
 
@@ -318,8 +344,11 @@ private class ControlledFakeRecurringCommitmentDao(
             emissions.asSharedFlow()
         }
 
-    override suspend fun getAllSnapshot(): List<PassbookRecurringCommitmentEntity> =
-        onGetAllSnapshot?.invoke() ?: synchronized(lock) { rows.values.toList() }
+    override suspend fun getAllSnapshot(): List<PassbookRecurringCommitmentEntity> {
+        val snapshot = onGetAllSnapshot?.invoke() ?: synchronized(lock) { rows.values.toList() }
+        snapshotFetchCount.update { it + 1 }
+        return snapshot
+    }
 
     override suspend fun getByMerchantKey(merchantKey: String): PassbookRecurringCommitmentEntity? =
         synchronized(lock) { rows[merchantKey] }
@@ -365,7 +394,9 @@ private class ControlledFakeRecurringCommitmentDao(
                 rows.remove(merchantKey)
                 rows.values.toList()
             }
-        emissions.emit(snapshot)
+        if (!suppressDeleteEmissions) {
+            emissions.emit(snapshot)
+        }
     }
 
     override suspend fun clearAll() {
