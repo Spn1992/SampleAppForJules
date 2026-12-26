@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -71,6 +72,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
+import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -349,6 +351,7 @@ fun PrivateVaultManagementScreen(
     archivedSearchableTextById: Map<Long, String> = emptyMap(),
     filteredVaultMessages: List<MessageMetaRecord>? = null,
     onLoadReaderContent: (suspend (MessageMetaRecord) -> VaultArchivedMessageContent?)? = null,
+    onDecodeVaultImage: (suspend (EncryptedAttachmentMetadata, Int) -> DecodedVaultBitmap?)? = null,
     onUserInteraction: () -> Unit = {},
     searchQuery: String? = null,
     onSearchQueryChange: ((String) -> Unit)? = null,
@@ -378,6 +381,8 @@ fun PrivateVaultManagementScreen(
     var readerTargetItem by remember { mutableStateOf<MessageMetaRecord?>(null) }
     var readerContent by remember { mutableStateOf<VaultArchivedMessageContent?>(null) }
     var isReaderLoading by remember { mutableStateOf(false) }
+    var lightboxPhotos by remember { mutableStateOf<List<VaultAttachmentMetadata>>(emptyList()) }
+    var lightboxInitialIndex by remember { mutableIntStateOf(0) }
 
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val onToggleVaultItemSelection =
@@ -421,6 +426,8 @@ fun PrivateVaultManagementScreen(
             readerTargetItem = null
             readerContent = null
             isReaderLoading = false
+            lightboxPhotos = emptyList()
+            lightboxInitialIndex = 0
         }
     }
 
@@ -431,6 +438,8 @@ fun PrivateVaultManagementScreen(
             readerTargetItem = null
             readerContent = null
             isReaderLoading = false
+            lightboxPhotos = emptyList()
+            lightboxInitialIndex = 0
         }
     }
 
@@ -770,18 +779,48 @@ fun PrivateVaultManagementScreen(
                 onUserInteraction()
                 readerTargetItem = null
                 readerContent = null
+                lightboxPhotos = emptyList()
+                lightboxInitialIndex = 0
             },
             onUnvault = {
                 onUserInteraction()
                 onUnvaultMessageToInbox(openReaderItem.messageMetaId)
                 readerTargetItem = null
                 readerContent = null
+                lightboxPhotos = emptyList()
+                lightboxInitialIndex = 0
             },
             onMoveToTrash = {
                 onUserInteraction()
                 onMoveVaultMessageToTrash(openReaderItem.messageMetaId)
                 readerTargetItem = null
                 readerContent = null
+                lightboxPhotos = emptyList()
+                lightboxInitialIndex = 0
+            },
+            onUserInteraction = onUserInteraction,
+            onOpenPhotoPreview =
+                if (onDecodeVaultImage != null) {
+                    { photos, initialIndex ->
+                        onUserInteraction()
+                        lightboxPhotos = photos
+                        lightboxInitialIndex = initialIndex
+                    }
+                } else {
+                    null
+                },
+        )
+    }
+
+    if (isUnlocked && lightboxPhotos.isNotEmpty() && onDecodeVaultImage != null) {
+        PrivateVaultPhotoLightboxDialog(
+            photos = lightboxPhotos,
+            initialIndex = lightboxInitialIndex,
+            onDecodeVaultImage = onDecodeVaultImage,
+            onUserInteraction = onUserInteraction,
+            onDismiss = {
+                lightboxPhotos = emptyList()
+                lightboxInitialIndex = 0
             },
         )
     }

@@ -2,20 +2,27 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
 import android.text.format.DateFormat
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +34,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,11 +46,16 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsSearchTextProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.buildSqlLikeContainsPattern
@@ -51,10 +68,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
+import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import java.time.Instant
 import java.time.ZoneId
@@ -67,7 +86,14 @@ data class VaultAttachmentMetadata(
     val displayName: String?,
     val mimeType: String,
     val byteSize: Long?,
-)
+    val encryptedAttachment: EncryptedAttachmentMetadata? = null,
+) {
+    val isImageAttachment: Boolean
+        get() = mimeType.trim().lowercase(Locale.ROOT).startsWith("image/")
+
+    val isPreviewableImage: Boolean
+        get() = isImageAttachment && encryptedAttachment != null
+}
 
 data class VaultArchivedMessageContent(
     val meta: MessageMetaRecord,
@@ -81,6 +107,8 @@ data class VaultArchivedMessageContent(
 private val VAULT_TOKEN_SPLIT = Regex("\\s+")
 internal const val VAULT_SEARCH_DEBOUNCE_MS = 200L
 internal const val VAULT_SEARCH_STREAM_CHUNK_SIZE = 200
+internal const val VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS = 60
+private const val VAULT_COPY_FEEDBACK_DURATION_MS = 3_000L
 private const val ASCII_UPPER_BOUND = 128
 private const val TIME_SKELETON_24H = "Hm"
 private const val TIME_SKELETON_12H = "hm"
@@ -163,16 +191,7 @@ internal suspend fun loadArchivedVaultMessageContent(
                     .filterNot {
                         it.contentType.equals("application/smil", ignoreCase = true) ||
                             (it.contentType.equals("text/plain", ignoreCase = true) && it.encryptedFileRelativePath == null)
-                    }.map { part ->
-                        VaultAttachmentMetadata(
-                            displayName =
-                                part.fileName?.takeIf { it.isNotBlank() }
-                                    ?: part.name?.takeIf { it.isNotBlank() }
-                                    ?: part.contentLocation?.takeIf { it.isNotBlank() },
-                            mimeType = part.contentType,
-                            byteSize = part.plaintextByteSize,
-                        )
-                    }
+                    }.map { part -> part.toVaultAttachmentMetadata() }
             val timestampMillis =
                 pdu?.dateSeconds?.takeIf { it > 0L }?.let { it * 1000L } ?: item.timestampMillis
             VaultArchivedMessageContent(
@@ -505,9 +524,32 @@ internal fun PrivateVaultMessageReaderSheet(
     onDismiss: () -> Unit,
     onUnvault: () -> Unit,
     onMoveToTrash: () -> Unit,
+    onUserInteraction: () -> Unit = {},
+    onCopyText: ((String) -> ClipboardCopyResult)? = null,
+    onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
+    val copyClipLabel = stringResource(R.string.private_vault_reader_copy_clip_label)
+    val copySuccessMessage =
+        stringResource(R.string.private_vault_reader_copy_success, VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS)
+    val copyFailedMessage = stringResource(R.string.private_vault_reader_copy_failed)
+    var copyFeedback by remember(item.messageMetaId) { mutableStateOf<Pair<String, AccessibleStatusBannerSeverity>?>(null) }
+
+    LaunchedEffect(copyFeedback) {
+        if (copyFeedback != null) {
+            delay(VAULT_COPY_FEEDBACK_DURATION_MS)
+            copyFeedback = null
+        }
+    }
+
+    val subject = content?.subject?.takeIf { it.isNotBlank() }
+    val body = content?.bodyText?.ifBlank { null } ?: item.previewSummary.ifBlank { null }
+    val copyableText =
+        remember(subject, body) {
+            listOfNotNull(subject, body).joinToString(separator = "\n\n")
+        }
+
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = "private_vault_reader_sheet",
@@ -580,53 +622,48 @@ internal fun PrivateVaultMessageReaderSheet(
                     modifier = Modifier.testTag("vault_reader_loading"),
                 )
             } else {
-                val subject = content?.subject
-                if (!subject.isNullOrBlank()) {
-                    Text(
-                        text = stringResource(R.string.private_vault_reader_subject_format, subject),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("vault_reader_subject"),
+                SelectionContainer(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("vault_reader_selection_container"),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (subject != null) {
+                            Text(
+                                text = stringResource(R.string.private_vault_reader_subject_format, subject),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("vault_reader_subject"),
+                            )
+                        }
+                        Text(
+                            text = body ?: stringResource(R.string.private_vault_reader_no_text),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("vault_reader_body"),
+                        )
+                    }
+                }
+
+                copyFeedback?.let { (message, severity) ->
+                    AccessibleStatusBanner(
+                        message = message,
+                        severity = severity,
+                        modifier = Modifier.testTag("vault_reader_copy_feedback"),
                     )
                 }
-                val body = content?.bodyText?.ifBlank { null } ?: item.previewSummary.ifBlank { null }
-                Text(
-                    text = body ?: stringResource(R.string.private_vault_reader_no_text),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.testTag("vault_reader_body"),
-                )
 
                 val attachments = content?.attachments.orEmpty()
                 if (attachments.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        text = stringResource(R.string.private_vault_reader_attachments_header),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.semantics { heading() },
+                    PrivateVaultReaderAttachmentsSection(
+                        attachments = attachments,
+                        onUserInteraction = onUserInteraction,
+                        onOpenPhotoPreview = onOpenPhotoPreview,
                     )
-                    attachments.forEachIndexed { index, attachment ->
-                        val name =
-                            attachment.displayName
-                                ?: stringResource(R.string.private_vault_reader_attachment_unnamed)
-                        val mediaLabel = localizedAttachmentMediaLabel(attachment.mimeType)
-                        val sizeText =
-                            localizedAttachmentSize(attachment.byteSize)
-                                ?: stringResource(R.string.private_vault_reader_attachment_size_unknown)
-                        Text(
-                            text =
-                                stringResource(
-                                    R.string.private_vault_reader_attachment_item_format,
-                                    name,
-                                    mediaLabel,
-                                    sizeText,
-                                ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("vault_reader_attachment_$index"),
-                        )
-                    }
                 }
             }
 
@@ -648,6 +685,43 @@ internal fun PrivateVaultMessageReaderSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                OutlinedButton(
+                    onClick = {
+                        onUserInteraction()
+                        val result =
+                            if (onCopyText != null) {
+                                onCopyText(copyableText)
+                            } else {
+                                SensitiveClipboardCopier.copyTextWithResult(
+                                    context = context,
+                                    label = copyClipLabel,
+                                    text = copyableText,
+                                    isSensitive = true,
+                                    autoClearDelaySeconds = VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                                )
+                            }
+                        copyFeedback =
+                            if (result.isSuccess) {
+                                copySuccessMessage to AccessibleStatusBannerSeverity.Info
+                            } else {
+                                copyFailedMessage to AccessibleStatusBannerSeverity.Error
+                            }
+                    },
+                    enabled = !isLoading && copyableText.isNotBlank(),
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("vault_reader_copy_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = stringResource(R.string.private_vault_reader_copy_cta))
+                }
                 Button(
                     onClick = onUnvault,
                     shape = CircleShape,
@@ -668,6 +742,119 @@ internal fun PrivateVaultMessageReaderSheet(
                 ) {
                     Text(text = stringResource(R.string.vault_detail_trash_cta))
                 }
+            }
+        }
+    }
+}
+
+private fun ArchivedMmsPartEntity.toVaultAttachmentMetadata(): VaultAttachmentMetadata {
+    val isTextPart = contentType.trim().startsWith("text/", ignoreCase = true)
+    return VaultAttachmentMetadata(
+        displayName =
+            fileName?.takeIf { it.isNotBlank() }
+                ?: name?.takeIf { it.isNotBlank() }
+                ?: contentLocation?.takeIf { it.isNotBlank() },
+        mimeType = contentType,
+        byteSize = plaintextByteSize,
+        encryptedAttachment = if (isTextPart) null else toDomainPart().encryptedAttachment,
+    )
+}
+
+@Composable
+private fun PrivateVaultReaderAttachmentsSection(
+    attachments: List<VaultAttachmentMetadata>,
+    onUserInteraction: () -> Unit,
+    onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)?,
+) {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text(
+        text = stringResource(R.string.private_vault_reader_attachments_header),
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.semantics { heading() },
+    )
+    val previewableImages =
+        remember(attachments) {
+            attachments.filter { it.isPreviewableImage }
+        }
+    attachments.forEachIndexed { index, attachment ->
+        val name =
+            attachment.displayName
+                ?: stringResource(R.string.private_vault_reader_attachment_unnamed)
+        val mediaLabel = localizedAttachmentMediaLabel(attachment.mimeType)
+        val sizeText =
+            localizedAttachmentSize(attachment.byteSize)
+                ?: stringResource(R.string.private_vault_reader_attachment_size_unknown)
+        val summaryText =
+            stringResource(
+                R.string.private_vault_reader_attachment_item_format,
+                name,
+                mediaLabel,
+                sizeText,
+            )
+        if (attachment.isPreviewableImage && onOpenPhotoPreview != null) {
+            val previewIndex = previewableImages.indexOf(attachment).coerceAtLeast(0)
+            val previewCd =
+                stringResource(R.string.private_vault_reader_attachment_preview_cd, name)
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "$previewCd. $summaryText"
+                        }.clickable(role = Role.Button) {
+                            onUserInteraction()
+                            onOpenPhotoPreview(previewableImages, previewIndex)
+                        }.testTag("vault_reader_attachment_$index"),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = summaryText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.private_vault_reader_attachment_preview_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("vault_reader_attachment_$index"),
+                )
+                Text(
+                    text = stringResource(R.string.private_vault_reader_attachment_in_vault_only_notice),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("vault_reader_attachment_notice_$index"),
+                )
             }
         }
     }
