@@ -129,7 +129,7 @@ object PassbookBudgetAlertEvaluationSupport {
             allBudgets =
                 daos.budgetDao
                     .getForYearMonthsAndRecurring(lookbackYearMonthStrings + activeYearMonth)
-                    .map(::toBudgetConfig)
+                    .toCanonicalBudgetConfigs()
             val earliestBounds =
                 monthEpochBounds(
                     yearMonth = lookbackMonths.first(),
@@ -237,25 +237,7 @@ object PassbookBudgetAlertEvaluationSupport {
     private suspend fun loadBudgetConfigs(
         budgetDao: PassbookMonthlyBudgetDao,
         activeYearMonth: String,
-    ): List<PassbookBudgetConfig> = budgetDao.getForYearMonthAndRecurring(activeYearMonth).map(::toBudgetConfig)
-
-    private fun toBudgetConfig(entity: com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity): PassbookBudgetConfig {
-        val policy = BudgetRolloverPolicy.fromPersistedNameOrDefault(entity.rolloverPolicy)
-        return PassbookBudgetConfig(
-            scopeKey = entity.scopeKey,
-            yearMonth = entity.yearMonth,
-            limitPaise = entity.limitPaise,
-            dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
-            dismissedYearMonth = entity.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
-            rolloverPolicy = policy,
-            rolloverStartYearMonth =
-                if (policy.isEnabled) {
-                    entity.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
-                } else {
-                    null
-                },
-        )
-    }
+    ): List<PassbookBudgetConfig> = budgetDao.getForYearMonthAndRecurring(activeYearMonth).toCanonicalBudgetConfigs()
 
     private fun collectEligibleTransactions(
         monthTransactions: List<FinancialTransaction>,
