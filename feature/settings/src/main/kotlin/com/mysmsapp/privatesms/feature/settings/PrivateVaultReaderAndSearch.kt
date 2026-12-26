@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import android.content.ClipboardManager
 import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -35,18 +33,13 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.Clipboard
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
@@ -71,6 +64,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
@@ -555,6 +549,14 @@ internal fun PrivateVaultMessageReaderSheet(
         remember(subject, body) {
             listOfNotNull(subject, body).joinToString(separator = "\n\n")
         }
+    val updateCopyFeedback: (ClipboardCopyResult) -> Unit = { result ->
+        copyFeedback =
+            if (result.isSuccess) {
+                copySuccessMessage to AccessibleStatusBannerSeverity.Info
+            } else {
+                copyFailedMessage to AccessibleStatusBannerSeverity.Error
+            }
+    }
     val copySensitiveText: (String) -> Unit = { text ->
         onUserInteraction()
         val result =
@@ -569,22 +571,8 @@ internal fun PrivateVaultMessageReaderSheet(
                     autoClearDelaySeconds = VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
                 )
             }
-        copyFeedback =
-            if (result.isSuccess) {
-                copySuccessMessage to AccessibleStatusBannerSeverity.Info
-            } else {
-                copyFailedMessage to AccessibleStatusBannerSeverity.Error
-            }
+        updateCopyFeedback(result)
     }
-    val baseClipboard = LocalClipboard.current
-    val currentCopySensitiveText by rememberUpdatedState(copySensitiveText)
-    val sensitiveSelectionClipboard =
-        remember(baseClipboard) {
-            SensitiveVaultSelectionClipboard(
-                baseClipboard = baseClipboard,
-                onCopySelectedText = { selectedText -> currentCopySensitiveText(selectedText) },
-            )
-        }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -659,32 +647,38 @@ internal fun PrivateVaultMessageReaderSheet(
                     modifier = Modifier.testTag("vault_reader_loading"),
                 )
             } else {
-                CompositionLocalProvider(LocalClipboard provides sensitiveSelectionClipboard) {
-                    SelectionContainer(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag("vault_reader_selection_container"),
+                SensitiveSelectionContainer(
+                    isSensitive = true,
+                    autoClearDelaySeconds = VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                    clipLabel = copyClipLabel,
+                    onCopyText = onCopyText,
+                    onSensitiveCopy = { result ->
+                        onUserInteraction()
+                        updateCopyFeedback(result)
+                    },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("vault_reader_selection_container"),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (subject != null) {
-                                Text(
-                                    text = stringResource(R.string.private_vault_reader_subject_format, subject),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.testTag("vault_reader_subject"),
-                                )
-                            }
+                        if (subject != null) {
                             Text(
-                                text = body ?: stringResource(R.string.private_vault_reader_no_text),
-                                style = MaterialTheme.typography.bodyLarge,
+                                text = stringResource(R.string.private_vault_reader_subject_format, subject),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("vault_reader_body"),
+                                modifier = Modifier.testTag("vault_reader_subject"),
                             )
                         }
+                        Text(
+                            text = body ?: stringResource(R.string.private_vault_reader_no_text),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("vault_reader_body"),
+                        )
                     }
                 }
 
@@ -762,43 +756,6 @@ internal fun PrivateVaultMessageReaderSheet(
                     Text(text = stringResource(R.string.vault_detail_trash_cta))
                 }
             }
-        }
-    }
-}
-
-internal class SensitiveVaultSelectionClipboard(
-    private val baseClipboard: Clipboard,
-    private val onCopySelectedText: (String) -> Unit,
-) : Clipboard {
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override val nativeClipboard: ClipboardManager
-        get() = baseClipboard.nativeClipboard
-
-    override suspend fun getClipEntry(): ClipEntry? = baseClipboard.getClipEntry()
-
-    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
-        if (clipEntry == null) {
-            baseClipboard.setClipEntry(null)
-            return
-        }
-        val clipData = clipEntry.clipData
-        val extractedText =
-            buildString {
-                for (index in 0 until clipData.itemCount) {
-                    val itemText =
-                        clipData
-                            .getItemAt(index)
-                            .text
-                            ?.toString()
-                            .orEmpty()
-                    if (itemText.isNotEmpty()) {
-                        if (isNotEmpty()) append('\n')
-                        append(itemText)
-                    }
-                }
-            }
-        if (extractedText.isNotBlank()) {
-            onCopySelectedText(extractedText)
         }
     }
 }

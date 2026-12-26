@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +27,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
 import com.mysmsapp.privatesms.feature.compose.stripDuplicatedMmsSubjectFromBody
 import java.time.Instant
@@ -49,6 +50,7 @@ internal data class MessageDetailsUiModel(
     @StringRes val directionAddressLabelRes: Int? = null,
     @StringRes val deliveryStatusLabelRes: Int? = null,
     val payloadSizeBytes: Long? = null,
+    val isSensitive: Boolean = false,
 )
 
 internal data class MessageDetailsMetadata(
@@ -94,6 +96,9 @@ internal object MessageDetailsFormatter {
             if (isOutbound) R.string.inbox_message_details_direction_to else R.string.inbox_message_details_direction_from
         val deliveryStatusRes = resolveDeliveryStatusRes(metadata.outboundMeta)
         val payloadSizeBytes = metadata.mmsMeta?.messageSizeBytes?.takeIf { isMms && it > 0L }
+        val isSensitive =
+            MessageLabel.OTP in item.decision.labels ||
+                OtpCodeExtractor.extractOtpCode(item.sms.body) != null
         return MessageDetailsUiModel(
             messageTypeLabel =
                 context?.getString(messageTypeRes) ?: if (isMms) "MMS" else "SMS",
@@ -113,6 +118,7 @@ internal object MessageDetailsFormatter {
             directionAddressLabelRes = directionRes,
             deliveryStatusLabelRes = deliveryStatusRes,
             payloadSizeBytes = payloadSizeBytes,
+            isSensitive = isSensitive,
         )
     }
 
@@ -303,7 +309,11 @@ internal fun MessageDetailsBottomSheetContent(
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    SelectionContainer {
+                    SensitiveSelectionContainer(
+                        isSensitive = details.isSensitive,
+                        autoClearDelaySeconds = DEFAULT_SENSITIVE_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                        modifier = Modifier.testTag("message_details_selection_container"),
+                    ) {
                         Text(
                             text = body,
                             style = MaterialTheme.typography.bodyMedium,
