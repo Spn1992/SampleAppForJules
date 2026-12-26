@@ -824,9 +824,10 @@ class BlockingRepository internal constructor(
                 normalizedPattern = normalized,
                 createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
                 updatedAtEpochMillis = nowEpochMillis,
-                isEnabled = existing?.isEnabled ?: true,
+                isEnabled = true,
             )
         blockRuleDao.upsertRule(entity)
+        latestPreviewSnapshot = null
         return BlockRuleItem(
             ruleId = entity.ruleId,
             type = kind.legacyType,

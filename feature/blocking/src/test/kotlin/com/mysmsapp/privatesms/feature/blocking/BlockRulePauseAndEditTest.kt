@@ -196,4 +196,24 @@ class BlockRulePauseAndEditTest {
             assertEquals("Rule updated on this device.", viewModel.uiState.value.statusBannerMessage)
             assertEquals("jackpot", database.blockRuleDao().getRuleById(second.ruleId)?.pattern)
         }
+
+    @Test
+    fun `addRule reactivates paused duplicate while preserving ruleId and createdAtEpochMillis`() =
+        runTest(testDispatcher) {
+            val created = repository.addRule(BlockingRuleKind.SENDER, "+18005550199", nowEpochMillis = 1_000L)
+            assertTrue(repository.setRuleEnabled(created.ruleId, enabled = false, nowEpochMillis = 2_000L))
+            assertFalse(database.blockRuleDao().getRuleById(created.ruleId)?.isEnabled ?: true)
+
+            val reAdded = repository.addRule(BlockingRuleKind.SENDER, "+1 800-555-0199", nowEpochMillis = 3_500L)
+
+            assertEquals(created.ruleId, reAdded.ruleId)
+            assertEquals(1_000L, reAdded.createdAtEpochMillis)
+            assertTrue(reAdded.isEnabled)
+
+            val stored = database.blockRuleDao().getRuleById(created.ruleId)
+            assertEquals(created.ruleId, stored?.ruleId)
+            assertEquals(1_000L, stored?.createdAtEpochMillis)
+            assertEquals(3_500L, stored?.updatedAtEpochMillis)
+            assertTrue(stored?.isEnabled ?: false)
+        }
 }

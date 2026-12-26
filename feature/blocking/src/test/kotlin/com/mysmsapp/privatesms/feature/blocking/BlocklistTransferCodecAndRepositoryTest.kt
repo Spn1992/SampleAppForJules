@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -297,5 +298,84 @@ class BlocklistTransferCodecAndRepositoryTest {
             assertEquals(BlockingRuleKind.PREFIX, finalRules.first().kind)
             assertEquals("140", finalRules.first().pattern)
             assertEquals(listOf("NEWTRUSTED"), repository.getTrustedSenders())
+        }
+
+    @Test
+    fun jsonRoundTrip_preservesPauseStateAndFallsBackToEnabledForLegacyOrInvalidValues() =
+        runTest {
+            val activeRule = repository.addRule(BlockingRuleKind.SENDER, "+15550001111", nowEpochMillis = 1_000L)
+            val pausedRule = repository.addRule(BlockingRuleKind.KEYWORD, "flash sale", nowEpochMillis = 2_000L)
+            assertTrue(repository.setRuleEnabled(pausedRule.ruleId, enabled = false, nowEpochMillis = 2_500L))
+
+            val json =
+                BlocklistTransferCodec.encodeToJson(
+                    rules = repository.getAllRulesSnapshot(),
+                    trustedSenders = emptyList(),
+                    exportedAtEpochMillis = 3_000L,
+                )
+            val root = JSONObject(json)
+            assertEquals(BlocklistTransferCodec.CURRENT_SCHEMA_VERSION, root.getInt("schemaVersion"))
+            val parsed = (BlocklistTransferCodec.parseText(json) as BlocklistParseResult.Success).parsed
+            assertEquals(0, parsed.skippedInvalidCount)
+            assertTrue(parsed.rules.first { it.displayPattern == activeRule.pattern }.isEnabled)
+            assertFalse(parsed.rules.first { it.displayPattern == pausedRule.pattern }.isEnabled)
+
+            val legacyAndFallbackJson =
+                """
+                {
+                  "schemaVersion": 1,
+                  "exportedAtEpochMillis": 4000,
+                  "blockRules": [
+                    {"ruleType": "SENDER", "pattern": "+15550002222"},
+                    {"ruleType": "KEYWORD", "pattern": "null flag", "isEnabled": null},
+                    {"ruleType": "PREFIX", "pattern": "140", "isEnabled": "not-a-bool"},
+                    {"ruleType": "HEADER", "pattern": "VM-PAUSED-P", "isEnabled": false}
+                  ],
+                  "trustedSenders": []
+                }
+                """.trimIndent()
+            val fallbackParsed =
+                (BlocklistTransferCodec.parseText(legacyAndFallbackJson) as BlocklistParseResult.Success).parsed
+            assertEquals(0, fallbackParsed.skippedInvalidCount)
+            assertTrue(fallbackParsed.rules.first { it.kind == BlockingRuleKind.SENDER }.isEnabled)
+            assertTrue(fallbackParsed.rules.first { it.kind == BlockingRuleKind.KEYWORD }.isEnabled)
+            assertTrue(fallbackParsed.rules.first { it.kind == BlockingRuleKind.PREFIX }.isEnabled)
+            assertFalse(fallbackParsed.rules.first { it.kind == BlockingRuleKind.HEADER }.isEnabled)
+        }
+
+    @Test
+    fun importMergeAndReplace_persistPauseStateWithoutOverwritingExistingDuplicatesOnMerge() =
+        runTest {
+            val localPaused = repository.addRule(BlockingRuleKind.SENDER, "+15550001111", nowEpochMillis = 1_000L)
+            assertTrue(repository.setRuleEnabled(localPaused.ruleId, enabled = false, nowEpochMillis = 1_500L))
+
+            val importJson =
+                """
+                {
+                  "schemaVersion": 1,
+                  "exportedAtEpochMillis": 2000,
+                  "blockRules": [
+                    {"ruleType": "SENDER", "pattern": "+15550001111", "isEnabled": true},
+                    {"ruleType": "KEYWORD", "pattern": "paused import", "isEnabled": false},
+                    {"ruleType": "PREFIX", "pattern": "140", "isEnabled": true}
+                  ],
+                  "trustedSenders": []
+                }
+                """.trimIndent()
+            val parsed = (BlocklistTransferCodec.parseText(importJson) as BlocklistParseResult.Success).parsed
+
+            repository.applyBlocklistImport(parsed, BlocklistImportMode.MERGE, nowEpochMillis = 3_000L)
+            val mergedRules = repository.getAllRulesSnapshot()
+            assertEquals(3, mergedRules.size)
+            assertFalse(mergedRules.first { it.kind == BlockingRuleKind.SENDER }.isEnabled)
+            assertFalse(mergedRules.first { it.kind == BlockingRuleKind.KEYWORD }.isEnabled)
+            assertTrue(mergedRules.first { it.kind == BlockingRuleKind.PREFIX }.isEnabled)
+
+            repository.applyBlocklistImport(parsed, BlocklistImportMode.REPLACE, nowEpochMillis = 4_000L)
+            val replacedRules = repository.getAllRulesSnapshot()
+            assertEquals(3, replacedRules.size)
+            assertTrue(replacedRules.first { it.kind == BlockingRuleKind.SENDER }.isEnabled)
+            assertFalse(replacedRules.first { it.kind == BlockingRuleKind.KEYWORD }.isEnabled)
+            assertTrue(replacedRules.first { it.kind == BlockingRuleKind.PREFIX }.isEnabled)
         }
 }
