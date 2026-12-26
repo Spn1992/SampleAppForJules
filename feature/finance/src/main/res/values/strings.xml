@@ -829,6 +829,7 @@
     <string name="passbook_iou_entry_due_date">Due %1$s</string>
     <string name="passbook_iou_entry_linked_tx">Linked to transaction</string>
     <string name="passbook_iou_settle_cta">Settle</string>
+    <string name="passbook_iou_view_history_cta">View settlement history</string>
     <string name="passbook_iou_edit_cd">Edit IOU with %1$s</string>
     <string name="passbook_iou_editor_create_title">Add IOU</string>
     <string name="passbook_iou_editor_edit_title">Edit IOU</string>
@@ -852,6 +853,8 @@
     <string name="passbook_iou_delete_confirm_title">Delete IOU entry?</string>
     <string name="passbook_iou_delete_confirm_message">Deleting this IOU for %1$s removes its settlement links. SMS messages and Passbook transactions are never modified or deleted.</string>
     <string name="passbook_iou_settlement_sheet_title">Settle IOU with %1$s</string>
+    <string name="passbook_iou_settlement_history_sheet_title">Settlement history · %1$s</string>
+    <string name="passbook_iou_settlement_settled_notice">This IOU is fully settled. You can review or remove recorded settlements below.</string>
     <string name="passbook_iou_settlement_mode_cash">Cash settlement</string>
     <string name="passbook_iou_settlement_mode_tx">Link transaction</string>
     <string name="passbook_iou_settlement_amount_label">Settlement amount (₹)</string>
@@ -860,8 +863,12 @@
     <string name="passbook_iou_settlement_note_label">Note (optional)</string>
     <string name="passbook_iou_settlement_note_placeholder">UPI transfer, cash received…</string>
     <string name="passbook_iou_settlement_error_amount">Enter a positive settlement amount.</string>
+    <string name="passbook_iou_settlement_error_exceeds_remaining">Amount cannot exceed the remaining balance of %1$s.</string>
+    <string name="passbook_iou_settlement_error_exceeds_remaining_masked">Amount cannot exceed the remaining balance.</string>
     <string name="passbook_iou_settlement_error_tx_required">Select a repayment transaction to link.</string>
     <string name="passbook_iou_settlement_record_cta">Record settlement</string>
+    <string name="passbook_iou_settlement_recorded_snackbar">Recorded %1$s settlement for %2$s.</string>
+    <string name="passbook_iou_settlement_recorded_snackbar_masked">Settlement recorded for %1$s.</string>
     <string name="passbook_iou_settlement_tx_picker_title">Choose repayment transaction</string>
     <string name="passbook_iou_settlement_tx_picker_empty">No recent transactions available to link. Use Cash settlement instead.</string>
     <string name="passbook_iou_settlement_history_title">Recorded settlements</string>
@@ -869,6 +876,8 @@
     <string name="passbook_iou_settlement_method_cash">Cash settlement</string>
     <string name="passbook_iou_settlement_method_tx">Linked repayment transaction</string>
     <string name="passbook_iou_settlement_delete_cd">Delete settlement entry</string>
+    <string name="passbook_iou_settlement_delete_confirm_title">Delete settlement?</string>
+    <string name="passbook_iou_settlement_delete_confirm_message">Deleting this %1$s settlement for %2$s will reopen the remaining balance on this IOU. SMS messages and Passbook transactions are never modified.</string>
     <string name="passbook_detail_iou_section_title">IOU (Lent or Borrowed)</string>
     <string name="passbook_detail_iou_mark_cta">Mark as Lent or Borrowed</string>
     <string name="passbook_detail_iou_edit_cta">Edit IOU</string>

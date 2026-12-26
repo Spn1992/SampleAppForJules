@@ -7,13 +7,16 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -562,5 +565,432 @@ class WaveN646PassbookIouTest {
         val emptyEntriesState = reUnlockedState.copy(iouEntries = emptyList())
         assertSame(PassbookIouLedgerSummary.EMPTY, emptyEntriesState.iouLedgerSummary)
         assertEquals(3, emptyEntriesState.derivedCache.iouLedgerSummaryComputeCount.get())
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LongMethod")
+class WaveN646PassbookIouSettlementFlowTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `PassbookScreen transitions cleanly between counterparty and settlement sheets and shows snackbar on submit`() {
+        val entry =
+            PassbookIouEntry(
+                iouId = "iou-flow-1",
+                counterpartyName = "Ananya",
+                normalizedCounterpartyKey = "ananya",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 100_000L,
+                updatedAtEpochMillis = 1_000L,
+            )
+        var recordedIouId: String? = null
+        var recordedAmountPaise: Long? = null
+        val state =
+            PassbookUiState
+                .empty()
+                .copy(
+                    selectedTab = PassbookTab.OVERVIEW,
+                    iouEntries = listOf(entry),
+                )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = state,
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onRecordIouSettlement = { iouId, amountPaise, _, _ ->
+                        recordedIouId = iouId
+                        recordedAmountPaise = amountPaise
+                    },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag(PassbookIouTestTags.SECTION_CARD))
+        composeRule.onNodeWithTag(PassbookIouTestTags.counterpartyRow("ananya")).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.COUNTERPARTY_SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_SHEET).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.settleButton("iou-flow-1")).performClick()
+        composeRule.waitForIdle()
+
+        // Only the settlement sheet is mounted; counterparty sheet must be unmounted.
+        composeRule.onNodeWithTag(PassbookIouTestTags.COUNTERPARTY_SHEET).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_SHEET).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT).performTextInput("400")
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_SUBMIT_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("iou-flow-1", recordedIouId)
+        assertEquals(40_000L, recordedAmountPaise)
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_SHEET).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookIouTestTags.COUNTERPARTY_SHEET).assertIsDisplayed()
+        composeRule.onNodeWithText("Recorded ₹400 settlement for Ananya.", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `PassbookScreen settlement snackbar masks amount when hideBalances is enabled`() {
+        val entry =
+            PassbookIouEntry(
+                iouId = "iou-masked-1",
+                counterpartyName = "Kabir",
+                normalizedCounterpartyKey = "kabir",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 100_000L,
+                updatedAtEpochMillis = 1_000L,
+            )
+        val state =
+            PassbookUiState
+                .empty()
+                .copy(
+                    selectedTab = PassbookTab.OVERVIEW,
+                    hideBalances = true,
+                    iouEntries = listOf(entry),
+                )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = state,
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onRecordIouSettlement = { _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag(PassbookIouTestTags.SECTION_CARD))
+        composeRule.onNodeWithTag(PassbookIouTestTags.counterpartyRow("kabir")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookIouTestTags.settleButton("iou-masked-1")).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT).performTextInput("250")
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_SUBMIT_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Settlement recorded for Kabir.").assertIsDisplayed()
+        composeRule.onNodeWithText("250", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `settled entries show view-history CTA in counterparty sheet and hide settlement form in settlement sheet`() {
+        val openEntry =
+            PassbookIouEntry(
+                iouId = "iou-open-1",
+                counterpartyName = "Meera",
+                normalizedCounterpartyKey = "meera",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 80_000L,
+                updatedAtEpochMillis = 2_000L,
+            )
+        val settledEntry =
+            PassbookIouEntry(
+                iouId = "iou-settled-1",
+                counterpartyName = "Meera",
+                normalizedCounterpartyKey = "meera",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 50_000L,
+                settlementStatus = PassbookIouStatus.SETTLED,
+                updatedAtEpochMillis = 1_000L,
+            )
+        val settledLink =
+            PassbookIouSettlementLink(
+                settlementId = "s-settled-1",
+                iouId = "iou-settled-1",
+                amountPaise = 50_000L,
+                settledAtEpochMillis = 1_500L,
+            )
+        val ledger = PassbookIouCalculator.evaluateLedger(listOf(openEntry, settledEntry), listOf(settledLink))
+        val counterparty = ledger.counterparties.first()
+        var openedSettlementId: String? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookIouCounterpartySheet(
+                    counterparty = counterparty,
+                    hideBalances = false,
+                    onDismiss = {},
+                    onEditEntry = {},
+                    onOpenSettlement = { openedSettlementId = it.entry.iouId },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.settleButton("iou-open-1")).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookIouTestTags.viewHistoryButton("iou-open-1")).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.settleButton("iou-settled-1")).assertDoesNotExist()
+        val historyBtn = composeRule.onNodeWithTag(PassbookIouTestTags.viewHistoryButton("iou-settled-1"))
+        historyBtn.assertIsDisplayed()
+        val bounds = historyBtn.fetchSemanticsNode().touchBoundsInRoot
+        val heightDp = with(composeRule.density) { bounds.height.toDp() }
+        assertTrue("View history CTA height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
+
+        historyBtn.performClick()
+        composeRule.waitForIdle()
+        assertEquals("iou-settled-1", openedSettlementId)
+    }
+
+    @Test
+    fun `PassbookIouSettlementSheet hides form and displays settled notice for settled entries`() {
+        val settledEntry =
+            PassbookIouEntry(
+                iouId = "iou-settled-2",
+                counterpartyName = "Rohan",
+                normalizedCounterpartyKey = "rohan",
+                direction = PassbookIouDirection.BORROWED,
+                principalAmountPaise = 60_000L,
+                settlementStatus = PassbookIouStatus.SETTLED,
+            )
+        val link =
+            PassbookIouSettlementLink(
+                settlementId = "s-rohan-1",
+                iouId = "iou-settled-2",
+                amountPaise = 60_000L,
+            )
+        val entrySummary = PassbookIouCalculator.evaluateEntry(settledEntry, listOf(link))
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookIouSettlementSheet(
+                    entrySummary = entrySummary,
+                    candidateTransactions = emptyList(),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onRecordSettlement = { _, _, _, _ -> },
+                    onDeleteSettlement = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_SETTLED_NOTICE).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_SUBMIT_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_MODE_CASH).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookIouTestTags.deleteSettlementButton("s-rohan-1")).assertIsDisplayed()
+    }
+
+    @Test
+    fun `PassbookIouSettlementSheet blocks over-settlement and announces inline error`() {
+        val openEntry =
+            PassbookIouEntry(
+                iouId = "iou-over-1",
+                counterpartyName = "Neha",
+                normalizedCounterpartyKey = "neha",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 50_000L,
+            )
+        val entrySummary = PassbookIouCalculator.evaluateEntry(openEntry, emptyList())
+        var recordCalls = 0
+        var dismissCalls = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookIouSettlementSheet(
+                    entrySummary = entrySummary,
+                    candidateTransactions = emptyList(),
+                    hideBalances = false,
+                    onDismiss = { dismissCalls++ },
+                    onRecordSettlement = { _, _, _, _ -> recordCalls++ },
+                    onDeleteSettlement = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT).performTextInput("750")
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_SUBMIT_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, recordCalls)
+        assertEquals(0, dismissCalls)
+        val errorNode = composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_ERROR)
+        errorNode.assertIsDisplayed()
+        val errorText =
+            errorNode
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString("") { it.text }
+        assertTrue("Inline error must state remaining balance", errorText.contains("₹500"))
+    }
+
+    @Test
+    fun `PassbookIouSettlementSheet blocks over-settlement without leaking remaining amount when masked`() {
+        val openEntry =
+            PassbookIouEntry(
+                iouId = "iou-over-masked-1",
+                counterpartyName = "Neha",
+                normalizedCounterpartyKey = "neha",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 50_000L,
+            )
+        val entrySummary = PassbookIouCalculator.evaluateEntry(openEntry, emptyList())
+        var recordCalls = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookIouSettlementSheet(
+                    entrySummary = entrySummary,
+                    candidateTransactions = emptyList(),
+                    hideBalances = true,
+                    onDismiss = {},
+                    onRecordSettlement = { _, _, _, _ -> recordCalls++ },
+                    onDeleteSettlement = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT).performTextInput("750")
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_SUBMIT_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, recordCalls)
+        val errorText =
+            composeRule
+                .onNodeWithTag(PassbookIouTestTags.SETTLEMENT_ERROR)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString("") { it.text }
+        assertFalse("Masked inline error must not leak remaining amount", errorText.contains("500"))
+    }
+
+    @Test
+    fun `PassbookIouSettlementSheet guards settlement deletion with DestructiveActionConfirmDialog and masks amounts`() {
+        val entry =
+            PassbookIouEntry(
+                iouId = "iou-del-1",
+                counterpartyName = "Vikram",
+                normalizedCounterpartyKey = "vikram",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 100_000L,
+            )
+        val link =
+            PassbookIouSettlementLink(
+                settlementId = "s-del-1",
+                iouId = "iou-del-1",
+                amountPaise = 40_000L,
+            )
+        val entrySummary = PassbookIouCalculator.evaluateEntry(entry, listOf(link))
+        var deletedId: String? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookIouSettlementSheet(
+                    entrySummary = entrySummary,
+                    candidateTransactions = emptyList(),
+                    hideBalances = true,
+                    onDismiss = {},
+                    onRecordSettlement = { _, _, _, _ -> },
+                    onDeleteSettlement = { deletedId = it },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookIouTestTags.deleteSettlementButton("s-del-1"))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertNull("Delete must wait for confirmation", deletedId)
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithText("400", substring = true).assertDoesNotExist()
+
+        // Cancel leaves settlement intact
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertNull(deletedId)
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertDoesNotExist()
+
+        // Re-open and confirm deletes settlement
+        composeRule
+            .onNodeWithTag(PassbookIouTestTags.deleteSettlementButton("s-del-1"))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals("s-del-1", deletedId)
+    }
+
+    @Test
+    fun `PassbookIouLedgerSummary derives non-INR currency code and PassbookIouTotalsRow formats it`() {
+        assertEquals("INR", PassbookIouCalculator.evaluateLedger(emptyList(), emptyList()).currencyCode)
+
+        val entries =
+            listOf(
+                PassbookIouEntry(
+                    iouId = "iou-usd-1",
+                    counterpartyName = "Alex",
+                    normalizedCounterpartyKey = "alex",
+                    direction = PassbookIouDirection.LENT,
+                    principalAmountPaise = 12_000L,
+                    currencyCode = "USD",
+                    updatedAtEpochMillis = 2_000L,
+                ),
+                PassbookIouEntry(
+                    iouId = "iou-usd-2",
+                    counterpartyName = "Sam",
+                    normalizedCounterpartyKey = "sam",
+                    direction = PassbookIouDirection.BORROWED,
+                    principalAmountPaise = 4_500L,
+                    currencyCode = "USD",
+                    updatedAtEpochMillis = 1_000L,
+                ),
+            )
+        val summary = PassbookIouCalculator.evaluateLedger(entries, emptyList())
+        assertEquals("USD", summary.currencyCode)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookIouLedgerCard(
+                    summary = summary,
+                    hideBalances = false,
+                    onAddIouClick = {},
+                    onOpenCounterparty = {},
+                )
+            }
+        }
+
+        val owedText =
+            composeRule
+                .onNodeWithTag(PassbookIouTestTags.OWED_TO_YOU_VALUE)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString("") { it.text }
+        val owesText =
+            composeRule
+                .onNodeWithTag(PassbookIouTestTags.YOU_OWE_VALUE)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString("") { it.text }
+        assertTrue("Owed total should format as USD ($owedText)", owedText.contains("$120.00"))
+        assertFalse("Owed total must not hardcode INR ($owedText)", owedText.contains("₹"))
+        assertTrue("You owe total should format as USD ($owesText)", owesText.contains("$45.00"))
+        assertFalse("You owe total must not hardcode INR ($owesText)", owesText.contains("₹"))
     }
 }
