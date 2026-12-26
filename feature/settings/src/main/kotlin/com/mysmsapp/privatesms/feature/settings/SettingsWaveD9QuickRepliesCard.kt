@@ -2,44 +2,30 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
-import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerContent
+import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerCopy
+import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerTags
 import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 /**
@@ -48,6 +34,70 @@ import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
  */
 val LocalSettingsQuickReplyReorderHandler =
     staticCompositionLocalOf<((fromIndex: Int, toIndex: Int) -> Unit)?> { null }
+
+private val SettingsQuickReplyManagerTags =
+    QuickReplyManagerTags(
+        emptyState = null,
+        addButton = SettingsWaveD9TestTags.QUICK_REPLIES_ADD_BUTTON,
+        resetButton = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_BUTTON,
+        dialogInput = SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_INPUT,
+        dialogSaveButton = SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_SAVE_BUTTON,
+        dialogCancelButton = SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_CANCEL_BUTTON,
+        deleteConfirmDialog = SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_CONFIRM_DIALOG,
+        deleteConfirmButton = SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_CONFIRM_BUTTON,
+        deleteDismissButton = SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_DISMISS_BUTTON,
+        resetConfirmDialog = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_CONFIRM_DIALOG,
+        resetConfirmButton = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_CONFIRM_BUTTON,
+        resetDismissButton = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_DISMISS_BUTTON,
+        discardDialog = SettingsWaveD9TestTags.QUICK_REPLIES_DISCARD_DIALOG,
+        discardConfirmButton = SettingsWaveD9TestTags.QUICK_REPLIES_DISCARD_CONFIRM_BUTTON,
+        discardKeepButton = SettingsWaveD9TestTags.QUICK_REPLIES_DISCARD_KEEP_BUTTON,
+        templateRow = null,
+        moveUpButton = SettingsWaveD9TestTags::quickReplyMoveUpButton,
+        moveDownButton = SettingsWaveD9TestTags::quickReplyMoveDownButton,
+        editButton = SettingsWaveD9TestTags::quickReplyEditButton,
+        deleteButton = SettingsWaveD9TestTags::quickReplyDeleteButton,
+    )
+
+@Composable
+private fun settingsQuickReplyManagerCopy(): QuickReplyManagerCopy =
+    QuickReplyManagerCopy(
+        emptyMessage = stringResource(R.string.settings_quick_replies_empty),
+        addCta = stringResource(R.string.settings_quick_replies_add_cta),
+        resetCta = stringResource(R.string.settings_quick_replies_reset_cta),
+        addDialogTitle = stringResource(R.string.settings_quick_replies_add_dialog_title),
+        editDialogTitle = stringResource(R.string.settings_quick_replies_edit_dialog_title),
+        inputLabel = stringResource(R.string.settings_quick_replies_input_label),
+        inputPlaceholder = stringResource(R.string.settings_quick_replies_input_placeholder),
+        saveCta = stringResource(R.string.settings_quick_replies_save_cta),
+        cancelCta = stringResource(R.string.settings_dialog_cancel),
+        emptyError = stringResource(R.string.settings_quick_replies_error_empty),
+        duplicateError = stringResource(R.string.settings_quick_replies_error_duplicate),
+        tooLongError =
+            stringResource(
+                R.string.settings_quick_replies_error_too_long,
+                CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
+            ),
+        limitError =
+            stringResource(
+                R.string.settings_quick_replies_error_limit,
+                CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
+            ),
+        deleteConfirmTitle = stringResource(R.string.settings_quick_replies_delete_confirm_title),
+        deleteConfirmBodyRes = R.string.settings_quick_replies_delete_confirm_body,
+        deleteConfirmCta = stringResource(R.string.settings_quick_replies_delete_confirm_cta),
+        resetConfirmTitle = stringResource(R.string.settings_quick_replies_reset_confirm_title),
+        resetConfirmBody = stringResource(R.string.settings_quick_replies_reset_confirm_body),
+        resetConfirmCta = stringResource(R.string.settings_quick_replies_reset_confirm_cta),
+        moveUpContentDescriptionRes = DesignSystemR.string.quick_reply_move_up_cd,
+        moveDownContentDescriptionRes = DesignSystemR.string.quick_reply_move_down_cd,
+        editContentDescriptionRes = R.string.settings_quick_replies_edit_cd,
+        deleteContentDescriptionRes = R.string.settings_quick_replies_delete_cd,
+        discardTitle = stringResource(R.string.settings_discard_changes_title),
+        discardBody = stringResource(R.string.settings_discard_changes_body),
+        discardConfirmCta = stringResource(R.string.settings_discard_changes_confirm_cta),
+        discardKeepCta = stringResource(R.string.settings_discard_changes_keep_cta),
+    )
 
 @Composable
 @Suppress("LongParameterList")
@@ -65,10 +115,6 @@ internal fun SettingsCustomQuickRepliesCard(
 ) {
     val effectiveOnReorderQuickReply = onReorderQuickReply ?: LocalSettingsQuickReplyReorderHandler.current
     var isManagerExpanded by remember(initialExpanded) { mutableStateOf(initialExpanded) }
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
-    var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
-    var showResetConfirm by remember { mutableStateOf(false) }
 
     SettingsCardSurface(
         modifier = modifier.testTag(SettingsWaveD9TestTags.QUICK_REPLIES_CARD),
@@ -129,346 +175,24 @@ internal fun SettingsCustomQuickRepliesCard(
             if (isManagerExpanded) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                if (templates.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.settings_quick_replies_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    templates.forEachIndexed { index, template ->
-                        SettingsQuickReplyTemplateRow(
-                            template = template,
-                            index = index,
-                            lastIndex = templates.lastIndex,
-                            onReorderQuickReply = effectiveOnReorderQuickReply,
-                            onEdit = { editingIndex = index },
-                            onDelete = { pendingDeleteIndex = index },
-                        )
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = { showAddDialog = true },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_ADD_BUTTON),
-                    shape = CircleShape,
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_quick_replies_add_cta),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-
-                TextButton(
-                    onClick = { showResetConfirm = true },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_RESET_BUTTON),
-                    shape = CircleShape,
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_quick_replies_reset_cta),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            }
-        }
-    }
-
-    if (showAddDialog) {
-        QuickReplyEditorDialog(
-            title = stringResource(R.string.settings_quick_replies_add_dialog_title),
-            initialValue = "",
-            existingTemplates = templates,
-            editingIndex = null,
-            onDismiss = { showAddDialog = false },
-            onSave = { cleaned ->
-                onAddQuickReply(cleaned)
-                showAddDialog = false
-            },
-        )
-    }
-
-    val editIdx = editingIndex
-    if (editIdx != null && editIdx in templates.indices) {
-        QuickReplyEditorDialog(
-            title = stringResource(R.string.settings_quick_replies_edit_dialog_title),
-            initialValue = templates[editIdx],
-            existingTemplates = templates,
-            editingIndex = editIdx,
-            onDismiss = { editingIndex = null },
-            onSave = { cleaned ->
-                onEditQuickReply(editIdx, cleaned)
-                editingIndex = null
-            },
-        )
-    }
-
-    val deleteIdx = pendingDeleteIndex
-    if (deleteIdx != null && deleteIdx in templates.indices) {
-        DestructiveActionConfirmDialog(
-            title = stringResource(R.string.settings_quick_replies_delete_confirm_title),
-            impactSummary =
-                stringResource(
-                    R.string.settings_quick_replies_delete_confirm_body,
-                    templates[deleteIdx],
-                ),
-            confirmLabel = stringResource(R.string.settings_quick_replies_delete_confirm_cta),
-            cancelLabel = stringResource(R.string.settings_dialog_cancel),
-            dialogTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_CONFIRM_DIALOG,
-            confirmTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_CONFIRM_BUTTON,
-            dismissTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_DISMISS_BUTTON,
-            onConfirm = {
-                pendingDeleteIndex = null
-                onDeleteQuickReply(deleteIdx)
-            },
-            onDismiss = { pendingDeleteIndex = null },
-        )
-    }
-
-    if (showResetConfirm) {
-        DestructiveActionConfirmDialog(
-            title = stringResource(R.string.settings_quick_replies_reset_confirm_title),
-            impactSummary = stringResource(R.string.settings_quick_replies_reset_confirm_body),
-            confirmLabel = stringResource(R.string.settings_quick_replies_reset_confirm_cta),
-            cancelLabel = stringResource(R.string.settings_dialog_cancel),
-            dialogTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_CONFIRM_DIALOG,
-            confirmTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_CONFIRM_BUTTON,
-            dismissTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_DISMISS_BUTTON,
-            onConfirm = {
-                showResetConfirm = false
-                onResetQuickRepliesToDefaults()
-            },
-            onDismiss = { showResetConfirm = false },
-        )
-    }
-}
-
-@Composable
-@Suppress("LongParameterList")
-private fun SettingsQuickReplyTemplateRow(
-    template: String,
-    index: Int,
-    lastIndex: Int,
-    onReorderQuickReply: ((fromIndex: Int, toIndex: Int) -> Unit)?,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = template,
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onReorderQuickReply != null) {
-                IconButton(
-                    onClick = { onReorderQuickReply(index, index - 1) },
-                    enabled = index > 0,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(SettingsWaveD9TestTags.quickReplyMoveUpButton(index)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowUp,
-                        contentDescription =
-                            stringResource(
-                                DesignSystemR.string.quick_reply_move_up_cd,
-                                template,
-                            ),
-                        tint =
-                            if (index > 0) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                            },
-                    )
-                }
-                IconButton(
-                    onClick = { onReorderQuickReply(index, index + 1) },
-                    enabled = index < lastIndex,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(SettingsWaveD9TestTags.quickReplyMoveDownButton(index)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription =
-                            stringResource(
-                                DesignSystemR.string.quick_reply_move_down_cd,
-                                template,
-                            ),
-                        tint =
-                            if (index < lastIndex) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                            },
-                    )
-                }
-            }
-            IconButton(
-                onClick = onEdit,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(SettingsWaveD9TestTags.quickReplyEditButton(index)),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Edit,
-                    contentDescription =
-                        stringResource(
-                            R.string.settings_quick_replies_edit_cd,
-                            template,
-                        ),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(SettingsWaveD9TestTags.quickReplyDeleteButton(index)),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription =
-                        stringResource(
-                            R.string.settings_quick_replies_delete_cd,
-                            template,
-                        ),
-                    tint = MaterialTheme.colorScheme.error,
+                QuickReplyManagerContent(
+                    templates = templates,
+                    onAddTemplate = onAddQuickReply,
+                    onEditTemplate = onEditQuickReply,
+                    onDeleteTemplate = onDeleteQuickReply,
+                    onResetToDefaults = onResetQuickRepliesToDefaults,
+                    onReorderTemplate = effectiveOnReorderQuickReply,
+                    maxTemplateLength = CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
+                    maxTemplatesCount = CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
+                    tags = SettingsQuickReplyManagerTags,
+                    copy = settingsQuickReplyManagerCopy(),
+                    templateMaxLines = 2,
+                    showRowDividers = false,
+                    rowContentSpacing = 2.dp,
+                    templateListSpacing = 12.dp,
+                    emptyStateTextStyle = MaterialTheme.typography.bodySmall,
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun QuickReplyEditorDialog(
-    title: String,
-    initialValue: String,
-    existingTemplates: List<String>,
-    editingIndex: Int?,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit,
-) {
-    var inputText by remember(initialValue, editingIndex) { mutableStateOf(initialValue) }
-    var validationError by remember(initialValue, editingIndex) { mutableStateOf<String?>(null) }
-    var showDiscardConfirm by remember(initialValue, editingIndex) { mutableStateOf(false) }
-    val hasUnsavedChanges = inputText != initialValue
-    val requestDismiss: () -> Unit = {
-        if (hasUnsavedChanges) {
-            showDiscardConfirm = true
-        } else {
-            onDismiss()
-        }
-    }
-    val emptyError = stringResource(R.string.settings_quick_replies_error_empty)
-    val duplicateError = stringResource(R.string.settings_quick_replies_error_duplicate)
-    val tooLongError =
-        stringResource(
-            R.string.settings_quick_replies_error_too_long,
-            CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
-        )
-    val limitError =
-        stringResource(
-            R.string.settings_quick_replies_error_limit,
-            CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
-        )
-
-    PrivateSmsAlertDialog(
-        onDismissRequest = requestDismiss,
-        title = title,
-        modifier = Modifier.padding(horizontal = 24.dp),
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        text = {
-            Column(modifier = Modifier.imePadding()) {
-                PrivateSmsLabeledTextField(
-                    value = inputText,
-                    onValueChange = {
-                        inputText = it
-                        validationError = null
-                    },
-                    label = stringResource(R.string.settings_quick_replies_input_label),
-                    placeholder = stringResource(R.string.settings_quick_replies_input_placeholder),
-                    errorMessage = validationError,
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_INPUT),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val result =
-                        if (editingIndex == null) {
-                            CustomQuickRepliesStore.validateAndAdd(existingTemplates, inputText)
-                        } else {
-                            CustomQuickRepliesStore.validateAndUpdate(existingTemplates, editingIndex, inputText)
-                        }
-                    when (result.error) {
-                        null -> onSave(inputText.trim())
-                        CustomQuickReplyValidationError.EMPTY -> validationError = emptyError
-                        CustomQuickReplyValidationError.DUPLICATE -> validationError = duplicateError
-                        CustomQuickReplyValidationError.TOO_LONG -> validationError = tooLongError
-                        CustomQuickReplyValidationError.LIMIT_REACHED -> validationError = limitError
-                        CustomQuickReplyValidationError.INVALID_INDEX -> onDismiss()
-                    }
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_SAVE_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.settings_quick_replies_save_cta))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = requestDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_CANCEL_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.settings_dialog_cancel))
-            }
-        },
-    )
-
-    if (showDiscardConfirm) {
-        RuleEditorDiscardDialog(
-            dialogTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DISCARD_DIALOG,
-            confirmTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DISCARD_CONFIRM_BUTTON,
-            dismissTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DISCARD_KEEP_BUTTON,
-            onConfirmDiscard = {
-                showDiscardConfirm = false
-                onDismiss()
-            },
-            onKeepEditing = { showDiscardConfirm = false },
-        )
     }
 }
