@@ -75,11 +75,6 @@ class SearchPreferencesAndSavedSearchStore private constructor(
             .map { raw -> parseHistoryEnabled(raw) }
     }
 
-    suspend fun isSearchHistoryEnabled(): Boolean {
-        val dao = appMetadataDao ?: return inMemoryHistoryEnabled.value
-        return parseHistoryEnabled(dao.getByKey(KEY_SEARCH_HISTORY_ENABLED)?.metadataValue)
-    }
-
     suspend fun setSearchHistoryEnabled(
         enabled: Boolean,
         nowMillis: Long = System.currentTimeMillis(),
@@ -333,12 +328,6 @@ internal fun findMatchingSavedSearch(
             preset.filters.normalizedDestination() == normalizedFilters
     }
 }
-
-internal fun isCurrentSearchSaved(
-    query: String,
-    filters: SearchFilterCriteria,
-    savedSearches: List<SavedSearchPreset>,
-): Boolean = findMatchingSavedSearch(query, filters, savedSearches) != null
 
 internal fun buildDefaultSavedSearchName(
     resources: Resources,
