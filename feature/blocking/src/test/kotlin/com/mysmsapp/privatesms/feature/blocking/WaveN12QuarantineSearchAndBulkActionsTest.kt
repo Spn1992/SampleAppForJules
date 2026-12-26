@@ -787,6 +787,7 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 composeRule.onNodeWithTag("blocking_quarantine_selection_bar").assertIsDisplayed()
                 composeRule.onNodeWithTag("blocking_quarantine_selected_count").assertTextContains("0 selected")
                 composeRule.onNodeWithTag("blocking_quarantine_bulk_restore_btn").assertIsNotEnabled()
+                composeRule.onNodeWithTag("blocking_quarantine_bulk_block_btn").assertIsNotEnabled()
                 composeRule.onNodeWithTag("blocking_quarantine_bulk_delete_btn").assertIsNotEnabled()
                 selectBtn.assertTextContains("Cancel")
 

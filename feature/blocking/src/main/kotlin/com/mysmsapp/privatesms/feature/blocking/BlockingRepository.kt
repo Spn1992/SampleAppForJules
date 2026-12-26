@@ -106,6 +106,16 @@ data class BatchDeleteResult(
     val orphanedCount: Int = 0,
 )
 
+data class BatchBlockSendersResult(
+    val blockedCount: Int,
+    val reEnabledCount: Int,
+    val alreadyBlockedCount: Int,
+    val skippedInvalidCount: Int,
+) {
+    val newlyActiveCount: Int
+        get() = blockedCount + reEnabledCount
+}
+
 sealed interface Report1909DispatchResult {
     data object Queued : Report1909DispatchResult
 
@@ -787,6 +797,107 @@ class BlockingRepository internal constructor(
             createdAtEpochMillis = entity.createdAtEpochMillis,
             kind = kind,
             isEnabled = entity.isEnabled,
+        )
+    }
+
+    suspend fun blockQuarantinedSenders(
+        senderAddresses: List<String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): BatchBlockSendersResult {
+        val uniqueSenders = LinkedHashMap<String, String>()
+        var skippedInvalidCount = 0
+        for (rawAddress in senderAddresses) {
+            val cleaned = rawAddress.trim()
+            val normalized =
+                if (cleaned.isEmpty()) {
+                    ""
+                } else {
+                    BlockRuleMatcher.normalizePattern(BlockRuleType.SENDER, cleaned)
+                }
+            if (normalized.isBlank()) {
+                skippedInvalidCount += 1
+            } else {
+                uniqueSenders.putIfAbsent(normalized, cleaned)
+            }
+        }
+        if (uniqueSenders.isEmpty()) {
+            return BatchBlockSendersResult(
+                blockedCount = 0,
+                reEnabledCount = 0,
+                alreadyBlockedCount = 0,
+                skippedInvalidCount = skippedInvalidCount,
+            )
+        }
+        val db = database
+        val result =
+            if (db != null) {
+                db.withTransaction {
+                    upsertEnabledSenderRules(
+                        uniqueSenders = uniqueSenders,
+                        skippedInvalidCount = skippedInvalidCount,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+            } else {
+                upsertEnabledSenderRules(
+                    uniqueSenders = uniqueSenders,
+                    skippedInvalidCount = skippedInvalidCount,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
+        if (result.newlyActiveCount > 0) {
+            latestPreviewSnapshot = null
+        }
+        return result
+    }
+
+    private suspend fun upsertEnabledSenderRules(
+        uniqueSenders: Map<String, String>,
+        skippedInvalidCount: Int,
+        nowEpochMillis: Long,
+    ): BatchBlockSendersResult {
+        val existingByNormalized =
+            blockRuleDao
+                .getRulesByType(BlockingRuleKind.SENDER.storageType)
+                .associateBy { it.normalizedPattern }
+        var blockedCount = 0
+        var reEnabledCount = 0
+        var alreadyBlockedCount = 0
+        for ((normalized, displayPattern) in uniqueSenders) {
+            val existing = existingByNormalized[normalized]
+            when {
+                existing != null && existing.isEnabled -> alreadyBlockedCount += 1
+                existing != null -> {
+                    blockRuleDao.upsertRule(
+                        existing.copy(
+                            isEnabled = true,
+                            updatedAtEpochMillis = nowEpochMillis,
+                        ),
+                    )
+                    reEnabledCount += 1
+                }
+
+                else -> {
+                    blockRuleDao.upsertRule(
+                        BlockRuleEntity(
+                            ruleId = UUID.randomUUID().toString(),
+                            ruleType = BlockingRuleKind.SENDER.storageType,
+                            pattern = displayPattern,
+                            normalizedPattern = normalized,
+                            createdAtEpochMillis = nowEpochMillis,
+                            updatedAtEpochMillis = nowEpochMillis,
+                            isEnabled = true,
+                        ),
+                    )
+                    blockedCount += 1
+                }
+            }
+        }
+        return BatchBlockSendersResult(
+            blockedCount = blockedCount,
+            reEnabledCount = reEnabledCount,
+            alreadyBlockedCount = alreadyBlockedCount,
+            skippedInvalidCount = skippedInvalidCount,
         )
     }
 

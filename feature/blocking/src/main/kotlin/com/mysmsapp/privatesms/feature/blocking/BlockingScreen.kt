@@ -201,6 +201,7 @@ fun BlockingRoute(
         onConfirmPermanentDeleteQuarantinedMessage = { item ->
             viewModel.deleteQuarantinedMessage(item, QuarantineBatchDeleteMode.DELETE_PERMANENTLY)
         },
+        onBlockQuarantinedSender = viewModel::blockQuarantinedSender,
         onReportQuarantinedMessage = viewModel::reportQuarantinedMessageTo1909,
         onRetryQuarantinedLoad = viewModel::retryQuarantinedLoad,
         onToggleQuarantineUnknownSenders = { enabled ->
@@ -231,6 +232,7 @@ fun BlockingRoute(
         onSelectAllVisibleQuarantined = viewModel::selectAllVisibleQuarantined,
         onClearQuarantinedSelection = viewModel::clearQuarantinedSelection,
         onRestoreSelectedQuarantined = viewModel::restoreSelectedQuarantinedMessages,
+        onBlockSelectedQuarantinedSenders = viewModel::blockSelectedQuarantinedSenders,
         onRequestDeleteSelectedQuarantined = viewModel::requestDeleteSelectedQuarantined,
         onRequestEmptyQuarantine = viewModel::requestEmptyQuarantine,
         onRequestPermanentBulkDeleteQuarantined = viewModel::requestPermanentBulkDeleteQuarantined,
@@ -322,6 +324,8 @@ fun BlockingScreen(
     onClearReport1909HistoryFilter: () -> Unit = {},
     onReReportOrRetryFromHistory: (Trai1909ReportItem) -> Unit = {},
     onDeleteReport1909HistoryEntry: (String) -> Unit = {},
+    onBlockQuarantinedSender: (QuarantinedMessageItem) -> Unit = {},
+    onBlockSelectedQuarantinedSenders: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -548,6 +552,7 @@ fun BlockingScreen(
                             onSelectAllVisible = onSelectAllVisibleQuarantined,
                             onClearSelection = onClearQuarantinedSelection,
                             onRestoreSelected = onRestoreSelectedQuarantined,
+                            onBlockSelectedSenders = onBlockSelectedQuarantinedSenders,
                             onDeleteSelected = onRequestDeleteSelectedQuarantined,
                             onEmptyQuarantine = onRequestEmptyQuarantine,
                             onReviewMessage = onReviewQuarantinedMessage,
@@ -593,6 +598,7 @@ fun BlockingScreen(
             onConfirmSendReport1909 = onConfirmSendReport1909,
             onDismissReport1909 = onDismissReport1909,
             onRestoreQuarantinedMessage = onRestoreQuarantinedMessage,
+            onBlockQuarantinedSender = onBlockQuarantinedSender,
             onRequestDeleteQuarantined = onRequestDeleteQuarantinedMessage,
             onReportQuarantinedMessage = onReportQuarantinedMessage,
             onDismissQuarantinedReview = onDismissQuarantinedReview,
@@ -635,6 +641,7 @@ private fun BlockingOverlays(
     onConfirmSendReport1909: () -> Unit,
     onDismissReport1909: () -> Unit,
     onRestoreQuarantinedMessage: (QuarantinedMessageItem) -> Unit,
+    onBlockQuarantinedSender: (QuarantinedMessageItem) -> Unit,
     onRequestDeleteQuarantined: (QuarantinedMessageItem) -> Unit,
     onReportQuarantinedMessage: (QuarantinedMessageItem) -> Unit,
     onDismissQuarantinedReview: () -> Unit,
@@ -699,6 +706,7 @@ private fun BlockingOverlays(
             QuarantinedMessageReviewModal(
                 item = item,
                 onRestoreClick = { onRestoreQuarantinedMessage(item) },
+                onBlockSenderClick = { onBlockQuarantinedSender(item) },
                 onDeleteClick = { onRequestDeleteQuarantined(item) },
                 onReport1909Click = { onReportQuarantinedMessage(item) },
                 onDismiss = onDismissQuarantinedReview,
@@ -800,6 +808,7 @@ private fun QuarantinedMessagesTabContent(
     onSelectAllVisible: () -> Unit,
     onClearSelection: () -> Unit,
     onRestoreSelected: () -> Unit,
+    onBlockSelectedSenders: () -> Unit,
     onDeleteSelected: () -> Unit,
     onEmptyQuarantine: () -> Unit,
     onReviewMessage: (QuarantinedMessageItem) -> Unit,
@@ -889,6 +898,7 @@ private fun QuarantinedMessagesTabContent(
                         onSelectAllVisible = onSelectAllVisible,
                         onClearSelection = onClearSelection,
                         onRestoreSelected = onRestoreSelected,
+                        onBlockSelectedSenders = onBlockSelectedSenders,
                         onDeleteSelected = onDeleteSelected,
                     )
                 }
@@ -959,6 +969,7 @@ private fun QuarantineSelectionBarSlot(
     onSelectAllVisible: () -> Unit,
     onClearSelection: () -> Unit,
     onRestoreSelected: () -> Unit,
+    onBlockSelectedSenders: () -> Unit,
     onDeleteSelected: () -> Unit,
 ) {
     QuarantineSelectionBar(
@@ -967,6 +978,7 @@ private fun QuarantineSelectionBarSlot(
         onClearSelection = onClearSelection,
         onRestoreSelected = onRestoreSelected,
         onDeleteSelected = onDeleteSelected,
+        onBlockSelectedSenders = onBlockSelectedSenders,
     )
 }
 
@@ -1161,11 +1173,15 @@ private fun QuarantinedMessageCard(
 private fun QuarantinedMessageReviewModal(
     item: QuarantinedMessageItem,
     onRestoreClick: () -> Unit,
+    onBlockSenderClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onReport1909Click: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val isAlreadyBlockedBySenderRule =
+        (item.reason as? QuarantineReason.BlockedRule)?.ruleKind == BlockingRuleKind.SENDER
+    val canBlockSender = item.senderAddress.isNotBlank() && !isAlreadyBlockedBySenderRule
     val windowHeight =
         with(LocalDensity.current) {
             LocalWindowInfo.current.containerSize.height
@@ -1243,6 +1259,14 @@ private fun QuarantinedMessageReviewModal(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (canBlockSender) {
+                    PrivateSmsOutlinedButton(
+                        onClick = onBlockSenderClick,
+                        modifier = Modifier.testTag("quarantined_review_block_sender_button"),
+                    ) {
+                        Text(stringResource(R.string.blocking_block_sender))
+                    }
+                }
                 PrivateSmsOutlinedButton(
                     onClick = onReport1909Click,
                     modifier = Modifier.testTag("quarantined_review_report_button"),
