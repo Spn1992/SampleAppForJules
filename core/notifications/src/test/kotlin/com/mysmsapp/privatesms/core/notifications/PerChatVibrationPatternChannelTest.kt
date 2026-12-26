@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.notifications
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.net.Uri
@@ -27,6 +28,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowNotificationManager
+import java.security.MessageDigest
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -221,4 +228,245 @@ class PerChatVibrationPatternChannelTest {
                 dispatcher.unregisterDataErasureListener()
             }
         }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE],
+        shadows = [CountingShadowNotificationManager::class],
+    )
+    fun `burst of 100 standard messages triggers at most one notificationChannels hydration and zero getNotificationChannel calls`() =
+        runTest {
+            val shadow = Shadow.extract<CountingShadowNotificationManager>(notificationManager)
+            val privacyFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = database.vaultTrashDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    blockRuleDao = database.blockRuleDao(),
+                )
+            val dispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    routingStores =
+                        NotificationRoutingStores(
+                            conversationNotificationPreferenceDao = database.conversationNotificationPreferenceDao(),
+                        ),
+                )
+            try {
+                shadow.resetCallCounts()
+                for (index in 1..100) {
+                    dispatcher.notifyIncomingSmsSuspend(
+                        messageUri = Uri.parse("content://sms/${9000 + index}"),
+                        sender = "+91982010%04d".format(Locale.ROOT, index),
+                        body = "Standard burst message #$index",
+                        threadId = 9000L + index,
+                        category = SmsCategory.PERSONAL,
+                    )
+                }
+                assertEquals(
+                    "Standard message burst must hydrate notificationChannels at most once",
+                    1,
+                    shadow.notificationChannelsCallCount,
+                )
+                assertEquals(
+                    "Standard message burst must make zero getNotificationChannel IPCs",
+                    0,
+                    shadow.getNotificationChannelCallCount,
+                )
+            } finally {
+                dispatcher.unregisterDataErasureListener()
+            }
+        }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE],
+        shadows = [CountingShadowNotificationManager::class],
+    )
+    fun `channel creation rotation and deletion update cached lookup results immediately`() {
+        val shadow = Shadow.extract<CountingShadowNotificationManager>(notificationManager)
+        val threadId = 801L
+        val sender = "+919820100801"
+        val threadKey = "thread:$threadId"
+
+        assertNull(PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, threadId, sender))
+        assertEquals(1, shadow.notificationChannelsCallCount)
+        assertEquals(0, shadow.getNotificationChannelCallCount)
+
+        val settingsIntent =
+            PerThreadNotificationChannelManager.buildChannelSettingsIntent(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+            )
+        val defaultId = settingsIntent.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID)!!
+        assertEquals(defaultId, PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, threadId, sender))
+        assertEquals(1, shadow.notificationChannelsCallCount)
+        assertEquals(0, shadow.getNotificationChannelCallCount)
+
+        val shortId =
+            PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                context = context,
+                preference =
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = threadKey,
+                        vibrationPattern = ConversationVibrationPattern.SHORT.name,
+                        customChannelId = defaultId,
+                    ),
+            )
+        val getChannelBeforeShortLookup = shadow.getNotificationChannelCallCount
+        assertEquals(shortId, PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, threadId, sender))
+        assertEquals(getChannelBeforeShortLookup, shadow.getNotificationChannelCallCount)
+
+        val longId =
+            PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                context = context,
+                preference =
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = threadKey,
+                        vibrationPattern = ConversationVibrationPattern.LONG.name,
+                        customChannelId = shortId,
+                    ),
+            )
+        val getChannelBeforeLongLookup = shadow.getNotificationChannelCallCount
+        assertEquals(longId, PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, threadId, sender))
+        assertEquals(getChannelBeforeLongLookup, shadow.getNotificationChannelCallCount)
+
+        PerThreadNotificationChannelManager.deleteChannelById(context, longId)
+        val getChannelBeforeDeletedLookup = shadow.getNotificationChannelCallCount
+        assertNull(PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, threadId, sender))
+        assertEquals(1, shadow.notificationChannelsCallCount)
+        assertEquals(getChannelBeforeDeletedLookup, shadow.getNotificationChannelCallCount)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE],
+        shadows = [CountingShadowNotificationManager::class],
+    )
+    fun `deleteAllPerThreadChannels resets cached lookup set immediately`() {
+        val shadow = Shadow.extract<CountingShadowNotificationManager>(notificationManager)
+        assertNull(PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, 802L, "+919820100802"))
+
+        val chA = PerThreadNotificationChannelManager.ensureChannelForConversation(context, 802L, "+919820100802")
+        val chB = PerThreadNotificationChannelManager.ensureChannelForConversation(context, 803L, "+919820100803")
+        assertEquals(chA, PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, 802L, "+919820100802"))
+        assertEquals(chB, PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, 803L, "+919820100803"))
+
+        assertEquals(2, PerThreadNotificationChannelManager.deleteAllPerThreadChannels(context))
+        val callsAfterDeleteAll = shadow.notificationChannelsCallCount
+        val getChannelAfterDeleteAll = shadow.getNotificationChannelCallCount
+        assertNull(PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, 802L, "+919820100802"))
+        assertNull(PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, 803L, "+919820100803"))
+        assertEquals(callsAfterDeleteAll, shadow.notificationChannelsCallCount)
+        assertEquals(getChannelAfterDeleteAll, shadow.getNotificationChannelCallCount)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE],
+        shadows = [CountingShadowNotificationManager::class],
+    )
+    fun `hydration failure does not cache empty set and retries on subsequent lookup`() {
+        val shadow = Shadow.extract<CountingShadowNotificationManager>(notificationManager)
+        val expectedId =
+            PerThreadNotificationChannelManager.ensureChannelForConversation(
+                context = context,
+                threadId = 810L,
+                sender = "+919820100810",
+            )
+
+        shadow.throwOnGetNotificationChannels = true
+        assertNull(PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, 810L, "+919820100810"))
+        assertEquals(1, shadow.notificationChannelsCallCount)
+
+        shadow.throwOnGetNotificationChannels = false
+        assertEquals(
+            expectedId,
+            PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, 810L, "+919820100810"),
+        )
+        assertEquals(2, shadow.notificationChannelsCallCount)
+
+        assertEquals(
+            expectedId,
+            PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, 810L, "+919820100810"),
+        )
+        assertEquals(2, shadow.notificationChannelsCallCount)
+        assertEquals(0, shadow.getNotificationChannelCallCount)
+    }
+
+    @Test
+    fun `cached lookup preserves candidateThreadKeys priority and hex encoding parity`() {
+        val threadId = 820L
+        val sender = "+91 98201-00820"
+        val normalizedSenderId =
+            PerThreadNotificationChannelManager.ensureChannelForConversation(
+                context = context,
+                threadId = null,
+                sender = sender,
+                vibrationPattern = ConversationVibrationPattern.LONG,
+            )
+        assertEquals(
+            normalizedSenderId,
+            PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, threadId, sender),
+        )
+
+        val threadLongId =
+            PerThreadNotificationChannelManager.ensureChannelForConversation(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+                vibrationPattern = ConversationVibrationPattern.LONG,
+            )
+        assertEquals(
+            threadLongId,
+            PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, threadId, sender),
+        )
+
+        val threadDefaultId =
+            PerThreadNotificationChannelManager.ensureChannelForConversation(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+                vibrationPattern = ConversationVibrationPattern.DEFAULT,
+            )
+        assertEquals(
+            threadDefaultId,
+            PerThreadNotificationChannelManager.findExistingPerThreadChannelId(context, threadId, sender),
+        )
+
+        val digest = MessageDigest.getInstance("SHA-256").digest("thread:$threadId".toByteArray(Charsets.UTF_8))
+        val expectedHex = (0 until 8).joinToString("") { "%02x".format(Locale.ROOT, digest[it].toInt() and 0xFF) }
+        assertEquals("thread_custom_$expectedHex", threadDefaultId)
+        assertEquals("thread_custom_${expectedHex}_vib_long", threadLongId)
+    }
+}
+
+@Implements(NotificationManager::class)
+class CountingShadowNotificationManager : ShadowNotificationManager() {
+    var notificationChannelsCallCount: Int = 0
+        private set
+    var getNotificationChannelCallCount: Int = 0
+        private set
+    var throwOnGetNotificationChannels: Boolean = false
+
+    fun resetCallCounts() {
+        notificationChannelsCallCount = 0
+        getNotificationChannelCallCount = 0
+    }
+
+    @Implementation(minSdk = Build.VERSION_CODES.O)
+    override fun getNotificationChannels(): MutableList<NotificationChannel> {
+        notificationChannelsCallCount += 1
+        if (throwOnGetNotificationChannels) {
+            throw SecurityException("Simulated notificationChannels IPC failure")
+        }
+        return super.getNotificationChannels()
+    }
+
+    @Implementation(minSdk = Build.VERSION_CODES.O)
+    override fun getNotificationChannel(channelId: String?): NotificationChannel? {
+        getNotificationChannelCallCount += 1
+        return super.getNotificationChannel(channelId)
+    }
 }
