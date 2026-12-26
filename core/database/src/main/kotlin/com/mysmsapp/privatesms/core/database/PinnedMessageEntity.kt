@@ -57,6 +57,7 @@ data class PinnedMessageEntity(
 )
 
 @Dao
+@Suppress("TooManyFunctions")
 interface PinnedMessageDao {
     @Query(VISIBLE_PINNED_MESSAGE_SQL)
     fun observePinnedMessage(threadId: Long): Flow<PinnedMessageEntity?>
@@ -78,6 +79,23 @@ interface PinnedMessageDao {
 
     @Query("DELETE FROM pinned_messages WHERE thread_id = :threadId")
     suspend fun unpinThread(threadId: Long)
+
+    @Query("DELETE FROM pinned_messages WHERE thread_id IN (:threadIds)")
+    suspend fun unpinThreadsChunk(threadIds: List<Long>)
+
+    @Transaction
+    suspend fun unpinThreads(threadIds: Collection<Long>) {
+        val validThreadIds =
+            threadIds
+                .asSequence()
+                .filter { it > 0L }
+                .distinct()
+                .toList()
+        if (validThreadIds.isEmpty()) return
+        for (chunk in validThreadIds.chunked(PINNED_DELETE_CHUNK_SIZE)) {
+            unpinThreadsChunk(chunk)
+        }
+    }
 
     @Query("DELETE FROM pinned_messages WHERE thread_id = :threadId AND message_id = :messageId")
     suspend fun unpinIfMatches(

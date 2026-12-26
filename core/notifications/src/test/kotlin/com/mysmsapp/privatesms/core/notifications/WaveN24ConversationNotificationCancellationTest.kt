@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -25,9 +26,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowNotificationManager
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Config(
+    sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE],
+    shadows = [WaveN24ConversationNotificationCancellationTest.CountingShadowNotificationManager::class],
+)
 class WaveN24ConversationNotificationCancellationTest {
     private lateinit var context: Context
     private lateinit var db: PrivateSmsDatabase
@@ -154,5 +162,143 @@ class WaveN24ConversationNotificationCancellationTest {
             "Group summary should remain while another conversation notification is still active",
             remaining.any { (it.flags and Notification.FLAG_GROUP_SUMMARY) != 0 },
         )
+    }
+
+    @Test
+    fun `cancelConversationNotifications removes all targets keeps sibling and bounds getActiveNotifications to at most two`() {
+        for (index in 1..5) {
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/${600 + index}"),
+                sender = "+1 (555) 100-000$index",
+                body = "Target batch message $index",
+                subId = 1,
+                threadId = 600L + index,
+            )
+        }
+        dispatcher.notifyIncomingSms(
+            messageUri = Uri.parse("content://sms/inbox/699"),
+            sender = "+1 (555) 999-0699",
+            body = "Untouched sibling message",
+            subId = 1,
+            threadId = 699L,
+        )
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val countingShadow = Shadow.extract<CountingShadowNotificationManager>(manager)
+        assertEquals(7, countingShadow.allNotifications.size)
+        countingShadow.resetCounters()
+
+        dispatcher.cancelConversationNotifications(
+            listOf(
+                601L to "+1 (555) 100-0001",
+                602L to null,
+                null to "+15551000003",
+                604L to "+1 (555) 100-0004",
+                605L to "+1 (555) 100-0005",
+            ),
+        )
+
+        val remaining = countingShadow.allNotifications
+        assertEquals(2, remaining.size)
+        val remainingChildren = remaining.filter { (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0 }
+        assertEquals(1, remainingChildren.size)
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(remainingChildren.single())
+        assertEquals(
+            "Untouched sibling message",
+            style!!
+                .messages
+                .single()
+                .text
+                .toString(),
+        )
+        assertTrue(
+            "Expected getActiveNotifications calls <= 2 for 5-thread batch, got ${countingShadow.activeNotificationsCalls}",
+            countingShadow.activeNotificationsCalls <= 2,
+        )
+    }
+
+    @Test
+    fun `cancelConversationNotifications clears orphaned summary when all active threads are cancelled`() {
+        for (index in 1..3) {
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/${700 + index}"),
+                sender = "+1 (555) 200-000$index",
+                body = "Batch clear message $index",
+                subId = 1,
+                threadId = 700L + index,
+            )
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val countingShadow = Shadow.extract<CountingShadowNotificationManager>(manager)
+        assertEquals(4, countingShadow.allNotifications.size)
+        countingShadow.resetCounters()
+
+        dispatcher.cancelConversationNotifications(
+            listOf(
+                701L to "+1 (555) 200-0001",
+                702L to "+1 (555) 200-0002",
+                703L to "+1 (555) 200-0003",
+            ),
+        )
+
+        assertTrue(
+            "Cancelling all active conversations must also remove the orphaned group summary",
+            countingShadow.allNotifications.isEmpty(),
+        )
+        assertTrue(
+            "Expected getActiveNotifications calls <= 2, got ${countingShadow.activeNotificationsCalls}",
+            countingShadow.activeNotificationsCalls <= 2,
+        )
+    }
+
+    @Test
+    fun `cancelConversationNotifications with empty or invalid entries returns early without NotificationManager IPC`() {
+        dispatcher.notifyIncomingSms(
+            messageUri = Uri.parse("content://sms/inbox/801"),
+            sender = "+1 (555) 300-0801",
+            body = "Active message should remain untouched",
+            subId = 1,
+            threadId = 801L,
+        )
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val countingShadow = Shadow.extract<CountingShadowNotificationManager>(manager)
+        assertEquals(2, countingShadow.allNotifications.size)
+        countingShadow.resetCounters()
+
+        dispatcher.cancelConversationNotifications(emptyList())
+        dispatcher.cancelConversationNotifications(
+            listOf(
+                null to null,
+                0L to "",
+                -5L to "   ",
+            ),
+        )
+
+        assertEquals(0, countingShadow.activeNotificationsCalls)
+        assertTrue(countingShadow.cancelledIds.isEmpty())
+        assertEquals(2, countingShadow.allNotifications.size)
+    }
+
+    @Implements(NotificationManager::class)
+    class CountingShadowNotificationManager : ShadowNotificationManager() {
+        var activeNotificationsCalls: Int = 0
+            private set
+        val cancelledIds: MutableList<Int> = mutableListOf()
+
+        fun resetCounters() {
+            activeNotificationsCalls = 0
+            cancelledIds.clear()
+        }
+
+        @Implementation
+        override fun getActiveNotifications(): Array<StatusBarNotification> {
+            activeNotificationsCalls++
+            return super.getActiveNotifications()
+        }
+
+        @Implementation
+        override fun cancel(id: Int) {
+            cancelledIds.add(id)
+            super.cancel(id)
+        }
     }
 }

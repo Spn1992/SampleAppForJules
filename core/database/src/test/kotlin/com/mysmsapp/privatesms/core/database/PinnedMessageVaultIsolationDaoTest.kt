@@ -148,6 +148,56 @@ class PinnedMessageVaultIsolationDaoTest {
             assertEquals(fetched, observed)
         }
 
+    @Test
+    fun unpinThreads_removesMultipleTargetsWhilePreservingSibling() =
+        runTest {
+            val now = 1_765_000_000_000L
+            pinnedDao.pinMessages(
+                listOf(
+                    samplePin(threadId = 201L, messageId = "sms:2010", now = now, preview = "Target 1"),
+                    samplePin(threadId = 202L, messageId = "sms:2020", now = now, preview = "Target 2"),
+                    samplePin(threadId = 203L, messageId = "sms:2030", now = now, preview = "Sibling"),
+                ),
+            )
+
+            pinnedDao.unpinThreads(listOf(201L, 202L, 201L))
+
+            assertNull(pinnedDao.getPinnedMessage(201L))
+            assertNull(pinnedDao.getPinnedMessage(202L))
+            assertEquals("sms:2030", pinnedDao.getPinnedMessage(203L)?.messageId)
+        }
+
+    @Test
+    fun unpinThreads_emptyAndNonPositiveIds_leaveExistingPinsUntouched() =
+        runTest {
+            val now = 1_765_000_000_000L
+            pinnedDao.pinMessage(samplePin(threadId = 210L, messageId = "sms:2100", now = now, preview = "Keep me"))
+
+            pinnedDao.unpinThreads(emptyList())
+            pinnedDao.unpinThreads(listOf(0L, -1L, -999L))
+
+            assertEquals("sms:2100", pinnedDao.getPinnedMessage(210L)?.messageId)
+        }
+
+    @Test
+    fun unpinThreads_over500Ids_deletesAcrossChunksAndKeepsSibling() =
+        runTest {
+            val now = 1_765_000_000_000L
+            val targetIds = (1_001L..1_550L).toList()
+            val siblingThreadId = 9_999L
+            val pins =
+                targetIds.map { threadId ->
+                    samplePin(threadId = threadId, messageId = "sms:$threadId", now = now, preview = "Pin $threadId")
+                } + samplePin(threadId = siblingThreadId, messageId = "sms:$siblingThreadId", now = now, preview = "Sibling")
+            pinnedDao.pinMessages(pins)
+
+            pinnedDao.unpinThreads(targetIds + listOf(1_001L, 0L, -5L))
+
+            val remaining = pinnedDao.getAllPinnedMessages()
+            assertEquals(1, remaining.size)
+            assertEquals(siblingThreadId, remaining.single().threadId)
+        }
+
     private suspend fun assertSmsTransitionClearsPin(
         threadId: Long,
         providerId: Long,

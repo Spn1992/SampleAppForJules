@@ -343,10 +343,51 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
             )
             assertNull(db.pinnedMessageDao().getPinnedMessage(62L))
         }
+
+    @Test
+    fun `transitionThreadsInVaultTrash batches notification cancellation and pin cleanup across multiple threads`() =
+        runTest {
+            val smsId1 = provider.addSms(threadId = 71L, address = "+919800000071", body = "Bulk one")
+            val smsId2 = provider.addSms(threadId = 72L, address = "+919800000072", body = "Bulk two")
+            val smsId3 = provider.addSms(threadId = 73L, address = "+919800000073", body = "Bulk three")
+            val siblingSmsId = provider.addSms(threadId = 74L, address = "+919800000074", body = "Untouched sibling")
+            reconciler.reconcileWithProvider()
+            db.pinnedMessageDao().pinMessages(
+                listOf(
+                    PinnedMessageEntity(71L, "sms:$smsId1", "Bulk one", 1_730_000_000_011L, 1_730_000_000_011L),
+                    PinnedMessageEntity(72L, "sms:$smsId2", "Bulk two", 1_730_000_000_012L, 1_730_000_000_012L),
+                    PinnedMessageEntity(73L, "sms:$smsId3", "Bulk three", 1_730_000_000_013L, 1_730_000_000_013L),
+                    PinnedMessageEntity(74L, "sms:$siblingSmsId", "Sibling", 1_730_000_000_014L, 1_730_000_000_014L),
+                ),
+            )
+
+            val transitioned =
+                coordinator.transitionThreadsInVaultTrash(
+                    threads =
+                        listOf(
+                            sampleThreadSummary(threadId = 71L, sender = "+919800000071", snippet = "Bulk one"),
+                            sampleThreadSummary(threadId = 72L, sender = "+919800000072", snippet = "Bulk two"),
+                            sampleThreadSummary(threadId = 73L, sender = "+919800000073", snippet = "Bulk three"),
+                        ),
+                    moveToTrash = true,
+                )
+
+            assertEquals(3, transitioned.size)
+            assertEquals(1, dispatcher.batchCancelCalls.size)
+            assertEquals(
+                listOf(71L to "+919800000071", 72L to "+919800000072", 73L to "+919800000073"),
+                dispatcher.batchCancelCalls.single(),
+            )
+            assertNull(db.pinnedMessageDao().getPinnedMessage(71L))
+            assertNull(db.pinnedMessageDao().getPinnedMessage(72L))
+            assertNull(db.pinnedMessageDao().getPinnedMessage(73L))
+            assertEquals("sms:$siblingSmsId", db.pinnedMessageDao().getPinnedMessage(74L)?.messageId)
+        }
 }
 
 private class RecordingNotificationDispatcher : SmsNotificationDispatcher {
     val canceledConversations = mutableListOf<Pair<Long?, String?>>()
+    val batchCancelCalls = mutableListOf<List<Pair<Long?, String?>>>()
 
     override fun ensureChannelsRegistered() = Unit
 
@@ -377,6 +418,11 @@ private class RecordingNotificationDispatcher : SmsNotificationDispatcher {
         sender: String?,
     ) {
         canceledConversations.add(threadId to sender)
+    }
+
+    override fun cancelConversationNotifications(conversations: Collection<Pair<Long?, String?>>) {
+        batchCancelCalls.add(conversations.toList())
+        super.cancelConversationNotifications(conversations)
     }
 }
 

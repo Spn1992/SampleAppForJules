@@ -167,11 +167,15 @@ internal class ConversationVaultTrashCoordinator(
         val threadIds = LinkedHashSet<Long>()
         val senderAddresses = LinkedHashSet<String>()
         val autoDeleteCandidateKeys = LinkedHashSet<String>()
+        val conversationsToCancel = ArrayList<Pair<Long?, String?>>(threads.size)
         for (thread in threads) {
             val validThreadId = thread.threadId.takeIf { it > 0L }
             val trimmedSender = thread.senderAddress.trim().takeIf { it.isNotEmpty() }
             if (validThreadId != null) threadIds.add(validThreadId)
             if (trimmedSender != null) senderAddresses.add(trimmedSender)
+            if (validThreadId != null || trimmedSender != null) {
+                conversationsToCancel.add(validThreadId to trimmedSender)
+            }
             if (clearAutoDeleteTimers) {
                 autoDeleteCandidateKeys.addAll(
                     SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
@@ -182,10 +186,12 @@ internal class ConversationVaultTrashCoordinator(
                     ),
                 )
             }
+        }
+        if (conversationsToCancel.isNotEmpty()) {
             runSuspendCatching {
                 smsNotificationDispatcher
                     ?.get()
-                    ?.cancelConversationNotification(threadId = validThreadId, sender = trimmedSender)
+                    ?.cancelConversationNotifications(conversationsToCancel)
             }
         }
         clearPinnedMessagesForThreads(threadIds)
@@ -229,14 +235,10 @@ internal class ConversationVaultTrashCoordinator(
     }
 
     private suspend fun clearPinnedMessagesForThreads(threadIds: Collection<Long>) {
-        if (threadIds.isEmpty()) return
+        val validThreadIds = threadIds.filter { it > 0L }
+        if (validThreadIds.isEmpty()) return
         runSuspendCatching {
-            val dao = privateSmsDatabase.get().pinnedMessageDao()
-            for (threadId in threadIds) {
-                if (threadId > 0L) {
-                    dao.unpinThread(threadId)
-                }
-            }
+            privateSmsDatabase.get().pinnedMessageDao().unpinThreads(validThreadIds)
         }
     }
 }
