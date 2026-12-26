@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import java.util.Locale
 
 object SettingsWaveG15TestTags {
@@ -26,6 +27,8 @@ object SettingsWaveG15TestTags {
 
     fun inboxPreviewDensityOption(option: InboxPreviewLineDensityOption): String =
         "settings_inbox_preview_density_${option.name.lowercase(Locale.ROOT)}"
+
+    fun inboxSortModeOption(option: InboxSortMode): String = "settings_inbox_sort_mode_${option.name.lowercase(Locale.ROOT)}"
 }
 
 @Composable
@@ -37,8 +40,11 @@ internal fun SettingsInboxExperienceCard(
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit,
     onToggleUnansweredNudges: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    selectedSortMode: InboxSortMode = InboxSortMode.DEFAULT,
+    onSelectSortMode: (InboxSortMode) -> Unit = {},
 ) {
     val previewDensityGroupCd = stringResource(R.string.settings_inbox_preview_density_group_cd)
+    val sortModeGroupCd = stringResource(R.string.settings_inbox_sort_mode_group_cd)
 
     SettingsCardSurface(
         modifier = modifier.testTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD),
@@ -86,6 +92,39 @@ internal fun SettingsInboxExperienceCard(
                             selected = option == selectedPreviewDensity,
                             onClick = { onSelectPreviewDensity(option) },
                             testTag = SettingsWaveG15TestTags.inboxPreviewDensityOption(option),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_inbox_sort_mode_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_inbox_sort_mode_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .selectableGroup()
+                            .semantics { contentDescription = sortModeGroupCd },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    InboxSortMode.entries.forEach { option ->
+                        SettingsSelectablePill(
+                            label = option.localizedLabel(),
+                            selected = option == selectedSortMode,
+                            onClick = { onSelectSortMode(option) },
+                            testTag = SettingsWaveG15TestTags.inboxSortModeOption(option),
                         )
                     }
                 }

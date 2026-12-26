@@ -192,6 +192,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.designsystem.theme.resolveUseDarkTheme
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -204,6 +205,7 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.model.sortedForInbox
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
@@ -269,6 +271,7 @@ import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
 import com.mysmsapp.privatesms.feature.search.OfflineSearchRoute
 import com.mysmsapp.privatesms.feature.settings.AppIconDisguiseRoute
+import com.mysmsapp.privatesms.feature.settings.InboxPreferencesStore
 import com.mysmsapp.privatesms.feature.settings.LauncherIconSwitchResult
 import com.mysmsapp.privatesms.feature.settings.LocalSettingsQuickReplyReorderHandler
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
@@ -416,6 +419,8 @@ object InboxTestTags {
     const val SELECTION_MOVE_TO_BUTTON = "inbox_action_move_to"
     const val UNREAD_FILTER_CHIP = "inbox_filter_chip_unread"
     const val DRAFTS_FILTER_CHIP = "inbox_filter_chip_drafts"
+    const val SORT_FILTER_CHIP = "inbox_filter_chip_sort"
+    const val SORT_MENU = "inbox_sort_menu"
     const val VAULT_STATUS_BANNER = "inbox_vault_status_banner"
     const val STATUS_BANNER_UNDO_BUTTON = "inbox_status_banner_undo"
     const val MOVE_TO_SHEET = "inbox_move_to_sheet"
@@ -438,6 +443,8 @@ object InboxTestTags {
     fun starredMessageStarIcon(messageId: String): String = "inbox_starred_message_star_icon_$messageId"
 
     fun filterChip(tab: InboxFilterTab): String = "inbox_filter_chip_${tab.name.lowercase()}"
+
+    fun sortOption(mode: InboxSortMode): String = "inbox_sort_option_${mode.storageValue}"
 
     fun customFolderChip(folderName: String): String = "inbox_custom_folder_chip_${folderName.trim().lowercase()}"
 
@@ -1574,6 +1581,29 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
+                                    var inboxSortMode by remember { mutableStateOf(InboxSortMode.DEFAULT) }
+                                    LaunchedEffect(Unit) {
+                                        val sortModeFlow =
+                                            withContext(Dispatchers.IO) {
+                                                InboxPreferencesStore(privateSmsDatabase.get().appMetadataDao())
+                                                    .observePreferences()
+                                            }
+                                        sortModeFlow.collect { prefs ->
+                                            if (prefs.inboxSortMode != inboxSortMode) {
+                                                inboxSortMode = prefs.inboxSortMode
+                                            }
+                                        }
+                                    }
+                                    val handleSelectInboxSortMode: (InboxSortMode) -> Unit = { nextMode ->
+                                        inboxSortMode = nextMode
+                                        resumeScope.launch(Dispatchers.IO) {
+                                            runCatchingNonCancellation {
+                                                InboxPreferencesStore(privateSmsDatabase.get().appMetadataDao())
+                                                    .setInboxSortMode(nextMode)
+                                            }
+                                        }
+                                    }
+
                                     val customGroupNamesByKey by produceState(initialValue = emptyMap<String, String>()) {
                                         val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
                                         observeCustomGroupNamesByThreadKey(database = db).collect { nextNames ->
@@ -1761,6 +1791,8 @@ class MainActivity : FragmentActivity() {
                                         customFolders = customFolders,
                                         customFolderStyles = customFolderStyles,
                                         previewDensity = previewDensity,
+                                        sortMode = inboxSortMode,
+                                        onSelectSortMode = handleSelectInboxSortMode,
                                         unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
                                         vaultTrashInventory = vaultInventory,
                                         statusBannerMessage = inboxStatusBanner,
@@ -3790,6 +3822,8 @@ internal fun MainWorkspaceShell(
     customFolders: List<String> = emptyList(),
     customFolderStyles: Map<String, CustomFolderStyle> = emptyMap(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
+    sortMode: InboxSortMode = InboxSortMode.DEFAULT,
+    onSelectSortMode: (InboxSortMode) -> Unit = {},
     unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
     statusBannerMessage: String? = null,
@@ -3889,6 +3923,8 @@ internal fun MainWorkspaceShell(
                                 customFolders = customFolders,
                                 customFolderStyles = customFolderStyles,
                                 previewDensity = previewDensity,
+                                sortMode = sortMode,
+                                onSelectSortMode = onSelectSortMode,
                                 unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
                                 vaultTrashInventory = vaultTrashInventory,
                                 statusBannerMessage = statusBannerMessage,
@@ -4021,6 +4057,8 @@ fun InboxHomeScreen(
     customFolders: List<String> = emptyList(),
     customFolderStyles: Map<String, CustomFolderStyle> = emptyMap(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
+    sortMode: InboxSortMode = InboxSortMode.DEFAULT,
+    onSelectSortMode: (InboxSortMode) -> Unit = {},
     unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
     onOpenComposeClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
@@ -4214,27 +4252,38 @@ fun InboxHomeScreen(
                 starredMessageIndex = starredMessageIndex,
             )
         }
+    var activeSortMode by remember(sortMode) { mutableStateOf(sortMode) }
     val visibleThreads =
-        remember(simFilteredThreads, selectedTab, selectedCustomFolder, unreadOnly, draftsOnly, starredMessageIndex) {
+        remember(
+            simFilteredThreads,
+            selectedTab,
+            selectedCustomFolder,
+            unreadOnly,
+            draftsOnly,
+            starredMessageIndex,
+            activeSortMode,
+        ) {
             val folder = selectedCustomFolder
-            if (folder != null) {
-                simFilteredThreads.filter {
-                    !it.isArchived &&
-                        it.customFolderName.equals(folder, ignoreCase = true) &&
-                        (!unreadOnly || it.isUnread) &&
-                        (!draftsOnly || it.hasDraft)
+            val filtered =
+                if (folder != null) {
+                    simFilteredThreads.filter {
+                        !it.isArchived &&
+                            it.customFolderName.equals(folder, ignoreCase = true) &&
+                            (!unreadOnly || it.isUnread) &&
+                            (!draftsOnly || it.hasDraft)
+                    }
+                } else {
+                    simFilteredThreads.filter {
+                        threadMatchesInboxFilter(
+                            thread = it,
+                            tab = selectedTab,
+                            unreadOnly = unreadOnly,
+                            starredMessageIndex = starredMessageIndex,
+                            draftsOnly = draftsOnly,
+                        )
+                    }
                 }
-            } else {
-                simFilteredThreads.filter {
-                    threadMatchesInboxFilter(
-                        thread = it,
-                        tab = selectedTab,
-                        unreadOnly = unreadOnly,
-                        starredMessageIndex = starredMessageIndex,
-                        draftsOnly = draftsOnly,
-                    )
-                }
-            }
+            filtered.sortedForInbox(activeSortMode)
         }
     val isStarredTabActive = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED
     val latestOnStarredTabActiveChange by rememberUpdatedState(onStarredTabActiveChange)
@@ -4784,6 +4833,14 @@ fun InboxHomeScreen(
                     isActive = draftsOnly,
                     onClick = { draftsOnly = !draftsOnly },
                     modifier = Modifier.testTag(InboxTestTags.DRAFTS_FILTER_CHIP),
+                )
+                InboxSortFilterChip(
+                    selectedSortMode = activeSortMode,
+                    onSelectSortMode = { nextMode ->
+                        activeSortMode = nextMode
+                        onSelectSortMode(nextMode)
+                    },
+                    modifier = Modifier.testTag(InboxTestTags.SORT_FILTER_CHIP),
                 )
                 Row(
                     modifier = Modifier.selectableGroup(),

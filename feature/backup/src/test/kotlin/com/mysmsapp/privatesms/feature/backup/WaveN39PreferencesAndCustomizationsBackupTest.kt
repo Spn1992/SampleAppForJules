@@ -117,6 +117,7 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
                 "pref_show_iphone_reactions_as_emoji",
                 "pref_unanswered_nudges_enabled",
                 "pref_inbox_preview_lines",
+                "pref_inbox_sort_mode",
                 "long_sms_to_mms_mode",
                 "long_sms_to_mms_custom_threshold",
                 "sms_send_delay_seconds",
@@ -141,6 +142,15 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
         for (key in blockedKeys) {
             assertFalse("Expected allowlist to block $key", BackupSettingsAllowlist.isAllowedKey(key))
         }
+
+        assertEquals(
+            "oldest_first",
+            BackupSettingsAllowlist.normalizeAllowedValue(BackupSettingsAllowlist.INBOX_SORT_MODE_KEY, " OLDEST_FIRST "),
+        )
+        assertEquals(
+            "newest_first",
+            BackupSettingsAllowlist.normalizeAllowedValue(BackupSettingsAllowlist.INBOX_SORT_MODE_KEY, "invalid_sort"),
+        )
     }
 
     @Test
@@ -353,6 +363,7 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
                     "pref_show_iphone_reactions_as_emoji" to "false",
                     "pref_unanswered_nudges_enabled" to "true",
                     "pref_inbox_preview_lines" to "3",
+                    "pref_inbox_sort_mode" to "unread_first",
                     "long_sms_to_mms_mode" to "CUSTOM_THRESHOLD",
                     "long_sms_to_mms_custom_threshold" to "5",
                     "sms_send_delay_seconds" to "10",

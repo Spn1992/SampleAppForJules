@@ -219,6 +219,7 @@ private val AppearanceInboxEntries: List<SettingsRegistryEntry> =
             titleRes = R.string.settings_inbox_experience_title,
             keywords =
                 "inbox conversations preview density lines compact balanced comfortable " +
+                    "sort order newest oldest unread sender alphabetical " +
                     "iphone tapback reactions emoji unanswered nudges reply follow up",
             localizedSearchResIds =
                 listOf(
@@ -226,6 +227,8 @@ private val AppearanceInboxEntries: List<SettingsRegistryEntry> =
                     R.string.settings_inbox_experience_subtitle,
                     R.string.settings_inbox_preview_density_title,
                     R.string.settings_inbox_preview_density_subtitle,
+                    R.string.settings_inbox_sort_mode_title,
+                    R.string.settings_inbox_sort_mode_subtitle,
                     R.string.settings_iphone_reactions_title,
                     R.string.settings_iphone_reactions_subtitle,
                     R.string.settings_unanswered_nudges_title,

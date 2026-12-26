@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -65,6 +66,7 @@ object BackupSettingsAllowlist {
     const val NOTIFICATION_ACTION_SLOT_2_KEY: String = "notification_action_slot_2"
     const val NOTIFICATION_ACTION_SLOT_3_KEY: String = "notification_action_slot_3"
     const val NOTIFICATION_SHADE_MUTE_DURATION_KEY: String = "notification_shade_mute_duration"
+    const val INBOX_SORT_MODE_KEY: String = "pref_inbox_sort_mode"
 
     val PASSBOOK_METADATA_KEYS: Set<String> =
         setOf(
@@ -126,6 +128,7 @@ object BackupSettingsAllowlist {
             "pref_show_iphone_reactions_as_emoji",
             "pref_unanswered_nudges_enabled",
             "pref_inbox_preview_lines",
+            INBOX_SORT_MODE_KEY,
             "long_sms_to_mms_mode",
             "long_sms_to_mms_custom_threshold",
             "sms_send_delay_seconds",
@@ -176,6 +179,7 @@ object BackupSettingsAllowlist {
             AwayModeMetadataKeys.KEY_CARRIER_COST_ACKNOWLEDGED,
             -> normalizeBooleanValue(value)
             RETENTION_RECYCLE_BIN_WINDOW_KEY -> normalizeRecycleBinRetentionWindow(value)
+            INBOX_SORT_MODE_KEY -> InboxSortMode.fromStorageValue(value).storageValue
             VAULT_DISCREET_NOTIFICATION_LABEL_KEY,
             NOTIFICATION_ACTION_SLOT_1_KEY,
             NOTIFICATION_ACTION_SLOT_2_KEY,

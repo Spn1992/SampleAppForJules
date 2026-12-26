@@ -42,6 +42,14 @@
     <string name="inbox_drafts_filter_label_count">Drafts (%1$d)</string>
     <string name="inbox_drafts_filter_clear_action">Show all conversations</string>
     <string name="inbox_drafts_filter_apply_action">Filter to conversations with drafts</string>
+    <string name="inbox_sort_chip_label_format">Sort: %1$s</string>
+    <string name="inbox_sort_chip_cd_format">Sort conversations: %1$s</string>
+    <string name="inbox_sort_chip_open_action">Choose conversation sort order</string>
+    <string name="inbox_sort_mode_newest_first">Newest first</string>
+    <string name="inbox_sort_mode_oldest_first">Oldest first</string>
+    <string name="inbox_sort_mode_unread_first">Unread first</string>
+    <string name="inbox_sort_mode_sender_a_z">Sender A-Z</string>
+    <string name="inbox_sort_option_selected_cd_format">%1$s, selected</string>
     <string name="inbox_unread_badge_overflow">99+</string>
     <plurals name="inbox_unread_messages_cd">
         <item quantity="one">1 unread message</item>
