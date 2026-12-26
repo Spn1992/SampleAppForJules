@@ -7,7 +7,9 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
+import java.lang.ref.WeakReference
 
 /**
  * Bounded physical SIM slot metadata used to register PII-free per-SIM notification channels.
@@ -19,41 +21,79 @@ data class SimSlotChannelDescriptor(
 
 object NotificationChannelSupport {
     private const val MIN_PHONE_LIKE_DIGIT_COUNT = 7
+    private val registrationLock = Any()
+
+    @Volatile
+    private var lastRegisteredKey: ChannelRegistrationKey? = null
+
+    private class ChannelRegistrationKey(
+        private val contextRef: WeakReference<Context>,
+        private val localeLanguageTags: String,
+    ) {
+        fun matches(
+            appContext: Context,
+            languageTags: String,
+        ): Boolean = contextRef.get() === appContext && localeLanguageTags == languageTags
+    }
 
     fun ensureChannelsRegistered(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        for (spec in NotificationChannelsContract.allChannels) {
-            val importance =
-                if (spec.silentByDefault) {
-                    NotificationManager.IMPORTANCE_LOW
-                } else {
-                    NotificationManager.IMPORTANCE_HIGH
+        val appContext = context.applicationContext ?: context
+        val localeLanguageTags =
+            context.resources.configuration.locales
+                .toLanguageTags()
+        if (lastRegisteredKey?.matches(appContext, localeLanguageTags) == true) {
+            return
+        }
+        synchronized(registrationLock) {
+            if (lastRegisteredKey?.matches(appContext, localeLanguageTags) == true) {
+                return
+            }
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val channels = NotificationChannelsContract.allChannels.map { spec -> buildStaticChannel(context, spec) }
+            manager.createNotificationChannels(channels)
+            lastRegisteredKey = ChannelRegistrationKey(WeakReference(appContext), localeLanguageTags)
+        }
+    }
+
+    @VisibleForTesting
+    internal fun resetRegistrationCacheForTesting() {
+        synchronized(registrationLock) {
+            lastRegisteredKey = null
+        }
+    }
+
+    private fun buildStaticChannel(
+        context: Context,
+        spec: NotificationChannelSpec,
+    ): NotificationChannel {
+        val importance =
+            if (spec.silentByDefault) {
+                NotificationManager.IMPORTANCE_LOW
+            } else {
+                NotificationManager.IMPORTANCE_HIGH
+            }
+        val channelName = spec.displayNameResId?.let(context::getString) ?: spec.displayName
+        return NotificationChannel(
+            spec.channelId,
+            channelName,
+            importance,
+        ).apply {
+            spec.descriptionResId?.let(context::getString)?.let { channelDescription ->
+                description = channelDescription
+            }
+            if (spec.silentByDefault) {
+                setSound(null, null)
+                enableVibration(false)
+            }
+            lockscreenVisibility =
+                when {
+                    spec.hideCompletelyOnLockScreen -> Notification.VISIBILITY_SECRET
+                    spec.redactSensitiveLockScreenPreview -> Notification.VISIBILITY_PRIVATE
+                    else -> Notification.VISIBILITY_PUBLIC
                 }
-            val channelName = spec.displayNameResId?.let(context::getString) ?: spec.displayName
-            val channel =
-                NotificationChannel(
-                    spec.channelId,
-                    channelName,
-                    importance,
-                ).apply {
-                    spec.descriptionResId?.let(context::getString)?.let { channelDescription ->
-                        description = channelDescription
-                    }
-                    if (spec.silentByDefault) {
-                        setSound(null, null)
-                        enableVibration(false)
-                    }
-                    lockscreenVisibility =
-                        when {
-                            spec.hideCompletelyOnLockScreen -> Notification.VISIBILITY_SECRET
-                            spec.redactSensitiveLockScreenPreview -> Notification.VISIBILITY_PRIVATE
-                            else -> Notification.VISIBILITY_PUBLIC
-                        }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        setAllowBubbles(spec.allowBubbles)
-                    }
-                }
-            manager.createNotificationChannel(channel)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setAllowBubbles(spec.allowBubbles)
+            }
         }
     }
 
@@ -61,7 +101,7 @@ object NotificationChannelSupport {
      * Registers bounded physical-slot notification channels (`messages_sim_slot_1`,
      * `messages_sim_slot_2`, ...) with `IMPORTANCE_HIGH` and `Notification.VISIBILITY_PRIVATE`.
      *
-     * On API 26+, calling `createNotificationChannel` for an existing slot channel updates only
+     * On API 26+, calling `createNotificationChannels` for an existing slot channel updates only
      * its display name and description when carrier labels change while preserving user-chosen
      * notification sounds, vibration patterns, and Do Not Disturb overrides.
      */
@@ -76,6 +116,7 @@ object NotificationChannelSupport {
                 .filter { it.slotNumber in 1..NotificationChannelRouter.MAX_PER_SIM_SLOTS }
                 .sortedBy { it.slotNumber }
                 .distinctBy { it.slotNumber }
+        val channels = ArrayList<NotificationChannel>(normalizedSlots.size)
         for (slot in normalizedSlots) {
             val channelId = NotificationChannelRouter.simSlotChannelId(slot.slotNumber) ?: continue
             val channelName =
@@ -100,8 +141,11 @@ object NotificationChannelSupport {
                         setAllowBubbles(true)
                     }
                 }
-            manager.createNotificationChannel(channel)
+            channels += channel
             registeredIds += channelId
+        }
+        if (channels.isNotEmpty()) {
+            manager.createNotificationChannels(channels)
         }
         return registeredIds
     }
