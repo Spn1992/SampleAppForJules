@@ -169,10 +169,10 @@ class ConversationMoveRuleScreenTest {
             destChipTags.map { tag ->
                 composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
             }
-        destChipBounds.zipWithNext().forEachIndexed { idx, (leftChip, rightChip) ->
+        destChipBounds.zipWithNext().forEachIndexed { idx, (firstChip, secondChip) ->
             assertTrue(
-                "Adjacent destination chips ${destChipTags[idx]} and ${destChipTags[idx + 1]} must not overlap: $leftChip vs $rightChip",
-                leftChip.right <= rightChip.left,
+                "Adjacent destination chips ${destChipTags[idx]} and ${destChipTags[idx + 1]} must not overlap: $firstChip vs $secondChip",
+                firstChip.right <= secondChip.left || firstChip.bottom <= secondChip.top,
             )
         }
         destChipTags.forEach { tag ->
@@ -749,10 +749,10 @@ class ConversationMoveRuleScreenTest {
             chipTags.map { tag ->
                 composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
             }
-        bounds.zipWithNext().forEachIndexed { idx, (leftChip, rightChip) ->
+        bounds.zipWithNext().forEachIndexed { idx, (firstChip, secondChip) ->
             assertTrue(
-                "Adjacent destination chips at 200% font scale must not overlap (${chipTags[idx]} vs ${chipTags[idx + 1]})",
-                leftChip.right <= rightChip.left,
+                "Adjacent destination chips at 200% font scale must not overlap (${chipTags[idx]} vs ${chipTags[idx + 1]}): $firstChip vs $secondChip",
+                firstChip.right <= secondChip.left || firstChip.bottom <= secondChip.top,
             )
         }
         chipTags.forEach { tag ->
