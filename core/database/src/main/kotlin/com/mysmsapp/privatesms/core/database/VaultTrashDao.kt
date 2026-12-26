@@ -113,22 +113,23 @@ interface VaultTrashDao : VaultedThreadLookupDao {
 
     @Query(
         """
-        SELECT * FROM message_meta
+        SELECT message_meta_id, timestamp_millis FROM message_meta
         WHERE storage_state = :state
           AND thread_id IN (:threadIds)
+        ORDER BY timestamp_millis ASC, message_meta_id ASC
         """,
     )
-    suspend fun getMessagesByStateAndThreadIdsChunk(
+    suspend fun getMessageIdTimestampsByStateAndThreadIdsChunk(
         state: MessageStorageState,
         threadIds: List<Long>,
-    ): List<MessageMetaEntity>
+    ): List<MessageIdTimestampProjection>
 
-    suspend fun getMessagesByStateAndThreadIds(
+    suspend fun getMessageIdTimestampsByStateAndThreadIds(
         state: MessageStorageState,
         threadIds: List<Long>,
-    ): List<MessageMetaEntity> =
+    ): List<MessageIdTimestampProjection> =
         chunkedIdQuery(threadIds) { chunk ->
-            getMessagesByStateAndThreadIdsChunk(state, chunk)
+            getMessageIdTimestampsByStateAndThreadIdsChunk(state, chunk)
         }
 
     @Query(
@@ -1493,6 +1494,13 @@ data class ArchivedMmsTextPartProjection(
     val messageMetaId: Long,
     @ColumnInfo(name = "text_content")
     val textContent: String,
+)
+
+data class MessageIdTimestampProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "timestamp_millis")
+    val timestampMillis: Long,
 )
 
 data class TrashedThreadAddressProjection(

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
+import com.mysmsapp.privatesms.core.database.MessageIdTimestampProjection
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -156,13 +157,63 @@ class WaveN301OffboardingFilteredQueryTest {
             assertEquals(1, outcome.remainingHiddenMessageCount)
         }
 
+    @Test
+    fun restoreHiddenThreadsForOffboarding_handlesEmptySelectionAndStateChangedBeforeLock() =
+        runTest {
+            val realDao = database.vaultTrashDao()
+            val earlyMetaId =
+                seedArchivedSms(
+                    realDao,
+                    threadId = 10L,
+                    state = MessageStorageState.VAULT_OWNED,
+                    timestampMillis = 1_000L,
+                    body = "mutated-before-lock",
+                )
+            seedArchivedSms(
+                realDao,
+                threadId = 10L,
+                state = MessageStorageState.VAULT_OWNED,
+                timestampMillis = 2_000L,
+                body = "still-vault-owned",
+            )
+
+            val countingDao = GuardedOffboardingVaultTrashDao(realDao)
+            val stateMachine =
+                VaultTrashStateMachine(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    attachmentCrypto = crypto,
+                    clockMillis = { 1_765_000_000_000L },
+                )
+
+            val emptyOutcome = stateMachine.restoreHiddenThreadsForOffboarding(emptySet())
+            assertEquals(0, emptyOutcome.restoredMessageCount)
+            assertEquals(0, emptyOutcome.restoredThreadCount)
+            assertEquals(2, emptyOutcome.remainingHiddenMessageCount)
+            assertEquals(0, countingDao.filteredCalls.size)
+
+            countingDao.beforeNextGetMessageMetasByIds = {
+                val row = realDao.getMessageMetaById(earlyMetaId)!!
+                realDao.updateMessageMeta(row.copy(storageState = MessageStorageState.PROVIDER_BACKED))
+            }
+
+            val outcome =
+                stateMachine.restoreHiddenThreadsForOffboarding(
+                    setOf(HiddenThreadSelectionKey(threadId = 10L, storageState = MessageStorageState.VAULT_OWNED)),
+                )
+            assertEquals(1, outcome.restoredMessageCount)
+            assertEquals(1, outcome.restoredThreadCount)
+            assertEquals(0, outcome.remainingHiddenMessageCount)
+            assertEquals(listOf("still-vault-owned"), provider.listAllSmsEnvelopes().map { it.body })
+        }
+
     private suspend fun seedArchivedSms(
         dao: VaultTrashDao,
         threadId: Long,
         state: MessageStorageState,
         timestampMillis: Long,
         body: String,
-    ) {
+    ): Long {
         val address = "+9198100${threadId.toString().padStart(5, '0')}"
         val metaId =
             dao.insertMessageMeta(
@@ -204,6 +255,7 @@ class WaveN301OffboardingFilteredQueryTest {
                 person = null,
             ),
         )
+        return metaId
     }
 
     private class GuardedOffboardingVaultTrashDao(
@@ -212,29 +264,38 @@ class WaveN301OffboardingFilteredQueryTest {
         val getMessagesByStateCalls = AtomicInteger(0)
         val chunkCalls = AtomicInteger(0)
         val filteredCalls = CopyOnWriteArrayList<Pair<MessageStorageState, List<Long>>>()
+        var beforeNextGetMessageMetasByIds: (suspend () -> Unit)? = null
 
         override suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity> {
             getMessagesByStateCalls.incrementAndGet()
             throw AssertionError("restoreHiddenThreadsForOffboarding must not call getMessagesByState($state)")
         }
 
-        override suspend fun getMessagesByStateAndThreadIdsChunk(
+        override suspend fun getMessageIdTimestampsByStateAndThreadIdsChunk(
             state: MessageStorageState,
             threadIds: List<Long>,
-        ): List<MessageMetaEntity> {
+        ): List<MessageIdTimestampProjection> {
             chunkCalls.incrementAndGet()
-            return delegate.getMessagesByStateAndThreadIdsChunk(state, threadIds)
+            return delegate.getMessageIdTimestampsByStateAndThreadIdsChunk(state, threadIds)
         }
 
-        override suspend fun getMessagesByStateAndThreadIds(
+        override suspend fun getMessageIdTimestampsByStateAndThreadIds(
             state: MessageStorageState,
             threadIds: List<Long>,
-        ): List<MessageMetaEntity> {
+        ): List<MessageIdTimestampProjection> {
             filteredCalls += state to threadIds
             if (threadIds.isEmpty()) return emptyList()
             return threadIds.distinct().chunked(500).flatMap { chunk ->
-                getMessagesByStateAndThreadIdsChunk(state, chunk)
+                getMessageIdTimestampsByStateAndThreadIdsChunk(state, chunk)
             }
+        }
+
+        override suspend fun getMessageMetasByIds(ids: List<Long>): List<MessageMetaEntity> {
+            beforeNextGetMessageMetasByIds?.let { hook ->
+                beforeNextGetMessageMetasByIds = null
+                hook()
+            }
+            return delegate.getMessageMetasByIds(ids)
         }
     }
 }

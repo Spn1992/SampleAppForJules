@@ -52,37 +52,51 @@ class WaveN301RoomProjectionsAndFilteredQueriesTest {
     }
 
     @Test
-    fun getMessagesByStateAndThreadIds_filtersByStateAndChunksOver500Threads() =
+    fun getMessageIdTimestampsByStateAndThreadIds_filtersByStateOrdersAndChunksOver500Threads() =
         runTest {
             val dao = db.vaultTrashDao()
             val totalThreads = 620
-            val rows = ArrayList<MessageMetaEntity>(totalThreads + 20)
+            val expectedVault = LinkedHashSet<MessageIdTimestampProjection>(totalThreads / 2)
+            val expectedTrash = LinkedHashSet<MessageIdTimestampProjection>(totalThreads / 2)
             repeat(totalThreads) { idx ->
                 val threadId = idx + 1L
                 val state = if (idx % 2 == 0) MessageStorageState.VAULT_OWNED else MessageStorageState.TRASH_OWNED
-                rows += sampleMessageMeta(threadId = threadId, state = state, timestampMillis = 1_760_000_000_000L + idx)
+                // Reverse timestamps so ORDER BY timestamp_millis ASC, message_meta_id ASC is verified.
+                val timestampMillis = 1_760_000_000_000L + (totalThreads - idx)
+                val insertedId =
+                    dao.insertMessageMeta(
+                        sampleMessageMeta(threadId = threadId, state = state, timestampMillis = timestampMillis),
+                    )
+                val projection = MessageIdTimestampProjection(messageMetaId = insertedId, timestampMillis = timestampMillis)
+                if (state == MessageStorageState.VAULT_OWNED) expectedVault += projection else expectedTrash += projection
             }
             repeat(10) { idx ->
-                rows +=
+                dao.insertMessageMeta(
                     sampleMessageMeta(
                         threadId = idx + 1L,
                         state = MessageStorageState.PROVIDER_BACKED,
                         providerMessageId = 9000L + idx,
                         timestampMillis = 1_760_000_100_000L + idx,
-                    )
+                    ),
+                )
             }
-            rows.forEach { dao.insertMessageMeta(it) }
 
-            assertTrue(dao.getMessagesByStateAndThreadIds(MessageStorageState.VAULT_OWNED, emptyList()).isEmpty())
+            assertTrue(dao.getMessageIdTimestampsByStateAndThreadIds(MessageStorageState.VAULT_OWNED, emptyList()).isEmpty())
+
+            val singleChunkVault = dao.getMessageIdTimestampsByStateAndThreadIds(MessageStorageState.VAULT_OWNED, listOf(1L, 3L, 5L))
+            assertEquals(
+                singleChunkVault.sortedWith(compareBy({ it.timestampMillis }, { it.messageMetaId })),
+                singleChunkVault,
+            )
 
             val allThreadIds = List(totalThreads) { it + 1L } + listOf(1L, 2L, 3L)
-            val vaultRows = dao.getMessagesByStateAndThreadIds(MessageStorageState.VAULT_OWNED, allThreadIds)
-            val trashRows = dao.getMessagesByStateAndThreadIds(MessageStorageState.TRASH_OWNED, allThreadIds)
+            val vaultRows = dao.getMessageIdTimestampsByStateAndThreadIds(MessageStorageState.VAULT_OWNED, allThreadIds)
+            val trashRows = dao.getMessageIdTimestampsByStateAndThreadIds(MessageStorageState.TRASH_OWNED, allThreadIds)
 
             assertEquals(totalThreads / 2, vaultRows.size)
-            assertTrue(vaultRows.all { it.storageState == MessageStorageState.VAULT_OWNED && it.threadId % 2L == 1L })
+            assertEquals(expectedVault, vaultRows.toSet())
             assertEquals(totalThreads / 2, trashRows.size)
-            assertTrue(trashRows.all { it.storageState == MessageStorageState.TRASH_OWNED && it.threadId % 2L == 0L })
+            assertEquals(expectedTrash, trashRows.toSet())
         }
 
     @Test
@@ -198,8 +212,8 @@ class WaveN301RoomProjectionsAndFilteredQueriesTest {
             val postFixOffboardNanos =
                 measureNanoTime {
                     postFixOffboardRows =
-                        vaultDao.getMessagesByStateAndThreadIds(MessageStorageState.VAULT_OWNED, listOf(1L, 3L)).size +
-                        vaultDao.getMessagesByStateAndThreadIds(MessageStorageState.TRASH_OWNED, listOf(2L)).size
+                        vaultDao.getMessageIdTimestampsByStateAndThreadIds(MessageStorageState.VAULT_OWNED, listOf(1L, 3L)).size +
+                        vaultDao.getMessageIdTimestampsByStateAndThreadIds(MessageStorageState.TRASH_OWNED, listOf(2L)).size
                 }
 
             var baselineTxnIds = emptySet<String>()
