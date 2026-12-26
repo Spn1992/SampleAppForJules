@@ -174,6 +174,7 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
+import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
@@ -378,6 +379,7 @@ class ConversationActionBridge(
     val onToggleMuteChat: (Boolean) -> Unit,
     val onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)? = null,
     val onSelectNotificationMode: (ChatNotificationMode) -> Unit,
+    val onSelectVibrationPattern: ((ConversationVibrationPattern) -> Unit)? = null,
     val onSnoozeChat: (ChatSnoozePreset) -> Unit,
     val onClearChatSnooze: () -> Unit,
     val onScheduleRemindMe: (EvaluatedSmsMessage?, RemindMeScheduleRequest) -> Unit,
@@ -525,6 +527,7 @@ data class ConversationMoveUiState(
     val pendingScheduledMessages: List<InlineScheduledMessageUiModel> = emptyList(),
     val isChatMuted: Boolean = false,
     val chatNotificationMode: ChatNotificationMode = ChatNotificationMode.DEFAULT,
+    val chatVibrationPattern: ConversationVibrationPattern = ConversationVibrationPattern.DEFAULT,
     val firstUnreadMessageId: String? = null,
     val unreadMessageCount: Int = 0,
     val threadId: Long = -1L,
@@ -734,6 +737,7 @@ fun ConversationMoveRuleScreen(
     onToggleMuteChat: ((Boolean) -> Unit)? = null,
     onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)? = null,
     onSelectNotificationMode: ((ChatNotificationMode) -> Unit)? = null,
+    onSelectVibrationPattern: ((ConversationVibrationPattern) -> Unit)? = null,
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onExportChat: (() -> Unit)? = null,
     onSelectChatThemeColor: ((ChatThemeColor) -> Unit)? = null,
@@ -815,6 +819,9 @@ fun ConversationMoveRuleScreen(
     var localChatMuted by remember(state.threadHeader.rawSender) { mutableStateOf<Boolean?>(null) }
     var localChatNotificationMode by remember(state.threadHeader.rawSender) {
         mutableStateOf<ChatNotificationMode?>(null)
+    }
+    var localChatVibrationPattern by remember(state.threadHeader.rawSender) {
+        mutableStateOf<ConversationVibrationPattern?>(null)
     }
     var editingScheduledMessage by remember(state.threadHeader.rawSender) {
         mutableStateOf<InlineScheduledMessageUiModel?>(null)
@@ -1193,6 +1200,7 @@ fun ConversationMoveRuleScreen(
     val chatMutedFeedbackText = stringResource(R.string.inbox_feedback_chat_muted)
     val chatUnmutedFeedbackText = stringResource(R.string.inbox_feedback_chat_unmuted)
     val notifModeUpdatedFeedbackText = stringResource(R.string.inbox_feedback_notif_mode_updated)
+    val vibrationUpdatedFeedbackText = stringResource(R.string.inbox_feedback_vibration_updated)
     val chatThemeUpdatedFeedbackText = stringResource(R.string.inbox_feedback_chat_theme_updated)
     val linkCopiedFeedbackText = stringResource(R.string.inbox_feedback_link_copied)
     val attachmentFallbackLabel = stringResource(R.string.inbox_feedback_attachment_fallback)
@@ -1200,6 +1208,7 @@ fun ConversationMoveRuleScreen(
     val resolvedOnToggleMuteChat = onToggleMuteChat ?: bridge?.onToggleMuteChat
     val resolvedOnSelectTimedMuteDuration = onSelectTimedMuteDuration ?: bridge?.onSelectTimedMuteDuration
     val resolvedOnSelectNotificationMode = onSelectNotificationMode ?: bridge?.onSelectNotificationMode
+    val resolvedOnSelectVibrationPattern = onSelectVibrationPattern ?: bridge?.onSelectVibrationPattern
     val resolvedOnReportNotSpam = onReportNotSpam ?: bridge?.onReportNotSpam
     val resolvedOnSnoozeChat = onSnoozeChat ?: bridge?.onSnoozeChat
     val resolvedOnClearChatSnooze = onClearChatSnooze ?: bridge?.onClearChatSnooze
@@ -1258,6 +1267,12 @@ fun ConversationMoveRuleScreen(
             state.chatNotificationMode
         } else {
             localChatNotificationMode ?: state.chatNotificationMode
+        }
+    val effectiveChatVibrationPattern =
+        if (resolvedOnSelectVibrationPattern != null) {
+            state.chatVibrationPattern
+        } else {
+            localChatVibrationPattern ?: state.chatVibrationPattern
         }
     val effectiveChatThemeColor =
         if (resolvedOnSelectChatThemeColor != null) {
@@ -1320,6 +1335,14 @@ fun ConversationMoveRuleScreen(
         } else {
             localChatNotificationMode = mode
             reportActionFeedback(notifModeUpdatedFeedbackText)
+        }
+    }
+    val handleSelectVibrationPattern: (ConversationVibrationPattern) -> Unit = { pattern ->
+        if (resolvedOnSelectVibrationPattern != null) {
+            resolvedOnSelectVibrationPattern(pattern)
+        } else {
+            localChatVibrationPattern = pattern
+            reportActionFeedback(vibrationUpdatedFeedbackText)
         }
     }
     val handleSelectChatThemeColor: (ChatThemeColor) -> Unit = { themeColor ->
@@ -2572,9 +2595,11 @@ fun ConversationMoveRuleScreen(
             isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
             mutedUntilEpochMillis = effectiveSnoozedUntil,
             notificationMode = effectiveChatNotificationMode,
+            vibrationPattern = effectiveChatVibrationPattern,
             onToggleMute = handleToggleMuteChat,
             onSelectTimedMuteDuration = handleSelectTimedMuteDuration,
             onSelectNotificationMode = handleSelectNotificationMode,
+            onSelectVibrationPattern = handleSelectVibrationPattern,
             onOpenSnoozeSheet = {
                 showNotificationSettingsSheet = false
                 showChatSnoozeSheet = true

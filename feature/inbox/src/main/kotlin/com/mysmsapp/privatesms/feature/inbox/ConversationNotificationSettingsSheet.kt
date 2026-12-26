@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveStepperRow
@@ -144,12 +145,14 @@ enum class ChatNotificationMode(
     }
 }
 
+@Suppress("LongParameterList")
 internal fun buildSystemNotificationSettingsIntent(
     context: Context,
     threadId: Long? = null,
     senderAddress: String? = null,
     notificationMode: ChatNotificationMode = ChatNotificationMode.DEFAULT,
     channelId: String? = null,
+    vibrationPattern: ConversationVibrationPattern = ConversationVibrationPattern.DEFAULT,
 ): Intent =
     if (channelId != null) {
         Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
@@ -163,6 +166,7 @@ internal fun buildSystemNotificationSettingsIntent(
             threadId = threadId,
             sender = senderAddress,
             alertLevel = notificationMode.toAlertLevel(),
+            vibrationPattern = vibrationPattern,
         )
     }
 
@@ -184,6 +188,8 @@ internal fun ChatNotificationSettingsSheet(
     onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)? = null,
     nowMillisProvider: () -> Long = System::currentTimeMillis,
     onShowActionFeedback: ((String) -> Unit)? = null,
+    vibrationPattern: ConversationVibrationPattern = ConversationVibrationPattern.DEFAULT,
+    onSelectVibrationPattern: ((ConversationVibrationPattern) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
@@ -351,6 +357,13 @@ internal fun ChatNotificationSettingsSheet(
                 )
             }
 
+            if (onSelectVibrationPattern != null) {
+                VibrationPatternPicker(
+                    selectedPattern = vibrationPattern,
+                    onSelectPattern = onSelectVibrationPattern,
+                )
+            }
+
             HorizontalDivider(
                 thickness = 1.dp,
                 color = extended.cardBorder,
@@ -389,6 +402,7 @@ internal fun ChatNotificationSettingsSheet(
                                         threadId = threadId,
                                         senderAddress = senderAddress,
                                         notificationMode = notificationMode,
+                                        vibrationPattern = vibrationPattern,
                                     ),
                                 fallbackIntent = SafeActivityLauncher.buildAppDetailsSettingsIntent(context.packageName),
                             )
@@ -483,6 +497,50 @@ private fun TimedMuteDurationPicker(
                     onClick = { onSelectOption(option) },
                     label = { Text(text = stringResource(labelRes)) },
                     modifier = Modifier.testTag("chat_notif_mute_duration_${option.name}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VibrationPatternPicker(
+    selectedPattern: ConversationVibrationPattern,
+    onSelectPattern: (ConversationVibrationPattern) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val options =
+        listOf(
+            ConversationVibrationPattern.DEFAULT to R.string.inbox_notif_vibration_default,
+            ConversationVibrationPattern.SHORT to R.string.inbox_notif_vibration_short,
+            ConversationVibrationPattern.LONG to R.string.inbox_notif_vibration_long,
+            ConversationVibrationPattern.OFF to R.string.inbox_notif_vibration_off,
+        )
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+                .testTag("chat_notif_vibration_picker"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.inbox_notif_vibration_heading),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
+        ) {
+            options.forEach { (pattern, labelRes) ->
+                RadioChip(
+                    selected = selectedPattern == pattern,
+                    onClick = { onSelectPattern(pattern) },
+                    label = { Text(text = stringResource(labelRes)) },
+                    modifier = Modifier.testTag("chat_notif_vibration_${pattern.name}"),
                 )
             }
         }

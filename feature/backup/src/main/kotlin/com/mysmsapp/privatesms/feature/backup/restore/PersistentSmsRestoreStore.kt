@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
+import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
@@ -1066,6 +1067,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         } else {
                             null
                         }
+                    val vibrationPattern =
+                        ConversationVibrationPattern
+                            .fromStorageValue(record.vibrationPattern)
+                            .takeIf { it != ConversationVibrationPattern.DEFAULT }
+                            ?.name
                     ConversationNotificationPreferenceEntity(
                         threadKey = remappedKey,
                         alertLevel = record.alertLevel,
@@ -1076,6 +1082,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         customChannelId = record.customChannelId,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                         mutedUntilEpochMillis = mutedUntilEpochMillis,
+                        vibrationPattern = vibrationPattern,
                     )
                 }
             if (entities.isEmpty()) return@withRestoreIoContext 0

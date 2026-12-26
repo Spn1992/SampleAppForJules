@@ -338,11 +338,17 @@
     <string name="inbox_notif_mode_priority_subtitle">Highlight alerts from this conversation</string>
     <string name="inbox_notif_mode_silent_title">Silent</string>
     <string name="inbox_notif_mode_silent_subtitle">Deliver quietly without sound or vibration</string>
+    <string name="inbox_notif_vibration_heading">Vibration pattern</string>
+    <string name="inbox_notif_vibration_default">Default</string>
+    <string name="inbox_notif_vibration_short">Short</string>
+    <string name="inbox_notif_vibration_long">Long</string>
+    <string name="inbox_notif_vibration_off">Off</string>
     <string name="inbox_notif_system_channel_title">Sound &amp; vibration</string>
     <string name="inbox_notif_system_channel_subtitle">Open Android notification channel settings</string>
     <string name="inbox_feedback_chat_muted">Notifications muted for this chat</string>
     <string name="inbox_feedback_chat_unmuted">Notifications unmuted for this chat</string>
     <string name="inbox_feedback_notif_mode_updated">Notification style updated</string>
+    <string name="inbox_feedback_vibration_updated">Vibration pattern updated</string>
     <string name="inbox_mms_send_unavailable">Sending media isn\'t available right now.</string>
     <string name="inbox_mms_retry_unavailable">Retrying this media message isn\'t available right now.</string>
     <string name="inbox_mms_send_failed_preserved">Could not send media right now. Your draft and attachments were preserved.</string>

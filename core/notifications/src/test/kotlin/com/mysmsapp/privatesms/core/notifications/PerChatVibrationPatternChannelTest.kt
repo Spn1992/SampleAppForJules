@@ -1,0 +1,224 @@
+package com.mysmsapp.privatesms.core.notifications
+
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
+import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class PerChatVibrationPatternChannelTest {
+    private lateinit var context: Context
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var notificationManager: NotificationManager
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        notificationManager = context.getSystemService(NotificationManager::class.java)
+    }
+
+    @After
+    fun tearDown() {
+        PerThreadNotificationChannelManager.deleteAllPerThreadChannels(context)
+        database.close()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `ensurePerThreadChannel configures SHORT, LONG, and OFF vibration patterns with PII-free channel IDs`() {
+        val threadKey = "sender:+919820199888"
+
+        val shortId =
+            PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                context = context,
+                preference =
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = threadKey,
+                        vibrationPattern = ConversationVibrationPattern.SHORT.name,
+                    ),
+            )
+        assertTrue(PerThreadNotificationChannelManager.isPerThreadChannelId(shortId))
+        assertFalse(shortId.contains("9820199888"))
+        val shortChannel = notificationManager.getNotificationChannel(shortId)
+        assertNotNull(shortChannel)
+        assertTrue(shortChannel!!.shouldVibrate())
+        assertArrayEquals(longArrayOf(0L, 100L, 100L, 100L), shortChannel.vibrationPattern)
+
+        val longId =
+            PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                context = context,
+                preference =
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = threadKey,
+                        vibrationPattern = ConversationVibrationPattern.LONG.name,
+                        customChannelId = shortId,
+                    ),
+            )
+        assertNotEquals(shortId, longId)
+        assertNull("Superseded SHORT channel must be deleted on rotation", notificationManager.getNotificationChannel(shortId))
+        val longChannel = notificationManager.getNotificationChannel(longId)
+        assertNotNull(longChannel)
+        assertTrue(longChannel!!.shouldVibrate())
+        assertArrayEquals(longArrayOf(0L, 1000L), longChannel.vibrationPattern)
+
+        val offId =
+            PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                context = context,
+                preference =
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = threadKey,
+                        vibrationPattern = ConversationVibrationPattern.OFF.name,
+                        customChannelId = longId,
+                    ),
+            )
+        assertNotEquals(longId, offId)
+        assertNull("Superseded LONG channel must be deleted on rotation", notificationManager.getNotificationChannel(longId))
+        val offChannel = notificationManager.getNotificationChannel(offId)
+        assertNotNull(offChannel)
+        assertFalse(offChannel!!.shouldVibrate())
+
+        val defaultId =
+            PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                context = context,
+                preference =
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = threadKey,
+                        alertLevel = ConversationAlertLevel.HIGH_PRIORITY.name,
+                        vibrationPattern = null,
+                        customChannelId = offId,
+                    ),
+            )
+        assertEquals(PerThreadNotificationChannelManager.channelIdForThreadKey(threadKey), defaultId)
+        assertNull("Superseded OFF channel must be deleted on rotation back to DEFAULT", notificationManager.getNotificationChannel(offId))
+        assertNotNull(notificationManager.getNotificationChannel(defaultId))
+    }
+
+    @Test
+    fun `SILENT and MUTED disable sound and vibration while preserving saved vibrationPattern`() {
+        val threadKey = "thread:710"
+        val silentPref =
+            ConversationNotificationPreferenceEntity(
+                threadKey = threadKey,
+                alertLevel = ConversationAlertLevel.SILENT.name,
+                isMuted = false,
+                vibrationPattern = ConversationVibrationPattern.SHORT.name,
+            )
+        val silentChannelId = PerThreadNotificationChannelManager.ensurePerThreadChannel(context, silentPref)
+        val silentChannel = notificationManager.getNotificationChannel(silentChannelId)
+        assertNotNull(silentChannel)
+        assertFalse(silentChannel!!.shouldVibrate())
+        assertNull(silentChannel.sound)
+        assertEquals(ConversationVibrationPattern.SHORT, silentPref.resolvedVibrationPattern())
+
+        val mutedPref = silentPref.copy(isMuted = true, alertLevel = ConversationAlertLevel.MUTED.name)
+        val mutedChannelId = PerThreadNotificationChannelManager.ensurePerThreadChannel(context, mutedPref)
+        val mutedChannel = notificationManager.getNotificationChannel(mutedChannelId)
+        assertNotNull(mutedChannel)
+        assertFalse(mutedChannel!!.shouldVibrate())
+        assertNull(mutedChannel.sound)
+        assertEquals(ConversationVibrationPattern.SHORT, mutedPref.resolvedVibrationPattern())
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `dispatcher routes custom vibrationPattern to rotated per-thread channel and leaves default on shared channel`() =
+        runTest {
+            val prefDao = database.conversationNotificationPreferenceDao()
+            val privacyFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = database.vaultTrashDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    blockRuleDao = database.blockRuleDao(),
+                )
+            val dispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    routingStores = NotificationRoutingStores(conversationNotificationPreferenceDao = prefDao),
+                )
+            try {
+                // Default / null vibrationPattern without other overrides stays on shared personal channel.
+                prefDao.upsert(
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = "thread:711",
+                        alertLevel = ConversationAlertLevel.DEFAULT.name,
+                        vibrationPattern = null,
+                        updatedAtEpochMillis = 1_796_400_000_000L,
+                    ),
+                )
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/711"),
+                    sender = "+919820100711",
+                    body = "Default vibration chat",
+                    threadId = 711L,
+                    category = SmsCategory.PERSONAL,
+                )
+                val shadowNm = shadowOf(notificationManager)
+                val defaultNotif =
+                    shadowNm.allNotifications.firstOrNull {
+                        it.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES &&
+                            it.channelId == NotificationChannelRouter.CHANNEL_PERSONAL
+                    }
+                assertNotNull("Expected null vibrationPattern to remain on shared personal channel", defaultNotif)
+
+                // Non-default vibrationPattern routes to rotated per-thread channel.
+                prefDao.upsert(
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = "thread:712",
+                        alertLevel = ConversationAlertLevel.DEFAULT.name,
+                        vibrationPattern = ConversationVibrationPattern.LONG.name,
+                        updatedAtEpochMillis = 1_796_400_001_000L,
+                    ),
+                )
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/712"),
+                    sender = "+919820100712",
+                    body = "Long vibration chat",
+                    threadId = 712L,
+                    category = SmsCategory.PERSONAL,
+                )
+                val expectedLongChannelId =
+                    PerThreadNotificationChannelManager.channelIdForThreadKey(
+                        threadKey = "thread:712",
+                        vibrationPattern = ConversationVibrationPattern.LONG,
+                    )
+                val longNotif =
+                    shadowNm.allNotifications.firstOrNull {
+                        it.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES &&
+                            it.channelId == expectedLongChannelId
+                    }
+                assertNotNull("Expected LONG vibrationPattern to route to rotated per-thread channel", longNotif)
+                val longChannel = notificationManager.getNotificationChannel(expectedLongChannelId)
+                assertNotNull(longChannel)
+                assertArrayEquals(longArrayOf(0L, 1000L), longChannel!!.vibrationPattern)
+            } finally {
+                dispatcher.unregisterDataErasureListener()
+            }
+        }
+}

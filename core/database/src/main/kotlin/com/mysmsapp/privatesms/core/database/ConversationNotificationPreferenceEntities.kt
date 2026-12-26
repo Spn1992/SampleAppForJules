@@ -36,6 +36,31 @@ enum class ConversationAlertLevel {
 }
 
 /**
+ * Per-conversation notification vibration pattern override persisted in SQLCipher.
+ */
+enum class ConversationVibrationPattern {
+    /** Follow the device/category default vibration behavior. */
+    DEFAULT,
+
+    /** Short two-pulse vibration pattern (`[0, 100, 100, 100]`). */
+    SHORT,
+
+    /** Long single-pulse vibration pattern (`[0, 1000]`). */
+    LONG,
+
+    /** Disable vibration on this conversation's notification channel. */
+    OFF,
+    ;
+
+    companion object {
+        fun fromStorageValue(raw: String?): ConversationVibrationPattern {
+            val normalized = raw?.trim()?.uppercase(Locale.ROOT) ?: return DEFAULT
+            return entries.firstOrNull { it.name == normalized } ?: DEFAULT
+        }
+    }
+}
+
+/**
  * Encrypted per-conversation notification preference row stored in `PrivateSmsDatabase` (SQLCipher).
  *
  * Keyed by canonical [threadKey] (`"thread:<id>"` or `"sender:<normalized>"`), matching
@@ -70,6 +95,8 @@ data class ConversationNotificationPreferenceEntity(
     val updatedAtEpochMillis: Long = 0L,
     @ColumnInfo(name = "muted_until_epoch_millis")
     val mutedUntilEpochMillis: Long? = null,
+    @ColumnInfo(name = "vibration_pattern")
+    val vibrationPattern: String? = null,
 ) {
     fun isTimedMuteExpired(nowMillis: Long): Boolean = mutedUntilEpochMillis != null && mutedUntilEpochMillis <= nowMillis
 
@@ -88,6 +115,8 @@ data class ConversationNotificationPreferenceEntity(
             ConversationAlertLevel.fromStorageValue(alertLevel)
         }
 
+    fun resolvedVibrationPattern(): ConversationVibrationPattern = ConversationVibrationPattern.fromStorageValue(vibrationPattern)
+
     fun isEffectivelyMuted(): Boolean = isMuted || resolvedAlertLevel() == ConversationAlertLevel.MUTED
 
     fun hasCustomChannelOverrides(): Boolean =
@@ -96,6 +125,7 @@ data class ConversationNotificationPreferenceEntity(
                 resolvedAlertLevel() != ConversationAlertLevel.DEFAULT ||
                     soundUri != null ||
                     vibrationEnabled != null ||
+                    resolvedVibrationPattern() != ConversationVibrationPattern.DEFAULT ||
                     bypassDnd ||
                     !customChannelId.isNullOrBlank()
             )

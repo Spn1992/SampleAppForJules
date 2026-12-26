@@ -551,6 +551,7 @@ data class ConversationNotificationPreferenceBackupRecord(
     val updatedAtEpochMillis: Long = 0L,
     val normalizedAddressKey: String? = null,
     val mutedUntilEpochMillis: Long? = null,
+    val vibrationPattern: String? = null,
 )
 
 @Serializable

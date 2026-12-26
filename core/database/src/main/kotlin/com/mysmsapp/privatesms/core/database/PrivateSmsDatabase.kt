@@ -3138,6 +3138,32 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v55 -> v56: Non-destructive additive migration adding nullable `vibration_pattern` (`TEXT`)
+     * to `conversation_notification_preferences` so per-chat vibration patterns (`DEFAULT`,
+     * `SHORT`, `LONG`, `OFF`) persist across app restarts and notification channel rotations.
+     */
+    val MIGRATION_55_56: Migration =
+        object : Migration(55, 56) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`conversation_notification_preferences`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("vibration_pattern" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `conversation_notification_preferences` " +
+                            "ADD COLUMN `vibration_pattern` TEXT",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3194,6 +3220,7 @@ object DatabaseMigrations {
             MIGRATION_52_53,
             MIGRATION_53_54,
             MIGRATION_54_55,
+            MIGRATION_55_56,
         )
 }
 
@@ -3243,7 +3270,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 55,
+    version = 56,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
