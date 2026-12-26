@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.app.Application
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
@@ -16,10 +18,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -37,6 +41,7 @@ import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerMessage
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerSearchHit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -625,3 +630,156 @@ private fun sampleThreadMessage(): ArchiveViewerMessage =
         protocol = ArchiveMessageProtocol.SMS,
         body = "Hello from archive",
     )
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
+class BackupArchiveViewerMessageCopyUiTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val app = ApplicationProvider.getApplicationContext<Application>()
+                val info =
+                    ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                Shadows.shadowOf(app.packageManager).addOrUpdateActivity(info)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    @Test
+    fun longPressBodyOnlyMessage_copiesSensitiveTextAndShowsConfirmationSnackbar() {
+        val clipboard = clearSystemClipboard()
+        val message = sampleThreadMessage().copy(id = 11L, body = "Your code is 482910")
+
+        renderThreadReaderForCopyTest(messages = listOf(message))
+
+        composeRule.onNodeWithTag("archive_viewer_message_11").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        val clip = clipboard.primaryClip
+        assertEquals("Your code is 482910", clip?.getItemAt(0)?.text?.toString())
+        assertEquals(true, clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        composeRule.onNodeWithText("Message copied to clipboard").assertIsDisplayed()
+    }
+
+    @Test
+    fun longPressSubjectAndBodyMessage_joinsSubjectAndBodyWithSensitiveExtra() {
+        val clipboard = clearSystemClipboard()
+        val message =
+            sampleThreadMessage().copy(
+                id = 12L,
+                protocol = ArchiveMessageProtocol.MMS,
+                subject = "Trip receipt",
+                body = "Attached is the hotel invoice.",
+            )
+
+        renderThreadReaderForCopyTest(messages = listOf(message))
+
+        composeRule.onNodeWithTag("archive_viewer_message_12").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        val clip = clipboard.primaryClip
+        assertEquals("Trip receipt\nAttached is the hotel invoice.", clip?.getItemAt(0)?.text?.toString())
+        assertEquals(true, clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        composeRule.onNodeWithText("Message copied to clipboard").assertIsDisplayed()
+    }
+
+    @Test
+    fun longPressCopyFailure_showsFailureSnackbarWithoutCrashing() {
+        var attemptedText: String? = null
+        val message = sampleThreadMessage().copy(id = 13L, body = "Sensitive archived note")
+
+        renderThreadReaderForCopyTest(
+            messages = listOf(message),
+            onCopyMessageText = { text ->
+                attemptedText = text
+                false
+            },
+        )
+
+        composeRule.onNodeWithTag("archive_viewer_message_13").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        assertEquals("Sensitive archived note", attemptedText)
+        composeRule.onNodeWithText("Could not copy message to clipboard").assertIsDisplayed()
+    }
+
+    @Test
+    fun longPressAttachmentOnlyMessage_doesNotCopyOrShowSnackbar() {
+        val clipboard = clearSystemClipboard()
+        var copyInvoked = false
+        val attachmentOnlyMessage =
+            sampleThreadMessage().copy(
+                id = 14L,
+                protocol = ArchiveMessageProtocol.MMS,
+                subject = "   ",
+                body = "   ",
+                attachments =
+                    listOf(
+                        ArchiveAttachmentMetadata(
+                            contentType = "image/jpeg",
+                            fileName = "photo.jpg",
+                            byteSize = 18_432L,
+                        ),
+                    ),
+            )
+
+        renderThreadReaderForCopyTest(
+            messages = listOf(attachmentOnlyMessage),
+            onCopyMessageText = {
+                copyInvoked = true
+                true
+            },
+        )
+
+        composeRule.onNodeWithTag("archive_viewer_message_14").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        assertEquals(false, copyInvoked)
+        assertNull(clipboard.primaryClip)
+        composeRule.onNodeWithText("Message copied to clipboard").assertDoesNotExist()
+        composeRule.onNodeWithText("Could not copy message to clipboard").assertDoesNotExist()
+    }
+
+    private fun renderThreadReaderForCopyTest(
+        messages: List<ArchiveViewerMessage>,
+        onCopyMessageText: ((String) -> Boolean)? = null,
+    ) {
+        val uiState =
+            sampleThreadReaderState(
+                threadMessages = messages,
+                threadTotalMessageCount = messages.size,
+                isLoadingMoreMessages = false,
+                canRestoreConversation = false,
+            )
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                BackupArchiveViewerScreen(
+                    state = uiState,
+                    onSearchQueryChange = {},
+                    onLoadMoreConversations = {},
+                    onLoadMoreSearchHits = {},
+                    onOpenConversation = { _, _ -> },
+                    onBackToConversations = {},
+                    onLoadMoreMessages = {},
+                    onRestoreConversation = {},
+                    onRequestUnlockVault = {},
+                    onCopyMessageText = onCopyMessageText,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+}
+
+private fun clearSystemClipboard(): ClipboardManager {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val clipboard = requireNotNull(app.getSystemService(ClipboardManager::class.java))
+    clipboard.clearPrimaryClip()
+    return clipboard
+}
