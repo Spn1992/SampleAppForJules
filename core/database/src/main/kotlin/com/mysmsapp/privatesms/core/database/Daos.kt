@@ -751,9 +751,30 @@ interface PassbookDao {
 
     @Query(
         """
-        SELECT DISTINCT strftime('%Y-%m', (occurredAtEpochMillis + 19800000) / 1000, 'unixepoch')
-        FROM financial_transactions
-        ORDER BY 1 ASC
+        WITH RECURSIVE distinct_months(ts) AS (
+            SELECT MIN(occurredAtEpochMillis)
+            FROM financial_transactions
+            WHERE occurredAtEpochMillis IS NOT NULL
+            UNION ALL
+            SELECT (
+                SELECT MIN(t.occurredAtEpochMillis)
+                FROM financial_transactions t
+                WHERE t.occurredAtEpochMillis >= (
+                    CAST(
+                        strftime(
+                            '%s',
+                            strftime('%Y-%m-01 00:00:00', (distinct_months.ts + 19800000) / 1000, 'unixepoch'),
+                            '+1 month'
+                        ) AS INTEGER
+                    ) * 1000 - 19800000
+                )
+            )
+            FROM distinct_months
+            WHERE distinct_months.ts IS NOT NULL
+        )
+        SELECT strftime('%Y-%m', (ts + 19800000) / 1000, 'unixepoch')
+        FROM distinct_months
+        WHERE ts IS NOT NULL
         """,
     )
     fun observeDistinctTransactionYearMonths(): Flow<List<String>>

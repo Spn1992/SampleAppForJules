@@ -299,6 +299,106 @@ class WaveN53PassbookWindowedQueryPlanTest {
             assertEquals("Netflix", historical!!.merchantDisplayName)
         }
 
+    @Test
+    fun `EXPLAIN QUERY PLAN for distinct months CTE uses index-skip SEARCH without temp B-tree or full scan`() =
+        runTest {
+            seedSampleLedgerData()
+            val sqliteDb = db.openHelper.writableDatabase
+
+            val plan = explainQueryPlan(sqliteDb, DISTINCT_MONTHS_CTE_SQL)
+            assertTrue(
+                "Expected SEARCH on $OCCURRED_AT_INDEX in: $plan",
+                plan.contains("SEARCH ") && plan.contains(OCCURRED_AT_INDEX),
+            )
+            assertFalse(
+                "Must not use temp B-tree for DISTINCT: $plan",
+                plan.contains("USE TEMP B-TREE FOR DISTINCT"),
+            )
+            assertFalse(
+                "Must not use temp B-tree for ORDER BY: $plan",
+                plan.contains("USE TEMP B-TREE FOR ORDER BY"),
+            )
+            assertFalse(
+                "Must not full-scan financial_transactions: $plan",
+                plan.contains("SCAN financial_transactions"),
+            )
+        }
+
+    @Test
+    fun `distinct months CTE handles empty table, duplicate timestamps, leap-year, year rollover, and IST midnight boundaries`() =
+        runTest {
+            val dao = db.passbookDao()
+            assertTrue(dao.observeDistinctTransactionYearMonths().first().isEmpty())
+            assertTrue(repository.observeDistinctTransactionYearMonths().first().isEmpty())
+
+            val leapFebEndIst = Instant.parse("2024-02-29T18:29:59.999Z").toEpochMilli() // 2024-02-29 23:59:59.999 IST
+            val leapMarStartIst = Instant.parse("2024-02-29T18:30:00.000Z").toEpochMilli() // 2024-03-01 00:00:00.000 IST
+            val dupMayTimestamp = Instant.parse("2024-05-15T12:00:00.000Z").toEpochMilli()
+            val yearEndIst = Instant.parse("2024-12-31T18:29:59.999Z").toEpochMilli() // 2024-12-31 23:59:59.999 IST
+            val yearRolloverIst = Instant.parse("2024-12-31T18:30:00.000Z").toEpochMilli() // 2025-01-01 00:00:00.000 IST
+            val octCutoffBefore = Instant.parse("2025-10-31T18:29:59Z").toEpochMilli() // 2025-10-31 23:59:59 IST
+            val octCutoffAfter = Instant.parse("2025-10-31T18:30:00Z").toEpochMilli() // 2025-11-01 00:00:00 IST
+
+            val txns =
+                listOf(
+                    makeTxn(id = "txn_leap_feb_end", merchant = "LeapFeb", occurredAt = leapFebEndIst),
+                    makeTxn(id = "txn_leap_mar_start", merchant = "LeapMar", occurredAt = leapMarStartIst),
+                    makeTxn(id = "txn_dup_may_1", merchant = "DupMay1", occurredAt = dupMayTimestamp),
+                    makeTxn(id = "txn_dup_may_2", merchant = "DupMay2", occurredAt = dupMayTimestamp),
+                    makeTxn(id = "txn_dup_may_3", merchant = "DupMay3", occurredAt = dupMayTimestamp),
+                    makeTxn(id = "txn_year_end", merchant = "YearEnd", occurredAt = yearEndIst),
+                    makeTxn(id = "txn_year_rollover", merchant = "YearStart", occurredAt = yearRolloverIst),
+                    makeTxn(id = "txn_ist_before_midnight", merchant = "OctEnd", occurredAt = octCutoffBefore),
+                    makeTxn(id = "txn_ist_at_midnight", merchant = "NovStart", occurredAt = octCutoffAfter),
+                )
+            insertTransactionsWithSms(dao, txns)
+
+            val expectedRaw =
+                listOf("2024-02", "2024-03", "2024-05", "2024-12", "2025-01", "2025-10", "2025-11")
+            assertEquals(expectedRaw, dao.observeDistinctTransactionYearMonths().first())
+            assertEquals(expectedRaw.map(YearMonth::parse), repository.observeDistinctTransactionYearMonths().first())
+            assertEquals(
+                queryStringList(db.openHelper.writableDatabase, DISTINCT_MONTHS_LEGACY_SQL),
+                dao.observeDistinctTransactionYearMonths().first(),
+            )
+        }
+
+    @Test
+    fun `distinct months CTE index-skip scan outperforms full scan with identical output on multi-year ledger`() =
+        runTest {
+            val sqliteDb = db.openHelper.writableDatabase
+            val rowCount = 15_000
+            val startMillis = Instant.parse("2023-01-01T00:00:00Z").toEpochMilli()
+            // Spread 15,000 rows evenly across ~35 months (~6,000,000 ms / ~1.67 hours per row).
+            seedMultiYearLedgerDataset(
+                sqliteDb = sqliteDb,
+                rowCount = rowCount,
+                startMillis = startMillis,
+                stepMillis = 6_000_000L,
+            )
+
+            val legacyMonths = queryStringList(sqliteDb, DISTINCT_MONTHS_LEGACY_SQL)
+            val cteMonths = queryStringList(sqliteDb, DISTINCT_MONTHS_CTE_SQL)
+            val daoMonths = db.passbookDao().observeDistinctTransactionYearMonths().first()
+
+            assertTrue("Expected multi-year dataset (>= 30 months), got ${cteMonths.size}", cteMonths.size >= 30)
+            assertEquals(legacyMonths, cteMonths)
+            assertEquals(legacyMonths, daoMonths)
+
+            val iterations = 15
+            val legacyMedianMs = measureMedianMillis(sqliteDb, iterations, DISTINCT_MONTHS_LEGACY_SQL)
+            val cteMedianMs = measureMedianMillis(sqliteDb, iterations, DISTINCT_MONTHS_CTE_SQL)
+
+            println(
+                "Distinct months 15k-row multi-year benchmark (median ms over $iterations runs, ${cteMonths.size} months): " +
+                    "legacyFullScan=${"%.3f".format(legacyMedianMs)}ms -> cteIndexSkip=${"%.3f".format(cteMedianMs)}ms",
+            )
+            assertTrue(
+                "Expected CTE index-skip latency (${cteMedianMs}ms) to be faster than full scan (${legacyMedianMs}ms)",
+                cteMedianMs < legacyMedianMs,
+            )
+        }
+
     private suspend fun seedSampleLedgerData() {
         val dao = db.passbookDao()
         val now = Instant.parse("2025-11-01T10:00:00Z").toEpochMilli()
@@ -412,190 +512,278 @@ class WaveN53PassbookWindowedQueryPlanTest {
             ),
         )
     }
+}
 
-    private fun makeTxn(
-        id: String,
-        merchant: String,
-        occurredAt: Long,
-        state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
-        mandateStatus: MandateLifecycleStatus = MandateLifecycleStatus.NONE,
-    ): FinancialTransactionEntity =
-        FinancialTransactionEntity(
-            id = id,
-            sourceSmsId = "sms_$id",
-            pairedSourceSmsId = null,
-            accountId = "bank_hdfc_1234",
-            counterpartyAccountId = null,
-            institution = "HDFC Bank",
-            accountKind = AccountKind.BANK_ACCOUNT,
-            last4 = "1234",
-            counterpartyLast4 = null,
-            state = state,
-            mandateStatus = mandateStatus,
-            supersededByTransactionId = null,
-            matchedMandateId = null,
-            umnOrMandateRef = if (state == FinancialTransactionState.UPCOMING_MANDATE) "umn_$id" else null,
-            rrn = "rrn_$id",
-            merchantRaw = merchant.uppercase(),
-            merchantNormalized = merchant.lowercase(),
-            merchantDisplayName = merchant,
-            amountPaise = 49900L,
-            currencyCode = "INR",
-            maxMandateCapPaise = null,
-            scheduledDebitEpochMillis = if (state == FinancialTransactionState.UPCOMING_MANDATE) occurredAt + 86_400_000L else null,
-            occurredAtEpochMillis = occurredAt,
-            paymentRail = PaymentRail.UPI,
-            direction = TransactionDirection.DEBIT,
-            reportedBalanceAfterPaise = null,
-            availableLimitAfterPaise = null,
-            confidence = 0.95f,
-            userOverridden = false,
-            createdAt = occurredAt,
-            updatedAt = occurredAt,
-        )
+private suspend fun insertTransactionsWithSms(
+    dao: PassbookDao,
+    txns: List<FinancialTransactionEntity>,
+) {
+    dao.upsertSmsMessages(
+        txns.map { txn ->
+            SmsMessageMetaEntity(
+                smsId = txn.sourceSmsId,
+                senderAddress = "AD-HDFCBK-T",
+                previewBody = "Alert ${txn.id}",
+                timestampEpochMillis = txn.occurredAtEpochMillis,
+                simSlot = 0,
+                category = "Transactions",
+                createdAt = txn.occurredAtEpochMillis,
+                updatedAt = txn.occurredAtEpochMillis,
+            )
+        },
+    )
+    dao.upsertTransactions(txns)
+}
 
-    private fun seedLargeTransferDataset(
-        sqliteDb: SupportSQLiteDatabase,
-        rowCount: Int,
-        baseTime: Long,
-    ) {
-        sqliteDb.beginTransaction()
-        try {
-            val smsStmt = sqliteDb.compileStatement(INSERT_BENCH_SMS_SQL)
-            val txnStmt = sqliteDb.compileStatement(INSERT_BENCH_TXN_SQL)
-            for (i in 1..rowCount) {
-                val ts = baseTime + i * 1_000L
-                val smsId = "sms_bench_$i"
-                val isTransfer = i % 5 == 0
-                val counterparty =
-                    when {
-                        !isTransfer -> null
-                        i % 2_000 == 0 -> "9999"
-                        else -> (1_000 + (i % 500)).toString()
-                    }
-                smsStmt.clearBindings()
-                smsStmt.bindString(1, smsId)
-                smsStmt.bindLong(2, ts)
-                smsStmt.bindLong(3, ts)
-                smsStmt.bindLong(4, ts)
-                smsStmt.executeInsert()
+private fun makeTxn(
+    id: String,
+    merchant: String,
+    occurredAt: Long,
+    state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
+    mandateStatus: MandateLifecycleStatus = MandateLifecycleStatus.NONE,
+): FinancialTransactionEntity =
+    FinancialTransactionEntity(
+        id = id,
+        sourceSmsId = "sms_$id",
+        pairedSourceSmsId = null,
+        accountId = "bank_hdfc_1234",
+        counterpartyAccountId = null,
+        institution = "HDFC Bank",
+        accountKind = AccountKind.BANK_ACCOUNT,
+        last4 = "1234",
+        counterpartyLast4 = null,
+        state = state,
+        mandateStatus = mandateStatus,
+        supersededByTransactionId = null,
+        matchedMandateId = null,
+        umnOrMandateRef = if (state == FinancialTransactionState.UPCOMING_MANDATE) "umn_$id" else null,
+        rrn = "rrn_$id",
+        merchantRaw = merchant.uppercase(),
+        merchantNormalized = merchant.lowercase(),
+        merchantDisplayName = merchant,
+        amountPaise = 49900L,
+        currencyCode = "INR",
+        maxMandateCapPaise = null,
+        scheduledDebitEpochMillis = if (state == FinancialTransactionState.UPCOMING_MANDATE) occurredAt + 86_400_000L else null,
+        occurredAtEpochMillis = occurredAt,
+        paymentRail = PaymentRail.UPI,
+        direction = TransactionDirection.DEBIT,
+        reportedBalanceAfterPaise = null,
+        availableLimitAfterPaise = null,
+        confidence = 0.95f,
+        userOverridden = false,
+        createdAt = occurredAt,
+        updatedAt = occurredAt,
+    )
 
-                txnStmt.clearBindings()
-                txnStmt.bindString(1, "txn_bench_$i")
-                txnStmt.bindString(2, smsId)
-                if (counterparty != null) txnStmt.bindString(3, counterparty) else txnStmt.bindNull(3)
-                txnStmt.bindString(4, if (isTransfer) "INTERNAL_TRANSFER" else "POSTED_EXPENSE")
-                txnStmt.bindString(5, "rrn_bench_$i")
-                txnStmt.bindLong(6, ts)
-                txnStmt.bindLong(7, ts)
-                txnStmt.bindLong(8, ts)
-                txnStmt.executeInsert()
-            }
-            sqliteDb.setTransactionSuccessful()
-        } finally {
-            sqliteDb.endTransaction()
+private fun seedLargeTransferDataset(
+    sqliteDb: SupportSQLiteDatabase,
+    rowCount: Int,
+    baseTime: Long,
+) {
+    sqliteDb.beginTransaction()
+    try {
+        val smsStmt = sqliteDb.compileStatement(INSERT_BENCH_SMS_SQL)
+        val txnStmt = sqliteDb.compileStatement(INSERT_BENCH_TXN_SQL)
+        for (i in 1..rowCount) {
+            val ts = baseTime + i * 1_000L
+            val smsId = "sms_bench_$i"
+            val isTransfer = i % 5 == 0
+            val counterparty =
+                when {
+                    !isTransfer -> null
+                    i % 2_000 == 0 -> "9999"
+                    else -> (1_000 + (i % 500)).toString()
+                }
+            smsStmt.clearBindings()
+            smsStmt.bindString(1, smsId)
+            smsStmt.bindLong(2, ts)
+            smsStmt.bindLong(3, ts)
+            smsStmt.bindLong(4, ts)
+            smsStmt.executeInsert()
+
+            txnStmt.clearBindings()
+            txnStmt.bindString(1, "txn_bench_$i")
+            txnStmt.bindString(2, smsId)
+            if (counterparty != null) txnStmt.bindString(3, counterparty) else txnStmt.bindNull(3)
+            txnStmt.bindString(4, if (isTransfer) "INTERNAL_TRANSFER" else "POSTED_EXPENSE")
+            txnStmt.bindString(5, "rrn_bench_$i")
+            txnStmt.bindLong(6, ts)
+            txnStmt.bindLong(7, ts)
+            txnStmt.bindLong(8, ts)
+            txnStmt.executeInsert()
         }
-    }
-
-    private fun measureMedianMillis(
-        sqliteDb: SupportSQLiteDatabase,
-        iterations: Int,
-        sql: String,
-    ): Double {
-        // Warm up once before timing.
-        sqliteDb.query(sql).use { it.count }
-        val samplesNanos = LongArray(iterations)
-        for (i in 0 until iterations) {
-            val start = System.nanoTime()
-            sqliteDb.query(sql).use { it.count }
-            samplesNanos[i] = System.nanoTime() - start
-        }
-        samplesNanos.sort()
-        return samplesNanos[iterations / 2] / 1_000_000.0
-    }
-
-    private fun explainQueryPlan(
-        sqliteDb: SupportSQLiteDatabase,
-        sql: String,
-    ): String {
-        val details = mutableListOf<String>()
-        sqliteDb.query("EXPLAIN QUERY PLAN $sql").use { cursor ->
-            val detailCol = cursor.getColumnIndex("detail")
-            val index = if (detailCol >= 0) detailCol else cursor.columnCount - 1
-            while (cursor.moveToNext()) {
-                details +=
-                    cursor
-                        .getString(index)
-                        .replace("SEARCH TABLE ", "SEARCH ")
-                        .replace("SCAN TABLE ", "SCAN ")
-            }
-        }
-        return details.joinToString(separator = " | ")
-    }
-
-    private companion object {
-        const val STATE_ACCOUNT_KIND_OCCURRED_INDEX =
-            "index_financial_transactions_state_accountKind_occurredAtEpochMillis"
-        const val STATE_ACCOUNT_KIND_COUNTERPARTY_INDEX =
-            "index_financial_transactions_state_accountKind_counterpartyLast4"
-        const val INTERNAL_TRANSFER_IN_WINDOW_SQL =
-            "SELECT * FROM financial_transactions " +
-                "WHERE state = 'INTERNAL_TRANSFER' " +
-                "AND accountKind = 'BANK_ACCOUNT' " +
-                "AND occurredAtEpochMillis BETWEEN 1700000000000 AND 1760000000000 " +
-                "ORDER BY occurredAtEpochMillis ASC"
-        const val BANK_SELF_TRANSFER_CANDIDATES_IN_WINDOW_SQL =
-            "SELECT * FROM financial_transactions " +
-                "WHERE state = 'POSTED_EXPENSE' " +
-                "AND accountKind = 'BANK_ACCOUNT' " +
-                "AND direction IN ('DEBIT', 'CREDIT') " +
-                "AND pairedSourceSmsId IS NULL " +
-                "AND occurredAtEpochMillis BETWEEN 1700000000000 AND 1760000000000 " +
-                "ORDER BY occurredAtEpochMillis ASC"
-        const val INTERNAL_TRANSFER_BY_COUNTERPARTY_SQL =
-            "SELECT * FROM financial_transactions " +
-                "WHERE state = 'INTERNAL_TRANSFER' " +
-                "AND accountKind = 'BANK_ACCOUNT' " +
-                "AND counterpartyLast4 IN ('4321', '5678')"
-        const val BENCH_COUNTERPARTY_SQL =
-            "SELECT * FROM financial_transactions " +
-                "WHERE state = 'INTERNAL_TRANSFER' " +
-                "AND accountKind = 'BANK_ACCOUNT' " +
-                "AND counterpartyLast4 IN ('9999')"
-        const val INSERT_BENCH_SMS_SQL =
-            "INSERT INTO sms_message_meta (" +
-                "smsId, senderAddress, previewBody, timestampEpochMillis, " +
-                "simSlot, category, createdAt, updatedAt" +
-                ") VALUES (?, 'AD-HDFCBK', 'Bank alert', ?, 0, 'Transactions', ?, ?)"
-        const val INSERT_BENCH_TXN_SQL =
-            "INSERT INTO financial_transactions (" +
-                "id, sourceSmsId, pairedSourceSmsId, accountId, counterpartyAccountId, " +
-                "institution, accountKind, last4, counterpartyLast4, state, mandateStatus, " +
-                "supersededByTransactionId, matchedMandateId, umnOrMandateRef, rrn, " +
-                "merchantRaw, merchantNormalized, merchantDisplayName, amountPaise, " +
-                "maxMandateCapPaise, scheduledDebitEpochMillis, occurredAtEpochMillis, " +
-                "paymentRail, direction, reportedBalanceAfterPaise, availableLimitAfterPaise, " +
-                "confidence, userOverridden, createdAt, updatedAt, currencyCode" +
-                ") VALUES (" +
-                "?, ?, NULL, 'bank_hdfc_1234', NULL, 'HDFC Bank', 'BANK_ACCOUNT', '1234', ?, ?, 'NONE', " +
-                "NULL, NULL, NULL, ?, 'MERCHANT', 'merchant', 'Merchant', 49900, NULL, NULL, ?, " +
-                "'UPI', 'DEBIT', NULL, NULL, 0.95, 0, ?, ?, 'INR')"
-
-        fun buildTransferWindowSql(
-            minTs: Long,
-            maxTs: Long,
-        ): String =
-            "SELECT * FROM financial_transactions " +
-                "WHERE state = 'INTERNAL_TRANSFER' AND accountKind = 'BANK_ACCOUNT' " +
-                "AND occurredAtEpochMillis BETWEEN $minTs AND $maxTs ORDER BY occurredAtEpochMillis ASC"
-
-        fun buildSelfTransferWindowSql(
-            minTs: Long,
-            maxTs: Long,
-        ): String =
-            "SELECT * FROM financial_transactions " +
-                "WHERE state = 'POSTED_EXPENSE' AND accountKind = 'BANK_ACCOUNT' " +
-                "AND direction IN ('DEBIT', 'CREDIT') AND pairedSourceSmsId IS NULL " +
-                "AND occurredAtEpochMillis BETWEEN $minTs AND $maxTs ORDER BY occurredAtEpochMillis ASC"
+        sqliteDb.setTransactionSuccessful()
+    } finally {
+        sqliteDb.endTransaction()
     }
 }
+
+private fun seedMultiYearLedgerDataset(
+    sqliteDb: SupportSQLiteDatabase,
+    rowCount: Int,
+    startMillis: Long,
+    stepMillis: Long,
+) {
+    sqliteDb.beginTransaction()
+    try {
+        val smsStmt = sqliteDb.compileStatement(INSERT_BENCH_SMS_SQL)
+        val txnStmt = sqliteDb.compileStatement(INSERT_BENCH_TXN_SQL)
+        for (i in 0 until rowCount) {
+            val ts = startMillis + i * stepMillis
+            val smsId = "sms_multi_year_$i"
+            smsStmt.clearBindings()
+            smsStmt.bindString(1, smsId)
+            smsStmt.bindLong(2, ts)
+            smsStmt.bindLong(3, ts)
+            smsStmt.bindLong(4, ts)
+            smsStmt.executeInsert()
+
+            txnStmt.clearBindings()
+            txnStmt.bindString(1, "txn_multi_year_$i")
+            txnStmt.bindString(2, smsId)
+            txnStmt.bindNull(3)
+            txnStmt.bindString(4, "POSTED_EXPENSE")
+            txnStmt.bindString(5, "rrn_multi_year_$i")
+            txnStmt.bindLong(6, ts)
+            txnStmt.bindLong(7, ts)
+            txnStmt.bindLong(8, ts)
+            txnStmt.executeInsert()
+        }
+        sqliteDb.setTransactionSuccessful()
+    } finally {
+        sqliteDb.endTransaction()
+    }
+}
+
+private fun queryStringList(
+    sqliteDb: SupportSQLiteDatabase,
+    sql: String,
+): List<String> {
+    val results = mutableListOf<String>()
+    sqliteDb.query(sql).use { cursor ->
+        while (cursor.moveToNext()) {
+            results += cursor.getString(0)
+        }
+    }
+    return results
+}
+
+private fun measureMedianMillis(
+    sqliteDb: SupportSQLiteDatabase,
+    iterations: Int,
+    sql: String,
+): Double {
+    // Warm up once before timing.
+    sqliteDb.query(sql).use { it.count }
+    val samplesNanos = LongArray(iterations)
+    for (i in 0 until iterations) {
+        val start = System.nanoTime()
+        sqliteDb.query(sql).use { it.count }
+        samplesNanos[i] = System.nanoTime() - start
+    }
+    samplesNanos.sort()
+    return samplesNanos[iterations / 2] / 1_000_000.0
+}
+
+private fun explainQueryPlan(
+    sqliteDb: SupportSQLiteDatabase,
+    sql: String,
+): String {
+    val details = mutableListOf<String>()
+    sqliteDb.query("EXPLAIN QUERY PLAN $sql").use { cursor ->
+        val detailCol = cursor.getColumnIndex("detail")
+        val index = if (detailCol >= 0) detailCol else cursor.columnCount - 1
+        while (cursor.moveToNext()) {
+            details +=
+                cursor
+                    .getString(index)
+                    .replace("SEARCH TABLE ", "SEARCH ")
+                    .replace("SCAN TABLE ", "SCAN ")
+        }
+    }
+    return details.joinToString(separator = " | ")
+}
+
+private const val OCCURRED_AT_INDEX =
+    "index_financial_transactions_occurredAtEpochMillis"
+private const val STATE_ACCOUNT_KIND_OCCURRED_INDEX =
+    "index_financial_transactions_state_accountKind_occurredAtEpochMillis"
+private const val STATE_ACCOUNT_KIND_COUNTERPARTY_INDEX =
+    "index_financial_transactions_state_accountKind_counterpartyLast4"
+private const val DISTINCT_MONTHS_LEGACY_SQL =
+    "SELECT DISTINCT strftime('%Y-%m', (occurredAtEpochMillis + 19800000) / 1000, 'unixepoch') " +
+        "FROM financial_transactions ORDER BY 1 ASC"
+private const val DISTINCT_MONTHS_CTE_SQL =
+    "WITH RECURSIVE distinct_months(ts) AS (" +
+        "SELECT MIN(occurredAtEpochMillis) FROM financial_transactions WHERE occurredAtEpochMillis IS NOT NULL " +
+        "UNION ALL " +
+        "SELECT (" +
+        "SELECT MIN(t.occurredAtEpochMillis) FROM financial_transactions t " +
+        "WHERE t.occurredAtEpochMillis >= (" +
+        "CAST(strftime('%s', strftime('%Y-%m-01 00:00:00', (distinct_months.ts + 19800000) / 1000, 'unixepoch'), '+1 month') " +
+        "AS INTEGER) * 1000 - 19800000" +
+        ")" +
+        ") FROM distinct_months WHERE distinct_months.ts IS NOT NULL" +
+        ") " +
+        "SELECT strftime('%Y-%m', (ts + 19800000) / 1000, 'unixepoch') " +
+        "FROM distinct_months WHERE ts IS NOT NULL"
+private const val INTERNAL_TRANSFER_IN_WINDOW_SQL =
+    "SELECT * FROM financial_transactions " +
+        "WHERE state = 'INTERNAL_TRANSFER' " +
+        "AND accountKind = 'BANK_ACCOUNT' " +
+        "AND occurredAtEpochMillis BETWEEN 1700000000000 AND 1760000000000 " +
+        "ORDER BY occurredAtEpochMillis ASC"
+private const val BANK_SELF_TRANSFER_CANDIDATES_IN_WINDOW_SQL =
+    "SELECT * FROM financial_transactions " +
+        "WHERE state = 'POSTED_EXPENSE' " +
+        "AND accountKind = 'BANK_ACCOUNT' " +
+        "AND direction IN ('DEBIT', 'CREDIT') " +
+        "AND pairedSourceSmsId IS NULL " +
+        "AND occurredAtEpochMillis BETWEEN 1700000000000 AND 1760000000000 " +
+        "ORDER BY occurredAtEpochMillis ASC"
+private const val INTERNAL_TRANSFER_BY_COUNTERPARTY_SQL =
+    "SELECT * FROM financial_transactions " +
+        "WHERE state = 'INTERNAL_TRANSFER' " +
+        "AND accountKind = 'BANK_ACCOUNT' " +
+        "AND counterpartyLast4 IN ('4321', '5678')"
+private const val BENCH_COUNTERPARTY_SQL =
+    "SELECT * FROM financial_transactions " +
+        "WHERE state = 'INTERNAL_TRANSFER' " +
+        "AND accountKind = 'BANK_ACCOUNT' " +
+        "AND counterpartyLast4 IN ('9999')"
+private const val INSERT_BENCH_SMS_SQL =
+    "INSERT INTO sms_message_meta (" +
+        "smsId, senderAddress, previewBody, timestampEpochMillis, " +
+        "simSlot, category, createdAt, updatedAt" +
+        ") VALUES (?, 'AD-HDFCBK', 'Bank alert', ?, 0, 'Transactions', ?, ?)"
+private const val INSERT_BENCH_TXN_SQL =
+    "INSERT INTO financial_transactions (" +
+        "id, sourceSmsId, pairedSourceSmsId, accountId, counterpartyAccountId, " +
+        "institution, accountKind, last4, counterpartyLast4, state, mandateStatus, " +
+        "supersededByTransactionId, matchedMandateId, umnOrMandateRef, rrn, " +
+        "merchantRaw, merchantNormalized, merchantDisplayName, amountPaise, " +
+        "maxMandateCapPaise, scheduledDebitEpochMillis, occurredAtEpochMillis, " +
+        "paymentRail, direction, reportedBalanceAfterPaise, availableLimitAfterPaise, " +
+        "confidence, userOverridden, createdAt, updatedAt, currencyCode" +
+        ") VALUES (" +
+        "?, ?, NULL, 'bank_hdfc_1234', NULL, 'HDFC Bank', 'BANK_ACCOUNT', '1234', ?, ?, 'NONE', " +
+        "NULL, NULL, NULL, ?, 'MERCHANT', 'merchant', 'Merchant', 49900, NULL, NULL, ?, " +
+        "'UPI', 'DEBIT', NULL, NULL, 0.95, 0, ?, ?, 'INR')"
+
+private fun buildTransferWindowSql(
+    minTs: Long,
+    maxTs: Long,
+): String =
+    "SELECT * FROM financial_transactions " +
+        "WHERE state = 'INTERNAL_TRANSFER' AND accountKind = 'BANK_ACCOUNT' " +
+        "AND occurredAtEpochMillis BETWEEN $minTs AND $maxTs ORDER BY occurredAtEpochMillis ASC"
+
+private fun buildSelfTransferWindowSql(
+    minTs: Long,
+    maxTs: Long,
+): String =
+    "SELECT * FROM financial_transactions " +
+        "WHERE state = 'POSTED_EXPENSE' AND accountKind = 'BANK_ACCOUNT' " +
+        "AND direction IN ('DEBIT', 'CREDIT') AND pairedSourceSmsId IS NULL " +
+        "AND occurredAtEpochMillis BETWEEN $minTs AND $maxTs ORDER BY occurredAtEpochMillis ASC"
