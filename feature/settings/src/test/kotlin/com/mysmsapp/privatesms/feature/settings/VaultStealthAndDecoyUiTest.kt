@@ -49,14 +49,13 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -67,8 +66,10 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class VaultStealthAndDecoyUiTest {
-    @get:Rule(order = 0)
-    val registerActivityRule =
+    private val tempFolder = TemporaryFolder()
+    private lateinit var db: PrivateSmsDatabase
+
+    private val registerActivityRule =
         object : ExternalResource() {
             override fun before() {
                 val context = ApplicationProvider.getApplicationContext<Context>()
@@ -81,28 +82,31 @@ class VaultStealthAndDecoyUiTest {
             }
         }
 
-    @get:Rule(order = 1)
+    private val databaseRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                db =
+                    Room
+                        .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                        .allowMainThreadQueries()
+                        .build()
+            }
+
+            override fun after() {
+                db.close()
+            }
+        }
+
     val composeRule = createAndroidComposeRule<FragmentActivity>()
 
     @get:Rule
-    val tempFolder = TemporaryFolder()
-
-    private lateinit var db: PrivateSmsDatabase
-
-    @Before
-    fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        db =
-            Room
-                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-                .allowMainThreadQueries()
-                .build()
-    }
-
-    @After
-    fun tearDown() {
-        db.close()
-    }
+    val ruleChain: RuleChain =
+        RuleChain
+            .outerRule(tempFolder)
+            .around(registerActivityRule)
+            .around(databaseRule)
+            .around(composeRule)
 
     @Test
     fun settingsScreen_hidesPrivacyVaultEntryAndSearchResultWhenStealthEnabled() {
@@ -165,7 +169,7 @@ class VaultStealthAndDecoyUiTest {
                 )
             }
         }
-        composeRule.waitForIdle()
+        waitForHubHydrated()
 
         // Hub masks exact counts while locked.
         composeRule.onNodeWithText("Protected · Authenticate to view items").assertIsDisplayed()
@@ -277,11 +281,11 @@ class VaultStealthAndDecoyUiTest {
                 )
             }
         }
-        composeRule.waitForIdle()
+        waitForHubHydrated()
 
         // Open Guided Offboarding while LOCKED.
         composeRule.onNodeWithTag("restore_or_backup_before_switching_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        waitForTextNode("Standard Trash Contact")
         composeRule
             .onNodeWithText("Hidden inventory: 0 Private Vault threads (0 MMS photos) · 1 Recycle Bin message")
             .assertIsDisplayed()
@@ -320,7 +324,7 @@ class VaultStealthAndDecoyUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL
         }
-        composeRule.waitForIdle()
+        waitForTextNode("Secret Contact")
         composeRule
             .onNodeWithText("Hidden inventory: 1 Private Vault thread (0 MMS photos) · 1 Recycle Bin message")
             .assertIsDisplayed()
@@ -405,7 +409,7 @@ class VaultStealthAndDecoyUiTest {
                 )
             }
         }
-        composeRule.waitForIdle()
+        waitForHubHydrated()
 
         // Locked Hub shows only the 1 standard trash message, never the vault-originated trashed item.
         composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
@@ -419,11 +423,11 @@ class VaultStealthAndDecoyUiTest {
             fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_DECOY
         }
         composeRule.onNodeWithTag("nav_back_button").performClick()
-        composeRule.waitForIdle()
+        waitForHubHydrated()
         composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
 
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
-        composeRule.waitForIdle()
+        waitForTextNode("Standard Trash Contact")
         composeRule.onNodeWithTag("recycle_bin_locked_vault_card").assertDoesNotExist()
         composeRule.onNodeWithText("Standard Trash Contact").assertIsDisplayed()
         composeRule.onNodeWithText("Vault Trash Contact").assertDoesNotExist()
@@ -439,7 +443,7 @@ class VaultStealthAndDecoyUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             runBlocking { db.vaultTrashDao().getMessagesByState(MessageStorageState.TRASH_OWNED).size == 1 }
         }
-        composeRule.waitForIdle()
+        waitForTextNode("0 messages · Auto-purges in 30 days")
         composeRule.onNodeWithText("0 messages · Auto-purges in 30 days").assertIsDisplayed()
         composeRule.onNodeWithTag("empty_recycle_bin_button").assertIsNotEnabled()
         assertEquals(
@@ -456,10 +460,11 @@ class VaultStealthAndDecoyUiTest {
             fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL
         }
         composeRule.onNodeWithTag("nav_back_button").performClick()
-        composeRule.waitForIdle()
+        waitForHubHydrated()
+        waitForTextNode("1 message · Auto-purges in 30 days")
         composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
-        composeRule.waitForIdle()
+        waitForTextNode("Vault Trash Contact")
         composeRule.onNodeWithText("Vault Trash Contact").assertIsDisplayed()
     }
 
@@ -481,7 +486,7 @@ class VaultStealthAndDecoyUiTest {
                 )
             }
         }
-        composeRule.waitForIdle()
+        waitForHubHydrated()
 
         // Open Private Vault and unlock with real primary PIN ("1234").
         composeRule.onNodeWithTag("manage_vault_button").performClick()
@@ -540,7 +545,7 @@ class VaultStealthAndDecoyUiTest {
                 )
             }
         }
-        composeRule.waitForIdle()
+        waitForHubHydrated()
 
         composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
@@ -633,6 +638,30 @@ class VaultStealthAndDecoyUiTest {
             authSession = authSession,
             fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled),
         )
+    }
+
+    private fun waitForHubHydrated() {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag("private_vault_card")
+                .fetchSemanticsNodes()
+                .isNotEmpty() &&
+                composeRule
+                    .onAllNodesWithTag("private_vault_loading_badge")
+                    .fetchSemanticsNodes()
+                    .isEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitForTextNode(text: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithText(text)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
     }
 
     private fun submitVaultPin(digits: String) {

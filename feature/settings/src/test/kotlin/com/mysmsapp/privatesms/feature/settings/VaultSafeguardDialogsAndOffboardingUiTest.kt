@@ -187,10 +187,10 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
                 }
             }
         }
-        composeRule.waitForIdle()
+        waitForHubHydrated()
 
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
-        composeRule.waitForIdle()
+        waitForTag("bin_review_empty_all_btn")
 
         composeRule.onNodeWithTag("bin_review_empty_all_btn").performClick()
         composeRule.waitForIdle()
@@ -214,6 +214,30 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             kotlinx.coroutines.runBlocking { dao.getMessagesByState(MessageStorageState.TRASH_OWNED).isEmpty() }
         }
+    }
+
+    private fun waitForHubHydrated() {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag("private_vault_card")
+                .fetchSemanticsNodes()
+                .isNotEmpty() &&
+                composeRule
+                    .onAllNodesWithTag("private_vault_loading_badge")
+                    .fetchSemanticsNodes()
+                    .isEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitForTag(tag: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag(tag)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
     }
 
     private fun createLockedAuthSession(pin: String): VaultAuthSessionManager =

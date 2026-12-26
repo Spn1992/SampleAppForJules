@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -28,14 +29,13 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -45,8 +45,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class VaultIntrusionAuditRouteUiTest {
-    @get:Rule(order = 0)
-    val registerActivityRule =
+    private val tempFolder = TemporaryFolder()
+    private lateinit var db: PrivateSmsDatabase
+
+    private val registerActivityRule =
         object : ExternalResource() {
             override fun before() {
                 val context = ApplicationProvider.getApplicationContext<Context>()
@@ -59,28 +61,31 @@ class VaultIntrusionAuditRouteUiTest {
             }
         }
 
-    @get:Rule(order = 1)
+    private val databaseRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                db =
+                    Room
+                        .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                        .allowMainThreadQueries()
+                        .build()
+            }
+
+            override fun after() {
+                db.close()
+            }
+        }
+
     val composeRule = createAndroidComposeRule<FragmentActivity>()
 
     @get:Rule
-    val tempFolder = TemporaryFolder()
-
-    private lateinit var db: PrivateSmsDatabase
-
-    @Before
-    fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        db =
-            Room
-                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-                .allowMainThreadQueries()
-                .build()
-    }
-
-    @After
-    fun tearDown() {
-        db.close()
-    }
+    val ruleChain: RuleChain =
+        RuleChain
+            .outerRule(tempFolder)
+            .around(registerActivityRule)
+            .around(databaseRule)
+            .around(composeRule)
 
     @Test
     fun vaultRoute_hidesWhenLocked_showsOnRealUnlock_andPersistsDismiss() {
@@ -91,6 +96,12 @@ class VaultIntrusionAuditRouteUiTest {
         composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertDoesNotExist()
 
         assertTrue(fixture.authSession.unlockVaultWithPin("1234".toCharArray()))
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
         composeRule.waitForIdle()
 
         composeRule
@@ -132,6 +143,14 @@ class VaultIntrusionAuditRouteUiTest {
         val fixture = createFixtureWithFailedVaultAttempts()
         assertTrue(fixture.authSession.unlockVaultWithPin("1234".toCharArray()))
         renderRoute(fixture)
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
 
         composeRule
             .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON)
@@ -200,6 +219,14 @@ class VaultIntrusionAuditRouteUiTest {
         assertTrue(fixture.authSession.unlockVaultWithPin("1234".toCharArray()))
         renderRoute(fixture)
 
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
+
         composeRule
             .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON)
             .performScrollTo()
@@ -231,6 +258,16 @@ class VaultIntrusionAuditRouteUiTest {
                     onRequestEncryptedSafBackup = {},
                 )
             }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag("private_vault_card")
+                .fetchSemanticsNodes()
+                .isNotEmpty() &&
+                composeRule
+                    .onAllNodesWithTag("private_vault_loading_badge")
+                    .fetchSemanticsNodes()
+                    .isEmpty()
         }
         composeRule.waitForIdle()
     }
