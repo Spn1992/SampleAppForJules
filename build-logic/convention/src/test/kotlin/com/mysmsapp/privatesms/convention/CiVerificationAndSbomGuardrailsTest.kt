@@ -276,6 +276,78 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
+    fun `pre-commit hook validates staged ruleset JSON and runs staged branch-protection verification`() {
+        val preCommitHook = File(repoRoot, ".githooks/pre-commit").readText()
+
+        val validateJsonBody = extractShellFunctionBody(preCommitHook, "validate_staged_json")
+        assertTrue(
+            validateJsonBody.contains("""git show ":${'$'}{file_path}""""),
+            "validate_staged_json() must read the staged blob via git show",
+        )
+        assertTrue(
+            validateJsonBody.contains("python3 -m json.tool") && validateJsonBody.contains("ruby -rjson"),
+            "validate_staged_json() must support python3 -m json.tool and ruby -rjson",
+        )
+        assertTrue(
+            validateJsonBody.contains("return 1"),
+            "validate_staged_json() must fail closed when JSON is invalid or no parser is available",
+        )
+
+        val rulesetsCaseBlock =
+            Regex("""(?ms)^\s*\.github/rulesets/\*\.json\)(.*?)^\s*;;""")
+                .find(preCommitHook)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate .github/rulesets/*.json) case block in .githooks/pre-commit")
+        assertTrue(
+            rulesetsCaseBlock.contains("""validate_staged_json "${'$'}file""""),
+            ".githooks/pre-commit .github/rulesets/*.json) case must invoke validate_staged_json",
+        )
+
+        val verifyBranchProtectionBody = extractShellFunctionBody(preCommitHook, "verify_staged_branch_protection")
+        assertTrue(
+            verifyBranchProtectionBody.contains("command -v python3"),
+            "verify_staged_branch_protection() must fail closed if python3 is unavailable",
+        )
+        assertTrue(
+            verifyBranchProtectionBody.contains("git ls-files --cached -- .github/rulesets .github/workflows/ci.yml") &&
+                verifyBranchProtectionBody.contains("""git show ":${'$'}{bp_file}""""),
+            "verify_staged_branch_protection() must materialize cached .github/rulesets and .github/workflows/ci.yml blobs",
+        )
+        assertTrue(
+            verifyBranchProtectionBody.contains("""materialize_staged_executable "scripts/ci/verify_branch_protection.sh"""") &&
+                verifyBranchProtectionBody.contains("""scripts/ci/verify_branch_protection.sh"""),
+            "verify_staged_branch_protection() must materialize staged scripts/ci/verify_branch_protection.sh or fall back to repo copy",
+        )
+
+        assertBranchProtectionHookTriggerParity(preCommitHook)
+    }
+
+    private fun assertBranchProtectionHookTriggerParity(preCommitHook: String) {
+        val branchProtectionTriggerRegex =
+            Regex(
+                """(?ms)if\s+printf\s+'%s\\n'\s+"\${'$'}STAGED_ALL"\s*\|\s*grep\s+-Eq\s+'([^']+)'\s*;\s*then\s+verify_staged_branch_protection\s+fi""",
+            )
+        val triggerPattern =
+            branchProtectionTriggerRegex
+                .find(preCommitHook)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate STAGED_ALL trigger for verify_staged_branch_protection in .githooks/pre-commit")
+        val triggerMatcher = Regex(triggerPattern)
+        listOf(
+            ".github/rulesets/default-branch-protection.json",
+            ".github/workflows/ci.yml",
+            "scripts/ci/verify_branch_protection.sh",
+        ).forEach { expectedTriggerPath ->
+            assertTrue(
+                triggerMatcher.containsMatchIn(expectedTriggerPath),
+                "verify_staged_branch_protection STAGED_ALL trigger must match '$expectedTriggerPath' (pattern: $triggerPattern)",
+            )
+        }
+    }
+
+    @Test
     fun `AGENTS doc documents all active unit-test shards and CI helper self-test commands`() {
         val agentsDoc = File(repoRoot, "AGENTS.md").readText()
         val gradleGatesScript = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
