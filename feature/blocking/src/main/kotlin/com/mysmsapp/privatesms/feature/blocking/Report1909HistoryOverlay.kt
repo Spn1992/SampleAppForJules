@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
@@ -44,26 +46,60 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.database.Trai1909ReportStatus
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
+@StringRes
+internal fun report1909FailureMessageRes(rawReason: String?): Int {
+    val normalized = rawReason?.trim().orEmpty()
+    return when {
+        normalized.equals("Default SMS role required", ignoreCase = true) ->
+            R.string.blocking_report_1909_failure_default_sms_required
+
+        normalized.equals("Missing recipient or message text", ignoreCase = true) ->
+            R.string.blocking_report_1909_failure_missing_details
+
+        normalized.equals("Selected SIM is no longer active", ignoreCase = true) ->
+            R.string.blocking_report_1909_failure_inactive_sim
+
+        normalized.equals("One or more messages failed to send", ignoreCase = true) ||
+            normalized.equals("Retry dispatch failed", ignoreCase = true) ->
+            R.string.blocking_report_1909_failure_send_failed
+
+        else -> R.string.blocking_report_1909_failure_generic
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun Report1909HistoryOverlay(
-    allReports: List<Trai1909ReportItem>,
+    overlay: BlockingOverlayState.Report1909History,
+    historyState: Report1909HistoryContentState,
     filteredReports: List<Trai1909ReportItem>,
     filterQuery: String,
+    onDismissStatusBanner: () -> Unit,
+    onRetryLoad: () -> Unit,
     onFilterQueryChanged: (String) -> Unit,
     onClearFilter: () -> Unit,
     onReReportOrRetry: (Trai1909ReportItem) -> Unit,
-    onDeleteEntry: (String) -> Unit,
+    onRequestDeleteEntry: (Trai1909ReportItem) -> Unit,
+    onConfirmDeleteEntry: (String) -> Unit,
+    onDismissDeleteConfirmation: () -> Unit,
     onNewReport: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val statusBannerMessage = overlay.statusBannerRes?.resolve() ?: overlay.statusBannerMessage
+    val statusBannerIsError = overlay.statusBannerIsError
+    val pendingDeleteEntry = overlay.pendingDeleteEntry
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surfaceContainerLowest,
@@ -109,7 +145,34 @@ internal fun Report1909HistoryOverlay(
                 }
             }
 
-            if (allReports.isNotEmpty()) {
+            statusBannerMessage?.let { bannerText ->
+                AccessibleStatusBanner(
+                    message = bannerText,
+                    severity =
+                        if (statusBannerIsError) {
+                            AccessibleStatusBannerSeverity.Error
+                        } else {
+                            AccessibleStatusBannerSeverity.Info
+                        },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("report_1909_history_status_banner"),
+                    actionsContent = {
+                        TextButton(
+                            onClick = onDismissStatusBanner,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("report_1909_history_status_banner_dismiss"),
+                        ) {
+                            Text(stringResource(R.string.blocking_dismiss))
+                        }
+                    },
+                )
+            }
+
+            if (historyState is Report1909HistoryContentState.Populated) {
                 Report1909HistoryFilterBar(
                     filterQuery = filterQuery,
                     onFilterQueryChanged = onFilterQueryChanged,
@@ -117,8 +180,34 @@ internal fun Report1909HistoryOverlay(
                 )
             }
 
-            when {
-                allReports.isEmpty() -> {
+            when (historyState) {
+                Report1909HistoryContentState.Loading -> {
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Loading,
+                        message = stringResource(R.string.blocking_report_1909_history_loading),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("report_1909_history_loading_state"),
+                    )
+                }
+
+                is Report1909HistoryContentState.Error -> {
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Error,
+                        message = historyState.messageRes?.resolve() ?: historyState.message,
+                        icon = Icons.Outlined.ErrorOutline,
+                        actionLabel = stringResource(R.string.blocking_retry),
+                        onActionClick = onRetryLoad,
+                        actionTestTag = "report_1909_history_retry_button",
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("report_1909_history_error_state"),
+                    )
+                }
+
+                Report1909HistoryContentState.Empty -> {
                     AccessibleListEmptyState(
                         icon = Icons.Outlined.History,
                         title = stringResource(R.string.blocking_report_1909_history_empty_title),
@@ -142,53 +231,61 @@ internal fun Report1909HistoryOverlay(
                     )
                 }
 
-                filteredReports.isEmpty() -> {
-                    AccessibleListEmptyState(
-                        icon = Icons.Outlined.History,
-                        title = stringResource(R.string.blocking_report_1909_history_filtered_empty_title),
-                        message = stringResource(R.string.blocking_report_1909_history_filtered_empty_body),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag("report_1909_history_filtered_empty_state"),
-                        actionContent = {
-                            PrivateSmsOutlinedButton(
-                                onClick = onClearFilter,
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("report_1909_history_clear_filter_cta"),
-                            ) {
-                                Text(stringResource(R.string.blocking_clear_filter_cta))
+                is Report1909HistoryContentState.Populated -> {
+                    if (filteredReports.isEmpty()) {
+                        AccessibleListEmptyState(
+                            icon = Icons.Outlined.History,
+                            title = stringResource(R.string.blocking_report_1909_history_filtered_empty_title),
+                            message = stringResource(R.string.blocking_report_1909_history_filtered_empty_body),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("report_1909_history_filtered_empty_state"),
+                            actionContent = {
+                                PrivateSmsOutlinedButton(
+                                    onClick = onClearFilter,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("report_1909_history_clear_filter_cta"),
+                                ) {
+                                    Text(stringResource(R.string.blocking_clear_filter_cta))
+                                }
+                            },
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 420.dp)
+                                    .testTag("report_1909_history_list"),
+                            contentPadding = PaddingValues(bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(
+                                items = filteredReports,
+                                key = { it.reportId },
+                            ) { item ->
+                                Report1909HistoryCard(
+                                    item = item,
+                                    onReReportOrRetry = { onReReportOrRetry(item) },
+                                    onDelete = { onRequestDeleteEntry(item) },
+                                )
                             }
-                        },
-                    )
-                }
-
-                else -> {
-                    LazyColumn(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 420.dp)
-                                .testTag("report_1909_history_list"),
-                        contentPadding = PaddingValues(bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(
-                            items = filteredReports,
-                            key = { it.reportId },
-                        ) { item ->
-                            Report1909HistoryCard(
-                                item = item,
-                                onReReportOrRetry = { onReReportOrRetry(item) },
-                                onDelete = { onDeleteEntry(item.reportId) },
-                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    pendingDeleteEntry?.let { entryToDelete ->
+        ConfirmDeleteReport1909HistoryDialog(
+            item = entryToDelete,
+            onConfirm = { onConfirmDeleteEntry(entryToDelete.reportId) },
+            onDismiss = onDismissDeleteConfirmation,
+        )
     }
 }
 
@@ -300,13 +397,9 @@ private fun Report1909HistoryCard(
                 )
             }
 
-            if (item.status == Trai1909ReportStatus.FAILED && !item.failureReason.isNullOrBlank()) {
+            if (item.status == Trai1909ReportStatus.FAILED) {
                 Text(
-                    text =
-                        stringResource(
-                            R.string.blocking_report_1909_history_failure_format,
-                            item.failureReason,
-                        ),
+                    text = stringResource(report1909FailureMessageRes(item.failureReason)),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.error,
                     modifier = Modifier.testTag("report_1909_history_failure_${item.reportId}"),
@@ -378,17 +471,13 @@ private fun Report1909StatusBadge(item: Trai1909ReportItem) {
                 )
 
             Trai1909ReportStatus.FAILED -> {
-                val reason = item.failureReason.orEmpty()
+                val plainReason = stringResource(report1909FailureMessageRes(item.failureReason))
                 Report1909StatusBadgeStyle(
                     containerColor = colors.errorContainer,
                     contentColor = colors.onErrorContainer,
                     labelText = stringResource(R.string.blocking_report_1909_status_failed),
                     statusDescription =
-                        if (reason.isNotBlank()) {
-                            stringResource(R.string.blocking_report_1909_status_failed_reason_cd, reason)
-                        } else {
-                            stringResource(R.string.blocking_report_1909_status_failed_cd)
-                        },
+                        stringResource(R.string.blocking_report_1909_status_failed_reason_cd, plainReason),
                 )
             }
 
@@ -432,3 +521,37 @@ private data class Report1909StatusBadgeStyle(
     val labelText: String,
     val statusDescription: String,
 )
+
+@Composable
+internal fun ConfirmDeleteReport1909HistoryDialog(
+    item: Trai1909ReportItem,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
+    val carrierRef = item.carrierReferenceId?.trim().orEmpty()
+    val impactSummary =
+        if (carrierRef.isNotEmpty()) {
+            stringResource(
+                R.string.blocking_confirm_delete_report_1909_body_with_ref,
+                senderDisplay,
+                carrierRef,
+            )
+        } else {
+            stringResource(
+                R.string.blocking_confirm_delete_report_1909_body,
+                senderDisplay,
+            )
+        }
+    DestructiveActionConfirmDialog(
+        title = stringResource(R.string.blocking_confirm_delete_report_1909_title),
+        impactSummary = impactSummary,
+        confirmLabel = stringResource(R.string.blocking_confirm_delete_report_1909_cta),
+        cancelLabel = stringResource(R.string.blocking_cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        dialogTestTag = "report_1909_history_confirm_delete_dialog",
+        confirmTestTag = "report_1909_history_confirm_delete_confirm",
+        dismissTestTag = "report_1909_history_confirm_delete_cancel",
+    )
+}

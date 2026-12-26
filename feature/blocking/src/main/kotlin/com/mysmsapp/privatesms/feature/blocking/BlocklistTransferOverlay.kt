@@ -50,6 +50,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayou
 @Composable
 internal fun BlocklistTransferOverflowMenu(
     transferInProgress: Boolean,
+    onOpenReport1909History: () -> Unit = {},
     onExportBlocklist: () -> Unit,
     onImportBlocklist: () -> Unit,
 ) {
@@ -73,6 +74,17 @@ internal fun BlocklistTransferOverflowMenu(
             expanded = showTransferMenu,
             onDismissRequest = { showTransferMenu = false },
         ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.blocking_report_1909_history_title)) },
+                onClick = {
+                    showTransferMenu = false
+                    onOpenReport1909History()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("blocking_open_report_1909_history_menu_item"),
+            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.blocking_export_blocklist)) },
                 enabled = !transferInProgress,
