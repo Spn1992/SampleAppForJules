@@ -976,7 +976,6 @@
     <string name="passbook_import_button">Import CSV</string>
     <string name="passbook_import_button_cd">Import transactions from an offline CSV file</string>
     <string name="passbook_badge_imported">Imported</string>
-    <string name="passbook_detail_imported_entry_header">Imported from CSV</string>
     <string name="passbook_csv_import_sheet_title">Import CSV Statement</string>
     <string name="passbook_csv_import_close_cd">Close CSV importer</string>
     <string name="passbook_csv_import_offline_notice">100% offline. Files are read on-device via Android Storage Access Framework. Full account numbers are never stored.</string>
