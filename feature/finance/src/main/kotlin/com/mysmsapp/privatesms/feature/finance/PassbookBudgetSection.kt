@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -1210,6 +1211,17 @@ private fun PassbookBudgetRolloverPreview(
             effectiveLimitPaise = effectiveLimitPaise,
             hideBalances = hideBalances,
         )
+    val previewTitle = stringResource(R.string.passbook_budget_rollover_preview_title)
+    val startMonthText =
+        startMonthLabel
+            ?.takeIf { it.isNotBlank() }
+            ?.let { stringResource(R.string.passbook_budget_rollover_preview_starts_month, it) }
+    val spokenSummary =
+        listOfNotNull(
+            previewTitle,
+            copy.spokenText,
+            startMonthText,
+        ).joinToString(". ")
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1218,8 +1230,9 @@ private fun PassbookBudgetRolloverPreview(
             modifier
                 .fillMaxWidth()
                 .testTag(PassbookBudgetTestTags.BUDGET_ROLLOVER_PREVIEW)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = copy.spokenText
+                .clearAndSetSemantics {
+                    contentDescription = spokenSummary
+                    liveRegion = LiveRegionMode.Polite
                 },
     ) {
         Column(
@@ -1227,7 +1240,7 @@ private fun PassbookBudgetRolloverPreview(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = stringResource(R.string.passbook_budget_rollover_preview_title),
+                text = previewTitle,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -1236,9 +1249,9 @@ private fun PassbookBudgetRolloverPreview(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (!startMonthLabel.isNullOrBlank()) {
+            if (startMonthText != null) {
                 Text(
-                    text = stringResource(R.string.passbook_budget_rollover_preview_starts_month, startMonthLabel),
+                    text = startMonthText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

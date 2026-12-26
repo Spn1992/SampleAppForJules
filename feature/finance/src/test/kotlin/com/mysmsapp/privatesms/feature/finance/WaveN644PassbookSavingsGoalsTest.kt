@@ -587,11 +587,17 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
         composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON).performClick()
 
         assertNull(loggedAmount)
-        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertIsDisplayed()
-        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertTextContains("500", substring = true)
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR, useUnmergedTree = true)
+            .assertTextContains("500", substring = true)
 
         composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_ADD).performClick()
-        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR, useUnmergedTree = true)
+            .assertDoesNotExist()
 
         composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_WITHDRAW).performClick()
         composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_AMOUNT_INPUT).performTextClearance()
@@ -631,7 +637,9 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
         composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON).performClick()
 
         assertNull(loggedAmount)
-        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("450", substring = true).fetchSemanticsNodes().isEmpty())
     }
 
@@ -665,7 +673,9 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
         composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON).performClick()
 
         assertNull(loggedAmount)
-        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 
     @Test

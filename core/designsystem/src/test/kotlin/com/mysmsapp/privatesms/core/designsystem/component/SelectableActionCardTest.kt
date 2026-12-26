@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,8 +22,10 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -295,6 +299,65 @@ class SelectableActionCardTest {
         composeRule.waitForIdle()
         assertEquals(2, primaryClicks)
         assertEquals(3, longClicks)
+    }
+
+    @Test
+    fun selectableActionCard_radioModeExposesRadioButtonRoleSelectedStateAndDecorativeIndicator() {
+        var selectedId by mutableStateOf("tx-1")
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.DARK) {
+                Column(modifier = Modifier.testTag("radio_group").selectableGroup()) {
+                    listOf("tx-1" to "UPI Refund", "tx-2" to "Bank Transfer").forEach { (id, title) ->
+                        SelectableActionCard(
+                            isSelected = selectedId == id,
+                            isSelectionMode = true,
+                            selectionRole = Role.RadioButton,
+                            onToggleSelect = { selectedId = id },
+                            checkboxModifier = Modifier.testTag("radio_indicator_$id"),
+                            modifier = Modifier.testTag("radio_outer_$id"),
+                            contentModifier = Modifier.testTag("radio_content_$id"),
+                        ) {
+                            Text(title)
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertNoNestedInteractiveNodes()
+        composeRule
+            .onNodeWithTag("radio_group")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+
+        val first = composeRule.onNodeWithTag("radio_content_tx-1")
+        val second = composeRule.onNodeWithTag("radio_content_tx-2")
+
+        first
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+            .assertIsSelected()
+        second
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+            .assertIsNotSelected()
+
+        composeRule
+            .onNodeWithTag("radio_indicator_tx-1", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+
+        second.performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("tx-2", selectedId)
+        first.assertIsNotSelected()
+        second.assertIsSelected()
     }
 
     private fun setSelectionModeCardContent(

@@ -4771,14 +4771,24 @@ fun InboxHomeScreen(
                             )
                         }
                     }
-                    Row(
+                    FlowRow(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         OfflinePrivateBadge()
+                        InboxSortFilterChip(
+                            selectedSortMode = activeSortMode,
+                            onSelectSortMode = { nextMode ->
+                                activeSortMode = nextMode
+                                onSelectSortMode(nextMode)
+                            },
+                            modifier = Modifier.testTag(InboxTestTags.SORT_FILTER_CHIP),
+                        )
                     }
                 }
             }
@@ -4834,14 +4844,6 @@ fun InboxHomeScreen(
                     isActive = draftsOnly,
                     onClick = { draftsOnly = !draftsOnly },
                     modifier = Modifier.testTag(InboxTestTags.DRAFTS_FILTER_CHIP),
-                )
-                InboxSortFilterChip(
-                    selectedSortMode = activeSortMode,
-                    onSelectSortMode = { nextMode ->
-                        activeSortMode = nextMode
-                        onSelectSortMode(nextMode)
-                    },
-                    modifier = Modifier.testTag(InboxTestTags.SORT_FILTER_CHIP),
                 )
                 Row(
                     modifier = Modifier.selectableGroup(),

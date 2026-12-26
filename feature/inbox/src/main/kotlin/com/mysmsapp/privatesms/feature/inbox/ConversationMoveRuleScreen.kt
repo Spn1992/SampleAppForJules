@@ -183,6 +183,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
@@ -8984,12 +8985,13 @@ fun WhyIsThisHereSheetContent(
     val colors = MaterialTheme.colorScheme
     val why = decision.whyIsThisHere
 
+    val horizontalPadding = 16.dp
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = horizontalPadding)
                 .padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -9014,6 +9016,7 @@ fun WhyIsThisHereSheetContent(
                     )
                 }
             },
+            minWidthForInline = AdaptiveLayoutDefaults.REFLOW_MIN_WIDTH - (horizontalPadding * 2),
         )
 
         // 1. Parsed TRAI Suffix Prior Signal
