@@ -4819,7 +4819,45 @@ fun InboxHomeScreen(
                     Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                        .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                InboxFilterTab.entries.forEach { tab ->
+                    val isSelected = selectedCustomFolder == null && selectedTab == tab
+                    InboxCategoryChip(
+                        label = tab.localizedLabel(),
+                        isSelected = isSelected,
+                        unreadCount = tabUnreadCounts.countForTab(tab),
+                        onClick = {
+                            selectedCustomFolder = null
+                            selectedTab = tab
+                        },
+                        modifier = Modifier.testTag(InboxTestTags.filterChip(tab)),
+                    )
+                }
+                effectiveCustomFolders.forEach { folderName ->
+                    val isSelected = selectedCustomFolder.equals(folderName, ignoreCase = true)
+                    val folderStyle =
+                        CustomFolderPalette.normalizeKey(folderName)?.let { customFolderStyles[it] }
+                    InboxCategoryChip(
+                        label = folderName,
+                        isSelected = isSelected,
+                        unreadCount = tabUnreadCounts.countForCustomFolder(folderName),
+                        iconKey = folderStyle?.iconKey,
+                        accentColorKey = folderStyle?.accentColorKey,
+                        onClick = { selectedCustomFolder = folderName },
+                        modifier = Modifier.testTag(InboxTestTags.customFolderChip(folderName)),
+                    )
+                }
+            }
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -4843,39 +4881,6 @@ fun InboxHomeScreen(
                     },
                     modifier = Modifier.testTag(InboxTestTags.SORT_FILTER_CHIP),
                 )
-                Row(
-                    modifier = Modifier.selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    InboxFilterTab.entries.forEach { tab ->
-                        val isSelected = selectedCustomFolder == null && selectedTab == tab
-                        InboxCategoryChip(
-                            label = tab.localizedLabel(),
-                            isSelected = isSelected,
-                            unreadCount = tabUnreadCounts.countForTab(tab),
-                            onClick = {
-                                selectedCustomFolder = null
-                                selectedTab = tab
-                            },
-                            modifier = Modifier.testTag(InboxTestTags.filterChip(tab)),
-                        )
-                    }
-                    effectiveCustomFolders.forEach { folderName ->
-                        val isSelected = selectedCustomFolder.equals(folderName, ignoreCase = true)
-                        val folderStyle =
-                            CustomFolderPalette.normalizeKey(folderName)?.let { customFolderStyles[it] }
-                        InboxCategoryChip(
-                            label = folderName,
-                            isSelected = isSelected,
-                            unreadCount = tabUnreadCounts.countForCustomFolder(folderName),
-                            iconKey = folderStyle?.iconKey,
-                            accentColorKey = folderStyle?.accentColorKey,
-                            onClick = { selectedCustomFolder = folderName },
-                            modifier = Modifier.testTag(InboxTestTags.customFolderChip(folderName)),
-                        )
-                    }
-                }
             }
 
             if (availableSims.size > 1) {

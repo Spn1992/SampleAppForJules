@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -124,11 +125,17 @@ class InboxSortChipAndOrderTest {
         }
 
         // Category tab: Transactions sorted Sender A-Z
-        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.TRANSACTIONS)).performClick()
+        composeRule
+            .onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.TRANSACTIONS))
+            .performScrollTo()
+            .performClick()
         assertThreadOrder("t-tx-old", "t-tx-new")
 
         // Custom folder: Work sorted Sender A-Z
-        composeRule.onNodeWithTag(InboxTestTags.customFolderChip("Work")).performClick()
+        composeRule
+            .onNodeWithTag(InboxTestTags.customFolderChip("Work"))
+            .performScrollTo()
+            .performClick()
         assertThreadOrder("t-work-old", "t-work-new")
     }
 
