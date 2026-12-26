@@ -435,7 +435,7 @@ class WaveAw2QuarantineAndSmsFeaturesTest {
                     if (uri.toString().startsWith(Telephony.Sms.CONTENT_URI.toString())) {
                         for (row in rows) {
                             cursor.addRow(
-                                arrayOf(
+                                arrayOf<Any?>(
                                     row.id,
                                     row.threadId,
                                     row.address,

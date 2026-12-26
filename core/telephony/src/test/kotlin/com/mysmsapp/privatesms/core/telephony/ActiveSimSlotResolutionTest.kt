@@ -416,7 +416,7 @@ internal class SimBadgeTestSmsProvider : android.content.ContentProvider() {
                             android.provider.Telephony.Sms.SUBSCRIPTION_ID -> row.subId
                             else -> null
                         }
-                    }.toTypedArray(),
+                    }.toTypedArray<Any?>(),
             )
         }
         return cursor

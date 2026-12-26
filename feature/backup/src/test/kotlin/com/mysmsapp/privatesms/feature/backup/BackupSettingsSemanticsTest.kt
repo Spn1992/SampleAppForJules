@@ -1,8 +1,5 @@
 package com.mysmsapp.privatesms.feature.backup
 
-import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.OnBackPressedDispatcherOwner
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.Role
@@ -16,9 +13,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
@@ -184,7 +182,7 @@ class BackupSettingsSemanticsTest {
         var dismissCount = 0
 
         composeRule.setContent {
-            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides dispatcherOwner) {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides dispatcherOwner) {
                 MySmsTheme {
                     BackupSettingsScreen(
                         state =
@@ -200,7 +198,7 @@ class BackupSettingsSemanticsTest {
         composeRule.waitForIdle()
 
         composeRule.runOnUiThread {
-            dispatcherOwner.onBackPressedDispatcher.onBackPressed()
+            dispatcherOwner.dispatchBack()
         }
         composeRule.waitForIdle()
         assertEquals(1, dismissCount)
@@ -212,7 +210,7 @@ class BackupSettingsSemanticsTest {
         var dismissCount = 0
 
         composeRule.setContent {
-            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides dispatcherOwner) {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides dispatcherOwner) {
                 MySmsTheme {
                     BackupSettingsScreen(
                         state =
@@ -228,7 +226,7 @@ class BackupSettingsSemanticsTest {
         composeRule.waitForIdle()
 
         composeRule.runOnUiThread {
-            dispatcherOwner.onBackPressedDispatcher.onBackPressed()
+            dispatcherOwner.dispatchBack()
         }
         composeRule.waitForIdle()
         assertEquals(0, dismissCount)
@@ -261,14 +259,13 @@ class BackupSettingsSemanticsTest {
         composeRule.onNodeWithTag("status_feedback_text").assertIsDisplayed()
     }
 
-    private class TestBackDispatcherOwner :
-        OnBackPressedDispatcherOwner,
-        LifecycleOwner {
-        private val registry =
-            LifecycleRegistry(this).apply {
-                currentState = Lifecycle.State.RESUMED
-            }
-        override val lifecycle: Lifecycle = registry
-        override val onBackPressedDispatcher = OnBackPressedDispatcher()
+    private class TestBackDispatcherOwner : NavigationEventDispatcherOwner {
+        override val navigationEventDispatcher = NavigationEventDispatcher()
+        private val navigationEventInput =
+            DirectNavigationEventInput().also { navigationEventDispatcher.addInput(it) }
+
+        fun dispatchBack() {
+            navigationEventInput.backCompleted()
+        }
     }
 }

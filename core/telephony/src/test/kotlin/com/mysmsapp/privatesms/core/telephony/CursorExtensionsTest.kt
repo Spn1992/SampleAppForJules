@@ -16,7 +16,7 @@ class CursorExtensionsTest {
     @Test
     fun `returns present values for index and column-name overloads`() {
         MatrixCursor(arrayOf("str_col", "int_col", "long_col")).use { cursor ->
-            cursor.addRow(arrayOf("hello", 42, 9_876_543_210L))
+            cursor.addRow(arrayOf<Any?>("hello", 42, 9_876_543_210L))
             cursor.moveToFirst()
 
             assertEquals("hello", cursor.getStringOrNull(0))
@@ -75,7 +75,7 @@ class CursorExtensionsTest {
     @Test
     fun `returns null or defaults for negative column indices`() {
         MatrixCursor(arrayOf("str_col", "int_col", "long_col")).use { cursor ->
-            cursor.addRow(arrayOf("hello", 42, 9_876_543_210L))
+            cursor.addRow(arrayOf<Any?>("hello", 42, 9_876_543_210L))
             cursor.moveToFirst()
 
             for (negativeIndex in listOf(-1, -5)) {

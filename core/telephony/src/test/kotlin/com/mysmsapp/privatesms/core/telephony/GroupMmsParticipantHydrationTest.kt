@@ -326,7 +326,7 @@ class GroupMmsParticipantHydrationTest {
                 )
             for (r in rows) {
                 for ((type, addr) in r.addresses) {
-                    cursor.addRow(arrayOf(r.id, type, addr))
+                    cursor.addRow(arrayOf<Any?>(r.id, type, addr))
                 }
             }
             return cursor
@@ -335,7 +335,7 @@ class GroupMmsParticipantHydrationTest {
         private fun querySingleAddrCursor(mmsId: Long?): Cursor {
             val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS))
             rows.firstOrNull { it.id == mmsId }?.addresses?.forEach { (type, addr) ->
-                cursor.addRow(arrayOf(type, addr))
+                cursor.addRow(arrayOf<Any?>(type, addr))
             }
             return cursor
         }
@@ -357,7 +357,7 @@ class GroupMmsParticipantHydrationTest {
             rows
                 .filter { mmsId == null || it.id == mmsId }
                 .forEach { r ->
-                    cursor.addRow(arrayOf(r.id * 10L, r.id, 0, "text/plain", r.textBody, null, null, null))
+                    cursor.addRow(arrayOf<Any?>(r.id * 10L, r.id, 0, "text/plain", r.textBody, null, null, null))
                 }
             return cursor
         }
@@ -382,7 +382,9 @@ class GroupMmsParticipantHydrationTest {
                     ),
                 )
             for (r in rows) {
-                cursor.addRow(arrayOf(r.id, r.threadId, r.dateSeconds, r.dateSeconds, 1, r.msgBox, 132, null, 1024L, 0, 1, null, null))
+                cursor.addRow(
+                    arrayOf<Any?>(r.id, r.threadId, r.dateSeconds, r.dateSeconds, 1, r.msgBox, 132, null, 1024L, 0, 1, null, null),
+                )
             }
             return cursor
         }
@@ -451,7 +453,7 @@ class GroupMmsParticipantHydrationTest {
                 val targetTid = selectionArgs?.firstOrNull()?.toLongOrNull()
                 conversations.forEach { (tid, recIds) ->
                     if (targetTid == null || tid == targetTid) {
-                        cursor.addRow(arrayOf(tid, recIds))
+                        cursor.addRow(arrayOf<Any?>(tid, recIds))
                     }
                 }
                 return cursor
@@ -461,7 +463,7 @@ class GroupMmsParticipantHydrationTest {
                 val targetIds = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet()
                 canonicalAddresses.forEach { (id, addr) ->
                     if (targetIds == null || id in targetIds) {
-                        cursor.addRow(arrayOf(id, addr))
+                        cursor.addRow(arrayOf<Any?>(id, addr))
                     }
                 }
                 return cursor

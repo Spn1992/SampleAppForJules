@@ -134,9 +134,9 @@ internal fun Project.resolveBrandingProperty(name: String): String {
         ?: error("Missing required centralized coordinate '$name' in gradle.properties / libs.versions.toml")
 }
 
-fun CommonExtension<*, *, *, *, *, *>.configureDistributionFlavors() {
+fun CommonExtension.configureDistributionFlavors() {
     flavorDimensions += "distribution"
-    productFlavors {
+    productFlavors.apply {
         create("standard") {
             dimension = "distribution"
         }
@@ -146,19 +146,23 @@ fun CommonExtension<*, *, *, *, *, *>.configureDistributionFlavors() {
     }
 }
 
-fun Project.configureDistributionFlavors(
-    commonExtension: CommonExtension<*, *, *, *, *, *> = extensions.getByType(CommonExtension::class.java),
-) {
+fun Project.configureDistributionFlavors(commonExtension: CommonExtension = extensions.getByType(CommonExtension::class.java)) {
     commonExtension.configureDistributionFlavors()
 }
 
-internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension<*, *, *, *, *, *>) {
+internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension) {
     val compileSdkVal =
         libs
             .findVersion("compileSdk")
             .get()
             .requiredVersion
             .toInt()
+    val compileSdkMinorVal =
+        libs
+            .findVersion("compileSdkMinor")
+            .orElse(null)
+            ?.requiredVersion
+            ?.toIntOrNull()
     val minSdkVal =
         libs
             .findVersion("minSdk")
@@ -171,26 +175,31 @@ internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension<*, 
         )
 
     commonExtension.apply {
-        compileSdk = compileSdkVal
+        compileSdk {
+            version =
+                release(compileSdkVal) {
+                    if (compileSdkMinorVal != null) {
+                        minorApiLevel = compileSdkMinorVal
+                    }
+                }
+        }
 
-        defaultConfig {
+        defaultConfig.apply {
             minSdk = minSdkVal
             testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         }
 
-        compileOptions {
+        compileOptions.apply {
             sourceCompatibility = JavaVersion.VERSION_17
             targetCompatibility = JavaVersion.VERSION_17
         }
 
-        packaging {
-            resources {
-                excludes += "/META-INF/{AL2.0,LGPL2.1}"
-                excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
-            }
+        packaging.resources.apply {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
 
-        lint {
+        lint.apply {
             abortOnError = true
             checkReleaseBuilds = true
             warningsAsErrors = false
@@ -208,26 +217,24 @@ internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension<*, 
                 )
         }
 
-        testOptions {
-            unitTests {
-                isIncludeAndroidResources = true
-                all { testTask ->
-                    testTask.useJUnitPlatform()
-                    testTask.forkEvery = unitTestForkEvery
-                    testTask.systemProperty("robolectric.graphicsMode", "NATIVE")
-                    testTask.systemProperty(
+        testOptions.unitTests.apply {
+            isIncludeAndroidResources = true
+            all { testTask ->
+                testTask.useJUnitPlatform()
+                testTask.forkEvery = unitTestForkEvery
+                testTask.systemProperty("robolectric.graphicsMode", "NATIVE")
+                testTask.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    System.getProperty(
                         "robolectric.dependency.repo.url",
-                        System.getProperty(
-                            "robolectric.dependency.repo.url",
-                            "https://maven-central.storage-download.googleapis.com/maven2",
-                        ),
-                    )
-                    testTask.jvmArgs(
-                        "--add-opens=java.base/java.io=ALL-UNNAMED",
-                        "--add-opens=java.base/java.lang=ALL-UNNAMED",
-                        "--add-opens=java.base/java.util=ALL-UNNAMED",
-                    )
-                }
+                        "https://maven-central.storage-download.googleapis.com/maven2",
+                    ),
+                )
+                testTask.jvmArgs(
+                    "--add-opens=java.base/java.io=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util=ALL-UNNAMED",
+                )
             }
         }
     }
