@@ -10,10 +10,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -23,15 +23,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.CacheDrawScope
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -886,91 +890,122 @@ private fun ConversationPhotoWallpaper(
     }
 }
 
+private class CachedPatternWallpaperGeometry(
+    val path: Path,
+    val style: DrawStyle,
+)
+
 @Composable
-private fun ConversationPatternCanvas(
+internal fun ConversationPatternCanvas(
     preset: ChatWallpaperPatternPreset,
     isDarkTheme: Boolean,
     modifier: Modifier = Modifier,
+    onGeometryBuilt: (() -> Unit)? = null,
 ) {
-    val baseColor = preset.resolvedBase(isDarkTheme)
-    val accentColor = preset.resolvedAccent(isDarkTheme)
-    Canvas(modifier = modifier) {
-        drawRect(color = baseColor)
-        when (preset) {
-            ChatWallpaperPatternPreset.DOTS -> drawDotsPattern(accentColor)
-            ChatWallpaperPatternPreset.DIAGONAL_LINES -> drawDiagonalLinesPattern(accentColor)
-            ChatWallpaperPatternPreset.DIAMONDS -> drawDiamondsPattern(accentColor)
-            ChatWallpaperPatternPreset.WAVES -> drawWavesPattern(accentColor)
-        }
-    }
+    val baseColorState = rememberUpdatedState(preset.resolvedBase(isDarkTheme))
+    val accentColorState = rememberUpdatedState(preset.resolvedAccent(isDarkTheme))
+    Spacer(
+        modifier =
+            modifier.drawWithCache {
+                if (size.width <= 0f || size.height <= 0f) {
+                    onDrawBehind {
+                        drawRect(color = baseColorState.value)
+                    }
+                } else {
+                    val geometry = buildPatternWallpaperGeometry(preset)
+                    onGeometryBuilt?.invoke()
+                    onDrawBehind {
+                        drawRect(color = baseColorState.value)
+                        drawPath(
+                            path = geometry.path,
+                            color = accentColorState.value,
+                            style = geometry.style,
+                        )
+                    }
+                }
+            },
+    )
 }
 
-private fun DrawScope.drawDotsPattern(accentColor: Color) {
+private fun CacheDrawScope.buildPatternWallpaperGeometry(preset: ChatWallpaperPatternPreset): CachedPatternWallpaperGeometry =
+    when (preset) {
+        ChatWallpaperPatternPreset.DOTS -> buildDotsPatternGeometry()
+        ChatWallpaperPatternPreset.DIAGONAL_LINES -> buildDiagonalLinesPatternGeometry()
+        ChatWallpaperPatternPreset.DIAMONDS -> buildDiamondsPatternGeometry()
+        ChatWallpaperPatternPreset.WAVES -> buildWavesPatternGeometry()
+    }
+
+private fun CacheDrawScope.buildDotsPatternGeometry(): CachedPatternWallpaperGeometry {
     val spacing = 24.dp.toPx()
     val radius = 2.2.dp.toPx()
+    val path = Path()
     var row = 0
     var y = spacing / 2f
     while (y < size.height + spacing) {
         val xOffset = if (row % 2 == 0) 0f else spacing / 2f
         var x = xOffset
         while (x < size.width + spacing) {
-            drawCircle(color = accentColor, radius = radius, center = Offset(x, y))
+            path.addOval(
+                Rect(
+                    left = x - radius,
+                    top = y - radius,
+                    right = x + radius,
+                    bottom = y + radius,
+                ),
+            )
             x += spacing
         }
         y += spacing
         row++
     }
+    return CachedPatternWallpaperGeometry(path = path, style = Fill)
 }
 
-private fun DrawScope.drawDiagonalLinesPattern(accentColor: Color) {
+private fun CacheDrawScope.buildDiagonalLinesPatternGeometry(): CachedPatternWallpaperGeometry {
     val spacing = 28.dp.toPx()
-    val strokeWidth = 1.25.dp.toPx()
+    val stroke = Stroke(width = 1.25.dp.toPx())
+    val path = Path()
     var offset = -size.height
     while (offset < size.width + size.height) {
-        drawLine(
-            color = accentColor,
-            start = Offset(offset, 0f),
-            end = Offset(offset + size.height, size.height),
-            strokeWidth = strokeWidth,
-        )
+        path.moveTo(offset, 0f)
+        path.lineTo(offset + size.height, size.height)
         offset += spacing
     }
+    return CachedPatternWallpaperGeometry(path = path, style = stroke)
 }
 
-private fun DrawScope.drawDiamondsPattern(accentColor: Color) {
+private fun CacheDrawScope.buildDiamondsPatternGeometry(): CachedPatternWallpaperGeometry {
     val spacing = 36.dp.toPx()
     val half = 9.dp.toPx()
     val stroke = Stroke(width = 1.2.dp.toPx())
+    val path = Path()
     var y = spacing / 2f
     var row = 0
     while (y < size.height + spacing) {
         val xOffset = if (row % 2 == 0) 0f else spacing / 2f
         var x = xOffset
         while (x < size.width + spacing) {
-            val path =
-                Path().apply {
-                    moveTo(x, y - half)
-                    lineTo(x + half, y)
-                    lineTo(x, y + half)
-                    lineTo(x - half, y)
-                    close()
-                }
-            drawPath(path = path, color = accentColor, style = stroke)
+            path.moveTo(x, y - half)
+            path.lineTo(x + half, y)
+            path.lineTo(x, y + half)
+            path.lineTo(x - half, y)
+            path.close()
             x += spacing
         }
         y += spacing
         row++
     }
+    return CachedPatternWallpaperGeometry(path = path, style = stroke)
 }
 
-private fun DrawScope.drawWavesPattern(accentColor: Color) {
+private fun CacheDrawScope.buildWavesPatternGeometry(): CachedPatternWallpaperGeometry {
     val rowSpacing = 32.dp.toPx()
     val amplitude = 6.dp.toPx()
     val wavelength = 64.dp.toPx()
     val stroke = Stroke(width = 1.3.dp.toPx())
+    val path = Path()
     var baseY = rowSpacing / 2f
     while (baseY < size.height + rowSpacing) {
-        val path = Path()
         var x = 0f
         var first = true
         while (x <= size.width + 8f) {
@@ -983,7 +1018,7 @@ private fun DrawScope.drawWavesPattern(accentColor: Color) {
             }
             x += 8f
         }
-        drawPath(path = path, color = accentColor, style = stroke)
         baseY += rowSpacing
     }
+    return CachedPatternWallpaperGeometry(path = path, style = stroke)
 }

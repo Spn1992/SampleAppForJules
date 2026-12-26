@@ -6,14 +6,22 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Telephony
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -28,6 +36,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -871,5 +880,198 @@ class ChatThemeColorPickerSheetAdaptiveScaleTest {
                     }
             }
         assertFalse("$label must not clip or ellipsize text at 200% fontScale / 320dp width", hasClipping)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+class ConversationPatternWallpaperCacheTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun `ConversationWallpaperLayer renders all four pattern presets with preserved test tags and visible pattern strokes`() {
+        var activePreset by mutableStateOf(ChatWallpaperPatternPreset.DOTS)
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                Box(modifier = Modifier.size(160.dp)) {
+                    ConversationWallpaperLayer(
+                        wallpaper = ChatWallpaperConfig.pattern(preset = activePreset),
+                    )
+                }
+            }
+        }
+
+        ChatWallpaperPatternPreset.entries.forEach { preset ->
+            activePreset = preset
+            composeRule.waitForIdle()
+
+            val tag = "conversation_wallpaper_pattern_${preset.name}"
+            composeRule.onNodeWithTag("conversation_wallpaper_layer").assertIsDisplayed()
+            val bitmap =
+                composeRule
+                    .onNodeWithTag(tag)
+                    .assertIsDisplayed()
+                    .captureToImage()
+                    .asAndroidBitmap()
+            val (basePixels, patternPixels) =
+                countBaseAndPatternPixels(
+                    bitmap = bitmap,
+                    baseArgb = preset.resolvedBase(isDarkTheme = false).toArgb(),
+                )
+            assertTrue("Expected base color pixels for $preset", basePixels > 0)
+            assertTrue("Expected drawn pattern pixels for $preset", patternPixels > 0)
+        }
+    }
+
+    @Test
+    fun `ConversationPatternCanvas caches geometry across redraws and rebuilds on preset or size changes`() {
+        var preset by mutableStateOf(ChatWallpaperPatternPreset.DIAMONDS)
+        var widthDp by mutableStateOf(160.dp)
+        var heightDp by mutableStateOf(200.dp)
+        var redrawTick by mutableIntStateOf(0)
+        var drawPasses = 0
+        var geometryBuilds = 0
+        val onGeometryBuilt: () -> Unit = { geometryBuilds++ }
+
+        composeRule.setContent {
+            Box(
+                modifier =
+                    Modifier
+                        .size(width = widthDp, height = heightDp)
+                        .drawWithContent {
+                            @Suppress("UNUSED_EXPRESSION")
+                            redrawTick
+                            drawPasses++
+                            drawContent()
+                        },
+            ) {
+                ConversationPatternCanvas(
+                    preset = preset,
+                    isDarkTheme = false,
+                    modifier =
+                        Modifier
+                            .size(width = widthDp, height = heightDp)
+                            .testTag("cached_pattern_canvas"),
+                    onGeometryBuilt = onGeometryBuilt,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cached_pattern_canvas").captureToImage()
+        assertEquals("Initial draw should build geometry once", 1, geometryBuilds)
+        val initialDrawPasses = drawPasses
+
+        // Trigger multiple redraws with unchanged size, density, and preset.
+        repeat(4) {
+            redrawTick++
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("cached_pattern_canvas").captureToImage()
+        }
+        assertTrue("Expected additional draw passes after invalidation", drawPasses > initialDrawPasses)
+        assertEquals("Redraws with unchanged size, density, and preset must not rebuild geometry", 1, geometryBuilds)
+
+        // Changing preset must invalidate cache and rebuild geometry.
+        preset = ChatWallpaperPatternPreset.WAVES
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cached_pattern_canvas").captureToImage()
+        assertEquals("Preset change must rebuild cached geometry", 2, geometryBuilds)
+
+        // Changing size must invalidate cache and rebuild geometry.
+        widthDp = 220.dp
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cached_pattern_canvas").captureToImage()
+        assertEquals("Size change must rebuild cached geometry", 3, geometryBuilds)
+    }
+
+    @Test
+    fun `ConversationPatternCanvas updates theme colors immediately without rebuilding geometry`() {
+        var isDarkTheme by mutableStateOf(false)
+        var geometryBuilds = 0
+        val onGeometryBuilt: () -> Unit = { geometryBuilds++ }
+
+        composeRule.setContent {
+            ConversationPatternCanvas(
+                preset = ChatWallpaperPatternPreset.DOTS,
+                isDarkTheme = isDarkTheme,
+                modifier =
+                    Modifier
+                        .size(120.dp)
+                        .testTag("theme_switch_pattern_canvas"),
+                onGeometryBuilt = onGeometryBuilt,
+            )
+        }
+        composeRule.waitForIdle()
+
+        val lightBitmap = composeRule.onNodeWithTag("theme_switch_pattern_canvas").captureToImage().asAndroidBitmap()
+        assertEquals(1, geometryBuilds)
+        assertTrue(
+            "Expected light base color before theme switch",
+            containsColor(lightBitmap, ChatWallpaperPatternPreset.DOTS.resolvedBase(isDarkTheme = false).toArgb()),
+        )
+
+        isDarkTheme = true
+        composeRule.waitForIdle()
+
+        val darkBitmap = composeRule.onNodeWithTag("theme_switch_pattern_canvas").captureToImage().asAndroidBitmap()
+        assertEquals("Theme color switch with unchanged size, density, and preset should reuse geometry", 1, geometryBuilds)
+        assertTrue(
+            "Expected dark base color immediately after theme switch",
+            containsColor(darkBitmap, ChatWallpaperPatternPreset.DOTS.resolvedBase(isDarkTheme = true).toArgb()),
+        )
+    }
+
+    @Test
+    fun `ConversationPatternCanvas skips pattern geometry for zero-sized layout and builds once resized`() {
+        var boxSize by mutableStateOf(0.dp)
+        var geometryBuilds = 0
+        val onGeometryBuilt: () -> Unit = { geometryBuilds++ }
+
+        composeRule.setContent {
+            Box(modifier = Modifier.size(96.dp).testTag("zero_size_pattern_host")) {
+                ConversationPatternCanvas(
+                    preset = ChatWallpaperPatternPreset.DIAGONAL_LINES,
+                    isDarkTheme = false,
+                    modifier = Modifier.size(boxSize).testTag("zero_size_pattern_canvas"),
+                    onGeometryBuilt = onGeometryBuilt,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("zero_size_pattern_host").captureToImage()
+        assertEquals("Zero-sized layout must skip pattern loops", 0, geometryBuilds)
+
+        boxSize = 96.dp
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("zero_size_pattern_canvas").captureToImage()
+        assertEquals("Resizing from zero to non-zero must build geometry once", 1, geometryBuilds)
+    }
+
+    private fun countBaseAndPatternPixels(
+        bitmap: Bitmap,
+        baseArgb: Int,
+    ): Pair<Int, Int> {
+        var basePixels = 0
+        var patternPixels = 0
+        for (y in 0 until bitmap.height step 2) {
+            for (x in 0 until bitmap.width step 2) {
+                if (bitmap.getPixel(x, y) == baseArgb) basePixels++ else patternPixels++
+            }
+        }
+        return basePixels to patternPixels
+    }
+
+    private fun containsColor(
+        bitmap: Bitmap,
+        targetArgb: Int,
+    ): Boolean {
+        for (y in 0 until bitmap.height step 2) {
+            for (x in 0 until bitmap.width step 2) {
+                if (bitmap.getPixel(x, y) == targetArgb) return true
+            }
+        }
+        return false
     }
 }
