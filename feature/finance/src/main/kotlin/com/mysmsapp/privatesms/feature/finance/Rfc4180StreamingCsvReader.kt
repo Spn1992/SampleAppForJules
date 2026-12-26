@@ -4,7 +4,6 @@ import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.Reader
-import java.nio.charset.StandardCharsets
 
 data class CsvStreamRecord(
     val lineNumber: Int,
@@ -42,7 +41,7 @@ object Rfc4180StreamingCsvReader {
         maxRows: Int = MAX_ROWS,
         onRecord: (CsvStreamRecord) -> Unit,
     ) {
-        BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8), DEFAULT_BUFFER_SIZE).use { reader ->
+        BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8), DEFAULT_BUFFER_SIZE).use { reader ->
             streamRecords(reader = reader, maxRows = maxRows, onRecord = onRecord)
         }
     }
