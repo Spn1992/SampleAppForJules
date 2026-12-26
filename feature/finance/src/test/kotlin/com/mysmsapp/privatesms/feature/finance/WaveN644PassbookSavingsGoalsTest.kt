@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import android.os.Build
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -293,7 +294,7 @@ class WaveN644PassbookSavingsGoalsTest {
         }
 
     @Test
-    fun `PassbookSavingsGoalsCard masks currency amounts under hideBalances while keeping name and percent visible`() {
+    fun `PassbookSavingsGoalsCard masks currency amounts, percentage, status, and progress bar under hideBalances`() {
         val now = epochMillisOf(2026, 1, 1)
         val goal =
             PassbookSavingsGoal(
@@ -307,10 +308,7 @@ class WaveN644PassbookSavingsGoalsTest {
         val progress =
             PassbookSavingsGoalCalculator.evaluateGoal(
                 goal = goal,
-                contributions =
-                    listOf(
-                        PassbookSavingsGoalContribution("c1", "goal-trip", 4_500_000L, occurredAtEpochMillis = now),
-                    ),
+                contributions = listOf(PassbookSavingsGoalContribution("c1", "goal-trip", 4_500_000L, occurredAtEpochMillis = now)),
                 referenceTimeMillis = now,
                 zoneId = utc,
             )
@@ -328,24 +326,33 @@ class WaveN644PassbookSavingsGoalsTest {
             }
         }
 
-        // Heading semantics present
-        composeRule
-            .onNode(
-                SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and
-                    SemanticsMatcher.expectValue(
-                        SemanticsProperties.TestTag,
-                        PassbookSavingsGoalsTestTags.SECTION_HEADING,
-                    ),
-            ).assertIsDisplayed()
+        val headingMatcher =
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and
+                SemanticsMatcher.expectValue(SemanticsProperties.TestTag, PassbookSavingsGoalsTestTags.SECTION_HEADING)
+        composeRule.onNode(headingMatcher).assertIsDisplayed()
 
-        // Goal name and percentage remain visible
-        composeRule.onNodeWithText("Japan Trip").assertIsDisplayed()
-        composeRule.onNodeWithText("45%").assertIsDisplayed()
+        // Goal name and neutral masked progress/status labels remain visible
+        listOf("Japan Trip", "Progress hidden", "Status hidden").forEach { composeRule.onNodeWithText(it).assertIsDisplayed() }
+
+        // Percentage, status wording, and progress bar semantics must NOT be rendered when hideBalances = true
+        listOf("45%", "On track").forEach { composeRule.onNodeWithText(it, useUnmergedTree = true).assertDoesNotExist() }
+        assertTrue(
+            composeRule
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        val contentDescriptions =
+            composeRule
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+        assertTrue(contentDescriptions.none { it.contains("45") || it.contains('%') || it.contains("percent", ignoreCase = true) })
 
         // Raw currency digits must NOT be rendered when hideBalances = true
-        assertTrue(composeRule.onAllNodesWithText("45,000", substring = true).fetchSemanticsNodes().isEmpty())
-        assertTrue(composeRule.onAllNodesWithText("1,00,000", substring = true).fetchSemanticsNodes().isEmpty())
-        assertTrue(composeRule.onAllNodesWithText("55,000", substring = true).fetchSemanticsNodes().isEmpty())
+        listOf("45,000", "1,00,000", "55,000").forEach { rawDigits ->
+            assertTrue(composeRule.onAllNodesWithText(rawDigits, substring = true).fetchSemanticsNodes().isEmpty())
+        }
     }
 
     @Test

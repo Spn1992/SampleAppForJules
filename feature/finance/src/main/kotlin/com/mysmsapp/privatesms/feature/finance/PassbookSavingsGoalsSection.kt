@@ -45,7 +45,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
@@ -272,6 +271,37 @@ internal fun PassbookSavingsGoalsCard(
     }
 }
 
+private data class SavingsGoalStatusPresentation(
+    val label: String,
+    val color: Color,
+)
+
+@Composable
+private fun resolveSavingsGoalStatusPresentation(
+    status: PassbookSavingsGoalStatus,
+    hideBalances: Boolean,
+): SavingsGoalStatusPresentation {
+    val visibleLabel =
+        stringResource(
+            when (status) {
+                PassbookSavingsGoalStatus.ON_TRACK -> R.string.passbook_savings_goal_status_on_track
+                PassbookSavingsGoalStatus.BEHIND -> R.string.passbook_savings_goal_status_behind
+                PassbookSavingsGoalStatus.COMPLETED -> R.string.passbook_savings_goal_status_completed
+                PassbookSavingsGoalStatus.PAST_DUE -> R.string.passbook_savings_goal_status_past_due
+            },
+        )
+    val visibleColor: Color =
+        when (status) {
+            PassbookSavingsGoalStatus.ON_TRACK, PassbookSavingsGoalStatus.COMPLETED -> MaterialTheme.colorScheme.primary
+            PassbookSavingsGoalStatus.BEHIND -> MaterialTheme.colorScheme.tertiary
+            PassbookSavingsGoalStatus.PAST_DUE -> MaterialTheme.colorScheme.error
+        }
+    return SavingsGoalStatusPresentation(
+        label = if (hideBalances) stringResource(R.string.passbook_savings_goal_status_hidden) else visibleLabel,
+        color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = visibleColor),
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Suppress("LongMethod", "LongParameterList")
 @Composable
@@ -283,21 +313,13 @@ private fun PassbookSavingsGoalItemCard(
     onToggleArchiveGoal: () -> Unit,
 ) {
     val goal = progress.goal
-    val statusLabel =
-        stringResource(
-            when (progress.status) {
-                PassbookSavingsGoalStatus.ON_TRACK -> R.string.passbook_savings_goal_status_on_track
-                PassbookSavingsGoalStatus.BEHIND -> R.string.passbook_savings_goal_status_behind
-                PassbookSavingsGoalStatus.COMPLETED -> R.string.passbook_savings_goal_status_completed
-                PassbookSavingsGoalStatus.PAST_DUE -> R.string.passbook_savings_goal_status_past_due
-            },
+    val statusPresentation =
+        resolveSavingsGoalStatusPresentation(
+            status = progress.status,
+            hideBalances = hideBalances,
         )
-    val statusColor: Color =
-        when (progress.status) {
-            PassbookSavingsGoalStatus.ON_TRACK, PassbookSavingsGoalStatus.COMPLETED -> MaterialTheme.colorScheme.primary
-            PassbookSavingsGoalStatus.BEHIND -> MaterialTheme.colorScheme.tertiary
-            PassbookSavingsGoalStatus.PAST_DUE -> MaterialTheme.colorScheme.error
-        }
+    val statusLabel = statusPresentation.label
+    val statusColor = statusPresentation.color
 
     val savedDisplay =
         passbookMaskedAmountDisplay(
@@ -326,12 +348,19 @@ private fun PassbookSavingsGoalItemCard(
             )
         }
     val progressAccessibility =
-        stringResource(
-            R.string.passbook_savings_goal_progress_cd,
-            goal.name,
-            progress.progressPercent,
-            statusLabel,
-        )
+        if (hideBalances) {
+            stringResource(
+                R.string.passbook_savings_goal_progress_masked_cd,
+                goal.name,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_savings_goal_progress_cd,
+                goal.name,
+                progress.progressPercent,
+                statusLabel,
+            )
+        }
 
     Surface(
         modifier =
@@ -396,7 +425,12 @@ private fun PassbookSavingsGoalItemCard(
                 },
                 valueContent = {
                     Text(
-                        text = "${progress.progressPercent}%",
+                        text =
+                            passbookMaskedPercentLabel(
+                                percent = progress.progressPercent,
+                                hideBalances = hideBalances,
+                                maskedLabel = stringResource(R.string.passbook_savings_goal_progress_hidden),
+                            ),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = statusColor,
@@ -404,7 +438,8 @@ private fun PassbookSavingsGoalItemCard(
                 },
             )
 
-            AccessibleProgressIndicator(
+            PassbookPrivacyGatedProgressBar(
+                hideBalances = hideBalances,
                 contentDescription = progressAccessibility,
                 progress = { progress.progressRatio },
                 color = statusColor,

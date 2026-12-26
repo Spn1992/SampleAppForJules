@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,7 +29,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneOffset
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -470,5 +473,113 @@ class PassbookPrivacyRatioMaskingTest {
                     useUnmergedTree = true,
                 ).fetchSemanticsNodes()
         assertEquals(1, visibleProgressBars.size)
+    }
+
+    @Suppress("LongMethod")
+    @Test
+    fun savingsGoalsCard_masksProgressPercentStatusAndBarsWhilePreservingActions() {
+        var hideBalances by mutableStateOf(true)
+        var contributedGoalId: String? = null
+        var editedGoalId: String? = null
+        var toggledArchiveGoalId: String? = null
+
+        val now =
+            LocalDate
+                .of(2026, 1, 1)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        val activeGoal =
+            PassbookSavingsGoal(
+                goalId = "goal-active",
+                name = "Emergency Fund",
+                targetAmountPaise = 10_000_000L,
+                targetDateEpochMillis =
+                    LocalDate
+                        .of(2026, 5, 1)
+                        .atStartOfDay(ZoneOffset.UTC)
+                        .toInstant()
+                        .toEpochMilli(),
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        val archivedGoal =
+            PassbookSavingsGoal(
+                goalId = "goal-archived",
+                name = "Old Laptop",
+                targetAmountPaise = 5_000_000L,
+                isArchived = true,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        val progresses =
+            listOf(
+                PassbookSavingsGoalCalculator.evaluateGoal(
+                    goal = activeGoal,
+                    contributions = listOf(PassbookSavingsGoalContribution("c1", "goal-active", 4_500_000L, occurredAtEpochMillis = now)),
+                    referenceTimeMillis = now,
+                    zoneId = ZoneOffset.UTC,
+                ),
+                PassbookSavingsGoalCalculator.evaluateGoal(
+                    goal = archivedGoal,
+                    contributions = listOf(PassbookSavingsGoalContribution("c2", "goal-archived", 5_000_000L, occurredAtEpochMillis = now)),
+                    referenceTimeMillis = now,
+                    zoneId = ZoneOffset.UTC,
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalsCard(
+                    goalProgresses = progresses,
+                    hideBalances = hideBalances,
+                    onAddGoalClick = {},
+                    onContributeClick = { contributedGoalId = it.goal.goalId },
+                    onEditGoalClick = { editedGoalId = it.goalId },
+                    onToggleArchiveGoal = { toggledArchiveGoalId = it.goalId },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Expand archived goals so both active and archived cards are verified
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.ARCHIVED_TOGGLE).performClick()
+        composeRule.waitForIdle()
+
+        assertZeroPercentageLeaks()
+        assertZeroProgressBarSemantics()
+        assertZeroSpokenBullets()
+        assertEquals(2, composeRule.onAllNodesWithText("Progress hidden", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(2, composeRule.onAllNodesWithText("Status hidden", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("On track", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Completed", useUnmergedTree = true).assertDoesNotExist()
+
+        // Action buttons stay usable and meet 48dp touch targets while masked
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.contributeButton("goal-active")).assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.editButton("goal-active")).assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.archiveButton("goal-archived")).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals("goal-active", contributedGoalId)
+        assertEquals("goal-active", editedGoalId)
+        assertEquals("goal-archived", toggledArchiveGoalId)
+
+        // Restore visible mode and confirm percentages, status badges, progress bars, and TalkBack CD return
+        composeRule.runOnIdle { hideBalances = false }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("45%", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("100%", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("On track", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Completed", useUnmergedTree = true).assertIsDisplayed()
+        val visibleProgressNodes =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+        assertEquals(2, visibleProgressNodes.size)
+        val progressDescriptions =
+            visibleProgressNodes.flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+        assertTrue(progressDescriptions.any { it.contains("Emergency Fund, 45 percent complete, On track") })
+        assertTrue(progressDescriptions.any { it.contains("Old Laptop, 100 percent complete, Completed") })
     }
 }
