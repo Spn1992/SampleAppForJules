@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.core.net.toUri
-import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.telephony.SmsEncoding
@@ -24,37 +23,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import java.util.Locale
 
 /**
  * Metadata key for persisting whether GSM-7 simple-characters conversion is enabled in composers.
  */
 const val KEY_SIMPLE_CHARACTERS_ENABLED: String = "sms_simple_characters_enabled"
-
-/**
- * Metadata key for user-customized quick reply templates saved by Settings (`CustomQuickRepliesStore`).
- */
-const val KEY_CUSTOM_QUICK_REPLIES: String = "custom_quick_replies_v1"
-
-/**
- * Decodes a JSON array of custom quick reply templates from [rawJson], falling back to
- * [QuickReplyDefaults.DEFAULT_TEMPLATES] when absent, blank, empty, or malformed.
- */
-internal fun decodeCustomQuickRepliesOrDefault(rawJson: String?): List<String> {
-    if (rawJson.isNullOrBlank()) return QuickReplyDefaults.DEFAULT_TEMPLATES
-    return runCatching {
-        val array = JSONArray(rawJson)
-        val parsed = ArrayList<String>(array.length())
-        for (index in 0 until array.length()) {
-            val value = array.optString(index, "").trim()
-            if (value.isNotEmpty()) {
-                parsed.add(value)
-            }
-        }
-        parsed.ifEmpty { QuickReplyDefaults.DEFAULT_TEMPLATES }
-    }.getOrDefault(QuickReplyDefaults.DEFAULT_TEMPLATES)
-}
 
 /**
  * Merges persisted per-SIM signatures into [current] without overwriting any subscription ID

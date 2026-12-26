@@ -143,7 +143,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
         val offer = sampleEntity("offer-auckland", "AucklandBrand", aucklandTonight)
         val snapshot = OffersUiStateMapper.mapEntities(listOf(offer), aucklandMorning, aucklandZone, Locale.US)
 
-        assertTrue(OffersUiStateMapper.isExpiringTonight(aucklandTonight, aucklandMorning, aucklandZone))
+        assertTrue(snapshot.activeItems.single().isExpiringTonight)
         assertEquals("Expires tonight", snapshot.activeItems.single().expiryLabel)
     }
 

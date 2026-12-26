@@ -294,17 +294,6 @@ internal object OffersUiStateMapper : OffersStateMapper {
             DateTimeFormatter.ofPattern(EXPIRY_DATE_PATTERN, targetLocale)
         }
 
-    internal fun isExpiringTonight(
-        expiryEpochMillis: Long?,
-        nowMillis: Long,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Boolean {
-        if (expiryEpochMillis == null || expiryEpochMillis <= nowMillis) return false
-        val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
-        val expiryDate = Instant.ofEpochMilli(expiryEpochMillis).atZone(zoneId).toLocalDate()
-        return ChronoUnit.DAYS.between(nowDate, expiryDate) <= 0L
-    }
-
     internal fun resolveExpiryLabel(
         expiryDisplay: OfferExpiryDisplay,
         resources: Resources? = null,
