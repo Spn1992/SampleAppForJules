@@ -75,6 +75,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -636,6 +637,7 @@ fun SharedVaultPinSheet(
                         mode = mode,
                         enabled = !isBusy && !isThrottled,
                         isError = !activeStatusMessage.isNullOrBlank(),
+                        errorMessage = activeStatusMessage,
                         strings = strings,
                         onSubmit = { submit() },
                     )
@@ -696,6 +698,7 @@ private fun SharedVaultPinSecureInputSection(
     mode: SharedVaultPinSheetMode,
     enabled: Boolean,
     isError: Boolean,
+    errorMessage: String?,
     strings: SharedVaultPinSheetStrings,
     onSubmit: () -> Unit,
 ) {
@@ -726,6 +729,9 @@ private fun SharedVaultPinSecureInputSection(
                 .testTag("vault_pin_secure_text_field")
                 .semantics {
                     contentType = autofillContentType
+                    if (isError && !errorMessage.isNullOrBlank()) {
+                        error(errorMessage)
+                    }
                 },
     )
 }
