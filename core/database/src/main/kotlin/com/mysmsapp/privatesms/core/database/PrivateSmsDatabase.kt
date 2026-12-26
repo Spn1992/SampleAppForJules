@@ -3304,6 +3304,23 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v58 -> v59: Non-destructive additive migration adding composite index
+     * `index_message_meta_storage_state_thread_id_timestamp_millis` on
+     * `message_meta(storage_state, thread_id, timestamp_millis)` so thread-scoped search and
+     * batched grouped reconciliation seek directly into a thread's provider-backed messages in
+     * timestamp order without scanning unrelated threads or sorting in a temporary B-tree.
+     */
+    val MIGRATION_58_59: Migration =
+        object : Migration(58, 59) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_thread_id_timestamp_millis` " +
+                        "ON `message_meta` (`storage_state`, `thread_id`, `timestamp_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3363,6 +3380,7 @@ object DatabaseMigrations {
             MIGRATION_55_56,
             MIGRATION_56_57,
             MIGRATION_57_58,
+            MIGRATION_58_59,
         )
 }
 
@@ -3416,7 +3434,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 58,
+    version = 59,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
