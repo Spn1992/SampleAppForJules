@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +64,16 @@ internal fun CashflowForecastContent(
         forecast = activeForecast,
         hideBalances = hideBalances,
     )
+
+    if (activeForecast.overdueBillsPaise > 0L) {
+        CashflowForecastOverdueRow(
+            overdueBillsPaise = activeForecast.overdueBillsPaise,
+            overdueBillCount = activeForecast.overdueBillCount,
+            endingLiquidBalanceAfterOverduePaise =
+                activeForecast.startingLiquidBalancePaise?.let { it - activeForecast.overdueBillsPaise },
+            hideBalances = hideBalances,
+        )
+    }
 
     val maxFlow = activeForecast.maxMonthlyFlowPaise.coerceAtLeast(1L)
     activeForecast.monthlyPoints.forEach { point ->
@@ -164,8 +175,18 @@ private fun CashflowForecastSummaryStrip(
         ) {
             CashflowForecastSummaryMetrics(forecast = forecast, hideBalances = hideBalances)
             if (!hideBalances && forecast.hasShortfall) {
+                val shortfallWarning =
+                    when {
+                        forecast.overdueBillsPaise > 0L &&
+                            forecast.overdueBillsPaise >= forecast.totalProjectedBillsPaise ->
+                            stringResource(R.string.passbook_cashflow_forecast_shortfall_warning_overdue_only)
+                        forecast.overdueBillsPaise > 0L ->
+                            stringResource(R.string.passbook_cashflow_forecast_shortfall_warning_with_overdue)
+                        else ->
+                            stringResource(R.string.passbook_cashflow_forecast_shortfall_warning)
+                    }
                 Text(
-                    text = stringResource(R.string.passbook_cashflow_forecast_shortfall_warning),
+                    text = shortfallWarning,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.error,
@@ -194,7 +215,12 @@ private fun CashflowForecastSummaryMetrics(
             label = stringResource(R.string.passbook_cashflow_forecast_projected_bills_label),
             valueText = billsDisplay.visualText,
             valueCd = billsDisplay.spokenText,
-            valueColor = resolveBillsMetricColor(forecast.totalProjectedBillsPaise, hideBalances),
+            valueColor =
+                if (!hideBalances && forecast.totalProjectedBillsPaise > 0L) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
             testTag = PassbookAnalyticsTestTags.CASHFLOW_FORECAST_BILLS_TOTAL,
         )
         if (forecast.includeRecurringIncome) {
@@ -223,17 +249,6 @@ private fun CashflowForecastSummaryMetrics(
         )
     }
 }
-
-@Composable
-private fun resolveBillsMetricColor(
-    billsPaise: Long,
-    hideBalances: Boolean,
-): Color =
-    if (!hideBalances && billsPaise > 0L) {
-        MaterialTheme.colorScheme.error
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
 
 @Composable
 private fun resolveSignedCashflowColor(
@@ -286,6 +301,112 @@ private fun ForecastSummaryMetric(
                     .testTag(testTag)
                     .semantics { contentDescription = valueCd },
         )
+    }
+}
+
+@Composable
+private fun CashflowForecastOverdueRow(
+    overdueBillsPaise: Long,
+    overdueBillCount: Int,
+    endingLiquidBalanceAfterOverduePaise: Long?,
+    hideBalances: Boolean,
+) {
+    val displayCount = overdueBillCount.coerceAtLeast(1)
+    val overdueDisplay = passbookMaskedAmountDisplay(overdueBillsPaise, hideBalances)
+    val netText = formatSignedCashflowDisplay(-overdueBillsPaise, hideBalances)
+    val endingDisplay = endingLiquidBalanceAfterOverduePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+    val unavailableText = stringResource(R.string.passbook_account_balance_unavailable)
+    val overdueBillsSpoken =
+        pluralStringResource(
+            id = R.plurals.passbook_cashflow_forecast_overdue_bills_cd,
+            count = displayCount,
+            displayCount,
+            overdueDisplay.spokenText,
+        )
+    val rowCd =
+        stringResource(
+            R.string.passbook_cashflow_forecast_overdue_row_cd,
+            overdueBillsSpoken,
+            endingDisplay?.spokenText ?: unavailableText,
+        )
+    val containerColor =
+        if (hideBalances) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f)
+        }
+    val labelColor =
+        if (hideBalances) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.error
+        }
+    val balanceColor =
+        if (!hideBalances && endingLiquidBalanceAfterOverduePaise != null && endingLiquidBalanceAfterOverduePaise < 0L) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = containerColor,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_OVERDUE_ROW)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = rowCd
+                },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_cashflow_forecast_overdue_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = labelColor,
+                )
+                Text(
+                    text = netText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = resolveSignedCashflowColor(-overdueBillsPaise, hideBalances),
+                )
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text =
+                        pluralStringResource(
+                            id = R.plurals.passbook_cashflow_forecast_overdue_bills_short,
+                            count = displayCount,
+                            displayCount,
+                            overdueDisplay.visualText,
+                        ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (endingDisplay != null) {
+                    Text(
+                        text = stringResource(R.string.passbook_cashflow_forecast_balance_short, endingDisplay.visualText),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = balanceColor,
+                    )
+                }
+            }
+        }
     }
 }
 

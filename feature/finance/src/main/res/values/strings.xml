@@ -530,6 +530,18 @@
     <string name="passbook_cashflow_forecast_net_label">Projected net</string>
     <string name="passbook_cashflow_forecast_ending_balance_label">Est. ending liquid</string>
     <string name="passbook_cashflow_forecast_shortfall_warning">Projected shortfall · Upcoming bills exceed liquid cash</string>
+    <string name="passbook_cashflow_forecast_shortfall_warning_overdue_only">Projected shortfall · Overdue bills exceed liquid cash</string>
+    <string name="passbook_cashflow_forecast_shortfall_warning_with_overdue">Projected shortfall · Overdue and upcoming bills exceed liquid cash</string>
+    <string name="passbook_cashflow_forecast_overdue_label">Overdue</string>
+    <plurals name="passbook_cashflow_forecast_overdue_bills_short">
+        <item quantity="one">%1$d overdue bill · %2$s</item>
+        <item quantity="other">%1$d overdue bills · %2$s</item>
+    </plurals>
+    <plurals name="passbook_cashflow_forecast_overdue_bills_cd">
+        <item quantity="one">%1$d overdue bill, %2$s</item>
+        <item quantity="other">%1$d overdue bills, %2$s</item>
+    </plurals>
+    <string name="passbook_cashflow_forecast_overdue_row_cd">Overdue: %1$s, Ending balance %2$s</string>
     <string name="passbook_cashflow_forecast_bills_short">Bills %1$s</string>
     <string name="passbook_cashflow_forecast_income_short">Est. in %1$s</string>
     <string name="passbook_cashflow_forecast_balance_short">Bal %1$s</string>
@@ -621,8 +633,12 @@
     <string name="passbook_liquid_position_card_dues_label">Total Card Dues</string>
     <string name="passbook_liquid_position_safe_to_spend_label">30-day Safe to Spend</string>
     <string name="passbook_liquid_position_safe_to_spend_after_bills">After %1$s in upcoming 30-day bills</string>
+    <string name="passbook_liquid_position_safe_to_spend_after_overdue_only">After %1$s in overdue bills</string>
+    <string name="passbook_liquid_position_safe_to_spend_after_bills_incl_overdue">After %1$s in bills (incl. %2$s overdue)</string>
     <string name="passbook_liquid_position_safe_to_spend_no_bills">No upcoming bills due in the next 30 days</string>
     <string name="passbook_liquid_position_safe_to_spend_shortfall">Shortfall · Upcoming 30-day bills exceed liquid cash</string>
+    <string name="passbook_liquid_position_safe_to_spend_shortfall_overdue_only">Shortfall · Overdue bills exceed liquid cash</string>
+    <string name="passbook_liquid_position_safe_to_spend_shortfall_with_overdue">Shortfall · Overdue and upcoming bills exceed liquid cash</string>
     <string name="passbook_liquid_position_safe_to_spend_cd">30-day safe to spend: %1$s. %2$s</string>
     <plurals name="passbook_liquid_position_coverage">
         <item quantity="one">Based on %1$d of %2$d account</item>

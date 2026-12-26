@@ -522,8 +522,13 @@ class WaveN705ForwardCashflowForecastTest {
             val h = forecast.forecastFor(horizon, includeRecurringIncome = false)
             assertEquals(2, h.billCount)
             assertEquals(550_000L, h.totalProjectedBillsPaise)
+            assertEquals(400_000L, h.overdueBillsPaise)
+            assertEquals(1, h.overdueBillCount)
+            assertTrue(h.hasOverdueBills)
             assertEquals(450_000L, h.endingLiquidBalancePaise)
         }
+        assertEquals(400_000L, forecast.overdueBillsPaise)
+        assertEquals(1, forecast.overdueBillCount)
         assertEquals(450_000L, forecast.safeToSpend30dPaise)
 
         val overdueOnlyAccounts = accounts.take(2)
@@ -535,9 +540,13 @@ class WaveN705ForwardCashflowForecastTest {
                 cardBillDueByAccountId = overdueOnlyDues,
                 upcoming30dObligationsPaise = forecast.upcoming30dObligationsPaise,
                 upcoming30dObligationCount = forecast.upcoming30dObligationCount,
+                overdueBillsPaise = forecast.overdueBillsPaise,
+                overdueBillCount = forecast.overdueBillCount,
             )
         assertEquals(600_000L, liquidSummary.netLiquidPositionPaise)
         assertEquals(450_000L, liquidSummary.safeToSpend30dPaise)
+        assertEquals(400_000L, liquidSummary.overdueBillsPaise)
+        assertEquals(1, liquidSummary.overdueBillCount)
         assertTrue(liquidSummary.safeToSpend30dPaise!! <= liquidSummary.netLiquidPositionPaise!!)
     }
 
@@ -567,12 +576,18 @@ class WaveN705ForwardCashflowForecastTest {
             val h = forecast.forecastFor(horizon, includeRecurringIncome = false)
             assertEquals(1, h.billCount)
             assertEquals(120_000L, h.totalProjectedBillsPaise)
+            assertEquals(120_000L, h.overdueBillsPaise)
+            assertEquals(1, h.overdueBillCount)
+            assertTrue(h.bills.single().isOverdue)
+            assertFalse(h.isEmpty)
+            assertTrue(h.monthlyPoints.isEmpty())
+            assertEquals(880_000L, h.endingLiquidBalancePaise)
         }
         assertEquals(880_000L, forecast.safeToSpend30dPaise)
     }
 
     @Test
-    fun `buckets prior-month overdue bills into current month while preserving dueDate order`() {
+    fun `tracks prior-month overdue bills separately and deducts them before first monthly row`() {
         val refTime = istEpoch(2026, 12, 2)
         val accounts =
             listOf(
@@ -599,9 +614,18 @@ class WaveN705ForwardCashflowForecastTest {
             )
 
         val f60 = forecast.forecastFor(PassbookForecastHorizon.DAYS_60, includeRecurringIncome = false)
+        assertEquals(400_000L, f60.overdueBillsPaise)
+        assertEquals(2, f60.overdueBillCount)
+        assertEquals(525_000L, f60.totalProjectedBillsPaise)
+        assertEquals(4, f60.billCount)
         assertEquals(listOf(YearMonth.of(2026, 12), YearMonth.of(2027, 1)), f60.monthlyPoints.map { it.yearMonth })
-        assertEquals(450_000L, f60.monthlyPoints.first().projectedBillsPaise)
-        assertEquals(3, f60.monthlyPoints.first().billCount)
+        // Dec 2026 row holds only upcoming Dec bills (50,000), while running balance starts after 400,000 overdue deduction
+        assertEquals(50_000L, f60.monthlyPoints[0].projectedBillsPaise)
+        assertEquals(1, f60.monthlyPoints[0].billCount)
+        assertEquals(1_550_000L, f60.monthlyPoints[0].endingLiquidBalancePaise)
+        assertEquals(75_000L, f60.monthlyPoints[1].projectedBillsPaise)
+        assertEquals(1_475_000L, f60.monthlyPoints[1].endingLiquidBalancePaise)
+        assertEquals(1_475_000L, f60.endingLiquidBalancePaise)
         assertEquals(
             listOf(
                 LocalDate.of(2026, 11, 25),
@@ -611,5 +635,50 @@ class WaveN705ForwardCashflowForecastTest {
             ),
             f60.bills.map { it.dueDate },
         )
+        assertEquals(listOf(true, true, false, false), f60.bills.map { it.isOverdue })
+    }
+
+    @Test
+    fun `matches net liquid position and safe-to-spend when only an overdue credit card bill exists`() {
+        val refTime = istEpoch(2026, 12, 5)
+        val accounts =
+            listOf(
+                account("bank_hdfc", AccountKind.BANK_ACCOUNT, "4321", 5_000_000L),
+                account("card_hdfc", AccountKind.CREDIT_CARD, "9012", null),
+            )
+        val dues = mapOf("card_hdfc" to cardDue("card_hdfc", 2_000_000L, istEpoch(2026, 12, 2)))
+
+        val forecast =
+            PassbookForwardCashflowCalculator.computeForecast(
+                PassbookForwardCashflowInput(
+                    accounts = accounts,
+                    cardBillDueByAccountId = dues,
+                    referenceTimeMillis = refTime,
+                    zoneId = indiaZone,
+                ),
+            )
+
+        val f30 = forecast.billsOnly30d
+        assertFalse(f30.isEmpty)
+        assertTrue(f30.monthlyPoints.isEmpty())
+        assertEquals(2_000_000L, f30.overdueBillsPaise)
+        assertEquals(1, f30.overdueBillCount)
+        assertEquals(2_000_000L, f30.totalProjectedBillsPaise)
+        assertEquals(3_000_000L, f30.endingLiquidBalancePaise)
+
+        val liquidSummary =
+            computeLiquidPositionSummary(
+                accounts = accounts,
+                hiddenAccountIds = emptySet(),
+                cardBillDueByAccountId = dues,
+                upcoming30dObligationsPaise = forecast.upcoming30dObligationsPaise,
+                upcoming30dObligationCount = forecast.upcoming30dObligationCount,
+                overdueBillsPaise = forecast.overdueBillsPaise,
+                overdueBillCount = forecast.overdueBillCount,
+            )
+        assertEquals(3_000_000L, liquidSummary.netLiquidPositionPaise)
+        assertEquals(3_000_000L, liquidSummary.safeToSpend30dPaise)
+        assertEquals(2_000_000L, liquidSummary.overdueBillsPaise)
+        assertEquals(1, liquidSummary.overdueBillCount)
     }
 }
