@@ -345,7 +345,7 @@ class WaveN656QuarantineBlockSenderTest {
                     vm.uiState.first { state ->
                         !state.isQuarantineSelectionMode &&
                             state.selectedQuarantinedIds.isEmpty() &&
-                            state.statusBannerMessage == "Blocked 2 senders."
+                            state.statusBannerMessage == "Blocked 2 senders (1 already blocked, 1 invalid skipped)."
                     }
                 }
                 composeRule.waitForIdle()
@@ -369,7 +369,7 @@ class WaveN656QuarantineBlockSenderTest {
                 withTimeout(5_000L) {
                     vm.uiState.first { state ->
                         state.selectedQuarantinedIds.isEmpty() &&
-                            state.statusBannerMessage == "Selected senders are already blocked or unavailable." &&
+                            state.statusBannerMessage == "1 sender already blocked, 1 invalid skipped." &&
                             !state.statusBannerIsError
                     }
                 }
