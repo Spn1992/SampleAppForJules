@@ -205,6 +205,7 @@ fun BlockingRoute(
         onDismissReport1909 = viewModel::dismissReport1909Dialog,
         onConfirmSendReport1909 = viewModel::confirmSendReport1909,
         onDismissStatusBanner = viewModel::dismissStatusBanner,
+        onUndoSenderBlock = viewModel::undoLastSenderBlock,
         onSelectTab = viewModel::selectTab,
         onReviewQuarantinedMessage = viewModel::openQuarantinedReview,
         onDismissQuarantinedReview = viewModel::dismissQuarantinedReview,
@@ -345,6 +346,7 @@ fun BlockingScreen(
     onDismissReport1909HistoryStatusBanner: () -> Unit = {},
     onBlockQuarantinedSender: (QuarantinedMessageItem) -> Unit = {},
     onBlockSelectedQuarantinedSenders: () -> Unit = {},
+    onUndoSenderBlock: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -526,31 +528,11 @@ fun BlockingScreen(
                         .fillMaxSize()
                         .padding(innerPadding),
             ) {
-                val resolvedBannerMessage = resolveStatusBannerMessage(state)
-                resolvedBannerMessage?.let { bannerText ->
-                    AccessibleStatusBanner(
-                        message = bannerText,
-                        severity =
-                            if (state.statusBannerIsError) {
-                                AccessibleStatusBannerSeverity.Error
-                            } else {
-                                AccessibleStatusBannerSeverity.Info
-                            },
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                                .testTag("blocking_status_banner"),
-                        actionsContent = {
-                            TextButton(
-                                onClick = onDismissStatusBanner,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(stringResource(R.string.blocking_dismiss))
-                            }
-                        },
-                    )
-                }
+                BlockingStatusBannerHost(
+                    state = state,
+                    onUndoSenderBlock = onUndoSenderBlock,
+                    onDismissStatusBanner = onDismissStatusBanner,
+                )
 
                 when (state.selectedTab) {
                     BlockingTab.QUARANTINED -> {
@@ -603,6 +585,7 @@ fun BlockingScreen(
 
         BlockingOverlays(
             activeOverlay = state.activeOverlay,
+            isQuarantinedSenderBlocked = state::isQuarantinedSenderBlocked,
             report1909HistoryState = state.report1909HistoryState,
             filteredReport1909History = state.filteredReport1909History,
             report1909HistoryFilterQuery = state.report1909HistoryFilterQuery,
@@ -650,6 +633,7 @@ fun BlockingScreen(
 @Composable
 private fun BlockingOverlays(
     activeOverlay: BlockingOverlayState,
+    isQuarantinedSenderBlocked: (QuarantinedMessageItem) -> Boolean,
     report1909HistoryState: Report1909HistoryContentState,
     filteredReport1909History: List<Trai1909ReportItem>,
     report1909HistoryFilterQuery: String,
@@ -730,7 +714,8 @@ private fun BlockingOverlays(
         is BlockingOverlayState.ReviewingQuarantined -> {
             val item = activeOverlay.item
             QuarantinedMessageReviewModal(
-                item = item,
+                overlay = activeOverlay,
+                isAlreadyBlockedBySenderRule = isQuarantinedSenderBlocked(item),
                 onRestoreClick = { onRestoreQuarantinedMessage(item) },
                 onBlockSenderClick = { onBlockQuarantinedSender(item) },
                 onDeleteClick = { onRequestDeleteQuarantined(item) },
@@ -1201,17 +1186,65 @@ private fun QuarantinedMessageCard(
 }
 
 @Composable
+private fun BlockingStatusBannerHost(
+    state: BlockingUiState,
+    onUndoSenderBlock: () -> Unit,
+    onDismissStatusBanner: () -> Unit,
+) {
+    val resolvedBannerMessage = resolveStatusBannerMessage(state) ?: return
+    AccessibleStatusBanner(
+        message = resolvedBannerMessage,
+        severity =
+            if (state.statusBannerIsError) {
+                AccessibleStatusBannerSeverity.Error
+            } else {
+                AccessibleStatusBannerSeverity.Info
+            },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("blocking_status_banner"),
+        actionsContent = {
+            if (state.activeSenderBlockUndo != null) {
+                TextButton(
+                    onClick = onUndoSenderBlock,
+                    enabled = !state.isUndoingSenderBlock,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("blocking_status_banner_undo"),
+                ) {
+                    Text(stringResource(R.string.blocking_undo))
+                }
+            }
+            TextButton(
+                onClick = onDismissStatusBanner,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("blocking_status_banner_dismiss"),
+            ) {
+                Text(stringResource(R.string.blocking_dismiss))
+            }
+        },
+    )
+}
+
+@Composable
 private fun QuarantinedMessageReviewModal(
-    item: QuarantinedMessageItem,
+    overlay: BlockingOverlayState.ReviewingQuarantined,
+    isAlreadyBlockedBySenderRule: Boolean,
     onRestoreClick: () -> Unit,
     onBlockSenderClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onReport1909Click: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val item = overlay.item
+    val errorMessage = overlay.errorMessageRes?.resolve() ?: overlay.errorMessage
+    val isBlockingSender = overlay.isBlockingSender
     val colors = MaterialTheme.colorScheme
-    val isAlreadyBlockedBySenderRule =
-        (item.reason as? QuarantineReason.BlockedRule)?.ruleKind == BlockingRuleKind.SENDER
     val canBlockSender = item.senderAddress.isNotBlank() && !isAlreadyBlockedBySenderRule
     val windowHeight =
         with(LocalDensity.current) {
@@ -1262,6 +1295,42 @@ private fun QuarantinedMessageReviewModal(
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
             )
+            if (isAlreadyBlockedBySenderRule) {
+                Surface(
+                    color = colors.secondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.testTag("quarantined_review_sender_blocked_badge"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.blocking_review_sender_already_blocked),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            errorMessage?.let { modalError ->
+                AccessibleStatusBanner(
+                    message = modalError,
+                    severity = AccessibleStatusBannerSeverity.Error,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("quarantined_review_error_banner"),
+                    actionsContent = {
+                        TextButton(
+                            onClick = onBlockSenderClick,
+                            enabled = !isBlockingSender,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("quarantined_review_error_retry_button"),
+                        ) {
+                            Text(stringResource(R.string.blocking_retry))
+                        }
+                    },
+                )
+            }
             Surface(
                 color = colors.surfaceContainerLow,
                 shape = MaterialTheme.shapes.medium,
@@ -1293,9 +1362,16 @@ private fun QuarantinedMessageReviewModal(
                 if (canBlockSender) {
                     PrivateSmsOutlinedButton(
                         onClick = onBlockSenderClick,
+                        enabled = !isBlockingSender,
                         modifier = Modifier.testTag("quarantined_review_block_sender_button"),
                     ) {
-                        Text(stringResource(R.string.blocking_block_sender))
+                        Text(
+                            if (isBlockingSender) {
+                                stringResource(R.string.blocking_block_sender_in_progress)
+                            } else {
+                                stringResource(R.string.blocking_block_sender)
+                            },
+                        )
                     }
                 }
                 PrivateSmsOutlinedButton(

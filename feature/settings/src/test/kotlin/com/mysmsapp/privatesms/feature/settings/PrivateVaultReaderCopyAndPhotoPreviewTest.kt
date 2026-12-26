@@ -1,15 +1,19 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,6 +36,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -39,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
@@ -64,11 +70,13 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -394,6 +402,28 @@ class PrivateVaultReaderCopyAndPhotoPreviewTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
+
+    @Test
+    fun privateVaultMessageReaderSheet_selectionCopyAppliesSensitiveExtraAutoClearAndFeedback() {
+        VaultReaderSelectionTestSupport.assertSelectionCopyAppliesSensitiveExtraAutoClearAndFeedback(
+            composeRule = composeRule,
+            item = mmsVaultItem,
+        )
+    }
+
+    @Test
+    fun privateVaultMessageReaderSheet_selectionCopyUsesOnCopyTextInjectionAndUpdatesFeedback() {
+        VaultReaderSelectionTestSupport.assertSelectionCopyUsesOnCopyTextInjectionAndUpdatesFeedback(
+            composeRule = composeRule,
+            item = mmsVaultItem,
+        )
+    }
+
+    @Test
+    fun createSensitiveVaultSelectionClipboard_forwardsNullIgnoresBlankAndDelegatesReadAndNative() =
+        runBlocking {
+            VaultReaderSelectionTestSupport.assertSelectionClipboardAdapterContract()
+        }
 
     @Test
     fun decodeEncryptedVaultImage_decryptsInMemoryWithBoundedSamplingAndZeroPlaintextFiles() {
@@ -930,4 +960,211 @@ private fun createTestPngBytes(
     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
     bitmap.recycle()
     return out.toByteArray()
+}
+
+private object VaultReaderSelectionTestSupport {
+    @OptIn(ExperimentalTestApi::class)
+    @Suppress("LongMethod")
+    fun assertSelectionCopyAppliesSensitiveExtraAutoClearAndFeedback(
+        composeRule: ComposeContentTestRule,
+        item: MessageMetaRecord,
+    ) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard.clearPrimaryClip()
+        var interactionCount = 0
+
+        val content =
+            VaultArchivedMessageContent(
+                meta = item,
+                senderAddress = item.address,
+                timestampMillis = item.timestampMillis,
+                subject = "Bank OTP",
+                bodyText = "Code482910",
+                attachments = emptyList(),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultMessageReaderSheet(
+                    item = item,
+                    content = content,
+                    isLoading = false,
+                    onDismiss = {},
+                    onUnvault = {},
+                    onMoveToTrash = {},
+                    onUserInteraction = { interactionCount++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_reader_body").performMouseInput { doubleClick(center) }
+        composeRule.waitForIdle()
+        triggerSelectionCopyShortcut(composeRule)
+
+        val clip = clipboard.primaryClip
+        assertNotNull("Selection copy must populate the system clipboard", clip)
+        assertEquals("Code482910", clip?.getItemAt(0)?.text?.toString())
+        assertTrue(
+            "Selection-copied vault text must carry EXTRA_IS_SENSITIVE on API 33+",
+            clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true,
+        )
+        assertEquals(1, interactionCount)
+
+        composeRule
+            .onNodeWithTag("vault_reader_copy_feedback")
+            .assertIsDisplayed()
+            .assertTextContains(
+                context.getString(
+                    R.string.private_vault_reader_copy_success,
+                    VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                ),
+            ).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(59))
+        assertEquals(
+            "Clipboard must not clear before 60 seconds elapse",
+            "Code482910",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(
+            "Clipboard must auto-clear after 60 seconds",
+            clipboard.hasPrimaryClip(),
+        )
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Suppress("LongMethod")
+    fun assertSelectionCopyUsesOnCopyTextInjectionAndUpdatesFeedback(
+        composeRule: ComposeContentTestRule,
+        item: MessageMetaRecord,
+    ) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard.clearPrimaryClip()
+        var interactionCount = 0
+        val copiedTexts = mutableListOf<String>()
+        var nextCopyResult: ClipboardCopyResult = ClipboardCopyResult.Copied
+
+        val content =
+            VaultArchivedMessageContent(
+                meta = item,
+                senderAddress = item.address,
+                timestampMillis = item.timestampMillis,
+                subject = null,
+                bodyText = "SecretToken99",
+                attachments = emptyList(),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultMessageReaderSheet(
+                    item = item,
+                    content = content,
+                    isLoading = false,
+                    onDismiss = {},
+                    onUnvault = {},
+                    onMoveToTrash = {},
+                    onUserInteraction = { interactionCount++ },
+                    onCopyText = { text ->
+                        copiedTexts.add(text)
+                        nextCopyResult
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_reader_body").performMouseInput { doubleClick(center) }
+        composeRule.waitForIdle()
+        triggerSelectionCopyShortcut(composeRule)
+
+        assertEquals(listOf("SecretToken99"), copiedTexts)
+        assertEquals(1, interactionCount)
+        assertFalse("Injected onCopyText must bypass base system clipboard writes", clipboard.hasPrimaryClip())
+        composeRule
+            .onNodeWithTag("vault_reader_copy_feedback")
+            .assertIsDisplayed()
+            .assertTextContains(
+                context.getString(
+                    R.string.private_vault_reader_copy_success,
+                    VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                ),
+            )
+
+        nextCopyResult = ClipboardCopyResult.Failed
+        triggerSelectionCopyShortcut(composeRule)
+
+        assertEquals(listOf("SecretToken99", "SecretToken99"), copiedTexts)
+        assertEquals(2, interactionCount)
+        composeRule
+            .onNodeWithTag("vault_reader_copy_feedback")
+            .assertIsDisplayed()
+            .assertTextContains(context.getString(R.string.private_vault_reader_copy_failed))
+    }
+
+    suspend fun assertSelectionClipboardAdapterContract() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val systemClipboard = context.getSystemService(ClipboardManager::class.java)
+        val existingEntry = ClipEntry(ClipData.newPlainText("existing", "Existing"))
+        val baseSetCalls = mutableListOf<ClipEntry?>()
+        val interceptedCopies = mutableListOf<String>()
+        val baseClipboard =
+            object : Clipboard {
+                @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+                override val nativeClipboard: ClipboardManager = systemClipboard
+
+                override suspend fun getClipEntry(): ClipEntry? = existingEntry
+
+                override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                    baseSetCalls.add(clipEntry)
+                }
+            }
+
+        val adapter =
+            SensitiveVaultSelectionClipboard(
+                baseClipboard = baseClipboard,
+                onCopySelectedText = { interceptedCopies.add(it) },
+            )
+
+        @Suppress("DEPRECATION")
+        assertEquals(systemClipboard, adapter.nativeClipboard)
+        assertEquals(existingEntry, adapter.getClipEntry())
+
+        adapter.setClipEntry(null)
+        assertEquals(1, baseSetCalls.size)
+        assertNull(baseSetCalls[0])
+        assertTrue(interceptedCopies.isEmpty())
+
+        adapter.setClipEntry(ClipEntry(ClipData.newPlainText("empty", "")))
+        adapter.setClipEntry(ClipEntry(ClipData.newPlainText("blank", "   \n\t  ")))
+        adapter.setClipEntry(
+            ClipEntry(
+                ClipData("null-item", arrayOf("text/plain"), ClipData.Item(null as CharSequence?)),
+            ),
+        )
+        assertEquals("Empty or blank ClipEntry must never reach base clipboard", 1, baseSetCalls.size)
+        assertTrue("Empty or blank ClipEntry must not trigger sensitive copy", interceptedCopies.isEmpty())
+
+        adapter.setClipEntry(ClipEntry(ClipData.newPlainText("selection", "VaultSecret123")))
+        assertEquals("Non-blank ClipEntry must not call base clipboard directly", 1, baseSetCalls.size)
+        assertEquals(listOf("VaultSecret123"), interceptedCopies)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun triggerSelectionCopyShortcut(composeRule: ComposeContentTestRule) {
+        composeRule.onNodeWithTag("vault_reader_selection_container").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            keyDown(Key.C)
+            keyUp(Key.CtrlLeft)
+            keyUp(Key.C)
+        }
+        composeRule.waitForIdle()
+    }
 }
