@@ -525,6 +525,20 @@ internal fun FinancePassbookSection(
             onDeleteManualAccount = { accountId ->
                 passbookViewModel.deleteManualAccount(accountId = accountId)
             },
+            onOpenCsvImportSheet = passbookViewModel::openCsvImportSheet,
+            onDismissCsvImportSheet = passbookViewModel::dismissCsvImportSheet,
+            onLoadCsvForImport = passbookViewModel::loadCsvForImport,
+            onUpdateCsvColumnMapping = passbookViewModel::updateCsvColumnMapping,
+            onProceedToCsvImportPreview = passbookViewModel::proceedToCsvImportPreview,
+            onReturnToCsvColumnMapping = passbookViewModel::returnToCsvColumnMapping,
+            onToggleCsvDuplicateInclusion = { lineNumber, _ ->
+                passbookViewModel.toggleCsvDuplicateInclusion(lineNumber)
+            },
+            onConfirmCsvImportCommit = passbookViewModel::confirmCsvImportCommit,
+            onUndoCsvImportBatch = passbookViewModel::undoCsvImportBatch,
+            onExportCsvStarterTemplate = passbookViewModel::exportCsvStarterTemplate,
+            onExportCsvErrorReport = passbookViewModel::exportCsvErrorReport,
+            onDismissCsvImportFeedback = passbookViewModel::dismissCsvImportFeedback,
         )
 
         val activeMode = passbookAuthMode

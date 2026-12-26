@@ -1,0 +1,340 @@
+@file:Suppress("LongMethod")
+
+package com.mysmsapp.privatesms.feature.finance
+
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
+import java.time.LocalDate
+import java.time.ZoneId
+
+class WaveN717PassbookCsvImporterEngineTest {
+    private val zoneId: ZoneId = ZoneId.of("Asia/Kolkata")
+
+    @Test
+    fun rfc4180Reader_handlesUtf8BomQuotedCommasEscapedQuotesMultilineAndLineNumbers() {
+        val csvWithBom =
+            "\uFEFFDate,Merchant,Amount,Note\r\n" +
+                "2026-03-01,\"Cafe, \"\"Blue\"\" Tokai\",-350.50,\"Line 1\nLine 2\"\r\n" +
+                "2026-03-02,Swiggy,-420.00,Dinner\n"
+
+        val records =
+            Rfc4180StreamingCsvReader.readAll(
+                ByteArrayInputStream(csvWithBom.toByteArray(StandardCharsets.UTF_8)),
+            )
+
+        assertEquals(3, records.size)
+        assertEquals(1, records[0].lineNumber)
+        assertEquals(listOf("Date", "Merchant", "Amount", "Note"), records[0].fields)
+
+        assertEquals(2, records[1].lineNumber)
+        assertEquals("Cafe, \"Blue\" Tokai", records[1].fields[1])
+        assertEquals("Line 1\nLine 2", records[1].fields[3])
+
+        // Record 3 starts on line 4 because record 2 spanned lines 2..3
+        assertEquals(4, records[2].lineNumber)
+        assertEquals("Swiggy", records[2].fields[1])
+    }
+
+    @Test
+    fun passbook16ColumnExport_autoDetectsAndRoundTripsLosslessly() {
+        val occurredAt =
+            LocalDate
+                .of(2026, 3, 14)
+                .atTime(10, 30)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val original =
+            FinancialTransaction(
+                id = "sms_txn_1",
+                sourceSmsId = "101",
+                occurredAtEpochMillis = occurredAt,
+                amountPaise = 1245_50L,
+                currencyCode = "INR",
+                direction = TransactionDirection.DEBIT,
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                accountId = "bank_hdfc_bank_1234",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                institution = "HDFC Bank",
+                last4 = "1234",
+                merchantRaw = "SWIGGY INSTAMART",
+                merchantNormalized = "swiggy instamart",
+                merchantDisplayName = "Swiggy Instamart",
+                paymentRail = PaymentRail.UPI,
+                rrn = "407312345678",
+                userOverridden = false,
+                confidence = 0.95f,
+            )
+
+        val exportedOut = ByteArrayOutputStream()
+        PassbookCsvExporter.writeTransactionsToStream(
+            transactions = listOf(original),
+            outputStream = exportedOut,
+        )
+        val csvText = exportedOut.toString(StandardCharsets.UTF_8.name())
+        val records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(csvText.toByteArray()))
+
+        val preview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "passbook_export.csv",
+                records = records,
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+
+        assertEquals(CsvImportSourcePreset.PASSBOOK_EXPORT, preview.detectedPreset)
+        assertTrue(preview.detectedPreset.autoSkipsColumnMapping)
+        assertEquals(0, preview.errors.size)
+        assertEquals(1, preview.candidates.size)
+
+        val candidate = preview.candidates.single()
+        assertEquals(1245_50L, candidate.amountPaise)
+        assertEquals(TransactionDirection.DEBIT, candidate.direction)
+        assertEquals("HDFC Bank", candidate.institution)
+        assertEquals("1234", candidate.last4)
+        assertEquals("407312345678", candidate.rrn)
+        assertEquals(PaymentRail.UPI, candidate.paymentRail)
+        assertFalse(candidate.isProbableDuplicate)
+    }
+
+    @Test
+    fun bluecoinsStandardAndAdvanced_autoDetectAndParse() {
+        val standardCsv =
+            "(1)Type,(2)Date,(3)Item or Payee,(4)Amount,(5)Parent Category,(6)Category," +
+                "(7)Account Type,(8)Account,(9)Notes,(10)Label,(11)Status,(12)Split\n" +
+                "Expense,03/15/2026,Blue Tokai,450.00,Food,Coffee,Bank,HDFC 9876,Morning brew,coffee,,\n" +
+                "Income,03/16/2026,Acme Corp,85000.00,Income,Salary,Bank,HDFC 9876,March salary,salary,,\n"
+
+        val standardPreview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "bluecoins_std.csv",
+                records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(standardCsv.toByteArray())),
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+
+        assertEquals(CsvImportSourcePreset.BLUECOINS_STANDARD, standardPreview.detectedPreset)
+        assertEquals(0, standardPreview.errors.size)
+        assertEquals(2, standardPreview.candidates.size)
+        assertEquals(TransactionDirection.DEBIT, standardPreview.candidates[0].direction)
+        assertEquals(450_00L, standardPreview.candidates[0].amountPaise)
+        assertEquals("9876", standardPreview.candidates[0].last4)
+        assertEquals(TransactionDirection.CREDIT, standardPreview.candidates[1].direction)
+        assertEquals(85000_00L, standardPreview.candidates[1].amountPaise)
+
+        val advancedCsv =
+            "(1)Type,(2)Date,(3)Time,(4)Item or Payee,(5)Amount,(6)Currency,(7)Exchange Rate," +
+                "(8)Parent Category,(9)Category,(10)Account Type,(11)Account,(12)Notes,(13)Label,(14)Status\n" +
+                "Expense,2026-03-18,14:15:00,Amazon India,-1999.00,INR,1,Shopping,Electronics,Credit Card,ICICI 4321,USB-C cable,tech,Cleared\n"
+
+        val advancedPreview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "bluecoins_adv.csv",
+                records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(advancedCsv.toByteArray())),
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+
+        assertEquals(CsvImportSourcePreset.BLUECOINS_ADVANCED, advancedPreview.detectedPreset)
+        assertEquals(0, advancedPreview.errors.size)
+        assertEquals(1, advancedPreview.candidates.size)
+        assertEquals(AccountKind.CREDIT_CARD, advancedPreview.candidates.single().accountKind)
+        assertEquals("4321", advancedPreview.candidates.single().last4)
+        assertEquals(1999_00L, advancedPreview.candidates.single().amountPaise)
+    }
+
+    @Test
+    fun customBankCsv_supportsSeparateDebitCredit_singleSigned_andInvertSignToggle() {
+        val splitCsv =
+            "Txn Date,Narration,Withdrawal Amt,Deposit Amt,Account No\n" +
+                "15/03/2026,ZOMATO ORDER,640.00,,50100123456789\n" +
+                "16/03/2026,NEFT SALARY,,50000.00,50100123456789\n"
+
+        val splitRecords = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(splitCsv.toByteArray()))
+        val splitPreview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "hdfc_statement.csv",
+                records = splitRecords,
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+
+        assertEquals(CsvImportSourcePreset.CUSTOM_CSV, splitPreview.detectedPreset)
+        assertEquals(CsvAmountMode.SEPARATE_DEBIT_CREDIT, splitPreview.mapping.amountMode)
+        assertEquals(2, splitPreview.candidates.size)
+        assertEquals(TransactionDirection.DEBIT, splitPreview.candidates[0].direction)
+        assertEquals(640_00L, splitPreview.candidates[0].amountPaise)
+        assertEquals("6789", splitPreview.candidates[0].last4)
+        assertEquals(TransactionDirection.CREDIT, splitPreview.candidates[1].direction)
+        assertEquals(50000_00L, splitPreview.candidates[1].amountPaise)
+
+        // Single signed with invertSign = true (positive = debit, negative = credit)
+        val signedCsv =
+            "Date,Description,Amount\n" +
+                "2026-03-19,Uber Trip,280.00\n" +
+                "2026-03-20,Uber Refund,-280.00\n"
+        val signedRecords = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(signedCsv.toByteArray()))
+        val basePreview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "card.csv",
+                records = signedRecords,
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+        val invertedPreview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "card.csv",
+                records = signedRecords,
+                existingTransactions = emptyList(),
+                mappingOverride = basePreview.mapping.copy(invertSign = true),
+                zoneId = zoneId,
+            )
+
+        assertEquals(TransactionDirection.DEBIT, invertedPreview.candidates[0].direction)
+        assertEquals(TransactionDirection.CREDIT, invertedPreview.candidates[1].direction)
+    }
+
+    @Test
+    fun accountMaskingAndRedaction_neverStoresFullPanOrAccountDigits() {
+        val csv =
+            "Date,Description,Amount,Account Number,Notes\n" +
+                "2026-03-21,Transfer to 4111111111119876,-1500.00,4111111111119876,Paid from acct 123456789012\n"
+
+        val preview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "sensitive.csv",
+                records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(csv.toByteArray())),
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+
+        assertEquals(1, preview.candidates.size)
+        val candidate = preview.candidates.single()
+        assertEquals("9876", candidate.last4)
+        assertFalse(candidate.merchantRaw.contains("411111111111"))
+        assertFalse(candidate.merchantDisplayName.contains("411111111111"))
+        assertFalse((candidate.note ?: "").contains("123456789012"))
+    }
+
+    @Test
+    fun duplicateDetection_matchesSmsPriorImportRrnAndIntraFile_andExcludesByDefault() {
+        val dayMillis =
+            LocalDate
+                .of(2026, 3, 15)
+                .atTime(12, 0)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+
+        val existingSmsTxn =
+            FinancialTransaction(
+                id = "sms_1",
+                sourceSmsId = "sms_meta_1",
+                occurredAtEpochMillis = dayMillis,
+                amountPaise = 499_00L,
+                currencyCode = "INR",
+                direction = TransactionDirection.DEBIT,
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                accountId = "bank_hdfc_1234",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                institution = "HDFC",
+                last4 = "1234",
+                merchantRaw = "SWIGGY",
+                merchantNormalized = "swiggy",
+                merchantDisplayName = "Swiggy",
+                paymentRail = PaymentRail.UPI,
+                rrn = "555500001111",
+                userOverridden = false,
+                confidence = 0.9f,
+            )
+        val existingImportedTxn =
+            existingSmsTxn.copy(
+                id = "${IMPORTED_CSV_ID_PREFIX}batch1:2",
+                sourceSmsId = "${IMPORTED_CSV_ID_PREFIX}batch1:2",
+                amountPaise = 999_00L,
+                merchantRaw = "AMAZON",
+                merchantNormalized = "amazon",
+                merchantDisplayName = "Amazon",
+                rrn = null,
+            )
+
+        val csv =
+            "Date,Merchant,Amount,Account,RRN\n" +
+                "2026-03-15,Swiggy,-499.00,HDFC 1234,555500001111\n" +
+                "2026-03-15,Swiggy,-499.00,HDFC 1234,\n" +
+                "2026-03-15,Amazon,-999.00,HDFC 1234,\n" +
+                "2026-03-16,Zomato,-300.00,HDFC 1234,\n" +
+                "2026-03-16,Zomato,-300.00,HDFC 1234,\n"
+
+        val preview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "dups.csv",
+                records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(csv.toByteArray())),
+                existingTransactions = listOf(existingSmsTxn, existingImportedTxn),
+                zoneId = zoneId,
+            )
+
+        assertEquals(5, preview.candidates.size)
+        assertEquals(CsvDuplicateMatchReason.RRN_MATCH, preview.candidates[0].duplicateReason)
+        assertFalse(preview.candidates[0].includeInImport)
+        assertEquals(CsvDuplicateMatchReason.SMS_OVERLAP, preview.candidates[1].duplicateReason)
+        assertFalse(preview.candidates[1].includeInImport)
+        assertEquals(CsvDuplicateMatchReason.PREVIOUS_IMPORT_OVERLAP, preview.candidates[2].duplicateReason)
+        assertFalse(preview.candidates[2].includeInImport)
+        assertNull(preview.candidates[3].duplicateReason)
+        assertTrue(preview.candidates[3].includeInImport)
+        assertEquals(CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE, preview.candidates[4].duplicateReason)
+        assertFalse(preview.candidates[4].includeInImport)
+        assertEquals(1, preview.selectedToImportCount)
+        assertEquals(4, preview.probableDuplicateCount)
+    }
+
+    @Test
+    fun partialSuccessValidation_andCsvSanitizerOnTemplateAndErrorReport() {
+        val csv =
+            "Date,Merchant,Amount\n" +
+                "2026-03-10,Valid Store,-250.00\n" +
+                "NOT-A-DATE,=cmd|'/C calc'!A0,-100.00\n" +
+                "2026-03-11,Zero Amount,0.00\n"
+
+        val preview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "partial.csv",
+                records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(csv.toByteArray())),
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+
+        assertEquals(1, preview.candidates.size)
+        assertEquals(2, preview.errors.size)
+        assertEquals(3, preview.errors[0].lineNumber)
+        assertEquals(4, preview.errors[1].lineNumber)
+
+        val errorCsvOut = ByteArrayOutputStream()
+        val errorRowsWritten = PassbookCsvImportEngine.writeErrorReportToStream(preview.errors, errorCsvOut)
+        assertEquals(2, errorRowsWritten)
+        val errorCsvText = errorCsvOut.toString(StandardCharsets.UTF_8.name())
+        assertTrue(errorCsvText.startsWith(PassbookCsvImportEngine.ERROR_REPORT_HEADER))
+        // Raw row with formula payload must be neutralized with leading quote via CsvSanitizer
+        assertFalse(errorCsvText.contains("\n3,Invalid or missing date,=cmd"))
+
+        val templateOut = ByteArrayOutputStream()
+        val sampleRowsWritten = PassbookCsvImportEngine.writeStarterTemplateToStream(templateOut)
+        assertTrue(sampleRowsWritten >= 2)
+        val templateText = templateOut.toString(StandardCharsets.UTF_8.name())
+        assertNotNull(templateText)
+        assertTrue(templateText.startsWith(PassbookCsvExporter.CSV_HEADER))
+    }
+}

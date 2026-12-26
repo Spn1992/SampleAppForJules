@@ -8,6 +8,7 @@
     <string name="blocking_tab_rules">Block rules</string>
     <string name="blocking_add_rule_cd">Add block rule</string>
     <string name="blocking_dismiss">Dismiss</string>
+    <string name="blocking_undo">Undo</string>
     <string name="blocking_loading_quarantined">Loading quarantined messages…</string>
     <string name="blocking_retry">Retry</string>
     <string name="blocking_empty_quarantined_title">No quarantined messages</string>
@@ -24,6 +25,8 @@
     <string name="blocking_delete_quarantined_cd_format">Delete quarantined message from %1$s</string>
     <string name="blocking_restore_to_inbox">Restore to inbox</string>
     <string name="blocking_block_sender">Block sender</string>
+    <string name="blocking_block_sender_in_progress">Blocking…</string>
+    <string name="blocking_review_sender_already_blocked">Sender is already blocked</string>
     <string name="blocking_report_1909">Report 1909</string>
     <string name="blocking_delete">Delete</string>
     <string name="blocking_close">Close</string>
@@ -122,6 +125,12 @@
     <string name="blocking_status_sender_already_blocked">%1$s is already blocked.</string>
     <string name="blocking_status_sender_block_invalid">Could not block sender because the address is unavailable.</string>
     <string name="blocking_error_block_sender">Could not block sender. Please try again.</string>
+    <string name="blocking_status_sender_block_undone">Undid block for %1$s.</string>
+    <plurals name="blocking_status_bulk_senders_block_undone">
+        <item quantity="one">Undid block for %1$d sender.</item>
+        <item quantity="other">Undid block for %1$d senders.</item>
+    </plurals>
+    <string name="blocking_error_undo_sender_block">Could not undo sender block. Please try again.</string>
     <string name="blocking_error_delete_quarantined">Could not remove quarantined message. Make sure this app is your default SMS app and try again.</string>
     <string name="blocking_error_rule_value_empty">Enter a value to block.</string>
     <string name="blocking_error_keyword_min_length">Keyword must be at least 2 characters.</string>
@@ -229,8 +238,21 @@
         <item quantity="one">Blocked %1$d sender.</item>
         <item quantity="other">Blocked %1$d senders.</item>
     </plurals>
+    <plurals name="blocking_count_senders_blocked">
+        <item quantity="one">Blocked %1$d sender</item>
+        <item quantity="other">Blocked %1$d senders</item>
+    </plurals>
+    <plurals name="blocking_count_senders_already_blocked">
+        <item quantity="one">%1$d already blocked</item>
+        <item quantity="other">%1$d already blocked</item>
+    </plurals>
+    <plurals name="blocking_count_senders_already_blocked_full">
+        <item quantity="one">%1$d sender already blocked</item>
+        <item quantity="other">%1$d senders already blocked</item>
+    </plurals>
+    <string name="blocking_status_bulk_senders_mixed_format">%1$s (%2$s).</string>
+    <string name="blocking_status_bulk_senders_already_and_invalid_format">%1$s, %2$s.</string>
     <string name="blocking_status_bulk_senders_already_blocked">All selected senders are already blocked.</string>
-    <string name="blocking_status_bulk_senders_already_blocked_or_invalid">Selected senders are already blocked or unavailable.</string>
     <string name="blocking_status_bulk_senders_invalid">No valid sender addresses to block.</string>
     <string name="blocking_error_bulk_block_senders">Could not block selected senders. Please try again.</string>
     <plurals name="blocking_status_bulk_moved_to_bin">
