@@ -9,6 +9,9 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 private const val STARRED_DELETE_CHUNK_SIZE = 500
 
@@ -30,12 +33,45 @@ data class StarredMessageEntity(
 )
 
 @Dao
+@Suppress("TooManyFunctions")
 interface StarredMessageDao {
     @Query("SELECT message_id FROM starred_messages ORDER BY starred_at_epoch_millis DESC")
     fun observeStarredMessageIds(): Flow<List<String>>
 
     @Query("SELECT message_id FROM starred_messages ORDER BY starred_at_epoch_millis DESC")
     suspend fun getStarredMessageIds(): List<String>
+
+    @Query("SELECT message_id FROM starred_messages WHERE message_id IN (:messageIds)")
+    fun observeStarredMessageIdsChunk(messageIds: List<String>): Flow<List<String>>
+
+    @Query("SELECT message_id FROM starred_messages WHERE message_id IN (:messageIds)")
+    suspend fun getStarredMessageIdsChunk(messageIds: List<String>): List<String>
+
+    fun observeStarredMessageIdsFor(messageIds: Collection<String>): Flow<Set<String>> {
+        val distinctIds = messageIds.distinct()
+        if (distinctIds.isEmpty()) return flowOf(emptySet())
+        val chunks = distinctIds.chunked(STARRED_DELETE_CHUNK_SIZE)
+        if (chunks.size == 1) {
+            return observeStarredMessageIdsChunk(chunks.first()).map { it.toSet() }
+        }
+        return combine(chunks.map(::observeStarredMessageIdsChunk)) { chunkResults ->
+            buildSet {
+                for (chunkIds in chunkResults) {
+                    addAll(chunkIds)
+                }
+            }
+        }
+    }
+
+    suspend fun getStarredMessageIdsFor(messageIds: Collection<String>): Set<String> {
+        val distinctIds = messageIds.distinct()
+        if (distinctIds.isEmpty()) return emptySet()
+        return buildSet {
+            for (chunk in distinctIds.chunked(STARRED_DELETE_CHUNK_SIZE)) {
+                addAll(getStarredMessageIdsChunk(chunk))
+            }
+        }
+    }
 
     @Query("SELECT EXISTS(SELECT 1 FROM starred_messages WHERE message_id = :messageId)")
     suspend fun isStarred(messageId: String): Boolean

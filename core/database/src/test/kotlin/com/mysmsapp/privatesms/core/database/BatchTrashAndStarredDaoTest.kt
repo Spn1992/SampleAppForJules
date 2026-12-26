@@ -6,6 +6,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -60,6 +64,84 @@ class BatchTrashAndStarredDaoTest {
             assertEquals(70, remaining.size)
             assertTrue((551..620).all { "sms:$it" in remaining })
             assertTrue((1..550).none { "sms:$it" in remaining })
+        }
+
+    @Test
+    fun `StarredMessageDao scoped helpers return empty immediately on empty input`() =
+        runTest {
+            val starredDao = db.starredMessageDao()
+            starredDao.star(StarredMessageEntity("sms:1", 1_765_600_000_000L))
+
+            assertTrue(starredDao.getStarredMessageIdsFor(emptyList()).isEmpty())
+            assertTrue(starredDao.observeStarredMessageIdsFor(emptyList()).first().isEmpty())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `StarredMessageDao scoped helpers filter to requested IDs and react to in-scope updates`() =
+        runTest {
+            val starredDao = db.starredMessageDao()
+            val now = 1_765_600_000_000L
+            starredDao.starAll(
+                listOf(
+                    StarredMessageEntity("sms:10", now + 1),
+                    StarredMessageEntity("sms:99", now + 2),
+                ),
+            )
+
+            val scopedIds = listOf("sms:10", "sms:11", "sms:10")
+            assertEquals(setOf("sms:10"), starredDao.getStarredMessageIdsFor(scopedIds))
+
+            val emissions = mutableListOf<Set<String>>()
+            val collectJob =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    starredDao.observeStarredMessageIdsFor(scopedIds).collect { emissions += it }
+                }
+
+            assertEquals(setOf("sms:10"), emissions.last())
+
+            starredDao.star(StarredMessageEntity("sms:11", now + 3))
+            assertEquals(setOf("sms:10", "sms:11"), emissions.last())
+
+            starredDao.unstar("sms:10")
+            assertEquals(setOf("sms:11"), emissions.last())
+            collectJob.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `StarredMessageDao scoped helpers handle over 500 IDs across chunks with duplicates`() =
+        runTest {
+            val starredDao = db.starredMessageDao()
+            val now = 1_765_600_000_000L
+            starredDao.starAll(
+                listOf(
+                    StarredMessageEntity("sms:1", now + 1),
+                    StarredMessageEntity("sms:250", now + 2),
+                    StarredMessageEntity("sms:501", now + 3),
+                    StarredMessageEntity("sms:610", now + 4),
+                    StarredMessageEntity("sms:999", now + 5),
+                ),
+            )
+
+            val requestedIds = (1..610).map { "sms:$it" } + listOf("sms:1", "sms:501")
+            val expectedInitial = setOf("sms:1", "sms:250", "sms:501", "sms:610")
+
+            assertEquals(expectedInitial, starredDao.getStarredMessageIdsFor(requestedIds))
+
+            val emissions = mutableListOf<Set<String>>()
+            val collectJob =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    starredDao.observeStarredMessageIdsFor(requestedIds).collect { emissions += it }
+                }
+
+            assertEquals(expectedInitial, emissions.last())
+
+            // Star an ID in the second chunk (>500) and unstar one in the first chunk
+            starredDao.star(StarredMessageEntity("sms:555", now + 6))
+            starredDao.unstar("sms:1")
+            assertEquals(setOf("sms:250", "sms:501", "sms:555", "sms:610"), emissions.last())
+            collectJob.cancel()
         }
 
     @Test

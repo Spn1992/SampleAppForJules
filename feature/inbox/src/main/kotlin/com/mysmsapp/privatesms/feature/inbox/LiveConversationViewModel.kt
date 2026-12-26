@@ -135,6 +135,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -145,6 +146,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -431,7 +433,17 @@ class LiveConversationViewModel(
     private var signatureOverrideSaveGeneration: Long = 0L
     private var persistedThreadSubscriptionId: Int? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
+    private val loadedCanonicalMessageIds = MutableStateFlow<Set<String>>(emptySet())
     private var loadedThreadRecords: List<ThreadSmsRecord> = emptyList()
+        set(value) {
+            field = value
+            loadedCanonicalMessageIds.value =
+                if (value.isEmpty()) {
+                    emptySet()
+                } else {
+                    value.mapTo(HashSet(value.size)) { it.stableMessageId }
+                }
+        }
     private var hasMoreOlderMessages: Boolean = false
     private var isLoadingOlderMessages: Boolean = false
     private var pendingJumpTarget: PendingJumpTarget? = null
@@ -911,7 +923,7 @@ class LiveConversationViewModel(
         initialBindCompleted = false
         resetStateForConversationBind(normalized = normalized, normalizedHighlight = normalizedHighlight)
         refreshSimAndRoleStateInternal(expectedGeneration = generation)
-        observeStarredMessages()
+        observeStarredMessages(expectedGeneration = generation)
 
         observeJob =
             viewModelScope.launch {
@@ -1016,6 +1028,7 @@ class LiveConversationViewModel(
         cachedThreadArchived = false
     }
 
+    @Suppress("LongMethod")
     private fun buildInitialConversationUiState(
         current: ConversationMoveUiState,
         initialHeaderDisplay: String,
@@ -1076,6 +1089,7 @@ class LiveConversationViewModel(
             activeUnansweredNudge = null,
             customGroupName = null,
             pinnedMessage = null,
+            starredMessageIds = emptySet(),
             dateJumpStatusMessage = null,
             isDateJumpLoadCapped = false,
             highlightJumpNonce = 0,
@@ -1281,19 +1295,22 @@ class LiveConversationViewModel(
         }
     }
 
-    private fun observeStarredMessages() {
-        starredMessageDao?.let { dao ->
-            starredObserveJob =
-                viewModelScope.launch {
-                    dao
-                        .observeStarredMessageIds()
-                        .map { it.toSet() }
-                        .distinctUntilChanged()
-                        .collect { starredIds ->
-                            _uiState.update { it.copy(starredMessageIds = starredIds) }
-                        }
-                }
-        }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeStarredMessages(expectedGeneration: Long) {
+        val dao = starredMessageDao ?: return
+        starredObserveJob?.cancel()
+        starredObserveJob =
+            viewModelScope.launch {
+                loadedCanonicalMessageIds
+                    .flatMapLatest { messageIds ->
+                        dao.observeStarredMessageIdsFor(messageIds)
+                    }.flowOn(ioDispatcher)
+                    .distinctUntilChanged()
+                    .collect { starredIds ->
+                        if (bindGeneration.get() != expectedGeneration) return@collect
+                        _uiState.update { it.copy(starredMessageIds = starredIds) }
+                    }
+            }
     }
 
     private fun observePinnedMessage(
@@ -6176,9 +6193,17 @@ class LiveConversationViewModel(
                                     ).records
                             }.onFailure { if (it is CancellationException) throw it }.getOrDefault(fallbackRecords)
                         if (bindGeneration.get() != expectedGeneration) return@withContext null
+                        val resolvedStarredIds =
+                            starredMessageDao?.let { dao ->
+                                runCatching {
+                                    dao.getStarredMessageIdsFor(allRecords.map { it.stableMessageId })
+                                }.onFailure { if (it is CancellationException) throw it }
+                                    .getOrDefault(extractionFlags.starredMessageIds)
+                            } ?: extractionFlags.starredMessageIds
+                        if (bindGeneration.get() != expectedGeneration) return@withContext null
                         extractAndSeedThreadGalleryContent(
                             allRecords = allRecords,
-                            flags = extractionFlags,
+                            flags = extractionFlags.copy(starredMessageIds = resolvedStarredIds),
                         )
                     } ?: return@launch
                 applySeededThreadGalleryContent(expectedGeneration, seeded)

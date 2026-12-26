@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Looper
 import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import androidx.test.core.app.ApplicationProvider
@@ -14,6 +15,7 @@ import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
+import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -27,9 +29,15 @@ import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,10 +47,14 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class LiveConversationDraftAndStarTest {
     private lateinit var context: Context
     private lateinit var db: PrivateSmsDatabase
@@ -732,6 +744,310 @@ class LiveConversationDraftAndStarTest {
             assertFalse(vm.uiState.value.isSendingReply)
         }
 
+    @Test
+    fun `observeStarredMessages scopes to active thread and ignores stars in unrelated threads`() =
+        runBlocking {
+            val now = 1_765_600_000_000L
+            db.starredMessageDao().starAll(
+                listOf(
+                    StarredMessageEntity("sms:101", now + 1),
+                    StarredMessageEntity("sms:901", now + 2),
+                ),
+            )
+            val repo =
+                MultiThreadTelephonyRepository(
+                    recordsByThread =
+                        mapOf(
+                            42L to
+                                listOf(
+                                    testSmsRecord(101L, 42L, "+919820144120", subId = 1),
+                                    testSmsRecord(102L, 42L, "+919820144120", subId = 1),
+                                ),
+                            99L to
+                                listOf(
+                                    testSmsRecord(901L, 99L, "+919820144999", subId = 1),
+                                    testSmsRecord(902L, 99L, "+919820144999", subId = 1),
+                                ),
+                        ),
+                )
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = repo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = db.starredMessageDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+            assertEquals(setOf("sms:101"), vm.uiState.value.starredMessageIds)
+
+            val uiEmissions = mutableListOf<ConversationMoveUiState>()
+            val collectJob =
+                launch(Dispatchers.Unconfined) {
+                    vm.uiState.collect { uiEmissions += it }
+                }
+            val emissionsAfterBind = uiEmissions.size
+
+            // Starring and unstarring in another thread must NOT emit a new UI state
+            db.starredMessageDao().star(StarredMessageEntity("sms:902", now + 3))
+            db.starredMessageDao().unstar("sms:901")
+            assertEquals(emissionsAfterBind, uiEmissions.size)
+            assertEquals(setOf("sms:101"), vm.uiState.value.starredMessageIds)
+
+            // Starring in the active thread DOES update starredMessageIds
+            db.starredMessageDao().star(StarredMessageEntity("sms:102", now + 4))
+            assertEquals(setOf("sms:101", "sms:102"), vm.uiState.value.starredMessageIds)
+            assertTrue(uiEmissions.size > emissionsAfterBind)
+            collectJob.cancel()
+        }
+
+    @Test
+    fun `loading older pages expands scoped starred observation to newly loaded messages`() =
+        runBlocking {
+            val now = 1_765_600_000_000L
+            db.starredMessageDao().star(StarredMessageEntity("sms:101", now))
+            val repo =
+                MultiThreadTelephonyRepository(
+                    recordsByThread =
+                        mapOf(
+                            42L to
+                                listOf(
+                                    testSmsRecord(101L, 42L, "+919820144120", subId = 1),
+                                    testSmsRecord(102L, 42L, "+919820144120", subId = 1),
+                                    testSmsRecord(103L, 42L, "+919820144120", subId = 1),
+                                ),
+                        ),
+                )
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = repo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = db.starredMessageDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                    initialPageSize = 2,
+                )
+
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+            assertTrue(vm.uiState.value.hasMoreOlderMessages)
+            assertTrue(
+                vm.uiState.value.starredMessageIds
+                    .isEmpty(),
+            )
+
+            vm.loadOlderMessages()
+            assertFalse(vm.uiState.value.hasMoreOlderMessages)
+            assertEquals(setOf("sms:101"), vm.uiState.value.starredMessageIds)
+        }
+
+    @Test
+    fun `switching threads resets starredMessageIds and drops stale emissions via bindGeneration guard`() =
+        runBlocking {
+            val thread1Flow = MutableSharedFlow<Set<String>>(replay = 1)
+            val thread2Flow = MutableSharedFlow<Set<String>>(replay = 1)
+            val controlledDao =
+                ControlledStarredMessageDao(
+                    delegate = db.starredMessageDao(),
+                    flowsByFirstId =
+                        mapOf(
+                            "sms:101" to thread1Flow,
+                            "sms:201" to thread2Flow,
+                        ),
+                )
+            val repo =
+                MultiThreadTelephonyRepository(
+                    recordsByThread =
+                        mapOf(
+                            10L to listOf(testSmsRecord(101L, 10L, "+919820144110", subId = 1)),
+                            20L to listOf(testSmsRecord(201L, 20L, "+919820144120", subId = 1)),
+                        ),
+                )
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = repo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = controlledDao,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+
+            vm.bindConversation(senderAddress = "+919820144110", threadId = 10L)
+            thread1Flow.emit(setOf("sms:101"))
+            assertEquals(setOf("sms:101"), vm.uiState.value.starredMessageIds)
+
+            // Switch to thread 20 before thread2Flow emits -> starredMessageIds must be cleared immediately
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 20L)
+            assertTrue(
+                vm.uiState.value.starredMessageIds
+                    .isEmpty(),
+            )
+
+            // Stale emission on thread 1's flow must NOT overwrite thread 2's state
+            thread1Flow.emit(setOf("sms:101"))
+            assertTrue(
+                vm.uiState.value.starredMessageIds
+                    .isEmpty(),
+            )
+
+            // Active thread 2 emission updates state
+            thread2Flow.emit(setOf("sms:201"))
+            assertEquals(setOf("sms:201"), vm.uiState.value.starredMessageIds)
+        }
+
+    @Test
+    fun `loadUncachedThreadGallery resolves older unpaged starred IDs via getStarredMessageIdsFor`() =
+        runBlocking {
+            val now = 1_765_600_000_000L
+            db.starredMessageDao().starAll(
+                listOf(
+                    StarredMessageEntity("sms:101", now + 1),
+                    StarredMessageEntity("sms:103", now + 2),
+                ),
+            )
+            val repo =
+                MultiThreadTelephonyRepository(
+                    recordsByThread =
+                        mapOf(
+                            42L to
+                                listOf(
+                                    testSmsRecord(101L, 42L, "+919820144120", subId = 1),
+                                    testSmsRecord(102L, 42L, "+919820144120", subId = 1),
+                                    testSmsRecord(103L, 42L, "+919820144120", subId = 1),
+                                ),
+                        ),
+                )
+            val countingStarDao = CountingStarredMessageDao(db.starredMessageDao())
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = repo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = countingStarDao,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                    initialPageSize = 2,
+                )
+
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+            assertTrue(vm.uiState.value.hasMoreOlderMessages)
+            assertEquals(setOf("sms:103"), vm.uiState.value.starredMessageIds)
+
+            vm.openThreadGallery()
+
+            assertEquals(1, countingStarDao.getStarredMessageIdsForCalls)
+            val galleryStarredIds =
+                vm.uiState.value.threadGalleryContent.starred
+                    .map { it.messageId }
+                    .toSet()
+            assertEquals(setOf("sms:101", "sms:103"), galleryStarredIds)
+        }
+
+    @Test
+    fun `observeStarredMessages and loadUncachedThreadGallery execute DAO queries on ioDispatcher`() =
+        runBlocking {
+            val now = 1_765_600_000_000L
+            db.starredMessageDao().starAll(
+                listOf(
+                    StarredMessageEntity("sms:101", now + 1),
+                    StarredMessageEntity("sms:103", now + 2),
+                ),
+            )
+            val ioExecutor =
+                Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "test-starred-io-thread")
+                }
+            val testIoDispatcher = ioExecutor.asCoroutineDispatcher()
+            try {
+                val repo =
+                    MultiThreadTelephonyRepository(
+                        recordsByThread =
+                            mapOf(
+                                42L to
+                                    listOf(
+                                        testSmsRecord(101L, 42L, "+919820144120", subId = 1),
+                                        testSmsRecord(102L, 42L, "+919820144120", subId = 1),
+                                        testSmsRecord(103L, 42L, "+919820144120", subId = 1),
+                                    ),
+                            ),
+                    )
+                val recordingDao = ThreadRecordingStarredMessageDao(db.starredMessageDao())
+                val vm =
+                    createStarredTestViewModel(
+                        repo = repo,
+                        starredDao = recordingDao,
+                        ioDispatcher = testIoDispatcher,
+                        initialPageSize = 2,
+                    )
+
+                vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+                awaitUntilOnMainLooper { vm.uiState.value.starredMessageIds == setOf("sms:103") }
+                assertTrue(
+                    "Expected observeStarredMessageIdsFor to run on ioDispatcher, got: ${recordingDao.observeThreadNames}",
+                    recordingDao.observeThreadNames.isNotEmpty() &&
+                        recordingDao.observeThreadNames.all { it.startsWith("test-starred-io-thread") },
+                )
+
+                vm.openThreadGallery()
+                awaitUntilOnMainLooper {
+                    !vm.uiState.value.isThreadGalleryLoading &&
+                        vm.uiState.value.threadGalleryContent.starred.size >= 2
+                }
+                assertTrue(
+                    "Expected getStarredMessageIdsFor to run on ioDispatcher, got: ${recordingDao.getThreadNames}",
+                    recordingDao.getThreadNames.isNotEmpty() &&
+                        recordingDao.getThreadNames.all { it.startsWith("test-starred-io-thread") },
+                )
+            } finally {
+                testIoDispatcher.close()
+                ioExecutor.shutdownNow()
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
+
+    private suspend fun awaitUntilOnMainLooper(condition: () -> Boolean) {
+        withTimeout(5_000L) {
+            while (!condition()) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(10L)
+            }
+        }
+    }
+
+    private fun createStarredTestViewModel(
+        repo: TelephonyThreadRepository,
+        starredDao: StarredMessageDao,
+        ioDispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        initialPageSize: Int = TelephonyThreadRepository.DEFAULT_THREAD_PAGE_SIZE,
+    ): LiveConversationViewModel =
+        LiveConversationViewModel(
+            scopedInboxRepository = scopedRepository,
+            offlinePassbookRepository = offlinePassbookRepository,
+            telephonyThreadRepository = repo,
+            outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+            smsRoleController = fakeRoleController(held = true),
+            appMetadataDao = db.appMetadataDao(),
+            starredMessageDao = starredDao,
+            ioDispatcher = ioDispatcher,
+            draftSaveDebounceMs = 0L,
+            initialPageSize = initialPageSize,
+        )
+
     private fun testMmsRecord(
         providerId: Long,
         threadId: Long,
@@ -890,10 +1206,12 @@ class LiveConversationDraftAndStarTest {
     ) : StarredMessageDao by delegate {
         var singleUnstarCalls: Int = 0
         var batchUnstarAllCalls: Int = 0
+        var getStarredMessageIdsForCalls: Int = 0
 
         fun resetCounts() {
             singleUnstarCalls = 0
             batchUnstarAllCalls = 0
+            getStarredMessageIdsForCalls = 0
         }
 
         override suspend fun unstar(messageId: String) {
@@ -904,6 +1222,40 @@ class LiveConversationDraftAndStarTest {
         override suspend fun unstarAll(messageIds: List<String>) {
             batchUnstarAllCalls++
             delegate.unstarAll(messageIds)
+        }
+
+        override suspend fun getStarredMessageIdsFor(messageIds: Collection<String>): Set<String> {
+            getStarredMessageIdsForCalls++
+            return delegate.getStarredMessageIdsFor(messageIds)
+        }
+    }
+
+    private class ControlledStarredMessageDao(
+        private val delegate: StarredMessageDao,
+        private val flowsByFirstId: Map<String, Flow<Set<String>>>,
+    ) : StarredMessageDao by delegate {
+        override fun observeStarredMessageIdsFor(messageIds: Collection<String>): Flow<Set<String>> {
+            val matchedFlow = messageIds.firstNotNullOfOrNull { flowsByFirstId[it] }
+            return matchedFlow ?: delegate.observeStarredMessageIdsFor(messageIds)
+        }
+    }
+
+    private class ThreadRecordingStarredMessageDao(
+        private val delegate: StarredMessageDao,
+    ) : StarredMessageDao by delegate {
+        val observeThreadNames = CopyOnWriteArrayList<String>()
+        val getThreadNames = CopyOnWriteArrayList<String>()
+
+        override fun observeStarredMessageIdsFor(messageIds: Collection<String>): Flow<Set<String>> =
+            delegate.observeStarredMessageIdsFor(messageIds).onStart {
+                if (messageIds.isNotEmpty()) {
+                    observeThreadNames += Thread.currentThread().name
+                }
+            }
+
+        override suspend fun getStarredMessageIdsFor(messageIds: Collection<String>): Set<String> {
+            getThreadNames += Thread.currentThread().name
+            return delegate.getStarredMessageIdsFor(messageIds)
         }
     }
 }
