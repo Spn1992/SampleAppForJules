@@ -80,6 +80,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.DefaultSystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.FailedThreadMessageRef
 import com.mysmsapp.privatesms.core.telephony.MessageDeletionCleanupCoordinator
 import com.mysmsapp.privatesms.core.telephony.OutboundDeliveryState
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
@@ -364,6 +365,7 @@ class LiveConversationViewModel(
     private val galleryPartSizeCache = LruCache<String, Long>(MAX_GALLERY_PART_SIZE_CACHE_ENTRIES)
     private var threadSearchJob: Job? = null
     private var searchJumpJob: Job? = null
+    private var batchRetryJob: Job? = null
 
     private data class PendingDelayedReplyPayload(
         val recipient: String,
@@ -381,6 +383,10 @@ class LiveConversationViewModel(
 
     private sealed interface PendingJumpTarget {
         data class PinnedMessage(
+            val targetId: String,
+        ) : PendingJumpTarget
+
+        data class FailedMessage(
             val targetId: String,
         ) : PendingJumpTarget
 
@@ -547,6 +553,8 @@ class LiveConversationViewModel(
             onDismissQuickReplyError = { onDismissQuickReplyError() },
             onSelectConversationSignatureOverride = { override -> setConversationSignatureOverride(override) },
             onMarkThreadAsUnread = { markBoundThreadAsUnread() },
+            onViewFailedMessage = { jumpToNextFailedMessage() },
+            onRetryAllFailedMessages = { retryAllFailedMessages() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -986,6 +994,7 @@ class LiveConversationViewModel(
         gallerySizeEnrichmentJob?.cancel()
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
+        batchRetryJob?.cancel()
         flushPendingDelayedSendOnExit()
     }
 
@@ -1096,6 +1105,7 @@ class LiveConversationViewModel(
             dateJumpStatusMessage = null,
             isDateJumpLoadCapped = false,
             highlightJumpNonce = 0,
+            failedSendSummary = FailedSendSummaryUiState(),
         )
 
     private suspend fun runInitialThreadBind(
@@ -1189,16 +1199,25 @@ class LiveConversationViewModel(
                         pageSize = initialPageSize,
                     )
                 }
+            val failedMessagesDeferred =
+                async {
+                    telephonyThreadRepository.loadFailedMessagesForThread(
+                        threadId = resolvedThreadId,
+                        fallbackAddress = normalized,
+                    )
+                }
 
             val loadedPersistedSubId = persistedSimDeferred.await()
             if (bindGeneration.get() != generation) {
                 initialPageDeferred.cancel()
+                failedMessagesDeferred.cancel()
                 signatureDeferred.cancel()
                 return@coroutineScope null
             }
             persistedThreadSubscriptionId = loadedPersistedSubId
 
             val initialPage = initialPageDeferred.await()
+            val failedRefs = failedMessagesDeferred.await()
             if (bindGeneration.get() != generation) {
                 signatureDeferred.cancel()
                 return@coroutineScope null
@@ -1209,6 +1228,7 @@ class LiveConversationViewModel(
                 threadId = resolvedThreadId,
                 preserveOlderPages = false,
                 expectedGeneration = generation,
+                failedRefs = failedRefs,
             )
             if (bindGeneration.get() != generation) {
                 signatureDeferred.cancel()
@@ -1652,6 +1672,12 @@ class LiveConversationViewModel(
                     updatedRecords = loadedThreadRecords,
                     wasCapped = hasMoreOlder,
                 )
+            is PendingJumpTarget.FailedMessage ->
+                applyFailedMessageJumpLoadResult(
+                    targetId = target.targetId,
+                    updatedRecords = loadedThreadRecords,
+                    wasCapped = hasMoreOlder,
+                )
             is PendingJumpTarget.Date ->
                 applyDateJumpResult(
                     epochDay = target.epochDay,
@@ -1792,6 +1818,7 @@ class LiveConversationViewModel(
                 isInitialLoading = false,
                 selectedMessageIds = emptySet(),
                 pendingUndoAction = null,
+                failedSendSummary = FailedSendSummaryUiState(),
             )
         }
     }
@@ -1802,13 +1829,26 @@ class LiveConversationViewModel(
         preserveOlderPages: Boolean = false,
         expectedGeneration: Long = bindGeneration.get(),
     ): Boolean {
-        val page =
-            telephonyThreadRepository.loadMessagesPageForThread(
-                threadId = threadId,
-                fallbackAddress = senderAddress,
-                beforeTimestampEpochMs = null,
-                pageSize = initialPageSize,
-            )
+        val (page, failedRefs) =
+            coroutineScope {
+                val pageDeferred =
+                    async {
+                        telephonyThreadRepository.loadMessagesPageForThread(
+                            threadId = threadId,
+                            fallbackAddress = senderAddress,
+                            beforeTimestampEpochMs = null,
+                            pageSize = initialPageSize,
+                        )
+                    }
+                val failedDeferred =
+                    async {
+                        telephonyThreadRepository.loadFailedMessagesForThread(
+                            threadId = threadId,
+                            fallbackAddress = senderAddress,
+                        )
+                    }
+                pageDeferred.await() to failedDeferred.await()
+            }
         if (bindGeneration.get() != expectedGeneration) {
             return false
         }
@@ -1818,6 +1858,7 @@ class LiveConversationViewModel(
             threadId = threadId,
             preserveOlderPages = preserveOlderPages,
             expectedGeneration = expectedGeneration,
+            failedRefs = failedRefs,
         )
     }
 
@@ -1827,6 +1868,7 @@ class LiveConversationViewModel(
         threadId: Long,
         preserveOlderPages: Boolean,
         expectedGeneration: Long,
+        failedRefs: List<FailedThreadMessageRef>? = null,
     ): Boolean {
         if (bindGeneration.get() != expectedGeneration) {
             return false
@@ -1865,6 +1907,9 @@ class LiveConversationViewModel(
             isLoadingOlder = isLoadingOlderMessages,
             expectedGeneration = expectedGeneration,
         )
+        if (failedRefs != null) {
+            applyFailedMessageRefs(failedRefs, expectedGeneration)
+        }
         val latestTimestampMs = nextRecords.maxOfOrNull { it.timestampEpochMs } ?: 0L
         if (latestTimestampMs > 0L) {
             autoUnarchiveThreadIfNewActivity(
@@ -4425,6 +4470,143 @@ class LiveConversationViewModel(
         }
     }
 
+    private fun applyFailedMessageRefs(
+        failedRefs: List<FailedThreadMessageRef>,
+        expectedGeneration: Long,
+    ) {
+        if (bindGeneration.get() != expectedGeneration) return
+        val entries =
+            failedRefs.map { ref ->
+                FailedSendMessageEntryUiModel(
+                    messageId = ref.stableMessageId,
+                    providerUri = ref.providerUriString,
+                    timestampEpochMillis = ref.timestampEpochMs,
+                    isMms = ref.isMms,
+                )
+            }
+        val activeIds = entries.mapTo(HashSet(entries.size)) { it.messageId }
+        if ((pendingJumpTarget as? PendingJumpTarget.FailedMessage)?.targetId !in activeIds) {
+            if (pendingJumpTarget is PendingJumpTarget.FailedMessage) {
+                pendingJumpTarget = null
+            }
+        }
+        _uiState.update { current ->
+            val previous = current.failedSendSummary
+            val nextIndex =
+                if (previous.activeViewIndex in entries.indices &&
+                    entries[previous.activeViewIndex].messageId ==
+                    previous.failedMessages.getOrNull(previous.activeViewIndex)?.messageId
+                ) {
+                    previous.activeViewIndex
+                } else {
+                    -1
+                }
+            current.copy(
+                failedSendSummary =
+                    previous.copy(
+                        failedMessages = entries,
+                        activeViewIndex = nextIndex,
+                    ),
+            )
+        }
+    }
+
+    fun jumpToNextFailedMessage() {
+        val summary = _uiState.value.failedSendSummary
+        val failedMessages = summary.failedMessages
+        if (failedMessages.isEmpty()) return
+
+        val nextIndex = (summary.activeViewIndex + 1) % failedMessages.size
+        val target = failedMessages[nextIndex]
+        _uiState.update { current ->
+            current.copy(
+                failedSendSummary = current.failedSendSummary.copy(activeViewIndex = nextIndex),
+            )
+        }
+        if (hasLoadedRecordWithId(loadedThreadRecords, target.messageId)) {
+            pendingJumpTarget = null
+            highlightJumpTarget(target.messageId)
+            return
+        }
+        if (!hasMoreOlderMessages) {
+            pendingJumpTarget = null
+            refreshFailedSendSummaryAsync()
+            return
+        }
+        launchPaginatedFailedMessageJump(
+            targetId = target.messageId,
+            targetTimestampEpochMs = target.timestampEpochMillis.takeIf { it > 0L },
+        )
+    }
+
+    private fun launchPaginatedFailedMessageJump(
+        targetId: String,
+        targetTimestampEpochMs: Long?,
+    ) {
+        pendingJumpTarget = null
+        launchPaginatedJumpRangeLoad(
+            minTimestampEpochMs = targetTimestampEpochMs,
+            onLoadingStarted = {
+                it.copy(
+                    isLoadingOlderMessages = true,
+                    dateJumpStatusMessage = null,
+                    isDateJumpLoadCapped = false,
+                )
+            },
+            onLoaded = { loadResult ->
+                applyFailedMessageJumpLoadResult(targetId, loadResult.records, loadResult.wasCapped)
+            },
+        )
+    }
+
+    private fun applyFailedMessageJumpLoadResult(
+        targetId: String,
+        updatedRecords: List<ThreadSmsRecord>,
+        wasCapped: Boolean,
+    ) {
+        val targetNowLoaded = hasLoadedRecordWithId(updatedRecords, targetId)
+        when {
+            targetNowLoaded -> {
+                pendingJumpTarget = null
+                highlightJumpTarget(targetId)
+            }
+            !wasCapped -> {
+                pendingJumpTarget = null
+                refreshFailedSendSummaryAsync()
+            }
+            else -> {
+                pendingJumpTarget = PendingJumpTarget.FailedMessage(targetId = targetId)
+                val cappedText =
+                    resolveText(
+                        R.string.inbox_failed_send_jump_capped,
+                        "Failed message is older than loaded history. Load older messages to jump to it.",
+                    )
+                _uiState.update { current ->
+                    current.copy(
+                        dateJumpStatusMessage = cappedText,
+                        isDateJumpLoadCapped = true,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun refreshFailedSendSummaryAsync() {
+        val targetThreadId = boundThreadId
+        val targetSender = boundSenderAddress.orEmpty()
+        val expectedGeneration = bindGeneration.get()
+        viewModelScope.launch {
+            val refs =
+                withContext(ioDispatcher) {
+                    telephonyThreadRepository.loadFailedMessagesForThread(
+                        threadId = targetThreadId,
+                        fallbackAddress = targetSender,
+                    )
+                }
+            applyFailedMessageRefs(refs, expectedGeneration)
+        }
+    }
+
     private fun resolvePinnedMessageAfterLoad(
         currentPinned: PinnedConversationMessageUiModel?,
         evaluated: List<EvaluatedSmsMessage>,
@@ -5390,6 +5572,252 @@ class LiveConversationViewModel(
         retryFailedMessageInternal(providerUriString = providerUriString, subIdOverride = subIdOverride)
     }
 
+    fun retryAllFailedMessages() {
+        if (batchRetryJob?.isActive == true || _uiState.value.failedSendSummary.isRetrying) return
+        val targets =
+            _uiState.value.failedSendSummary.failedMessages
+                .asReversed()
+        if (targets.isEmpty()) return
+        if (!isDefaultSmsRoleCurrentlyHeld()) {
+            reportDefaultRoleRequiredForBatchRetry()
+            return
+        }
+
+        val expectedGeneration = bindGeneration.get()
+        val recipient = boundSenderAddress?.trim().orEmpty()
+        val targetThreadId = boundThreadId
+        val subIdOverride =
+            _uiState.value.selectedSubscriptionId.takeIf {
+                it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0
+            }
+
+        updateBatchRetryProgress(attempted = 0, total = targets.size, clearStatus = true)
+        batchRetryJob =
+            viewModelScope.launch {
+                executeBatchRetryLoop(
+                    targets = targets,
+                    expectedGeneration = expectedGeneration,
+                    recipient = recipient,
+                    targetThreadId = targetThreadId,
+                    subIdOverride = subIdOverride,
+                )
+            }
+    }
+
+    private suspend fun executeBatchRetryLoop(
+        targets: List<FailedSendMessageEntryUiModel>,
+        expectedGeneration: Long,
+        recipient: String,
+        targetThreadId: Long,
+        subIdOverride: Int?,
+    ) {
+        var succeededCount = 0
+        var failedCount = 0
+        var lastFailureMessage: String? = null
+        var stoppedForMissingRole = false
+        try {
+            for ((index, entry) in targets.withIndex()) {
+                if (bindGeneration.get() != expectedGeneration) return
+                if (!isDefaultSmsRoleCurrentlyHeld()) {
+                    stoppedForMissingRole = true
+                    break
+                }
+                updateBatchRetryProgress(attempted = index + 1, total = targets.size, clearStatus = false)
+                val failureMessage = retrySingleFailedEntrySuspend(entry, subIdOverride)
+                if (failureMessage == null) {
+                    succeededCount += 1
+                } else {
+                    failedCount += 1
+                    lastFailureMessage = failureMessage
+                }
+            }
+        } finally {
+            finalizeBatchRetry(
+                expectedGeneration = expectedGeneration,
+                recipient = recipient,
+                targetThreadId = targetThreadId,
+                totalTargets = targets.size,
+                succeededCount = succeededCount,
+                failedCount = failedCount,
+                lastFailureMessage = lastFailureMessage,
+                stoppedForMissingRole = stoppedForMissingRole,
+            )
+        }
+    }
+
+    private fun updateBatchRetryProgress(
+        attempted: Int,
+        total: Int,
+        clearStatus: Boolean,
+    ) {
+        _uiState.update { current ->
+            current.copy(
+                mmsStatusMessage = if (clearStatus) null else current.mmsStatusMessage,
+                failedSendSummary =
+                    current.failedSendSummary.copy(
+                        isRetrying = true,
+                        retryAttemptedCount = attempted,
+                        retryTotalCount = total,
+                    ),
+            )
+        }
+    }
+
+    private fun isDefaultSmsRoleCurrentlyHeld(): Boolean = smsRoleController?.isSmsRoleHeld() ?: _uiState.value.isSmsRoleHeld
+
+    private fun reportDefaultRoleRequiredForBatchRetry() {
+        val roleMessage =
+            resolveText(
+                R.string.inbox_failed_send_retry_default_role_required,
+                "Set this app as your default SMS app to retry failed messages.",
+            )
+        _uiState.update { current ->
+            current.copy(
+                isSmsRoleHeld = false,
+                mmsStatusMessage = roleMessage,
+            )
+        }
+    }
+
+    private suspend fun retrySingleFailedEntrySuspend(
+        entry: FailedSendMessageEntryUiModel,
+        subIdOverride: Int?,
+    ): String? {
+        val uri = runCatching { entry.providerUri.toUri() }.getOrNull() ?: return "Invalid message URI"
+        val mmsId = parseMmsIdFromProviderUri(uri)
+        if (entry.isMms || (mmsId != null && mmsId > 0L)) {
+            val resolvedMmsId = mmsId ?: return "Invalid MMS URI"
+            val coordinator =
+                mmsTransportCoordinator
+                    ?: return resolveText(
+                        R.string.inbox_mms_retry_unavailable,
+                        "Retrying this media message isn't available right now.",
+                    )
+            val result =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        coordinator.retryFailedOutboundMms(
+                            mmsId = resolvedMmsId,
+                            subscriptionIdOverride = subIdOverride,
+                        )
+                    }
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    return error.message.orEmpty().ifBlank { "MMS retry failed" }
+                }
+            return when (result) {
+                is MmsSubmissionResult.InFlight -> null
+                is MmsSubmissionResult.Rejected -> {
+                    applyOutboundMmsRetryFailure(resolvedMmsId, result.error)
+                    resolveMmsErrorMessage(localizeMmsError(result.error))
+                }
+            }
+        }
+        val result =
+            runCatching {
+                withContext(ioDispatcher) {
+                    outboundSmsCustodyHandler.retryFailedSmsSuspend(
+                        smsUri = uri,
+                        subIdOverride = subIdOverride,
+                    )
+                }
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                OutboundSmsResult.Failed(
+                    failedUris = listOf(uri),
+                    reason = error.message.orEmpty(),
+                )
+            }
+        return if (result is OutboundSmsResult.Failed) {
+            resolveSmsFailureDetailsMessage(result.failureDetails)
+                ?: result.reason.ifBlank { "SMS retry failed" }
+        } else {
+            null
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun finalizeBatchRetry(
+        expectedGeneration: Long,
+        recipient: String,
+        targetThreadId: Long,
+        totalTargets: Int,
+        succeededCount: Int,
+        failedCount: Int,
+        lastFailureMessage: String?,
+        stoppedForMissingRole: Boolean,
+    ) {
+        if (bindGeneration.get() != expectedGeneration) return
+        if (recipient.isNotEmpty() || targetThreadId > 0L) {
+            refreshThreadFromTelephony(
+                senderAddress = recipient,
+                threadId = targetThreadId,
+                preserveOlderPages = true,
+                expectedGeneration = expectedGeneration,
+            )
+        }
+        backgroundInboxSorter?.refreshInboxIfAuthorized()
+        if (bindGeneration.get() != expectedGeneration) return
+
+        val remainingCount = _uiState.value.failedSendSummary.failedCount
+        val statusMessage =
+            resolveBatchRetryStatusMessage(
+                stoppedForMissingRole = stoppedForMissingRole,
+                totalTargets = totalTargets,
+                succeededCount = succeededCount,
+                failedCount = failedCount,
+                remainingCount = remainingCount,
+                lastFailureMessage = lastFailureMessage,
+            )
+        _uiState.update { current ->
+            current.copy(
+                isSmsRoleHeld = if (stoppedForMissingRole) false else current.isSmsRoleHeld,
+                mmsStatusMessage = statusMessage,
+                failedSendSummary =
+                    current.failedSendSummary.copy(
+                        isRetrying = false,
+                        retryAttemptedCount = 0,
+                        retryTotalCount = 0,
+                    ),
+            )
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun resolveBatchRetryStatusMessage(
+        stoppedForMissingRole: Boolean,
+        totalTargets: Int,
+        succeededCount: Int,
+        failedCount: Int,
+        remainingCount: Int,
+        lastFailureMessage: String?,
+    ): String? {
+        if (stoppedForMissingRole) {
+            return resolveText(
+                R.string.inbox_failed_send_retry_default_role_required,
+                "Set this app as your default SMS app to retry failed messages.",
+            )
+        }
+        val effectiveFailed = maxOf(failedCount, remainingCount)
+        if (effectiveFailed <= 0) return null
+        if (totalTargets <= 1 && !lastFailureMessage.isNullOrBlank()) {
+            return lastFailureMessage
+        }
+        return resolveQuantityText(
+            resId = R.plurals.inbox_failed_send_retry_partial_failure,
+            quantity = effectiveFailed,
+            fallback =
+                if (effectiveFailed == 1) {
+                    "Retried $succeededCount of $totalTargets messages. 1 message still failed to send."
+                } else {
+                    "Retried $succeededCount of $totalTargets messages. $effectiveFailed messages still failed to send."
+                },
+            effectiveFailed,
+            succeededCount,
+            totalTargets,
+        )
+    }
+
     private fun retryFailedMessageInternal(
         providerUriString: String,
         subIdOverride: Int?,
@@ -5758,11 +6186,20 @@ class LiveConversationViewModel(
             snapshot.pinnedMessage
                 ?.messageId
                 ?.takeIf { it in selectedIds }
+        if ((pendingJumpTarget as? PendingJumpTarget.FailedMessage)?.targetId in selectedIds) {
+            pendingJumpTarget = null
+        }
         _uiState.update { current ->
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in selectedIds },
                 selectedMessageIds = emptySet(),
                 pinnedMessage = if (deletedPinnedId != null) null else current.pinnedMessage,
+                failedSendSummary =
+                    current.failedSendSummary.copy(
+                        failedMessages =
+                            current.failedSendSummary.failedMessages.filterNot { it.messageId in selectedIds },
+                        activeViewIndex = -1,
+                    ),
                 pendingUndoAction =
                     ConversationUndoAction.BatchDelete(
                         deletedMessages = deletedMessages,
@@ -5848,6 +6285,7 @@ class LiveConversationViewModel(
             if (!loaded) {
                 _uiState.update { it.copy(messages = emptyList()) }
             }
+            backgroundInboxSorter?.refreshInboxIfAuthorized()
         }
     }
 
@@ -7811,11 +8249,20 @@ class LiveConversationViewModel(
         if (deletedPinnedId != null && (pendingJumpTarget as? PendingJumpTarget.PinnedMessage)?.targetId == deletedPinnedId) {
             pendingJumpTarget = null
         }
+        if ((pendingJumpTarget as? PendingJumpTarget.FailedMessage)?.targetId in spamIds) {
+            pendingJumpTarget = null
+        }
         _uiState.update { current ->
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in spamIds },
                 selectedMessageIds = current.selectedMessageIds - spamIds,
                 pinnedMessage = if (deletedPinnedId != null) null else current.pinnedMessage,
+                failedSendSummary =
+                    current.failedSendSummary.copy(
+                        failedMessages =
+                            current.failedSendSummary.failedMessages.filterNot { it.messageId in spamIds },
+                        activeViewIndex = -1,
+                    ),
                 pendingUndoAction =
                     ConversationUndoAction.BatchDelete(
                         deletedMessages = spamMessages,

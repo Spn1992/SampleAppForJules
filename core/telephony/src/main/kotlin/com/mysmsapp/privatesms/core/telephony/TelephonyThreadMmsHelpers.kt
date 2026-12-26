@@ -79,6 +79,7 @@ internal fun readMmsHeaderRow(
     beforeCursor: ThreadMessageCursor? = null,
     minTimestampEpochMs: Long? = null,
     pendingOnly: Boolean,
+    failedOnly: Boolean = false,
 ): RawThreadMmsHeader? {
     val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
     val rowThreadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
@@ -91,6 +92,7 @@ internal fun readMmsHeaderRow(
     }
 
     val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
+    if (failedOnly && msgBox != Telephony.Mms.MESSAGE_BOX_FAILED) return null
     val mmsType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
     val status = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
     val deliveryReport = cursor.getIntOrDefault(Telephony.Mms.DELIVERY_REPORT, 0)

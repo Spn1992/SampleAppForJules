@@ -500,4 +500,26 @@
     <string name="inbox_date_jump_no_messages">No messages found on or after the selected date.</string>
     <string name="inbox_date_jump_capped">Selected date is older than loaded history. Load older messages to jump further back.</string>
     <string name="inbox_date_jump_status_dismiss_cd">Dismiss status message</string>
+    <plurals name="inbox_failed_send_banner_count">
+        <item quantity="one">1 message not sent</item>
+        <item quantity="other">%1$d messages not sent</item>
+    </plurals>
+    <string name="inbox_failed_send_banner_retrying_single">Retrying…</string>
+    <string name="inbox_failed_send_banner_retrying_progress">Retrying %1$d of %2$d…</string>
+    <string name="inbox_failed_send_banner_view_cta">View</string>
+    <string name="inbox_failed_send_banner_retry_all_cta">Retry all</string>
+    <plurals name="inbox_failed_send_banner_view_cd">
+        <item quantity="one">Jump to failed message</item>
+        <item quantity="other">Jump to next failed message</item>
+    </plurals>
+    <plurals name="inbox_failed_send_banner_retry_cd">
+        <item quantity="one">Retry failed message</item>
+        <item quantity="other">Retry all %1$d failed messages</item>
+    </plurals>
+    <string name="inbox_failed_send_jump_capped">Failed message is older than loaded history. Load older messages to jump to it.</string>
+    <plurals name="inbox_failed_send_retry_partial_failure">
+        <item quantity="one">Retried %2$d of %3$d messages. 1 message still failed to send.</item>
+        <item quantity="other">Retried %2$d of %3$d messages. %1$d messages still failed to send.</item>
+    </plurals>
+    <string name="inbox_failed_send_retry_default_role_required">Set this app as your default SMS app to retry failed messages.</string>
 </resources>
