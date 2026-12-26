@@ -237,6 +237,8 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                     ?.let { put("customFolderName", it) }
                 filters.customStartMillis?.let { put("customStartMillis", it) }
                 filters.customEndMillis?.let { put("customEndMillis", it) }
+                put("sortOrder", filters.sortOrder.name)
+                put("resultGrouping", filters.resultGrouping.name)
             }
         }
 
@@ -256,60 +258,43 @@ class SearchPreferencesAndSavedSearchStore private constructor(
             )
         }
 
+        private inline fun <reified E : Enum<E>> JSONObject.optEnumOrDefault(
+            key: String,
+            defaultValue: E,
+        ): E =
+            optString(key, defaultValue.name)
+                .let { raw -> runCatching { enumValueOf<E>(raw) }.getOrDefault(defaultValue) }
+
         private fun decodeFilterCriteria(obj: JSONObject): SearchFilterCriteria {
             val category =
                 obj
                     .optString("category", "")
                     .takeIf { it.isNotBlank() }
                     ?.let { raw -> runCatching { SmsCategory.valueOf(raw) }.getOrNull() }
-            val dateRange =
-                obj
-                    .optString("dateRange", SearchDateRange.ANY.name)
-                    .let { raw -> runCatching { SearchDateRange.valueOf(raw) }.getOrDefault(SearchDateRange.ANY) }
-            val simFilter =
-                obj
-                    .optString("simFilter", SearchSimFilter.ANY.name)
-                    .let { raw -> runCatching { SearchSimFilter.valueOf(raw) }.getOrDefault(SearchSimFilter.ANY) }
-            val mediaFilter =
-                obj
-                    .optString("mediaFilter", SearchMediaFilter.ANY.name)
-                    .let { raw -> runCatching { SearchMediaFilter.valueOf(raw) }.getOrDefault(SearchMediaFilter.ANY) }
-            val senderTypeFilter =
-                obj
-                    .optString("senderTypeFilter", SearchSenderTypeFilter.ANY.name)
-                    .let { raw ->
-                        runCatching { SearchSenderTypeFilter.valueOf(raw) }.getOrDefault(SearchSenderTypeFilter.ANY)
-                    }
-            val directionFilter =
-                obj
-                    .optString("directionFilter", SearchDirectionFilter.ANY.name)
-                    .let { raw ->
-                        runCatching { SearchDirectionFilter.valueOf(raw) }.getOrDefault(SearchDirectionFilter.ANY)
-                    }
             val customFolderName =
                 obj
                     .optString("customFolderName", "")
                     .trim()
                     .takeIf { it.isNotEmpty() }
-            val customStartMillis = if (obj.has("customStartMillis")) obj.optLong("customStartMillis") else null
-            val customEndMillis = if (obj.has("customEndMillis")) obj.optLong("customEndMillis") else null
             return SearchFilterCriteria(
                 category = category,
-                dateRange = dateRange,
-                simFilter = simFilter,
+                dateRange = obj.optEnumOrDefault("dateRange", SearchDateRange.ANY),
+                simFilter = obj.optEnumOrDefault("simFilter", SearchSimFilter.ANY),
                 attachmentsOnly = obj.optBoolean("attachmentsOnly", false),
                 amountOnly = obj.optBoolean("amountOnly", false),
                 unreadOnly = obj.optBoolean("unreadOnly", false),
                 draftsOnly = obj.optBoolean("draftsOnly", false),
                 linksOnly = obj.optBoolean("linksOnly", false),
-                mediaFilter = mediaFilter,
+                mediaFilter = obj.optEnumOrDefault("mediaFilter", SearchMediaFilter.ANY),
                 contactFilter = obj.optString("contactFilter", ""),
                 starredOnly = obj.optBoolean("starredOnly", false),
-                senderTypeFilter = senderTypeFilter,
-                directionFilter = directionFilter,
+                senderTypeFilter = obj.optEnumOrDefault("senderTypeFilter", SearchSenderTypeFilter.ANY),
+                directionFilter = obj.optEnumOrDefault("directionFilter", SearchDirectionFilter.ANY),
                 customFolderName = customFolderName,
-                customStartMillis = customStartMillis,
-                customEndMillis = customEndMillis,
+                customStartMillis = if (obj.has("customStartMillis")) obj.optLong("customStartMillis") else null,
+                customEndMillis = if (obj.has("customEndMillis")) obj.optLong("customEndMillis") else null,
+                sortOrder = obj.optEnumOrDefault("sortOrder", SearchSortOrder.NEWEST_FIRST),
+                resultGrouping = obj.optEnumOrDefault("resultGrouping", SearchResultGrouping.MESSAGES),
             ).normalizedDestination()
         }
     }
@@ -398,6 +383,12 @@ private fun collectSavedSearchFilterTokens(
     resolveDateFilterToken(resources, filters)?.let { tokens += it }
     if (filters.contactFilter.isNotBlank()) {
         tokens += resources.getString(R.string.offline_search_filter_sender_value, filters.contactFilter.trim())
+    }
+    if (filters.resultGrouping == SearchResultGrouping.CONVERSATIONS) {
+        tokens += resources.getString(R.string.offline_search_grouping_conversations)
+    }
+    if (filters.sortOrder == SearchSortOrder.OLDEST_FIRST) {
+        tokens += resources.getString(R.string.offline_search_sort_oldest_first)
     }
     return tokens
 }
