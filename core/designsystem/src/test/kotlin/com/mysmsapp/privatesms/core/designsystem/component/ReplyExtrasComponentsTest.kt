@@ -12,13 +12,16 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -222,5 +225,85 @@ class ReplyExtrasComponentsTest {
 
         composeRule.onNodeWithTag(QuickReplyManagerTestTags.DONE_BUTTON).performClick()
         assertEquals(true, dismissed)
+    }
+
+    @Test
+    fun quickReplyTemplateStrip_pinsManageChipVisibleWithDefaultsAndTwentyCustomTemplatesWhileScrolled() {
+        var manageClicks = 0
+        var templates by mutableStateOf(QuickReplyDefaults.DEFAULT_TEMPLATES)
+
+        composeRule.setContent {
+            MySmsTheme {
+                QuickReplyTemplateStrip(
+                    templates = templates,
+                    onSelectTemplate = {},
+                    stripTestTag = "quick_strip_tag",
+                    chipTestTag = { index -> "quick_chip_$index" },
+                    onManageTemplates = { manageClicks++ },
+                    manageChipTestTag = "quick_manage_chip",
+                )
+            }
+        }
+
+        // Visible immediately on 5 default templates without scrolling
+        composeRule
+            .onNodeWithTag("quick_manage_chip")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, manageClicks)
+
+        // Switch to 20 custom templates and scroll template row to the last chip
+        templates = (1..QuickReplyDefaults.MAX_TEMPLATES_COUNT).map { "Custom template reply #$it" }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("quick_manage_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_chip_19").performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_manage_chip")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(2, manageClicks)
+    }
+
+    @Test
+    fun quickReplyManagerBottomSheet_displaysInlineErrorBannerWithRetryAndDismiss() {
+        var retryClicks = 0
+        var dismissClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                QuickReplyManagerBottomSheet(
+                    templates = listOf("Custom reply"),
+                    onDismissRequest = {},
+                    onAddTemplate = {},
+                    onEditTemplate = { _, _ -> },
+                    onDeleteTemplate = {},
+                    onReorderTemplate = { _, _ -> },
+                    onResetToDefaults = {},
+                    errorMessage = "Couldn’t save quick reply. Your saved list is unchanged.",
+                    onRetryError = { retryClicks++ },
+                    onDismissError = { dismissClicks++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ERROR_BANNER).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(QuickReplyManagerTestTags.ERROR_RETRY_BUTTON)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag(QuickReplyManagerTestTags.ERROR_DISMISS_BUTTON)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertEquals(1, retryClicks)
+        assertEquals(1, dismissClicks)
     }
 }

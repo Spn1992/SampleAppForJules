@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -23,6 +24,8 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.feature.compose.QuickReplyMutationOperation
+import com.mysmsapp.privatesms.feature.compose.QuickReplyPersistenceError
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -189,6 +192,115 @@ class WaveN643InboxQuickReplyManagerTest {
         composeRule.onNodeWithTag("conversation_quick_reply_chip_0").assertIsDisplayed()
         composeRule.onNodeWithText("Recovered reply").assertIsDisplayed()
     }
+
+    @Test
+    fun conversationStrip_pinsManageChipVisibleWithDefaultsAndTwentyTemplatesWhileScrolled() {
+        var templates by mutableStateOf(QuickReplyDefaults.DEFAULT_TEMPLATES)
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = TraiHeaderParser.parse("+15551234567"),
+                            messages = emptyList(),
+                            selectedMessageId = null,
+                            quickReplyTemplates = templates,
+                            isSmsRoleHeld = true,
+                            actionBridge = createTestActionBridge({}, { _, _ -> }, {}, { _, _ -> }, {}),
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_quick_reply_toggle_button").performClick()
+        composeRule.onNodeWithTag("conversation_quick_reply_manage_chip").assertIsDisplayed()
+
+        templates = (1..QuickReplyDefaults.MAX_TEMPLATES_COUNT).map { "Reply option #$it" }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_quick_reply_chip_19").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_quick_reply_manage_chip").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.SHEET).assertIsDisplayed()
+    }
+
+    @Test
+    fun conversationInlineManager_surfacesPersistenceErrorWithRetryAndRecovers() {
+        var templates by mutableStateOf(listOf("On my way"))
+        var errorEvent by mutableStateOf<QuickReplyPersistenceError?>(null)
+        var failNext = true
+
+        fun addWithFailure(raw: String) {
+            if (failNext) {
+                failNext = false
+                errorEvent = QuickReplyPersistenceError(id = 1L, operation = QuickReplyMutationOperation.ADD)
+            } else {
+                errorEvent = null
+                templates = templates + raw
+            }
+        }
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = TraiHeaderParser.parse("+15551234567"),
+                            messages = emptyList(),
+                            selectedMessageId = null,
+                            quickReplyTemplates = templates,
+                            quickReplyErrorEvent = errorEvent,
+                            isSmsRoleHeld = true,
+                            actionBridge =
+                                createRetryActionBridge(
+                                    onAdd = ::addWithFailure,
+                                    onRetry = { addWithFailure("Retried reply") },
+                                    onDismissError = { errorEvent = null },
+                                ),
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_quick_reply_toggle_button").performClick()
+        composeRule.onNodeWithTag("conversation_quick_reply_manage_chip").performClick()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ADD_BUTTON).performClick()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DIALOG_INPUT).performTextInput("Retried reply")
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DIALOG_SAVE_BUTTON).performClick()
+
+        assertEquals(listOf("On my way"), templates)
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ERROR_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ERROR_RETRY_BUTTON).performClick()
+
+        assertEquals(listOf("On my way", "Retried reply"), templates)
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ERROR_BANNER).assertDoesNotExist()
+    }
+
+    private fun createRetryActionBridge(
+        onAdd: (String) -> Unit,
+        onRetry: () -> Unit,
+        onDismissError: () -> Unit,
+    ): ConversationActionBridge =
+        ConversationActionBridge(
+            onToggleMuteChat = {},
+            onSelectNotificationMode = {},
+            onSnoozeChat = {},
+            onClearChatSnooze = {},
+            onScheduleRemindMe = { _, _ -> },
+            onReportNotSpam = {},
+            onEmptySpam = {},
+            onSetCustomScheduleEpochMillis = {},
+            onEditScheduledMessage = { _, _, _ -> },
+            onSendScheduledMessageNow = {},
+            onCancelScheduledMessage = {},
+            onSelectChatThemeColor = {},
+            onAddQuickReplyTemplate = onAdd,
+            onEditQuickReplyTemplate = { _, _ -> },
+            onDeleteQuickReplyTemplate = {},
+            onReorderQuickReplyTemplate = { _, _ -> },
+            onResetQuickReplyTemplates = {},
+            onRetryQuickReplyMutation = onRetry,
+            onDismissQuickReplyError = onDismissError,
+        )
 
     private fun createTestActionBridge(
         onAdd: (String) -> Unit,

@@ -181,6 +181,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
 internal const val COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS = 300L
@@ -483,6 +484,7 @@ data class ComposeUiState(
     val isSignatureHiddenForSession: Boolean = false,
     val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
+    val quickReplyErrorEvent: QuickReplyPersistenceError? = null,
     val voiceTypingHintMessage: String? = null,
     val selectedRecipients: List<SelectedRecipientChip> = emptyList(),
     val recipientQuery: String = "",
@@ -914,6 +916,18 @@ class ComposeViewModel(
             readTemplates = { it.quickReplyTemplates },
             withTemplates = { state, templates -> state.copy(quickReplyTemplates = templates) },
             canMutate = { !it.isSendCountdownActive },
+            onPersistenceError = { error ->
+                _uiState.update { it.copy(quickReplyErrorEvent = error) }
+            },
+            onMutationSucceeded = {
+                _uiState.update { current ->
+                    if (current.quickReplyErrorEvent == null) {
+                        current
+                    } else {
+                        current.copy(quickReplyErrorEvent = null)
+                    }
+                }
+            },
         )
 
     init {
@@ -1630,6 +1644,19 @@ class ComposeViewModel(
     ) = quickReplyTemplatesController.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
 
     fun onResetQuickReplyTemplatesToDefaults() = quickReplyTemplatesController.resetToDefaults()
+
+    fun onRetryQuickReplyMutation() = quickReplyTemplatesController.retryLastFailedMutation()
+
+    fun onDismissQuickReplyError() {
+        quickReplyTemplatesController.clearLastFailedMutation()
+        _uiState.update { current ->
+            if (current.quickReplyErrorEvent == null) {
+                current
+            } else {
+                current.copy(quickReplyErrorEvent = null)
+            }
+        }
+    }
 
     fun onVoiceTypingTextRecognized(spokenText: String) {
         if (_uiState.value.isSendCountdownActive) return
@@ -4404,6 +4431,8 @@ fun ComposeRoute(
         onDeleteQuickReplyTemplate = viewModel::onDeleteQuickReplyTemplate,
         onReorderQuickReplyTemplate = viewModel::onReorderQuickReplyTemplate,
         onResetQuickReplyTemplates = viewModel::onResetQuickReplyTemplatesToDefaults,
+        onRetryQuickReplyMutation = viewModel::onRetryQuickReplyMutation,
+        onDismissQuickReplyError = viewModel::onDismissQuickReplyError,
         onVoiceTypingClick = {
             VoiceTypingSupport.launchVoiceTyping(
                 context = context,
@@ -4612,6 +4641,8 @@ fun ComposeScreen(
     onDeleteQuickReplyTemplate: ((Int) -> Unit)? = null,
     onReorderQuickReplyTemplate: ((Int, Int) -> Unit)? = null,
     onResetQuickReplyTemplates: (() -> Unit)? = null,
+    onRetryQuickReplyMutation: (() -> Unit)? = null,
+    onDismissQuickReplyError: (() -> Unit)? = null,
     onVoiceTypingClick: (() -> Unit)? = null,
     onDismissVoiceTypingHint: () -> Unit = {},
     onToggleSubjectField: (() -> Unit)? = null,
@@ -4664,6 +4695,25 @@ fun ComposeScreen(
             onUndoRemoveSubject?.invoke(undoEvent.removedSubject)
         } else {
             onConsumeSubjectRemovalUndoEvent(undoEvent.id)
+        }
+    }
+    LaunchedEffect(uiState.quickReplyErrorEvent?.id) {
+        val errorEvent = uiState.quickReplyErrorEvent ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result =
+            showAccessibleActionSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
+                message = resources.getString(quickReplyPersistenceErrorRes(errorEvent.operation)),
+                actionLabel =
+                    if (onRetryQuickReplyMutation != null) {
+                        resources.getString(DesignSystemR.string.quick_reply_manager_retry_cta)
+                    } else {
+                        null
+                    },
+            )
+        if (result == SnackbarResult.ActionPerformed) {
+            onRetryQuickReplyMutation?.invoke()
         }
     }
     val canManageQuickReplies =
@@ -5226,6 +5276,8 @@ fun ComposeScreen(
         }
 
         if (showQuickReplyManagerSheet && canManageQuickReplies && !uiState.isSendCountdownActive) {
+            val quickReplyErrorMessage =
+                uiState.quickReplyErrorEvent?.let { stringResource(quickReplyPersistenceErrorRes(it.operation)) }
             QuickReplyManagerBottomSheet(
                 templates = uiState.quickReplyTemplates,
                 onDismissRequest = { showQuickReplyManagerSheet = false },
@@ -5234,6 +5286,9 @@ fun ComposeScreen(
                 onDeleteTemplate = onDeleteQuickReplyTemplate!!,
                 onReorderTemplate = onReorderQuickReplyTemplate!!,
                 onResetToDefaults = onResetQuickReplyTemplates!!,
+                errorMessage = quickReplyErrorMessage,
+                onRetryError = onRetryQuickReplyMutation,
+                onDismissError = onDismissQuickReplyError,
             )
         }
 

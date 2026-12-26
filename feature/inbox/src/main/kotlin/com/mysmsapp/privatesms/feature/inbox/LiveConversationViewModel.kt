@@ -528,6 +528,8 @@ class LiveConversationViewModel(
                 onReorderQuickReplyTemplate(fromIndex, toIndex)
             },
             onResetQuickReplyTemplates = { onResetQuickReplyTemplatesToDefaults() },
+            onRetryQuickReplyMutation = { onRetryQuickReplyMutation() },
+            onDismissQuickReplyError = { onDismissQuickReplyError() },
             onSelectConversationSignatureOverride = { override -> setConversationSignatureOverride(override) },
             onMarkThreadAsUnread = { markBoundThreadAsUnread() },
         )
@@ -579,6 +581,18 @@ class LiveConversationViewModel(
             uiState = _uiState,
             readTemplates = { it.quickReplyTemplates },
             withTemplates = { state, templates -> state.copy(quickReplyTemplates = templates) },
+            onPersistenceError = { error ->
+                _uiState.update { it.copy(quickReplyErrorEvent = error) }
+            },
+            onMutationSucceeded = {
+                _uiState.update { current ->
+                    if (current.quickReplyErrorEvent == null) {
+                        current
+                    } else {
+                        current.copy(quickReplyErrorEvent = null)
+                    }
+                }
+            },
         )
 
     init {
@@ -826,6 +840,19 @@ class LiveConversationViewModel(
     ) = quickReplyTemplatesController.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
 
     fun onResetQuickReplyTemplatesToDefaults() = quickReplyTemplatesController.resetToDefaults()
+
+    fun onRetryQuickReplyMutation() = quickReplyTemplatesController.retryLastFailedMutation()
+
+    fun onDismissQuickReplyError() {
+        quickReplyTemplatesController.clearLastFailedMutation()
+        _uiState.update { current ->
+            if (current.quickReplyErrorEvent == null) {
+                current
+            } else {
+                current.copy(quickReplyErrorEvent = null)
+            }
+        }
+    }
 
     fun onVoiceTypingTextRecognized(spokenText: String) {
         val currentDraft = currentActiveDraft(_uiState.value)

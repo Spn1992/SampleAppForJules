@@ -5,7 +5,11 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,7 +17,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
@@ -31,6 +38,7 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -46,6 +54,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -281,6 +290,100 @@ class WaveN643QuickReplyManagerSettingsTest {
             }
         }
 
+    @Test
+    fun `SettingsViewModel catches quick reply store exceptions across all five operations and recovers on retry`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val dao = FakeQuickReplyMetadataDao()
+                val viewModel = createQuickReplySettingsViewModel(dao = dao, ioDispatcher = dispatcher)
+                testScheduler.advanceUntilIdle()
+
+                val expectedAfterAdd = QuickReplyDefaults.DEFAULT_TEMPLATES + "Running 5 mins late"
+                assertSettingsMutationFailAndRetry(dao, viewModel, QuickReplyDefaults.DEFAULT_TEMPLATES, expectedAfterAdd) {
+                    viewModel.onAddQuickReply("Running 5 mins late")
+                }
+
+                val expectedAfterEdit = listOf("On my way now") + expectedAfterAdd.drop(1)
+                assertSettingsMutationFailAndRetry(dao, viewModel, expectedAfterAdd, expectedAfterEdit) {
+                    viewModel.onEditQuickReply(index = 0, newText = "On my way now")
+                }
+
+                val expectedAfterReorder = listOf(expectedAfterEdit[1], expectedAfterEdit[0]) + expectedAfterEdit.drop(2)
+                assertSettingsMutationFailAndRetry(dao, viewModel, expectedAfterEdit, expectedAfterReorder) {
+                    viewModel.onReorderQuickReply(fromIndex = 0, toIndex = 1)
+                }
+
+                val expectedAfterDelete = expectedAfterReorder.drop(1)
+                assertSettingsMutationFailAndRetry(dao, viewModel, expectedAfterReorder, expectedAfterDelete) {
+                    viewModel.onDeleteQuickReply(index = 0)
+                }
+
+                assertSettingsMutationFailAndRetry(
+                    dao,
+                    viewModel,
+                    expectedAfterDelete,
+                    QuickReplyDefaults.DEFAULT_TEMPLATES,
+                ) {
+                    viewModel.onResetQuickRepliesToDefaults()
+                }
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun `SettingsViewModel rethrows CancellationException without surfacing persistence error`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val dao = FakeQuickReplyMetadataDao()
+                val viewModel = createQuickReplySettingsViewModel(dao = dao, ioDispatcher = dispatcher)
+                testScheduler.advanceUntilIdle()
+
+                dao.failNextWrite = CancellationException("cancelled")
+                viewModel.onAddQuickReply("Cancelled reply")
+                testScheduler.advanceUntilIdle()
+
+                assertNull(viewModel.uiState.value.quickReplyErrorMessage)
+                assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, viewModel.uiState.value.quickReplyTemplates)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun `SettingsCustomQuickRepliesCard enforces capacity hint default reset guard and live counter`() {
+        val twentyTemplates = (1..QuickReplyDefaults.MAX_TEMPLATES_COUNT).map { "Reply $it" }
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsCustomQuickRepliesCard(
+                        templates = twentyTemplates,
+                        onAddQuickReply = {},
+                        onEditQuickReply = { _, _ -> },
+                        onDeleteQuickReply = {},
+                        onResetQuickRepliesToDefaults = {},
+                        initialExpanded = true,
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag(SettingsWaveD9TestTags.QUICK_REPLIES_ADD_BUTTON).performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag(SettingsWaveD9TestTags.QUICK_REPLIES_CAPACITY_HINT).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsWaveD9TestTags.QUICK_REPLIES_RESET_BUTTON).performScrollTo().assertIsEnabled()
+
+        // Edit dialog shows live character counter
+        composeRule.onNodeWithTag(SettingsWaveD9TestTags.quickReplyEditButton(0)).performScrollTo().performClick()
+        composeRule.onNodeWithText("7 / 160").assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_INPUT).performTextInput("!")
+        composeRule.onNodeWithText("8 / 160").assertIsDisplayed()
+    }
+
     private fun createQuickReplySettingsViewModel(
         dao: AppMetadataDao,
         ioDispatcher: CoroutineDispatcher,
@@ -339,6 +442,7 @@ class WaveN643QuickReplyManagerSettingsTest {
     private class FakeQuickReplyMetadataDao(
         private val onOperation: (String) -> Unit = {},
     ) : AppMetadataDao {
+        var failNextWrite: Throwable? = null
         private val entries = MutableStateFlow<Map<String, AppMetadataEntity>>(emptyMap())
 
         override fun observeByKey(key: String): Flow<AppMetadataEntity?> =
@@ -353,11 +457,19 @@ class WaveN643QuickReplyManagerSettingsTest {
 
         override suspend fun upsert(entity: AppMetadataEntity) {
             onOperation("upsert")
+            failNextWrite?.let { error ->
+                failNextWrite = null
+                throw error
+            }
             entries.value = entries.value + (entity.metadataKey to entity)
         }
 
         override suspend fun deleteByKey(key: String) {
             onOperation("deleteByKey")
+            failNextWrite?.let { error ->
+                failNextWrite = null
+                throw error
+            }
             entries.value = entries.value - key
         }
     }
@@ -386,5 +498,28 @@ class WaveN643QuickReplyManagerSettingsTest {
         override fun createRequestSmsRoleIntent(): Intent = Intent("TEST_ROLE")
 
         override fun createAppInfoSettingsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.assertSettingsMutationFailAndRetry(
+        dao: FakeQuickReplyMetadataDao,
+        viewModel: SettingsViewModel,
+        expectedBefore: List<String>,
+        expectedAfter: List<String>,
+        action: () -> Unit,
+    ) {
+        dao.failNextWrite = IllegalStateException("SQLCipher mutation failed")
+        action()
+        testScheduler.advanceUntilIdle()
+        assertEquals(expectedBefore, viewModel.uiState.value.quickReplyTemplates)
+        assertNotNull(viewModel.uiState.value.quickReplyErrorMessage)
+        assertEquals(
+            "Retry",
+            viewModel.uiState.value.snackbarEvent
+                ?.actionLabel,
+        )
+        viewModel.onRetryQuickReplyMutation()
+        testScheduler.advanceUntilIdle()
+        assertEquals(expectedAfter, viewModel.uiState.value.quickReplyTemplates)
+        assertNull(viewModel.uiState.value.quickReplyErrorMessage)
     }
 }
