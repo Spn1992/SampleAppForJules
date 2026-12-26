@@ -17,6 +17,8 @@ import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
 import androidx.core.content.contentValuesOf
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
@@ -37,7 +39,9 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.ChatSnoozeStatus
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -2025,43 +2029,77 @@ internal object DirectBootGuard {
     }
 }
 
+private fun buildMutedCandidateKeys(
+    threadId: Long?,
+    senderAddress: String?,
+): List<String> =
+    buildList(capacity = 3) {
+        if (threadId != null && threadId > 0L) {
+            add("thread:$threadId")
+        }
+        val trimmedSender = senderAddress.orEmpty().trim()
+        if (trimmedSender.isNotEmpty()) {
+            val lowerKey = "sender:${trimmedSender.lowercase(Locale.ROOT)}"
+            add(lowerKey)
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+            if (normalized.isNotEmpty()) {
+                val normalizedKey = "sender:$normalized"
+                if (normalizedKey != lowerKey) {
+                    add(normalizedKey)
+                }
+            }
+        }
+    }
+
+@Suppress("LongParameterList", "ReturnCount")
 internal suspend fun isThreadOrSenderMutedSuspend(
     threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
     threadId: Long?,
     senderAddress: String?,
     isUserUnlocked: () -> Boolean = { true },
+    appMetadataDaoProvider: (() -> AppMetadataDao?)? = null,
+    conversationNotificationPreferenceDaoProvider: (() -> ConversationNotificationPreferenceDao?)? = null,
+    nowMillis: () -> Long = System::currentTimeMillis,
 ): Boolean {
     if (!runCatchingNonCancellation { isUserUnlocked() }.getOrDefault(false)) return false
-    val triageDao = threadTriageStateDaoProvider?.let { runCatchingNonCancellation { it.invoke() }.getOrNull() } ?: return false
-    val candidateKeys =
-        buildList(capacity = 3) {
-            if (threadId != null && threadId > 0L) {
-                add("thread:$threadId")
-            }
-            val trimmedSender = senderAddress.orEmpty().trim()
-            if (trimmedSender.isNotEmpty()) {
-                val lowerKey = "sender:${trimmedSender.lowercase(Locale.ROOT)}"
-                add(lowerKey)
-                val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-                if (normalized.isNotEmpty()) {
-                    val normalizedKey = "sender:$normalized"
-                    if (normalizedKey != lowerKey) {
-                        add(normalizedKey)
-                    }
-                }
-            }
-        }
+    val triageDao = threadTriageStateDaoProvider?.let { runCatchingNonCancellation { it.invoke() }.getOrNull() }
+    val appMetadataDao = appMetadataDaoProvider?.let { runCatchingNonCancellation { it.invoke() }.getOrNull() }
+    val preferenceDao =
+        conversationNotificationPreferenceDaoProvider?.let { runCatchingNonCancellation { it.invoke() }.getOrNull() }
+    if (triageDao == null && appMetadataDao == null && preferenceDao == null) return false
+    val candidateKeys = buildMutedCandidateKeys(threadId, senderAddress)
     if (candidateKeys.isEmpty()) return false
+    if (appMetadataDao != null || preferenceDao != null) {
+        val snoozeStatus =
+            runCatchingNonCancellation {
+                PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+                    appMetadataDao = appMetadataDao,
+                    threadTriageStateDao = triageDao,
+                    conversationNotificationPreferenceDao = preferenceDao,
+                    threadId = threadId,
+                    sender = senderAddress,
+                    nowMillis = nowMillis(),
+                )
+            }.getOrDefault(ChatSnoozeStatus.NONE)
+        if (snoozeStatus == ChatSnoozeStatus.ACTIVE) {
+            return true
+        }
+    }
+    if (triageDao == null) return false
     return runCatchingNonCancellation {
         triageDao.getByThreadKeys(candidateKeys).any { it.isMuted }
     }.getOrDefault(false)
 }
 
+@Suppress("LongParameterList")
 internal fun isThreadOrSenderMuted(
     threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
     threadId: Long?,
     senderAddress: String?,
     isUserUnlocked: () -> Boolean = { true },
+    appMetadataDaoProvider: (() -> AppMetadataDao?)? = null,
+    conversationNotificationPreferenceDaoProvider: (() -> ConversationNotificationPreferenceDao?)? = null,
+    nowMillis: () -> Long = System::currentTimeMillis,
 ): Boolean =
     runBlocking(Dispatchers.IO) {
         isThreadOrSenderMutedSuspend(
@@ -2069,6 +2107,9 @@ internal fun isThreadOrSenderMuted(
             threadId = threadId,
             senderAddress = senderAddress,
             isUserUnlocked = isUserUnlocked,
+            appMetadataDaoProvider = appMetadataDaoProvider,
+            conversationNotificationPreferenceDaoProvider = conversationNotificationPreferenceDaoProvider,
+            nowMillis = nowMillis,
         )
     }
 
