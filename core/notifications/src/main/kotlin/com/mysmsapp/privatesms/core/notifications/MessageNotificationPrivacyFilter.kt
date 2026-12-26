@@ -135,6 +135,14 @@ class MessageNotificationPrivacyFilter private constructor(
     )
 
     /**
+     * Whether this filter is configured with a [ThreadTriageStateDao] to evaluate triage-level
+     * mute flags during [shouldPostIncomingNotification], [shouldPostDiscreetVaultNotification],
+     * and [isThreadOrSenderMuted].
+     */
+    val checksTriageMuteState: Boolean
+        get() = threadTriageStateDao != null
+
+    /**
      * Evaluates whether an incoming SMS or MMS notification is permitted for [threadId],
      * [senderAddress], [providerMessageUri], and optional [messageBody]. Suppresses notifications
      * for any vaulted thread, muted thread, matching block rule, active suppression tombstone, or
@@ -306,8 +314,13 @@ class MessageNotificationPrivacyFilter private constructor(
         }
     }
 
+    /**
+     * Evaluates whether [threadId] or [senderAddress] is currently muted or actively snoozed,
+     * reconciling any expired timed mutes or snoozes (and clearing leaked triage mute flags)
+     * before reading [ThreadTriageStateDao].
+     */
     @Suppress("ReturnCount")
-    private suspend fun isThreadOrSenderMuted(
+    suspend fun isThreadOrSenderMuted(
         threadId: Long?,
         senderAddress: String?,
     ): Boolean {

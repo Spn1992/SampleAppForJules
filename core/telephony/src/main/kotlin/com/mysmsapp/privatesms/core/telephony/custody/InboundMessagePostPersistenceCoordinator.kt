@@ -58,29 +58,51 @@ internal fun resolveContactSafely(
     }.getOrNull()
 }
 
+private fun resolvePrivacyFilterSafely(
+    notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
+    isUserUnlocked: () -> Boolean,
+): MessageNotificationPrivacyFilter? {
+    if (!runCatchingNonCancellation { isUserUnlocked() }.getOrDefault(false)) return null
+    return notificationPrivacyFilterProvider?.let { provider ->
+        runCatchingNonCancellation { provider.invoke() }.getOrNull()
+    }
+}
+
+@Suppress("LongParameterList", "ReturnCount")
 private suspend fun dispatchDiscreetVaultNotificationSuspend(
     request: InboundPostPersistenceRequest,
     checkPrivacyFilter: Boolean,
     notificationDispatcher: SmsNotificationDispatcher,
     notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
-    isMuted: suspend () -> Boolean,
+    isUserUnlocked: () -> Boolean,
+    isFallbackMuted: suspend () -> Boolean,
 ) {
-    if (isMuted()) return
+    val filter = resolvePrivacyFilterSafely(notificationPrivacyFilterProvider, isUserUnlocked)
     if (checkPrivacyFilter) {
+        if (filter == null) return
         val permitted =
-            notificationPrivacyFilterProvider?.let { provider ->
-                runCatchingNonCancellation {
-                    provider.invoke()?.let { filter ->
-                        filter.shouldPostDiscreetVaultNotification(
-                            threadId = request.threadId,
-                            senderAddress = request.senderAddress,
-                            providerMessageUri = request.messageUri.toString(),
-                            messageBody = request.previewText,
-                        )
-                    }
-                }.getOrNull()
-            } ?: false
+            runCatchingNonCancellation {
+                filter.shouldPostDiscreetVaultNotification(
+                    threadId = request.threadId,
+                    senderAddress = request.senderAddress,
+                    providerMessageUri = request.messageUri.toString(),
+                    messageBody = request.previewText,
+                )
+            }.getOrDefault(false)
         if (!permitted) return
+        if (!filter.checksTriageMuteState && isFallbackMuted()) return
+    } else {
+        val mutedByFilter =
+            filter?.let {
+                runCatchingNonCancellation {
+                    it.isThreadOrSenderMuted(
+                        threadId = request.threadId,
+                        senderAddress = request.senderAddress,
+                    )
+                }.getOrDefault(false)
+            } ?: false
+        if (mutedByFilter) return
+        if ((filter == null || !filter.checksTriageMuteState) && isFallbackMuted()) return
     }
     runCatchingNonCancellation {
         notificationDispatcher.notifyDiscreetVaultMessageSuspend(
@@ -278,7 +300,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                 reconciliationReport.autoVaultedIncomingMessages > 0 &&
                 !isTombstoneSuppressed
         val suppressedByVault = isTombstoneSuppressed || isNewlyAutoVaulted
-        val isMuted: suspend () -> Boolean = {
+        val isFallbackMuted: suspend () -> Boolean = {
             isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, request.threadId, request.senderAddress, isUserUnlocked)
         }
         if (isNewlyAutoVaulted) {
@@ -287,7 +309,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                 checkPrivacyFilter = false,
                 notificationDispatcher = notificationDispatcher,
                 notificationPrivacyFilterProvider = notificationPrivacyFilterProvider,
-                isMuted = isMuted,
+                isUserUnlocked = isUserUnlocked,
+                isFallbackMuted = isFallbackMuted,
             )
         } else if (!suppressedByVault) {
             if (request is InboundSmsPostPersistenceRequest) {
@@ -317,7 +340,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                     checkPrivacyFilter = true,
                     notificationDispatcher = notificationDispatcher,
                     notificationPrivacyFilterProvider = notificationPrivacyFilterProvider,
-                    isMuted = isMuted,
+                    isUserUnlocked = isUserUnlocked,
+                    isFallbackMuted = isFallbackMuted,
                 )
             }
         }
@@ -405,31 +429,34 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         return true
     }
 
+    @Suppress("ReturnCount")
     private suspend fun shouldPostInboundNotificationSuspend(
         threadId: Long?,
         senderAddress: String?,
         messageUri: Uri,
         messageBody: String?,
     ): Boolean {
-        if (isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)) {
-            return false
-        }
-        return notificationAllowPredicate?.let { predicate ->
-            runCatchingNonCancellation {
+        notificationAllowPredicate?.let { predicate ->
+            if (isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)) {
+                return false
+            }
+            return runCatchingNonCancellation {
                 predicate(threadId, senderAddress, messageUri.toString())
             }.getOrDefault(false)
-        } ?: notificationPrivacyFilterProvider?.let { provider ->
+        }
+        val filter = resolvePrivacyFilterSafely(notificationPrivacyFilterProvider, isUserUnlocked) ?: return false
+        val permitted =
             runCatchingNonCancellation {
-                provider.invoke()?.let { filter ->
-                    filter.shouldPostIncomingNotification(
-                        threadId = threadId,
-                        senderAddress = senderAddress,
-                        providerMessageUri = messageUri.toString(),
-                        messageBody = messageBody,
-                    )
-                }
-            }.getOrNull()
-        } ?: false
+                filter.shouldPostIncomingNotification(
+                    threadId = threadId,
+                    senderAddress = senderAddress,
+                    providerMessageUri = messageUri.toString(),
+                    messageBody = messageBody,
+                )
+            }.getOrDefault(false)
+        if (!permitted) return false
+        return filter.checksTriageMuteState ||
+            !isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)
     }
 
     private data class NotificationDispatchContext(

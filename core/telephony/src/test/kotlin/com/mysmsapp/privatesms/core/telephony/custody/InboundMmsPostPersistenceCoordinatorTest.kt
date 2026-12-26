@@ -17,6 +17,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -853,6 +855,220 @@ class InboundMmsPostPersistenceCoordinatorTest {
             )
             assertEquals(1, failingSorter.refreshCalls)
         }
+
+    @Test
+    fun `expired timed mute with leaked triage isMuted posts MMS notification while active timed mute suppresses`() =
+        runTest {
+            val now = 1_750_000_300_000L
+            seedTimedMuteWithTriageFlag(threadId = 8301L, mutedUntil = now - 60_000L, updatedAt = now - 120_000L)
+            seedTimedMuteWithTriageFlag(threadId = 8302L, mutedUntil = now + 3_600_000L, updatedAt = now - 1_000L)
+
+            val dispatcher = RecordingMmsDispatcher()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = RecordingSorter(),
+                    notificationPrivacyFilter = createFullPrivacyFilter(now),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    vaultTrashDao = database.vaultTrashDao(),
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 3101L),
+                    senderAddress = "+919800008301",
+                    subject = "After expiry",
+                    previewText = "Photo",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 8301L,
+                    receivedAtEpochMs = now,
+                ),
+            )
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 3102L),
+                    senderAddress = "+919800008302",
+                    subject = "Still muted",
+                    previewText = "Photo",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 8302L,
+                    receivedAtEpochMs = now,
+                ),
+            )
+
+            assertEquals(1, dispatcher.calls.size)
+            assertEquals(8301L, dispatcher.calls.single().threadId)
+            assertEquals(false, database.threadTriageStateDao().getByThreadKey("thread:8301")?.isMuted)
+            assertEquals(true, database.threadTriageStateDao().getByThreadKey("thread:8302")?.isMuted)
+        }
+
+    @Test
+    fun `expired timed mute restores auto-vaulted discreet Vault MMS alert`() =
+        runTest {
+            val now = 1_750_000_310_000L
+            val autoSender = "+919800008303"
+            val provider = AospSimulatingTelephonyProvider(tempFolder.newFolder("mms_vault_expired_mute"))
+            val reconciler = createReconciler(provider, now)
+            val autoMmsId =
+                provider.seedGroupMms(
+                    subject = "Auto-vaulted MMS",
+                    addresses = listOf(MmsAddressEntry(seqOrder = 0, address = autoSender, addrType = MmsAddressEntry.PDU_HEADER_FROM)),
+                    parts =
+                        listOf(
+                            AospSimulatingTelephonyProvider.SeedPartSpec(
+                                seq = 0,
+                                contentType = "text/plain",
+                                textContent = "Secret",
+                            ),
+                        ),
+                    dateSeconds = now / 1_000L,
+                )
+            val autoThreadId = provider.readMmsRecord(autoMmsId)!!.pdu.originalThreadId
+            database.vaultTrashDao().upsertVaultedThread(VaultedThreadEntity(autoThreadId, autoSender, now - 10_000L))
+            seedTimedMuteWithTriageFlag(threadId = autoThreadId, mutedUntil = now - 60_000L, updatedAt = now - 120_000L)
+
+            val dispatcher = RecordingMmsDispatcher()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = RecordingSorter(),
+                    notificationPrivacyFilter = createFullPrivacyFilter(now),
+                    telephonySyncReconciler = reconciler,
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    vaultTrashDao = database.vaultTrashDao(),
+                    isUserUnlocked = { true },
+                )
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, autoMmsId),
+                    senderAddress = autoSender,
+                    subject = "Auto-vaulted MMS",
+                    previewText = "Secret",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = autoThreadId,
+                    receivedAtEpochMs = now,
+                ),
+            )
+
+            assertTrue(dispatcher.calls.isEmpty())
+            assertEquals(1, dispatcher.discreetVaultCalls.size)
+            assertEquals(false, database.threadTriageStateDao().getByThreadKey("thread:$autoThreadId")?.isMuted)
+        }
+
+    @Test
+    fun `expired snooze restores fallback discreet Vault MMS alert while active snooze suppresses`() =
+        runTest {
+            val now = 1_750_000_320_000L
+            val expiredSender = "+919800008304"
+            val activeSender = "+919800008305"
+            database.vaultTrashDao().upsertVaultedThread(VaultedThreadEntity(8304L, expiredSender, now - 10_000L))
+            seedSnoozeWithTriageFlag(threadId = 8304L, snoozeUntil = now - 60_000L, updatedAt = now - 120_000L)
+            database.vaultTrashDao().upsertVaultedThread(VaultedThreadEntity(8305L, activeSender, now - 10_000L))
+            seedSnoozeWithTriageFlag(threadId = 8305L, snoozeUntil = now + 3_600_000L, updatedAt = now - 1_000L)
+
+            val dispatcher = RecordingMmsDispatcher()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = RecordingSorter(),
+                    notificationPrivacyFilter = createFullPrivacyFilter(now),
+                    telephonySyncReconciler = null,
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    vaultTrashDao = database.vaultTrashDao(),
+                    isUserUnlocked = { true },
+                )
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 3104L),
+                    senderAddress = expiredSender,
+                    subject = "Fallback vaulted MMS",
+                    previewText = "Secret",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 8304L,
+                    receivedAtEpochMs = now,
+                ),
+            )
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 3105L),
+                    senderAddress = activeSender,
+                    subject = "Active snoozed vaulted MMS",
+                    previewText = "Secret",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 8305L,
+                    receivedAtEpochMs = now,
+                ),
+            )
+
+            assertTrue(dispatcher.calls.isEmpty())
+            assertEquals(1, dispatcher.discreetVaultCalls.size)
+            assertEquals(8304L, dispatcher.discreetVaultCalls.single().threadId)
+            assertEquals(false, database.threadTriageStateDao().getByThreadKey("thread:8304")?.isMuted)
+            assertEquals(true, database.threadTriageStateDao().getByThreadKey("thread:8305")?.isMuted)
+        }
+
+    private fun createFullPrivacyFilter(now: Long): MessageNotificationPrivacyFilter =
+        MessageNotificationPrivacyFilter(
+            dao = database.vaultTrashDao(),
+            threadTriageStateDao = database.threadTriageStateDao(),
+            blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+            conversationNotificationPreferenceDao = database.conversationNotificationPreferenceDao(),
+            appMetadataDao = database.appMetadataDao(),
+            clockMillis = { now },
+        )
+
+    private suspend fun seedTimedMuteWithTriageFlag(
+        threadId: Long,
+        mutedUntil: Long,
+        updatedAt: Long,
+    ) {
+        val threadKey = "thread:$threadId"
+        database.threadTriageStateDao().upsert(
+            ThreadTriageStateEntity(
+                threadKey = threadKey,
+                isMuted = true,
+                updatedAtMillis = updatedAt,
+            ),
+        )
+        database.conversationNotificationPreferenceDao().upsert(
+            ConversationNotificationPreferenceEntity(
+                threadKey = threadKey,
+                alertLevel = ConversationAlertLevel.MUTED.name,
+                isMuted = true,
+                updatedAtEpochMillis = updatedAt,
+                mutedUntilEpochMillis = mutedUntil,
+            ),
+        )
+    }
+
+    private suspend fun seedSnoozeWithTriageFlag(
+        threadId: Long,
+        snoozeUntil: Long,
+        updatedAt: Long,
+    ) {
+        val threadKey = "thread:$threadId"
+        database.threadTriageStateDao().upsert(
+            ThreadTriageStateEntity(
+                threadKey = threadKey,
+                isMuted = true,
+                updatedAtMillis = updatedAt,
+            ),
+        )
+        database.appMetadataDao().upsertValue(
+            key = "${PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX}$threadKey",
+            value = snoozeUntil.toString(),
+            nowMillis = updatedAt,
+        )
+    }
 
     private fun createReconciler(
         provider: AospSimulatingTelephonyProvider,
