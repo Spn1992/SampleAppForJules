@@ -449,6 +449,7 @@ internal fun PassbookIouCounterpartySheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = PassbookIouTestTags.COUNTERPARTY_SHEET,
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -680,6 +681,7 @@ internal fun PassbookIouEditorDialog(
         onDismissRequest = requestDismiss,
         testTag = PassbookIouTestTags.EDITOR_DIALOG,
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -972,6 +974,7 @@ internal fun PassbookIouSettlementSheet(
         onDismissRequest = requestDismiss,
         testTag = PassbookIouTestTags.SETTLEMENT_SHEET,
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =

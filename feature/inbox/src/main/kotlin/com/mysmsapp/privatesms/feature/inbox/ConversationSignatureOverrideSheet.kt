@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
@@ -217,6 +218,7 @@ internal fun ConversationSignatureOverrideSheet(
         onDismissRequest = requestDismiss,
         sheetState = sheetState,
         testTag = "conversation_signature_sheet",
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -445,11 +447,7 @@ private fun ConversationSignatureCustomEditor(
                     .fillMaxWidth()
                     .testTag("signature_override_custom_input"),
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        AdaptiveActionRow {
             TextButton(
                 onClick = onCancel,
                 modifier =

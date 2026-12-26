@@ -437,6 +437,7 @@ private fun NeedsAttentionActionSheet(
         containerColor = colors.surfaceContainerLowest,
         testTag = "scheduler_needs_attention_action_sheet",
         modifier = modifier,
+        scrollable = false,
     ) {
         Column(
             modifier =

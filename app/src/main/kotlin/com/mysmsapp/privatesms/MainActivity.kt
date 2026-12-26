@@ -3532,6 +3532,7 @@ internal fun PreLockVaultPinGateOverlay(
         containerColor = Color.Transparent,
         dragHandle = null,
         securePolicy = SecureFlagPolicy.SecureOn,
+        scrollable = false,
     ) {
         VaultPinSheet(
             isPinConfigured = false,

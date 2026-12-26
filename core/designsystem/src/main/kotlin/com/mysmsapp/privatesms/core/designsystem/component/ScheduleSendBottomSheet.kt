@@ -682,6 +682,7 @@ fun ScheduleSendModalBottomSheet(
         containerColor = Color.Transparent,
         dragHandle = null,
         securePolicy = securePolicy,
+        scrollable = false,
     ) {
         ScheduleSendBottomSheet(
             selectedPreset = selectedPreset,

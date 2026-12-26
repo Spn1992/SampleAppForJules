@@ -239,7 +239,7 @@ class MySmsModalBottomSheetTest {
     }
 
     @Test
-    fun `scrollable true enables vertical scrolling to reach overflow actions at 200 percent font scale`() {
+    fun `default scrollable true enables vertical scrolling to reach overflow actions at 200 percent font scale`() {
         var bottomClicked = false
 
         composeRule.setContent {
@@ -249,7 +249,6 @@ class MySmsModalBottomSheetTest {
                     MySmsModalBottomSheet(
                         onDismissRequest = {},
                         testTag = "scrollable_modal_sheet",
-                        scrollable = true,
                     ) {
                         repeat(12) { index ->
                             Box(
@@ -288,12 +287,13 @@ class MySmsModalBottomSheetTest {
     }
 
     @Test
-    fun `default scrollable false allows hosting LazyColumn without infinite height crash`() {
+    fun `explicit scrollable false allows hosting LazyColumn without infinite height crash`() {
         composeRule.setContent {
             MySmsTheme {
                 MySmsModalBottomSheet(
                     onDismissRequest = {},
                     testTag = "lazy_modal_sheet",
+                    scrollable = false,
                 ) {
                     LazyColumn(modifier = Modifier.fillMaxWidth().height(200.dp)) {
                         items(5) { index ->

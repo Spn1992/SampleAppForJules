@@ -378,6 +378,7 @@ fun ScheduledMessageActionSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         testTag = ScheduledMessageActionSheetTestTags.SHEET,
         modifier = modifier,
+        scrollable = false,
     ) {
         Column(
             modifier =

@@ -93,6 +93,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -374,65 +375,76 @@ fun BlockingScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.statusBarsPadding()) {
-                        Row(
+                        AdaptiveHeaderRow(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 64.dp)
                                     .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(
-                                onClick = onBackClick,
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .testTag("blocking_back_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = stringResource(R.string.blocking_back_cd),
-                                    tint = colors.onSurface,
-                                )
-                            }
-                            Column(
-                                modifier =
-                                    Modifier
-                                        .weight(1f)
-                                        .padding(vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.blocking_title),
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.onSurface,
-                                    modifier = Modifier.semantics { heading() },
-                                )
-                                Text(
-                                    text = stringResource(R.string.blocking_subtitle),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(
-                                onClick = onOpenReport1909,
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .testTag("blocking_open_report_1909_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Report,
-                                    contentDescription = stringResource(R.string.blocking_report_1909_cd),
-                                    tint = colors.primary,
-                                )
-                            }
-                            BlocklistTransferOverflowMenu(
-                                transferInProgress = state.isBlocklistTransferInProgress,
-                                onOpenReport1909History = onOpenReport1909History,
-                                onExportBlocklist = onExportBlocklist,
-                                onImportBlocklist = onImportBlocklist,
-                            )
-                        }
+                            horizontalSpacing = 4.dp,
+                            verticalSpacing = 4.dp,
+                            titleContent = { titleModifier ->
+                                Row(
+                                    modifier = titleModifier,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    IconButton(
+                                        onClick = onBackClick,
+                                        modifier =
+                                            Modifier
+                                                .size(48.dp)
+                                                .testTag("blocking_back_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = stringResource(R.string.blocking_back_cd),
+                                            tint = colors.onSurface,
+                                        )
+                                    }
+                                    Column(
+                                        modifier =
+                                            Modifier
+                                                .weight(1f, fill = false)
+                                                .padding(vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.blocking_title),
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.onSurface,
+                                            modifier = Modifier.semantics { heading() },
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.blocking_subtitle),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            },
+                            trailingContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = onOpenReport1909,
+                                        modifier =
+                                            Modifier
+                                                .size(48.dp)
+                                                .testTag("blocking_open_report_1909_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Report,
+                                            contentDescription = stringResource(R.string.blocking_report_1909_cd),
+                                            tint = colors.primary,
+                                        )
+                                    }
+                                    BlocklistTransferOverflowMenu(
+                                        transferInProgress = state.isBlocklistTransferInProgress,
+                                        onOpenReport1909History = onOpenReport1909History,
+                                        onExportBlocklist = onExportBlocklist,
+                                        onImportBlocklist = onImportBlocklist,
+                                    )
+                                }
+                            },
+                        )
                         PrimaryTabRow(
                             selectedTabIndex =
                                 when (state.selectedTab) {
@@ -1707,6 +1719,7 @@ private fun AddBlockRuleOverlay(
         sheetState = sheetState,
         containerColor = colors.surfaceContainerLowest,
         testTag = "add_block_rule_overlay",
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -1902,6 +1915,7 @@ private fun Report1909ConfirmationOverlay(
         sheetState = sheetState,
         containerColor = colors.surfaceContainerLowest,
         testTag = "report_1909_overlay",
+        scrollable = false,
     ) {
         Column(
             modifier =

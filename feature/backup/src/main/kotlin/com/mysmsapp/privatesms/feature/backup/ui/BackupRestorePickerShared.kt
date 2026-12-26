@@ -137,6 +137,7 @@ internal fun BackupRestorePickerSheetShell(
         testTag = tags.modalTag,
         shape = MaterialTheme.shapes.extraLarge.topOnly(),
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =

@@ -847,6 +847,7 @@ internal fun PassbookBudgetEditorDialog(
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =

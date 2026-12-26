@@ -68,6 +68,7 @@ import com.mysmsapp.privatesms.feature.settings.KeywordSortingRulesStore.Compani
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -89,10 +90,13 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlin.math.ceil
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 data class SettingsSnackbarEvent(
     val id: Long,
     val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
 )
 
 data class SettingsUiState(
@@ -163,6 +167,7 @@ data class SettingsUiState(
     val canScheduleExactAlarms: Boolean = true,
     val backupHealth: BackupHealthSnapshot = BackupHealthSnapshot(),
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
+    val quickReplyErrorMessage: String? = null,
     val showIphoneReactionsAsEmoji: Boolean = InboxPreferencesStore.DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI,
     val unansweredNudgesEnabled: Boolean = InboxPreferencesStore.DEFAULT_UNANSWERED_NUDGES_ENABLED,
     val inboxPreviewLineDensity: InboxPreviewLineDensityOption = InboxPreviewLineDensityOption.DEFAULT,
@@ -534,13 +539,22 @@ class SettingsViewModel private constructor(
 
     private val nextSnackbarEventId = AtomicLong(1L)
 
+    @Volatile
+    private var lastFailedQuickReplyMutation: (() -> Unit)? = null
+
     private val _effects = Channel<SettingsEffect>(Channel.BUFFERED)
     val effects = _effects.receiveAsFlow()
 
-    private fun newSnackbarEvent(message: String): SettingsSnackbarEvent =
+    private fun newSnackbarEvent(
+        message: String,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+    ): SettingsSnackbarEvent =
         SettingsSnackbarEvent(
             id = nextSnackbarEventId.getAndIncrement(),
             message = message,
+            actionLabel = actionLabel,
+            onAction = onAction,
         )
 
     fun onSnackbarEventConsumed(eventId: Long) {
@@ -2911,7 +2925,11 @@ class SettingsViewModel private constructor(
     }
 
     fun onAddQuickReply(rawText: String) {
-        applyQuickReplyMutation(successMessageRes = R.string.settings_status_quick_reply_added) {
+        applyQuickReplyMutation(
+            successMessageRes = R.string.settings_status_quick_reply_added,
+            failureMessageRes = DesignSystemR.string.quick_reply_persistence_error_add,
+            retryAction = { onAddQuickReply(rawText) },
+        ) {
             if (customQuickRepliesStore != null) {
                 withContext(ioDispatcher) { customQuickRepliesStore.addTemplate(rawText) }
             } else {
@@ -2924,7 +2942,11 @@ class SettingsViewModel private constructor(
         index: Int,
         newText: String,
     ) {
-        applyQuickReplyMutation(successMessageRes = R.string.settings_status_quick_reply_updated) {
+        applyQuickReplyMutation(
+            successMessageRes = R.string.settings_status_quick_reply_updated,
+            failureMessageRes = DesignSystemR.string.quick_reply_persistence_error_edit,
+            retryAction = { onEditQuickReply(index = index, newText = newText) },
+        ) {
             if (customQuickRepliesStore != null) {
                 withContext(ioDispatcher) { customQuickRepliesStore.updateTemplate(index = index, rawText = newText) }
             } else {
@@ -2935,33 +2957,46 @@ class SettingsViewModel private constructor(
 
     private fun applyQuickReplyMutation(
         @StringRes successMessageRes: Int,
+        @StringRes failureMessageRes: Int,
+        retryAction: () -> Unit,
         mutate: suspend () -> CustomQuickReplyMutationResult,
     ) {
         viewModelScope.launch {
-            val result = mutate()
-            val feedbackMessage =
-                when (result.error) {
-                    null -> context.getString(successMessageRes)
-                    CustomQuickReplyValidationError.EMPTY ->
-                        context.getString(R.string.settings_status_quick_reply_empty)
-                    CustomQuickReplyValidationError.DUPLICATE ->
-                        context.getString(R.string.settings_status_quick_reply_duplicate)
-                    CustomQuickReplyValidationError.TOO_LONG ->
-                        context.getString(
-                            R.string.settings_status_quick_reply_too_long_format,
-                            CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
-                        )
-                    CustomQuickReplyValidationError.LIMIT_REACHED ->
-                        context.getString(
-                            R.string.settings_status_quick_reply_limit_reached_format,
-                            CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
-                        )
-                    CustomQuickReplyValidationError.INVALID_INDEX -> null
+            runCatching {
+                mutate()
+            }.onSuccess { result ->
+                lastFailedQuickReplyMutation = null
+                val feedbackMessage =
+                    when (result.error) {
+                        null -> context.getString(successMessageRes)
+                        CustomQuickReplyValidationError.EMPTY ->
+                            context.getString(R.string.settings_status_quick_reply_empty)
+                        CustomQuickReplyValidationError.DUPLICATE ->
+                            context.getString(R.string.settings_status_quick_reply_duplicate)
+                        CustomQuickReplyValidationError.TOO_LONG ->
+                            context.getString(
+                                R.string.settings_status_quick_reply_too_long_format,
+                                CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
+                            )
+                        CustomQuickReplyValidationError.LIMIT_REACHED ->
+                            context.getString(
+                                R.string.settings_status_quick_reply_limit_reached_format,
+                                CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
+                            )
+                        CustomQuickReplyValidationError.INVALID_INDEX -> null
+                    }
+                _uiState.update { current ->
+                    current.copy(
+                        quickReplyTemplates = result.templates,
+                        quickReplyErrorMessage = null,
+                        snackbarEvent = feedbackMessage?.let(::newSnackbarEvent) ?: current.snackbarEvent,
+                    )
                 }
-            _uiState.update { current ->
-                current.copy(
-                    quickReplyTemplates = result.templates,
-                    snackbarEvent = feedbackMessage?.let(::newSnackbarEvent) ?: current.snackbarEvent,
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                recordQuickReplyPersistenceFailure(
+                    failureMessageRes = failureMessageRes,
+                    retryAction = retryAction,
                 )
             }
         }
@@ -2969,16 +3004,26 @@ class SettingsViewModel private constructor(
 
     fun onDeleteQuickReply(index: Int) {
         viewModelScope.launch {
-            val updated =
+            runCatching {
                 if (customQuickRepliesStore != null) {
                     withContext(ioDispatcher) { customQuickRepliesStore.deleteTemplate(index) }
                 } else {
                     _uiState.value.quickReplyTemplates.filterIndexed { i, _ -> i != index }
                 }
-            _uiState.update {
-                it.copy(
-                    quickReplyTemplates = updated,
-                    snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_quick_reply_deleted)),
+            }.onSuccess { updated ->
+                lastFailedQuickReplyMutation = null
+                _uiState.update {
+                    it.copy(
+                        quickReplyTemplates = updated,
+                        quickReplyErrorMessage = null,
+                        snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_quick_reply_deleted)),
+                    )
+                }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                recordQuickReplyPersistenceFailure(
+                    failureMessageRes = DesignSystemR.string.quick_reply_persistence_error_delete,
+                    retryAction = { onDeleteQuickReply(index) },
                 )
             }
         }
@@ -2989,7 +3034,7 @@ class SettingsViewModel private constructor(
         toIndex: Int,
     ) {
         viewModelScope.launch {
-            val result =
+            runCatching {
                 if (customQuickRepliesStore != null) {
                     withContext(ioDispatcher) {
                         customQuickRepliesStore.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
@@ -3001,26 +3046,84 @@ class SettingsViewModel private constructor(
                         toIndex,
                     )
                 }
-            if (result.isSuccess) {
-                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
+            }.onSuccess { result ->
+                lastFailedQuickReplyMutation = null
+                _uiState.update { current ->
+                    current.copy(
+                        quickReplyTemplates = if (result.isSuccess) result.templates else current.quickReplyTemplates,
+                        quickReplyErrorMessage = null,
+                    )
+                }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                recordQuickReplyPersistenceFailure(
+                    failureMessageRes = DesignSystemR.string.quick_reply_persistence_error_reorder,
+                    retryAction = { onReorderQuickReply(fromIndex = fromIndex, toIndex = toIndex) },
+                )
             }
         }
     }
 
     fun onResetQuickRepliesToDefaults() {
         viewModelScope.launch {
-            val defaults =
+            runCatching {
                 if (customQuickRepliesStore != null) {
                     withContext(ioDispatcher) { customQuickRepliesStore.resetToDefaults() }
                 } else {
                     QuickReplyDefaults.DEFAULT_TEMPLATES
                 }
-            _uiState.update {
-                it.copy(
-                    quickReplyTemplates = defaults,
-                    snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_quick_replies_reset)),
+            }.onSuccess { defaults ->
+                lastFailedQuickReplyMutation = null
+                _uiState.update {
+                    it.copy(
+                        quickReplyTemplates = defaults,
+                        quickReplyErrorMessage = null,
+                        snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_quick_replies_reset)),
+                    )
+                }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                recordQuickReplyPersistenceFailure(
+                    failureMessageRes = DesignSystemR.string.quick_reply_persistence_error_reset,
+                    retryAction = { onResetQuickRepliesToDefaults() },
                 )
             }
+        }
+    }
+
+    fun onRetryQuickReplyMutation() {
+        val action = lastFailedQuickReplyMutation ?: return
+        action()
+    }
+
+    fun onDismissQuickReplyError() {
+        lastFailedQuickReplyMutation = null
+        _uiState.update { current ->
+            if (current.quickReplyErrorMessage == null) {
+                current
+            } else {
+                current.copy(quickReplyErrorMessage = null)
+            }
+        }
+    }
+
+    private fun recordQuickReplyPersistenceFailure(
+        @StringRes failureMessageRes: Int,
+        retryAction: () -> Unit,
+    ) {
+        lastFailedQuickReplyMutation = retryAction
+        val errorMessage = context.getString(failureMessageRes)
+        val retryLabel = context.getString(DesignSystemR.string.quick_reply_manager_retry_cta)
+        _uiState.update { current ->
+            current.copy(
+                quickReplyErrorMessage = errorMessage,
+                snackbarEvent =
+                    newSnackbarEvent(
+                        message = errorMessage,
+                        actionLabel = retryLabel,
+                        onAction = ::onRetryQuickReplyMutation,
+                    ),
+            )
         }
     }
 

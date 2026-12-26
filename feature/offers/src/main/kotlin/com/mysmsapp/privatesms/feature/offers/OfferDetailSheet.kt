@@ -96,6 +96,7 @@ internal fun OfferDetailSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
         testTag = OffersTestTags.DETAIL_SHEET,
+        scrollable = false,
     ) {
         Column(
             modifier =

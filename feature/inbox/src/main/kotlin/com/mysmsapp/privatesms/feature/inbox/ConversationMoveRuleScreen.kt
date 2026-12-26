@@ -182,6 +182,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
@@ -244,8 +245,10 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeSnapshot
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.feature.compose.MMS_SUBJECT_MAX_LENGTH
+import com.mysmsapp.privatesms.feature.compose.QuickReplyPersistenceError
 import com.mysmsapp.privatesms.feature.compose.SmsSegmentWarningLevel
 import com.mysmsapp.privatesms.feature.compose.normalizeMmsSubjectForSend
+import com.mysmsapp.privatesms.feature.compose.quickReplyPersistenceErrorRes
 import com.mysmsapp.privatesms.feature.compose.resolveSmsSegmentWarningLevel
 import com.mysmsapp.privatesms.feature.compose.sanitizeMmsSubjectInput
 import com.mysmsapp.privatesms.feature.compose.stripDuplicatedMmsSubjectFromBody
@@ -270,6 +273,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 enum class ActiveSheetMode {
     NONE,
@@ -422,6 +426,8 @@ class ConversationActionBridge(
     val onDeleteQuickReplyTemplate: ((Int) -> Unit)? = null,
     val onReorderQuickReplyTemplate: ((Int, Int) -> Unit)? = null,
     val onResetQuickReplyTemplates: (() -> Unit)? = null,
+    val onRetryQuickReplyMutation: (() -> Unit)? = null,
+    val onDismissQuickReplyError: (() -> Unit)? = null,
     val onSelectConversationSignatureOverride: ((ConversationSignatureOverride) -> Unit)? = null,
     val onMarkThreadAsUnread: (() -> Unit)? = null,
 )
@@ -507,6 +513,7 @@ data class ConversationMoveUiState(
     val isSignatureHiddenForSession: Boolean = false,
     val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
+    val quickReplyErrorEvent: QuickReplyPersistenceError? = null,
     val simpleCharactersEnabled: Boolean = false,
     val chatFontScale: Float = 1.0f,
     val isMarkedNotSpam: Boolean = false,
@@ -751,6 +758,26 @@ fun ConversationMoveRuleScreen(
             state.actionBridge?.onUndoRemoveSubject?.invoke(undoEvent.removedSubject)
         } else {
             state.actionBridge?.onConsumeSubjectRemovalUndoEvent?.invoke(undoEvent.id)
+        }
+    }
+    LaunchedEffect(state.quickReplyErrorEvent?.id) {
+        val errorEvent = state.quickReplyErrorEvent ?: return@LaunchedEffect
+        val retryAction = state.actionBridge?.onRetryQuickReplyMutation
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result =
+            showAccessibleActionSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = subjectUndoAccessibilityManager,
+                message = resources.getString(quickReplyPersistenceErrorRes(errorEvent.operation)),
+                actionLabel =
+                    if (retryAction != null) {
+                        resources.getString(DesignSystemR.string.quick_reply_manager_retry_cta)
+                    } else {
+                        null
+                    },
+            )
+        if (result == SnackbarResult.ActionPerformed) {
+            retryAction?.invoke()
         }
     }
     val selectedItem = remember(state.messages, state.selectedMessageId) { state.selectedItem }
@@ -3033,6 +3060,10 @@ fun ConversationMoveRuleScreen(
                 onDeleteQuickReplyTemplate = state.actionBridge?.onDeleteQuickReplyTemplate,
                 onReorderQuickReplyTemplate = state.actionBridge?.onReorderQuickReplyTemplate,
                 onResetQuickReplyTemplates = state.actionBridge?.onResetQuickReplyTemplates,
+                quickReplyErrorMessage =
+                    state.quickReplyErrorEvent?.let { stringResource(quickReplyPersistenceErrorRes(it.operation)) },
+                onRetryQuickReplyMutation = state.actionBridge?.onRetryQuickReplyMutation,
+                onDismissQuickReplyError = state.actionBridge?.onDismissQuickReplyError,
             )
         }
 
@@ -4056,6 +4087,7 @@ private fun ConversationModalSheetOverlay(
         allowScrimDismiss = true,
         testTag = activeSheetTag,
         containerColor = colors.surfaceContainerLowest,
+        scrollable = false,
     ) {
         when (effectiveSheetMode) {
             ActiveSheetMode.GROUP_PARTICIPANTS -> {
@@ -7796,6 +7828,9 @@ private fun ConversationReplyBar(
     onDeleteQuickReplyTemplate: ((Int) -> Unit)? = null,
     onReorderQuickReplyTemplate: ((Int, Int) -> Unit)? = null,
     onResetQuickReplyTemplates: (() -> Unit)? = null,
+    quickReplyErrorMessage: String? = null,
+    onRetryQuickReplyMutation: (() -> Unit)? = null,
+    onDismissQuickReplyError: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var showQuickReplyStrip by remember(threadKey) { mutableStateOf(false) }
@@ -8085,6 +8120,9 @@ private fun ConversationReplyBar(
             onDeleteTemplate = onDeleteQuickReplyTemplate!!,
             onReorderTemplate = onReorderQuickReplyTemplate!!,
             onResetToDefaults = onResetQuickReplyTemplates!!,
+            errorMessage = quickReplyErrorMessage,
+            onRetryError = onRetryQuickReplyMutation,
+            onDismissError = onDismissQuickReplyError,
         )
     }
 }
@@ -8955,26 +8993,28 @@ fun WhyIsThisHereSheetContent(
                 .padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.inbox_why_is_this_here_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.onSurface,
-            )
-            IconButton(
-                onClick = onCloseClick,
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = stringResource(R.string.inbox_action_close_cd),
-                    tint = colors.onSurfaceVariant,
+        AdaptiveHeaderRow(
+            titleContent = { titleModifier ->
+                SectionHeader(
+                    title = stringResource(R.string.inbox_why_is_this_here_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.onSurface,
+                    modifier = titleModifier,
                 )
-            }
-        }
+            },
+            trailingContent = {
+                IconButton(
+                    onClick = onCloseClick,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.inbox_action_close_cd),
+                        tint = colors.onSurfaceVariant,
+                    )
+                }
+            },
+        )
 
         // 1. Parsed TRAI Suffix Prior Signal
         WhySignalDetailRow(

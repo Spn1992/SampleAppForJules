@@ -119,6 +119,7 @@ internal fun OfflineSearchFiltersBottomSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismissRequest,
         testTag = "offline_search_filters_sheet",
+        scrollable = false,
     ) {
         Column(
             modifier =

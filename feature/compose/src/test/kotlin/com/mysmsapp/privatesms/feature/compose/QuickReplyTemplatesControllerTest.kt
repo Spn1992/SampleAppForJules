@@ -4,6 +4,8 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -31,6 +34,7 @@ class QuickReplyTemplatesControllerTest {
     private class FakeAppMetadataDao(
         initial: Map<String, AppMetadataEntity> = emptyMap(),
         private val throwOnObserve: Boolean = false,
+        var failNextWrite: Throwable? = null,
     ) : AppMetadataDao {
         private val entries = MutableStateFlow(initial)
 
@@ -44,10 +48,18 @@ class QuickReplyTemplatesControllerTest {
         override suspend fun getByKey(key: String): AppMetadataEntity? = entries.value[key]
 
         override suspend fun upsert(entity: AppMetadataEntity) {
+            failNextWrite?.let { error ->
+                failNextWrite = null
+                throw error
+            }
             entries.value = entries.value + (entity.metadataKey to entity)
         }
 
         override suspend fun deleteByKey(key: String) {
+            failNextWrite?.let { error ->
+                failNextWrite = null
+                throw error
+            }
             entries.value = entries.value - key
         }
     }
@@ -264,4 +276,132 @@ class QuickReplyTemplatesControllerTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun storeFailures_preserveTemplatesAndRecoverViaRetryAcrossAllFiveOperations() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val initialTemplates = listOf("First", "Second")
+            val dao = createSeededMetadataDao(initialTemplates)
+            val state = MutableStateFlow(FakeUiState(templates = initialTemplates))
+            val recordedErrors = mutableListOf<QuickReplyPersistenceError>()
+            var successCallbacks = 0
+            val controller =
+                QuickReplyTemplatesController(
+                    scope = scope,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    store = CustomQuickRepliesStore(dao),
+                    uiState = state,
+                    readTemplates = { it.templates },
+                    withTemplates = { current, templates -> current.copy(templates = templates) },
+                    onPersistenceError = { recordedErrors += it },
+                    onMutationSucceeded = { successCallbacks++ },
+                )
+            val harness = ControllerRetryHarness(dao, state, recordedErrors, controller)
+
+            harness.assertFailThenRetry(
+                operation = QuickReplyMutationOperation.ADD,
+                expectedBefore = listOf("First", "Second"),
+                expectedAfter = listOf("First", "Second", "Third"),
+                action = { controller.addTemplate("Third") },
+            )
+            harness.assertFailThenRetry(
+                operation = QuickReplyMutationOperation.EDIT,
+                expectedBefore = listOf("First", "Second", "Third"),
+                expectedAfter = listOf("First", "Second Updated", "Third"),
+                action = { controller.editTemplate(index = 1, newText = "Second Updated") },
+            )
+            harness.assertFailThenRetry(
+                operation = QuickReplyMutationOperation.REORDER,
+                expectedBefore = listOf("First", "Second Updated", "Third"),
+                expectedAfter = listOf("Third", "First", "Second Updated"),
+                action = { controller.reorderTemplate(fromIndex = 2, toIndex = 0) },
+            )
+            harness.assertFailThenRetry(
+                operation = QuickReplyMutationOperation.DELETE,
+                expectedBefore = listOf("Third", "First", "Second Updated"),
+                expectedAfter = listOf("Third", "Second Updated"),
+                action = { controller.deleteTemplate(index = 1) },
+            )
+            harness.assertFailThenRetry(
+                operation = QuickReplyMutationOperation.RESET,
+                expectedBefore = listOf("Third", "Second Updated"),
+                expectedAfter = QuickReplyDefaults.DEFAULT_TEMPLATES,
+                action = { controller.resetToDefaults() },
+            )
+
+            assertEquals(5, recordedErrors.size)
+            assertEquals(5, successCallbacks)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun cancellationException_isRethrownAndDoesNotInvokePersistenceErrorCallback() {
+        val uncaught = mutableListOf<Throwable>()
+        val scope =
+            CoroutineScope(
+                SupervisorJob() + Dispatchers.Unconfined + CoroutineExceptionHandler { _, t -> uncaught += t },
+            )
+        try {
+            val dao = FakeAppMetadataDao(failNextWrite = CancellationException("cancelled"))
+            val store = CustomQuickRepliesStore(dao)
+            val state = MutableStateFlow(FakeUiState(templates = listOf("Alpha")))
+            val recordedErrors = mutableListOf<QuickReplyPersistenceError>()
+            val controller =
+                QuickReplyTemplatesController(
+                    scope = scope,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    store = store,
+                    uiState = state,
+                    readTemplates = { it.templates },
+                    withTemplates = { current, templates -> current.copy(templates = templates) },
+                    onPersistenceError = { recordedErrors += it },
+                )
+
+            controller.addTemplate("Beta")
+
+            assertTrue(recordedErrors.isEmpty())
+            assertTrue(uncaught.isEmpty())
+            assertEquals(listOf("Alpha"), state.value.templates)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private class ControllerRetryHarness(
+        private val dao: FakeAppMetadataDao,
+        private val state: MutableStateFlow<FakeUiState>,
+        private val recordedErrors: List<QuickReplyPersistenceError>,
+        private val controller: QuickReplyTemplatesController<FakeUiState>,
+    ) {
+        fun assertFailThenRetry(
+            operation: QuickReplyMutationOperation,
+            expectedBefore: List<String>,
+            expectedAfter: List<String>,
+            action: () -> Unit,
+        ) {
+            dao.failNextWrite = IllegalStateException("SQLCipher write error on $operation")
+            action()
+            assertEquals(expectedBefore, state.value.templates)
+            assertEquals(operation, recordedErrors.last().operation)
+            controller.retryLastFailedMutation()
+            assertEquals(expectedAfter, state.value.templates)
+        }
+    }
+
+    private fun createSeededMetadataDao(initialTemplates: List<String>): FakeAppMetadataDao =
+        FakeAppMetadataDao(
+            initial =
+                mapOf(
+                    CustomQuickRepliesStore.KEY_CUSTOM_QUICK_REPLIES to
+                        AppMetadataEntity(
+                            metadataKey = CustomQuickRepliesStore.KEY_CUSTOM_QUICK_REPLIES,
+                            metadataValue = CustomQuickRepliesStore.encodeTemplates(initialTemplates),
+                            createdAtEpochMillis = 1L,
+                            updatedAtEpochMillis = 1L,
+                        ),
+                ),
+        )
 }
