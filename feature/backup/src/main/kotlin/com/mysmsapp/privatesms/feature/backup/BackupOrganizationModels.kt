@@ -59,6 +59,7 @@ object BackupSettingsAllowlist {
     const val PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY: String =
         PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
     const val PASSBOOK_HIDE_BALANCES_DEFAULT_KEY: String = "passbook_hide_balances_default"
+    const val PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY: String = "passbook_budget_alert_notifications_enabled"
     const val RETENTION_KEEP_UNREAD_KEY: String = "retention_keep_unread"
     const val RETENTION_RECYCLE_BIN_WINDOW_KEY: String = "retention_recycle_bin_window"
     const val INCOGNITO_KEYBOARD_ENABLED_KEY: String = "incognito_keyboard_enabled"
@@ -75,6 +76,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
+            PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
         )
 
     val ALLOWED_KEYS: Set<String> =
@@ -140,6 +142,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
+            PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
             COMPOSE_SAVED_RECIPIENT_LISTS_KEY,
             AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
         ) + AwayModeMetadataKeys.ALL_SETTING_KEYS
@@ -173,6 +176,7 @@ object BackupSettingsAllowlist {
             RETENTION_KEEP_UNREAD_KEY,
             INCOGNITO_KEYBOARD_ENABLED_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
+            PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
             AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
             AwayModeMetadataKeys.KEY_ENABLED,
             AwayModeMetadataKeys.KEY_PAUSE_WHILE_ROAMING,
