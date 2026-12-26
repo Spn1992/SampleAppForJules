@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.core.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class InboxSortModeTest {
@@ -145,6 +147,89 @@ class InboxSortModeTest {
                 threads.sortedForInbox(mode).map { it.threadKey },
             )
         }
+    }
+
+    @Test
+    fun sortedForInbox_returnsSameInstanceForEmptySingleAndAlreadySortedListsAcrossAllModes() {
+        val empty = emptyList<InboxThreadSummary>()
+        val single = listOf(thread(key = "t-only", displayTitle = "Solo", timestamp = 1_000L))
+        val unsorted =
+            listOf(
+                thread(key = "t-b", displayTitle = "Zara", timestamp = 1_000L, unreadCount = 0),
+                thread(key = "t-a", displayTitle = "  ", timestamp = 2_000L, unreadCount = 2)
+                    .copy(senderAddress = " alpha@bank "),
+                thread(key = "t-pin-1", displayTitle = "Pin 1", timestamp = 500L, pinnedAt = 100L),
+                thread(key = "t-pin-2", displayTitle = "Pin 2", timestamp = 400L, pinnedAt = 200L),
+            )
+
+        for (mode in InboxSortMode.entries) {
+            assertSame("Empty list should short-circuit for $mode", empty, empty.sortedForInbox(mode))
+            assertSame("Single-item list should short-circuit for $mode", single, single.sortedForInbox(mode))
+
+            val sorted = unsorted.sortedWith(mode.comparator())
+            assertSame("Already-sorted list should short-circuit for $mode", sorted, sorted.sortedForInbox(mode))
+        }
+    }
+
+    @Test
+    fun sortedForInbox_matchesComparatorForUnsortedTieBreaksBlankTitlesAndAllPinnedLists() {
+        val datasets =
+            listOf(
+                listOf(
+                    thread(key = "t-tie-b", displayTitle = "Same", timestamp = 5_000L),
+                    thread(key = "t-tie-a", displayTitle = "Same", timestamp = 5_000L),
+                    thread(key = "t-older", displayTitle = "Older", timestamp = 4_000L),
+                ),
+                listOf(
+                    thread(key = "t-blank-b", displayTitle = "   ", timestamp = 2_000L)
+                        .copy(senderAddress = "  Beta "),
+                    thread(key = "t-blank-a", displayTitle = "", timestamp = 2_000L)
+                        .copy(senderAddress = "alpha"),
+                    thread(key = "t-named", displayTitle = "  Alpha  ", timestamp = 1_000L),
+                ),
+                listOf(
+                    thread(key = "p-1", displayTitle = "Zoe", timestamp = 1_000L, pinnedAt = 100L),
+                    thread(key = "p-3", displayTitle = "Amy", timestamp = 3_000L, pinnedAt = 300L),
+                    thread(key = "p-2b", displayTitle = "Bob", timestamp = 2_000L, pinnedAt = 300L),
+                    thread(key = "p-2a", displayTitle = "Cal", timestamp = 2_000L, pinnedAt = 300L),
+                ),
+            )
+
+        for (threads in datasets) {
+            for (mode in InboxSortMode.entries) {
+                val expected = threads.sortedWith(mode.comparator())
+                val actual = threads.sortedForInbox(mode)
+                assertEquals("Order mismatch for $mode", expected, actual)
+                if (threads != expected) {
+                    assertNotSame("Unsorted input must not return same instance for $mode", threads, actual)
+                }
+                assertSame("Re-sorting output should short-circuit for $mode", actual, actual.sortedForInbox(mode))
+            }
+        }
+    }
+
+    @Test
+    fun senderAZ_largeInboxMatchesComparatorExactlyAndShortCircuitsWhenSorted() {
+        val senders = listOf("Alice", "  bob ", "CHARLIE", "", "   ", "delta", "Echo", "foxtrot")
+        val threads =
+            List(1_000) { index ->
+                val isPinned = index % 25 == 0
+                val title = senders[(index * 7 + 3) % senders.size]
+                val address = "sender_${(index * 13) % 40}@example.com"
+                thread(
+                    key = "thread-${(index * 31) % 1_000}-$index",
+                    displayTitle = title,
+                    timestamp = 1_700_000_000_000L + ((index * 17) % 100) * 1_000L,
+                    unreadCount = index % 3,
+                    pinnedAt = if (isPinned) 1_700_000_000_000L + ((index * 5) % 20) * 1_000L else null,
+                ).copy(senderAddress = address)
+            }
+
+        val expected = threads.sortedWith(InboxSortMode.SENDER_A_Z.comparator())
+        val actual = threads.sortedForInbox(InboxSortMode.SENDER_A_Z)
+
+        assertEquals(expected, actual)
+        assertSame(actual, actual.sortedForInbox(InboxSortMode.SENDER_A_Z))
     }
 
     private fun thread(

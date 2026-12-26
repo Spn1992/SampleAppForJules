@@ -3,8 +3,10 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -157,6 +159,7 @@ import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import kotlinx.coroutines.launch
+import java.io.InputStream
 import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
@@ -287,6 +290,18 @@ fun PassbookScreen(
     onUpdateManualAccount: ((String, String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit)? = null,
     onSetManualAccountHidden: ((String, Boolean) -> Unit)? = null,
     onDeleteManualAccount: ((String) -> Unit)? = null,
+    onOpenCsvImportSheet: (() -> Unit)? = null,
+    onDismissCsvImportSheet: (() -> Unit)? = null,
+    onLoadCsvForImport: ((String, () -> InputStream?) -> Unit)? = null,
+    onUpdateCsvColumnMapping: ((CsvColumnMapping) -> Unit)? = null,
+    onProceedToCsvImportPreview: (() -> Unit)? = null,
+    onReturnToCsvColumnMapping: (() -> Unit)? = null,
+    onToggleCsvDuplicateInclusion: ((Int, Boolean) -> Unit)? = null,
+    onConfirmCsvImportCommit: (() -> Unit)? = null,
+    onUndoCsvImportBatch: ((String) -> Unit)? = null,
+    onExportCsvStarterTemplate: ((() -> OutputStream?) -> Unit)? = null,
+    onExportCsvErrorReport: ((() -> OutputStream?) -> Unit)? = null,
+    onDismissCsvImportFeedback: (() -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -1141,6 +1156,57 @@ fun PassbookScreen(
                 onConfirmExportToStream?.invoke(scope, format, opener)
             }
         }
+    val openCsvImportDocumentLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { sourceUri: Uri? ->
+            if (sourceUri != null && !state.isFinanceLocked) {
+                val resolvedFileName =
+                    runSuspendCatching {
+                        context.contentResolver
+                            .query(sourceUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { cursor ->
+                                if (cursor.moveToFirst()) {
+                                    cursor.getString(0)?.takeIf { it.isNotBlank() }
+                                } else {
+                                    null
+                                }
+                            }
+                    }.getOrNull() ?: "statement.csv"
+                val opener: () -> InputStream? = {
+                    runSuspendCatching {
+                        context.contentResolver.openInputStream(sourceUri)
+                    }.getOrNull()
+                }
+                onLoadCsvForImport?.invoke(resolvedFileName, opener)
+            }
+        }
+    val createCsvTemplateLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("text/csv"),
+        ) { targetUri: Uri? ->
+            if (targetUri != null && !state.isFinanceLocked) {
+                val opener: () -> OutputStream? = {
+                    runSuspendCatching {
+                        context.contentResolver.openOutputStream(targetUri)
+                    }.getOrNull()
+                }
+                onExportCsvStarterTemplate?.invoke(opener)
+            }
+        }
+    val createCsvErrorReportLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("text/csv"),
+        ) { targetUri: Uri? ->
+            if (targetUri != null && !state.isFinanceLocked) {
+                val opener: () -> OutputStream? = {
+                    runSuspendCatching {
+                        context.contentResolver.openOutputStream(targetUri)
+                    }.getOrNull()
+                }
+                onExportCsvErrorReport?.invoke(opener)
+            }
+        }
     val resolvedLoadErrorMessage =
         state.loadErrorMessageRes?.let { stringResource(it) } ?: state.loadErrorMessage
     val resolvedCsvFeedback =
@@ -1887,6 +1953,14 @@ fun PassbookScreen(
                                     editingManualCashExpense = null
                                     showManualCashEditor = true
                                 },
+                                onImportCsvClick =
+                                    onOpenCsvImportSheet?.let { openImport ->
+                                        {
+                                            if (!state.isFinanceLocked) {
+                                                openImport()
+                                            }
+                                        }
+                                    },
                                 onExportCsvClick = {
                                     if (onRequestExportCsv != null) {
                                         onRequestExportCsv()
@@ -2369,6 +2443,40 @@ fun PassbookScreen(
                             }
                         }
                     },
+            )
+        }
+
+        if (state.csvImportState.isSheetVisible && !state.isFinanceLocked) {
+            PassbookCsvImportSheet(
+                uiState = state.csvImportState,
+                hideBalances = hideBalances,
+                onDismiss = { onDismissCsvImportSheet?.invoke() },
+                onPickCsvFile = {
+                    if (!state.isFinanceLocked) {
+                        openCsvImportDocumentLauncher.launch(
+                            arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"),
+                        )
+                    }
+                },
+                onDownloadTemplate = {
+                    if (!state.isFinanceLocked) {
+                        createCsvTemplateLauncher.launch("privatesms-passbook-template.csv")
+                    }
+                },
+                onUpdateMapping = { mapping -> onUpdateCsvColumnMapping?.invoke(mapping) },
+                onProceedToPreview = { onProceedToCsvImportPreview?.invoke() },
+                onReturnToMapping = { onReturnToCsvColumnMapping?.invoke() },
+                onToggleDuplicateInclusion = { lineNumber, include ->
+                    onToggleCsvDuplicateInclusion?.invoke(lineNumber, include)
+                },
+                onConfirmCommit = { onConfirmCsvImportCommit?.invoke() },
+                onUndoBatch = { batchId -> onUndoCsvImportBatch?.invoke(batchId) },
+                onExportErrorReport = {
+                    if (!state.isFinanceLocked) {
+                        createCsvErrorReportLauncher.launch("privatesms-passbook-import-errors.csv")
+                    }
+                },
+                onDismissFeedback = { onDismissCsvImportFeedback?.invoke() },
             )
         }
 
@@ -3973,6 +4081,15 @@ internal fun ActivityTransactionRow(
                     )
                 }
 
+                if (isImportedCsvTransaction(txn)) {
+                    StateBadgePill(
+                        text = stringResource(R.string.passbook_badge_imported),
+                        backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                        textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.testTag("txn_imported_badge_${txn.id}"),
+                    )
+                }
+
                 when {
                     txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
                         StateBadgePill(
@@ -5120,6 +5237,13 @@ private fun TransactionDetailStickyHeader(
                         R.string.passbook_subtitle_manual_cash,
                         PassbookDateFormatters.formatDayMonth(transaction.occurredAtEpochMillis),
                     )
+                } else if (isImportedCsvTransaction(transaction)) {
+                    val importedTag = stringResource(R.string.passbook_badge_imported)
+                    if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                        "${transaction.institution} · $importedTag"
+                    } else {
+                        "${transaction.institution} ··${transaction.last4} · $importedTag"
+                    }
                 } else if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
                     transaction.institution
                 } else {

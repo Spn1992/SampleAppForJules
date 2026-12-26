@@ -105,6 +105,67 @@ internal fun BlockingTextResource.resolve(): String =
         }
 
         is BlockingTextResource.Plural -> pluralStringResource(resId, quantity, quantity)
+        is BlockingTextResource.BulkBlockSummary ->
+            if (newlyBlockedCount > 0) {
+                val blockedPart =
+                    pluralStringResource(
+                        R.plurals.blocking_count_senders_blocked,
+                        newlyBlockedCount,
+                        newlyBlockedCount,
+                    )
+                val details =
+                    buildList {
+                        if (alreadyBlockedCount > 0) {
+                            add(
+                                pluralStringResource(
+                                    R.plurals.blocking_count_senders_already_blocked,
+                                    alreadyBlockedCount,
+                                    alreadyBlockedCount,
+                                ),
+                            )
+                        }
+                        if (skippedInvalidCount > 0) {
+                            add(
+                                pluralStringResource(
+                                    R.plurals.blocking_count_invalid,
+                                    skippedInvalidCount,
+                                    skippedInvalidCount,
+                                ),
+                            )
+                        }
+                    }
+                if (details.isEmpty()) {
+                    pluralStringResource(
+                        R.plurals.blocking_status_bulk_senders_blocked,
+                        newlyBlockedCount,
+                        newlyBlockedCount,
+                    )
+                } else {
+                    stringResource(
+                        R.string.blocking_status_bulk_senders_mixed_format,
+                        blockedPart,
+                        details.joinToString(", "),
+                    )
+                }
+            } else {
+                val alreadyPart =
+                    pluralStringResource(
+                        R.plurals.blocking_count_senders_already_blocked_full,
+                        alreadyBlockedCount,
+                        alreadyBlockedCount,
+                    )
+                val invalidPart =
+                    pluralStringResource(
+                        R.plurals.blocking_count_invalid,
+                        skippedInvalidCount,
+                        skippedInvalidCount,
+                    )
+                stringResource(
+                    R.string.blocking_status_bulk_senders_already_and_invalid_format,
+                    alreadyPart,
+                    invalidPart,
+                )
+            }
     }
 
 private const val QUARANTINE_TIMESTAMP_PATTERN = "MMM d · h:mm a"

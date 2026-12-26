@@ -56,12 +56,6 @@ enum class InboxSortMode(
                 normalizedSenderSortKey(a).compareTo(normalizedSenderSortKey(b))
             }
 
-        private fun normalizedSenderSortKey(thread: InboxThreadSummary): String =
-            thread.displayTitle
-                .trim()
-                .ifEmpty { thread.senderAddress.trim() }
-                .lowercase(Locale.ROOT)
-
         private fun buildInboxComparator(
             unpinnedPrimaryCompare: (InboxThreadSummary, InboxThreadSummary) -> Int,
         ): Comparator<InboxThreadSummary> =
@@ -78,22 +72,95 @@ enum class InboxSortMode(
                     }
                 }
             }
-
-        private fun compareDeterministicTieBreakers(
-            a: InboxThreadSummary,
-            b: InboxThreadSummary,
-        ): Int {
-            val timestampOrder = b.timestampEpochMs.compareTo(a.timestampEpochMs)
-            return if (timestampOrder != 0) {
-                timestampOrder
-            } else {
-                a.threadKey.compareTo(b.threadKey)
-            }
-        }
     }
 }
 
 /**
- * Returns a read-only sorted copy of these inbox thread summaries using [sortMode].
+ * Returns these inbox thread summaries ordered by [sortMode].
+ *
+ * When this list has at most one item or is already ordered according to [sortMode],
+ * returns this list directly without copying.
  */
-fun List<InboxThreadSummary>.sortedForInbox(sortMode: InboxSortMode): List<InboxThreadSummary> = sortedWith(sortMode.comparator())
+fun List<InboxThreadSummary>.sortedForInbox(sortMode: InboxSortMode): List<InboxThreadSummary> {
+    if (size <= 1) return this
+    if (sortMode == InboxSortMode.SENDER_A_Z) {
+        return sortedBySenderAZ()
+    }
+    val comparator = sortMode.comparator()
+    return if (isSortedWith(comparator)) this else sortedWith(comparator)
+}
+
+private class SenderSortEntry(
+    val thread: InboxThreadSummary,
+    val normalizedSenderKey: String?,
+)
+
+private val SENDER_SORT_ENTRY_COMPARATOR: Comparator<SenderSortEntry> =
+    Comparator { a, b ->
+        val threadA = a.thread
+        val threadB = b.thread
+        when {
+            threadA.isPinned != threadB.isPinned -> if (threadA.isPinned) -1 else 1
+            threadA.isPinned -> {
+                val pinnedOrder = threadB.pinnedAtMillis.compareTo(threadA.pinnedAtMillis)
+                if (pinnedOrder != 0) pinnedOrder else compareDeterministicTieBreakers(threadA, threadB)
+            }
+            else -> {
+                val senderOrder =
+                    a.normalizedSenderKey.orEmpty().compareTo(b.normalizedSenderKey.orEmpty())
+                if (senderOrder != 0) senderOrder else compareDeterministicTieBreakers(threadA, threadB)
+            }
+        }
+    }
+
+private fun List<InboxThreadSummary>.sortedBySenderAZ(): List<InboxThreadSummary> {
+    val entries =
+        Array(size) { index ->
+            val thread = this[index]
+            SenderSortEntry(
+                thread = thread,
+                normalizedSenderKey = if (thread.isPinned) null else normalizedSenderSortKey(thread),
+            )
+        }
+    if (entries.isSortedWith(SENDER_SORT_ENTRY_COMPARATOR)) {
+        return this
+    }
+    entries.sortWith(SENDER_SORT_ENTRY_COMPARATOR)
+    return List(entries.size) { index -> entries[index].thread }
+}
+
+private fun <T> List<T>.isSortedWith(comparator: Comparator<T>): Boolean {
+    for (index in 1 until size) {
+        if (comparator.compare(this[index - 1], this[index]) > 0) {
+            return false
+        }
+    }
+    return true
+}
+
+private fun <T> Array<T>.isSortedWith(comparator: Comparator<T>): Boolean {
+    for (index in 1 until size) {
+        if (comparator.compare(this[index - 1], this[index]) > 0) {
+            return false
+        }
+    }
+    return true
+}
+
+private fun normalizedSenderSortKey(thread: InboxThreadSummary): String =
+    thread.displayTitle
+        .trim()
+        .ifEmpty { thread.senderAddress.trim() }
+        .lowercase(Locale.ROOT)
+
+private fun compareDeterministicTieBreakers(
+    a: InboxThreadSummary,
+    b: InboxThreadSummary,
+): Int {
+    val timestampOrder = b.timestampEpochMs.compareTo(a.timestampEpochMs)
+    return if (timestampOrder != 0) {
+        timestampOrder
+    } else {
+        a.threadKey.compareTo(b.threadKey)
+    }
+}

@@ -3223,6 +3223,87 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v57 -> v58: Non-destructive additive migration creating `imported_statement_batches` and
+     * `imported_financial_transactions` tables for offline Passbook CSV statement imports without
+     * modifying `financial_transactions` or `sms_message_meta`.
+     */
+    val MIGRATION_57_58: Migration =
+        object : Migration(57, 58) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `imported_statement_batches` (
+                        `batch_id` TEXT NOT NULL,
+                        `file_name` TEXT NOT NULL,
+                        `source_preset` TEXT NOT NULL,
+                        `total_rows` INTEGER NOT NULL,
+                        `imported_count` INTEGER NOT NULL,
+                        `duplicate_skipped_count` INTEGER NOT NULL,
+                        `error_count` INTEGER NOT NULL,
+                        `imported_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`batch_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_imported_statement_batches_imported_at_epoch_millis` " +
+                        "ON `imported_statement_batches` (`imported_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `imported_financial_transactions` (
+                        `id` TEXT NOT NULL,
+                        `batch_id` TEXT NOT NULL,
+                        `row_number` INTEGER NOT NULL,
+                        `account_id` TEXT NOT NULL,
+                        `institution` TEXT NOT NULL,
+                        `account_kind` TEXT NOT NULL,
+                        `last4` TEXT NOT NULL,
+                        `state` TEXT NOT NULL,
+                        `rrn` TEXT,
+                        `merchant_raw` TEXT NOT NULL,
+                        `merchant_normalized` TEXT NOT NULL,
+                        `merchant_display_name` TEXT NOT NULL,
+                        `amount_paise` INTEGER NOT NULL,
+                        `occurred_at_epoch_millis` INTEGER NOT NULL,
+                        `payment_rail` TEXT NOT NULL,
+                        `direction` TEXT NOT NULL,
+                        `currency_code` TEXT NOT NULL DEFAULT 'INR',
+                        `category_name` TEXT,
+                        `tags_serialized` TEXT,
+                        `note` TEXT,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`batch_id`) REFERENCES `imported_statement_batches`(`batch_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_imported_financial_transactions_batch_id` " +
+                        "ON `imported_financial_transactions` (`batch_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_imported_financial_transactions_occurred_at_epoch_millis` " +
+                        "ON `imported_financial_transactions` (`occurred_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_imported_financial_transactions_account_id_occurred_at_epoch_millis` " +
+                        "ON `imported_financial_transactions` (`account_id`, `occurred_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_imported_financial_transactions_last4_merchant_normalized_amount_paise_occurred_at_epoch_millis` " +
+                        "ON `imported_financial_transactions` (`last4`, `merchant_normalized`, `amount_paise`, `occurred_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_imported_financial_transactions_rrn` " +
+                        "ON `imported_financial_transactions` (`rrn`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3281,6 +3362,7 @@ object DatabaseMigrations {
             MIGRATION_54_55,
             MIGRATION_55_56,
             MIGRATION_56_57,
+            MIGRATION_57_58,
         )
 }
 
@@ -3325,6 +3407,8 @@ object DatabaseMigrations {
         PassbookIouSettlementLinkEntity::class,
         PassbookManualAccountEntity::class,
         PassbookNetWorthSnapshotEntity::class,
+        ImportedStatementBatchEntity::class,
+        ImportedFinancialTransactionEntity::class,
         KeywordSortingRuleEntity::class,
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
@@ -3332,7 +3416,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 57,
+    version = 58,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -3395,6 +3479,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun passbookIouDao(): PassbookIouDao
 
     abstract fun passbookNetWorthDao(): PassbookNetWorthDao
+
+    abstract fun passbookCsvImportDao(): PassbookCsvImportDao
 
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 
@@ -3659,6 +3745,9 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookNetWorthDao(database: PrivateSmsDatabase): PassbookNetWorthDao = database.passbookNetWorthDao()
+
+    @Provides
+    fun providePassbookCsvImportDao(database: PrivateSmsDatabase): PassbookCsvImportDao = database.passbookCsvImportDao()
 
     @Provides
     fun provideKeywordSortingRuleDao(database: PrivateSmsDatabase): KeywordSortingRuleDao = database.keywordSortingRuleDao()

@@ -120,7 +120,7 @@ object PassbookCsvExporter {
             txn.paymentRail.name,
             txn.state.name,
             txn.rrn.orEmpty(),
-            formatTagsForCsv(annotation),
+            formatTagsForCsv(txn, annotation),
             AccountMaskValidator.redactAccountRuns(annotation?.note.orEmpty()),
         )
     }
@@ -159,11 +159,22 @@ object PassbookCsvExporter {
         }
     }
 
-    private fun formatTagsForCsv(annotation: TransactionAnnotation?): String =
-        annotation
-            ?.tags
-            .orEmpty()
-            .map { AccountMaskValidator.redactAccountRuns(it.trim()) }
-            .filter { it.isNotEmpty() }
-            .joinToString("|")
+    private fun formatTagsForCsv(
+        txn: FinancialTransaction,
+        annotation: TransactionAnnotation?,
+    ): String {
+        val baseTags =
+            annotation
+                ?.tags
+                .orEmpty()
+                .map { AccountMaskValidator.redactAccountRuns(it.trim()) }
+                .filter { it.isNotEmpty() }
+        val tags =
+            if (isImportedCsvTransaction(txn) && baseTags.none { it.equals("imported", ignoreCase = true) }) {
+                baseTags + "imported"
+            } else {
+                baseTags
+            }
+        return tags.joinToString("|")
+    }
 }
