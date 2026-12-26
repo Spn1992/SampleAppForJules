@@ -19,8 +19,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
@@ -37,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -49,6 +53,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -566,6 +572,344 @@ internal fun OfflineSearchContactFilterField(
                 .fillMaxWidth()
                 .testTag("search_contact_filter_input"),
     )
+}
+
+@Composable
+internal fun OfflineSearchResultsControlRow(
+    resultGrouping: SearchResultGrouping,
+    sortOrder: SearchSortOrder,
+    onSetResultGrouping: ((SearchResultGrouping) -> Unit)?,
+    onToggleSortOrder: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    if (onSetResultGrouping == null && onToggleSortOrder == null) return
+    val sortLabel =
+        stringResource(
+            if (sortOrder == SearchSortOrder.NEWEST_FIRST) {
+                R.string.offline_search_sort_newest_first
+            } else {
+                R.string.offline_search_sort_oldest_first
+            },
+        )
+    val sortDescription = stringResource(R.string.offline_search_sort_order_cd, sortLabel)
+    val sortIcon: @Composable () -> Unit = {
+        Icon(
+            imageVector = Icons.Outlined.SwapVert,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+    FlowRow(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag("offline_search_results_controls"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onSetResultGrouping != null) {
+            PrivateSmsFilterChip(
+                selected = resultGrouping == SearchResultGrouping.MESSAGES,
+                onClick = { onSetResultGrouping(SearchResultGrouping.MESSAGES) },
+                label = { Text(stringResource(R.string.offline_search_grouping_messages)) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("offline_search_grouping_messages"),
+            )
+            PrivateSmsFilterChip(
+                selected = resultGrouping == SearchResultGrouping.CONVERSATIONS,
+                onClick = { onSetResultGrouping(SearchResultGrouping.CONVERSATIONS) },
+                label = { Text(stringResource(R.string.offline_search_grouping_conversations)) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("offline_search_grouping_conversations"),
+            )
+        }
+        if (onToggleSortOrder != null) {
+            PrivateSmsFilterChip(
+                selected = sortOrder == SearchSortOrder.OLDEST_FIRST,
+                onClick = onToggleSortOrder,
+                role = Role.Button,
+                leadingIcon = sortIcon,
+                selectedLeadingIcon = sortIcon,
+                label = { Text(sortLabel) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = sortDescription }
+                        .testTag("offline_search_sort_order_chip"),
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+internal fun OfflineSearchConversationGroupCard(
+    group: ConversationSearchGroup,
+    query: String,
+    isExpanded: Boolean,
+    expansionState: ConversationGroupExpansionState?,
+    onToggleExpand: () -> Unit,
+    onOpenThread: () -> Unit,
+    onResultClick: (MessageMetaRecord) -> Unit,
+    onLoadMoreMatches: (() -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val locale = LocalLocale.current.platformLocale
+    val item = group.representative
+    val titleText = item.displayTitle.ifBlank { item.address }
+    val showAddressSubtitle =
+        item.address.isNotBlank() &&
+            !titleText.equals(item.address.trim(), ignoreCase = true)
+    val highlightedTitle =
+        remember(titleText, query, colors.secondaryContainer, colors.onSecondaryContainer, locale) {
+            buildHighlightedPreview(
+                text = titleText,
+                query = query,
+                highlightBg = colors.secondaryContainer,
+                highlightFg = colors.onSecondaryContainer,
+                locale = locale,
+            )
+        }
+    val highlightedPreview =
+        remember(item.previewSummary, query, colors.secondaryContainer, colors.onSecondaryContainer, locale) {
+            buildHighlightedPreview(
+                text = item.previewSummary,
+                query = query,
+                highlightBg = colors.secondaryContainer,
+                highlightFg = colors.onSecondaryContainer,
+                locale = locale,
+            )
+        }
+    val formattedTimestamp =
+        remember(item.timestampMillis, locale) {
+            formatSearchTimestamp(item.timestampMillis, locale = locale)
+        }
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    val stackHeader = LocalDensity.current.fontScale >= LARGE_FONT_SCALE_THRESHOLD
+    val expandActionCd =
+        stringResource(
+            if (isExpanded) R.string.offline_search_group_collapse_cd else R.string.offline_search_group_expand_cd,
+            titleText,
+        )
+    val openThreadCd = stringResource(R.string.offline_search_group_open_thread_cd, titleText)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Surface(
+            color = colors.surfaceContainerLow,
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, controlBorder),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onToggleExpand)
+                    .testTag("offline_search_group_${group.threadId}"),
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (stackHeader) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = highlightedTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = formattedTimestamp,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = highlightedTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = formattedTimestamp,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                    if (showAddressSubtitle) {
+                        Text(
+                            text = item.address,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("offline_search_group_address_${group.threadId}"),
+                        )
+                    }
+                }
+                Text(
+                    text = highlightedPreview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SearchMetadataBadge(
+                        label = pluralStringResource(R.plurals.offline_search_group_match_count, group.matchCount, group.matchCount),
+                        containerColor = colors.primaryContainer,
+                        contentColor = colors.onPrimaryContainer,
+                        borderColor = null,
+                        testTag = "offline_search_group_match_count_${group.threadId}",
+                    )
+                    item.simSlot?.let { slot ->
+                        SearchMetadataBadge(
+                            label = stringResource(R.string.offline_search_sim_badge, slot),
+                            containerColor = colors.surface,
+                            contentColor = colors.onSurfaceVariant,
+                            borderColor = colors.outline,
+                            testTag = "offline_search_group_sim_${group.threadId}",
+                        )
+                    }
+                    group.representativeCategory?.let { cat ->
+                        SearchMetadataBadge(
+                            label = stringResource(cat.badgeLabelRes),
+                            containerColor = colors.secondaryContainer,
+                            contentColor = colors.onSecondaryContainer,
+                            borderColor = null,
+                            testTag = "offline_search_group_category_${group.threadId}",
+                        )
+                    }
+                    TextButton(
+                        onClick = onOpenThread,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics { contentDescription = openThreadCd }
+                                .testTag("offline_search_group_open_thread_${group.threadId}"),
+                    ) {
+                        Text(stringResource(R.string.offline_search_group_open_thread))
+                    }
+                    IconButton(
+                        onClick = onToggleExpand,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("offline_search_group_expand_${group.threadId}"),
+                    ) {
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = expandActionCd,
+                            tint = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        if (isExpanded) {
+            OfflineSearchExpandedGroupMatches(
+                threadId = group.threadId,
+                query = query,
+                expansionState = expansionState,
+                onResultClick = onResultClick,
+                onLoadMoreMatches = onLoadMoreMatches,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflineSearchExpandedGroupMatches(
+    threadId: Long,
+    query: String,
+    expansionState: ConversationGroupExpansionState?,
+    onResultClick: (MessageMetaRecord) -> Unit,
+    onLoadMoreMatches: (() -> Unit)?,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp)
+                .testTag("offline_search_group_expanded_$threadId"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (expansionState?.isLoading == true && expansionState.messages.isEmpty()) {
+            AccessibleProgressIndicator(
+                contentDescription = stringResource(R.string.offline_search_group_loading_cd),
+                variant = AccessibleProgressIndicatorVariant.Circular,
+                modifier =
+                    Modifier
+                        .padding(vertical = 8.dp)
+                        .testTag("offline_search_group_loading_$threadId"),
+            )
+        }
+        expansionState?.messages?.forEach { matchedMessage ->
+            OfflineSearchResultCard(
+                item = matchedMessage,
+                query = query,
+                category = expansionState.categoriesByMetaId[matchedMessage.messageMetaId],
+                onClick = { onResultClick(matchedMessage) },
+            )
+        }
+        if (expansionState?.hasMore == true && onLoadMoreMatches != null) {
+            if (expansionState.isLoading) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.offline_search_group_loading_cd),
+                    variant = AccessibleProgressIndicatorVariant.Circular,
+                    modifier =
+                        Modifier
+                            .padding(vertical = 4.dp)
+                            .testTag("offline_search_group_loading_more_$threadId"),
+                )
+            } else {
+                TextButton(
+                    onClick = onLoadMoreMatches,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("offline_search_group_load_more_$threadId"),
+                ) {
+                    Text(stringResource(R.string.offline_search_group_load_more))
+                }
+            }
+        }
+    }
 }
 
 @Composable
