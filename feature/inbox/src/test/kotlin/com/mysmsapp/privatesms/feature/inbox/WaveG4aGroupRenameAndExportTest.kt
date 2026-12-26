@@ -347,9 +347,9 @@ class WaveG4aGroupRenameAndExportTest {
         composeRule.onNodeWithTag("export_delivery_group").assertIsDisplayed()
         composeRule.onNodeWithTag("export_delivery_save").assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithTag("export_delivery_share").assertIsDisplayed().assertIsNotSelected()
-        composeRule.onNodeWithTag("export_format_option_txt").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_format_option_csv").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_format_option_json").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_format_option_txt").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("export_format_option_csv").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("export_format_option_json").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("export_format_option_pdf").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("export_format_option_xml").performScrollTo().assertIsDisplayed()
     }
