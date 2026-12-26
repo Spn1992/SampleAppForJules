@@ -876,7 +876,7 @@ fun ConversationMoveRuleScreen(
     var localQuotedReply by remember(state.threadHeader.rawSender) { mutableStateOf<QuotedReplyTarget?>(null) }
     var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localThreadSearchQuery by remember(state.threadHeader.rawSender) { mutableStateOf("") }
-    var localThreadSearchMatchIndex by remember(state.threadHeader.rawSender) { mutableStateOf(-1) }
+    var localThreadSearchMatchIndex by remember(state.threadHeader.rawSender) { mutableIntStateOf(-1) }
 
     val effectiveMmsStatusMessage = state.mmsStatusMessage ?: localMediaError
     val effectiveActionFeedback = state.actionFeedbackMessage ?: localActionFeedback
