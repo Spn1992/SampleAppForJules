@@ -11,10 +11,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -22,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlin.math.abs
@@ -58,7 +64,17 @@ internal fun PassbookCashflowTrendCard(
     trend: PassbookCashflowTrendSummary,
     hideBalances: Boolean,
     modifier: Modifier = Modifier,
+    forecast: PassbookForwardCashflowSummary = PassbookForwardCashflowSummary.EMPTY,
+    initialMode: PassbookCashflowDisplayMode = PassbookCashflowDisplayMode.HISTORY,
+    initialHorizon: PassbookForecastHorizon = PassbookForecastHorizon.DAYS_30,
+    initialIncludeRecurringIncome: Boolean = false,
 ) {
+    var mode by rememberSaveable(initialMode) { mutableStateOf(initialMode) }
+    var selectedHorizon by rememberSaveable(initialHorizon) { mutableStateOf(initialHorizon) }
+    var includeRecurringIncome by rememberSaveable(initialIncludeRecurringIncome) {
+        mutableStateOf(initialIncludeRecurringIncome)
+    }
+
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -77,23 +93,87 @@ internal fun PassbookCashflowTrendCard(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            if (trend.isEmpty) {
-                Text(
-                    text = stringResource(R.string.passbook_insights_cashflow_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag(PassbookAnalyticsTestTags.CASHFLOW_TREND_EMPTY),
-                )
-            } else {
-                val maxFlow = trend.maxMonthlyFlowPaise.coerceAtLeast(1L)
-                trend.points.forEach { point ->
-                    CashflowTrendMonthRow(
-                        point = point,
-                        maxFlowPaise = maxFlow,
+            CashflowModeToggleRow(
+                mode = mode,
+                onSelectMode = { mode = it },
+            )
+            when (mode) {
+                PassbookCashflowDisplayMode.HISTORY -> {
+                    CashflowHistoryContent(
+                        trend = trend,
+                        hideBalances = hideBalances,
+                    )
+                }
+                PassbookCashflowDisplayMode.FORECAST -> {
+                    CashflowForecastContent(
+                        forecast = forecast,
+                        selectedHorizon = selectedHorizon,
+                        onSelectHorizon = { selectedHorizon = it },
+                        includeRecurringIncome = includeRecurringIncome,
+                        onToggleIncludeRecurringIncome = { includeRecurringIncome = !includeRecurringIncome },
                         hideBalances = hideBalances,
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CashflowModeToggleRow(
+    mode: PassbookCashflowDisplayMode,
+    onSelectMode: (PassbookCashflowDisplayMode) -> Unit,
+) {
+    val historyCd = stringResource(R.string.passbook_cashflow_mode_history_cd)
+    val forecastCd = stringResource(R.string.passbook_cashflow_mode_forecast_cd)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PrivateSmsFilterChip(
+            selected = mode == PassbookCashflowDisplayMode.HISTORY,
+            onClick = { onSelectMode(PassbookCashflowDisplayMode.HISTORY) },
+            role = Role.Tab,
+            label = { Text(text = stringResource(R.string.passbook_cashflow_mode_history)) },
+            modifier =
+                Modifier
+                    .testTag(PassbookAnalyticsTestTags.CASHFLOW_MODE_HISTORY)
+                    .semantics { contentDescription = historyCd },
+        )
+        PrivateSmsFilterChip(
+            selected = mode == PassbookCashflowDisplayMode.FORECAST,
+            onClick = { onSelectMode(PassbookCashflowDisplayMode.FORECAST) },
+            role = Role.Tab,
+            label = { Text(text = stringResource(R.string.passbook_cashflow_mode_forecast)) },
+            modifier =
+                Modifier
+                    .testTag(PassbookAnalyticsTestTags.CASHFLOW_MODE_FORECAST)
+                    .semantics { contentDescription = forecastCd },
+        )
+    }
+}
+
+@Composable
+private fun CashflowHistoryContent(
+    trend: PassbookCashflowTrendSummary,
+    hideBalances: Boolean,
+) {
+    if (trend.isEmpty) {
+        Text(
+            text = stringResource(R.string.passbook_insights_cashflow_empty),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(PassbookAnalyticsTestTags.CASHFLOW_TREND_EMPTY),
+        )
+    } else {
+        val maxFlow = trend.maxMonthlyFlowPaise.coerceAtLeast(1L)
+        trend.points.forEach { point ->
+            CashflowTrendMonthRow(
+                point = point,
+                maxFlowPaise = maxFlow,
+                hideBalances = hideBalances,
+            )
         }
     }
 }

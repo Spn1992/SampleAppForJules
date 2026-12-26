@@ -1,0 +1,428 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
+
+@Composable
+internal fun CashflowForecastContent(
+    forecast: PassbookForwardCashflowSummary,
+    selectedHorizon: PassbookForecastHorizon,
+    onSelectHorizon: (PassbookForecastHorizon) -> Unit,
+    includeRecurringIncome: Boolean,
+    onToggleIncludeRecurringIncome: () -> Unit,
+    hideBalances: Boolean,
+) {
+    val activeForecast =
+        forecast.forecastFor(
+            horizon = selectedHorizon,
+            includeRecurringIncome = includeRecurringIncome,
+        )
+
+    CashflowForecastControls(
+        selectedHorizon = selectedHorizon,
+        onSelectHorizon = onSelectHorizon,
+        includeRecurringIncome = includeRecurringIncome,
+        onToggleIncludeRecurringIncome = onToggleIncludeRecurringIncome,
+        forecast = forecast,
+        hideBalances = hideBalances,
+    )
+
+    if (activeForecast.isEmpty) {
+        Text(
+            text = stringResource(R.string.passbook_cashflow_forecast_empty, selectedHorizon.days),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_EMPTY),
+        )
+        return
+    }
+
+    CashflowForecastSummaryStrip(
+        forecast = activeForecast,
+        hideBalances = hideBalances,
+    )
+
+    val maxFlow = activeForecast.maxMonthlyFlowPaise.coerceAtLeast(1L)
+    activeForecast.monthlyPoints.forEach { point ->
+        CashflowForecastMonthRow(
+            point = point,
+            includeRecurringIncome = includeRecurringIncome,
+            maxFlowPaise = maxFlow,
+            hideBalances = hideBalances,
+        )
+    }
+}
+
+@Composable
+private fun CashflowForecastControls(
+    selectedHorizon: PassbookForecastHorizon,
+    onSelectHorizon: (PassbookForecastHorizon) -> Unit,
+    includeRecurringIncome: Boolean,
+    onToggleIncludeRecurringIncome: () -> Unit,
+    forecast: PassbookForwardCashflowSummary,
+    hideBalances: Boolean,
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PassbookForecastHorizon.entries.forEach { horizon ->
+            val horizonTag =
+                when (horizon) {
+                    PassbookForecastHorizon.DAYS_30 -> PassbookAnalyticsTestTags.CASHFLOW_FORECAST_HORIZON_30D
+                    PassbookForecastHorizon.DAYS_60 -> PassbookAnalyticsTestTags.CASHFLOW_FORECAST_HORIZON_60D
+                    PassbookForecastHorizon.DAYS_90 -> PassbookAnalyticsTestTags.CASHFLOW_FORECAST_HORIZON_90D
+                }
+            val horizonCd = stringResource(R.string.passbook_cashflow_forecast_horizon_cd, horizon.days)
+            PrivateSmsFilterChip(
+                selected = selectedHorizon == horizon,
+                onClick = { onSelectHorizon(horizon) },
+                role = Role.RadioButton,
+                label = { Text(text = stringResource(horizon.labelResId)) },
+                modifier =
+                    Modifier
+                        .testTag(horizonTag)
+                        .semantics { contentDescription = horizonCd },
+            )
+        }
+    }
+
+    val includeIncomeCd = stringResource(R.string.passbook_cashflow_forecast_include_income_cd)
+    PrivateSmsFilterChip(
+        selected = includeRecurringIncome,
+        onClick = onToggleIncludeRecurringIncome,
+        role = Role.Switch,
+        label = { Text(text = stringResource(R.string.passbook_cashflow_forecast_include_income)) },
+        modifier =
+            Modifier
+                .testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_INCLUDE_INCOME_TOGGLE)
+                .semantics { contentDescription = includeIncomeCd },
+    )
+
+    val baselineNote =
+        when {
+            !includeRecurringIncome -> stringResource(R.string.passbook_cashflow_forecast_bills_only_note)
+            forecast.hasInferredIncomeBaseline -> {
+                val incomeDisplay = passbookMaskedAmountDisplay(forecast.inferredMonthlyIncomePaise, hideBalances)
+                stringResource(R.string.passbook_cashflow_forecast_income_baseline_note, incomeDisplay.visualText)
+            }
+            else -> stringResource(R.string.passbook_cashflow_forecast_income_unavailable_note)
+        }
+    Text(
+        text = baselineNote,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun CashflowForecastSummaryStrip(
+    forecast: PassbookHorizonForecast,
+    hideBalances: Boolean,
+) {
+    val containerColor =
+        if (!hideBalances && forecast.hasShortfall) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        }
+
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = containerColor,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_SUMMARY_STRIP),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CashflowForecastSummaryMetrics(forecast = forecast, hideBalances = hideBalances)
+            if (!hideBalances && forecast.hasShortfall) {
+                Text(
+                    text = stringResource(R.string.passbook_cashflow_forecast_shortfall_warning),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_SHORTFALL_INDICATOR),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CashflowForecastSummaryMetrics(
+    forecast: PassbookHorizonForecast,
+    hideBalances: Boolean,
+) {
+    val billsDisplay = passbookMaskedAmountDisplay(forecast.totalProjectedBillsPaise, hideBalances)
+    val unavailableText = stringResource(R.string.passbook_account_balance_unavailable)
+    val endingDisplay = forecast.endingLiquidBalancePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ForecastSummaryMetric(
+            label = stringResource(R.string.passbook_cashflow_forecast_projected_bills_label),
+            valueText = billsDisplay.visualText,
+            valueCd = billsDisplay.spokenText,
+            valueColor = resolveBillsMetricColor(forecast.totalProjectedBillsPaise, hideBalances),
+            testTag = PassbookAnalyticsTestTags.CASHFLOW_FORECAST_BILLS_TOTAL,
+        )
+        if (forecast.includeRecurringIncome) {
+            val incomeDisplay = passbookMaskedAmountDisplay(forecast.totalProjectedIncomePaise, hideBalances)
+            ForecastSummaryMetric(
+                label = stringResource(R.string.passbook_cashflow_forecast_projected_income_label),
+                valueText = incomeDisplay.visualText,
+                valueCd = incomeDisplay.spokenText,
+                valueColor = if (hideBalances) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                testTag = PassbookAnalyticsTestTags.CASHFLOW_FORECAST_INCOME_TOTAL,
+            )
+        }
+        ForecastSummaryMetric(
+            label = stringResource(R.string.passbook_cashflow_forecast_net_label),
+            valueText = formatSignedCashflowDisplay(forecast.netCashflowPaise, hideBalances),
+            valueCd = formatSignedCashflowContentDescription(forecast.netCashflowPaise, hideBalances),
+            valueColor = resolveSignedCashflowColor(forecast.netCashflowPaise, hideBalances),
+            testTag = PassbookAnalyticsTestTags.CASHFLOW_FORECAST_NET_TOTAL,
+        )
+        ForecastSummaryMetric(
+            label = stringResource(R.string.passbook_cashflow_forecast_ending_balance_label),
+            valueText = endingDisplay?.visualText ?: unavailableText,
+            valueCd = endingDisplay?.spokenText ?: unavailableText,
+            valueColor = resolveEndingBalanceColor(forecast.endingLiquidBalancePaise, forecast.hasShortfall, hideBalances),
+            testTag = PassbookAnalyticsTestTags.CASHFLOW_FORECAST_ENDING_BALANCE,
+        )
+    }
+}
+
+@Composable
+private fun resolveBillsMetricColor(
+    billsPaise: Long,
+    hideBalances: Boolean,
+): Color =
+    if (!hideBalances && billsPaise > 0L) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+@Composable
+private fun resolveSignedCashflowColor(
+    netPaise: Long,
+    hideBalances: Boolean,
+): Color =
+    when {
+        hideBalances -> MaterialTheme.colorScheme.onSurface
+        netPaise > 0L -> MaterialTheme.colorScheme.primary
+        netPaise < 0L -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
+@Composable
+private fun resolveEndingBalanceColor(
+    endingPaise: Long?,
+    hasShortfall: Boolean,
+    hideBalances: Boolean,
+): Color =
+    when {
+        hideBalances || endingPaise == null -> MaterialTheme.colorScheme.onSurface
+        hasShortfall -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+@Composable
+private fun ForecastSummaryMetric(
+    label: String,
+    valueText: String,
+    valueCd: String,
+    valueColor: Color,
+    testTag: String,
+) {
+    Column(
+        modifier = Modifier.mergedSemanticGroup(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = valueText,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = valueColor,
+            modifier =
+                Modifier
+                    .testTag(testTag)
+                    .semantics { contentDescription = valueCd },
+        )
+    }
+}
+
+@Composable
+private fun CashflowForecastMonthRow(
+    point: PassbookForecastMonthPoint,
+    includeRecurringIncome: Boolean,
+    maxFlowPaise: Long,
+    hideBalances: Boolean,
+) {
+    val billsDisplay = passbookMaskedAmountDisplay(point.projectedBillsPaise, hideBalances)
+    val incomeDisplay = passbookMaskedAmountDisplay(point.projectedIncomePaise, hideBalances)
+    val netText = formatSignedCashflowDisplay(point.netCashflowPaise, hideBalances)
+    val netCd = formatSignedCashflowContentDescription(point.netCashflowPaise, hideBalances)
+    val endingDisplay = point.endingLiquidBalancePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+    val unavailableText = stringResource(R.string.passbook_account_balance_unavailable)
+    val rowCd =
+        if (includeRecurringIncome) {
+            stringResource(
+                R.string.passbook_cashflow_forecast_row_cd,
+                point.monthLabel,
+                billsDisplay.spokenText,
+                incomeDisplay.spokenText,
+                netCd,
+                endingDisplay?.spokenText ?: unavailableText,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_cashflow_forecast_row_bills_only_cd,
+                point.monthLabel,
+                billsDisplay.spokenText,
+                netCd,
+                endingDisplay?.spokenText ?: unavailableText,
+            )
+        }
+    val balanceColor =
+        if (!hideBalances && point.hasShortfall) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp)
+                .testTag(PassbookAnalyticsTestTags.cashflowForecastMonthRow(point.yearMonth.toString()))
+                .semantics(mergeDescendants = true) {
+                    contentDescription = rowCd
+                },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = point.monthLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = netText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = resolveSignedCashflowColor(point.netCashflowPaise, hideBalances),
+            )
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_cashflow_forecast_bills_short, billsDisplay.visualText),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (includeRecurringIncome) {
+                Text(
+                    text = stringResource(R.string.passbook_cashflow_forecast_income_short, incomeDisplay.visualText),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (endingDisplay != null) {
+                Text(
+                    text = stringResource(R.string.passbook_cashflow_forecast_balance_short, endingDisplay.visualText),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = balanceColor,
+                )
+            }
+        }
+        if (!hideBalances) {
+            CashflowForecastProgressBars(
+                point = point,
+                includeRecurringIncome = includeRecurringIncome,
+                maxFlowPaise = maxFlowPaise,
+                rowCd = rowCd,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CashflowForecastProgressBars(
+    point: PassbookForecastMonthPoint,
+    includeRecurringIncome: Boolean,
+    maxFlowPaise: Long,
+    rowCd: String,
+) {
+    val billsFraction = (point.projectedBillsPaise.toDouble() / maxFlowPaise.toDouble()).toFloat().coerceIn(0f, 1f)
+    val incomeFraction = (point.projectedIncomePaise.toDouble() / maxFlowPaise.toDouble()).toFloat().coerceIn(0f, 1f)
+    if (includeRecurringIncome) {
+        AccessibleProgressIndicator(
+            contentDescription = rowCd,
+            variant = AccessibleProgressIndicatorVariant.Linear,
+            progress = { incomeFraction },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(6.dp),
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+    AccessibleProgressIndicator(
+        contentDescription = rowCd,
+        variant = AccessibleProgressIndicatorVariant.Linear,
+        progress = { billsFraction },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(6.dp),
+        color = MaterialTheme.colorScheme.secondary,
+    )
+}

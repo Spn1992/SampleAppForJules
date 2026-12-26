@@ -1657,6 +1657,9 @@ fun PassbookScreen(
                                             PassbookCashflowTrendCard(
                                                 trend =
                                                     activePrecomputedAnalytics?.cashflowTrendSummary ?: effectiveState.cashflowTrendSummary,
+                                                forecast =
+                                                    activePrecomputedAnalytics?.forwardCashflowSummary
+                                                        ?: effectiveState.forwardCashflowSummary,
                                                 hideBalances = hideBalances,
                                                 modifier =
                                                     Modifier

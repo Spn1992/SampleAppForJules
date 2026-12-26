@@ -55,6 +55,19 @@ object PassbookAnalyticsTestTags {
     const val RECURRING_BILLS_EXPAND_TOGGLE = "passbook_recurring_bills_expand_toggle"
     const val CASHFLOW_TREND_CARD = "passbook_cashflow_trend_card"
     const val CASHFLOW_TREND_EMPTY = "passbook_cashflow_trend_empty"
+    const val CASHFLOW_MODE_HISTORY = "passbook_cashflow_mode_history"
+    const val CASHFLOW_MODE_FORECAST = "passbook_cashflow_mode_forecast"
+    const val CASHFLOW_FORECAST_HORIZON_30D = "passbook_cashflow_forecast_horizon_30d"
+    const val CASHFLOW_FORECAST_HORIZON_60D = "passbook_cashflow_forecast_horizon_60d"
+    const val CASHFLOW_FORECAST_HORIZON_90D = "passbook_cashflow_forecast_horizon_90d"
+    const val CASHFLOW_FORECAST_INCLUDE_INCOME_TOGGLE = "passbook_cashflow_forecast_include_income_toggle"
+    const val CASHFLOW_FORECAST_SUMMARY_STRIP = "passbook_cashflow_forecast_summary_strip"
+    const val CASHFLOW_FORECAST_BILLS_TOTAL = "passbook_cashflow_forecast_bills_total"
+    const val CASHFLOW_FORECAST_INCOME_TOTAL = "passbook_cashflow_forecast_income_total"
+    const val CASHFLOW_FORECAST_NET_TOTAL = "passbook_cashflow_forecast_net_total"
+    const val CASHFLOW_FORECAST_ENDING_BALANCE = "passbook_cashflow_forecast_ending_balance"
+    const val CASHFLOW_FORECAST_SHORTFALL_INDICATOR = "passbook_cashflow_forecast_shortfall_indicator"
+    const val CASHFLOW_FORECAST_EMPTY = "passbook_cashflow_forecast_empty"
 
     fun categoryRow(category: PassbookExpenseCategory): String = "passbook_breakdown_category_${category.name}"
 
@@ -67,6 +80,8 @@ object PassbookAnalyticsTestTags {
     fun trendMonthRow(yearMonth: String): String = "passbook_trend_month_$yearMonth"
 
     fun cashflowMonthRow(yearMonth: String): String = "passbook_cashflow_month_$yearMonth"
+
+    fun cashflowForecastMonthRow(yearMonth: String): String = "passbook_cashflow_forecast_month_$yearMonth"
 
     fun recurringBillRow(index: Int): String = "passbook_recurring_bill_$index"
 }
