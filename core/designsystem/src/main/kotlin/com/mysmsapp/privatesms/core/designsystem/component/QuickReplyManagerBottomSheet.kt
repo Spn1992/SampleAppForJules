@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,8 +49,12 @@ object QuickReplyManagerTestTags {
     const val SHEET = "quick_reply_manager_sheet"
     const val EMPTY_STATE = "quick_reply_manager_empty_state"
     const val ADD_BUTTON = "quick_reply_manager_add_button"
+    const val CAPACITY_HINT = "quick_reply_manager_capacity_hint"
     const val RESET_BUTTON = "quick_reply_manager_reset_button"
     const val DONE_BUTTON = "quick_reply_manager_done_button"
+    const val ERROR_BANNER = "quick_reply_manager_error_banner"
+    const val ERROR_RETRY_BUTTON = "quick_reply_manager_error_retry_button"
+    const val ERROR_DISMISS_BUTTON = "quick_reply_manager_error_dismiss_button"
     const val DIALOG_INPUT = "quick_reply_manager_dialog_input"
     const val DIALOG_SAVE_BUTTON = "quick_reply_manager_dialog_save_button"
     const val DIALOG_CANCEL_BUTTON = "quick_reply_manager_dialog_cancel_button"
@@ -78,7 +83,11 @@ object QuickReplyManagerTestTags {
 data class QuickReplyManagerTags(
     val emptyState: String? = QuickReplyManagerTestTags.EMPTY_STATE,
     val addButton: String = QuickReplyManagerTestTags.ADD_BUTTON,
+    val capacityHint: String = QuickReplyManagerTestTags.CAPACITY_HINT,
     val resetButton: String = QuickReplyManagerTestTags.RESET_BUTTON,
+    val errorBanner: String = QuickReplyManagerTestTags.ERROR_BANNER,
+    val errorRetryButton: String = QuickReplyManagerTestTags.ERROR_RETRY_BUTTON,
+    val errorDismissButton: String = QuickReplyManagerTestTags.ERROR_DISMISS_BUTTON,
     val dialogInput: String = QuickReplyManagerTestTags.DIALOG_INPUT,
     val dialogSaveButton: String = QuickReplyManagerTestTags.DIALOG_SAVE_BUTTON,
     val dialogCancelButton: String = QuickReplyManagerTestTags.DIALOG_CANCEL_BUTTON,
@@ -127,6 +136,9 @@ data class QuickReplyManagerCopy(
     val discardBody: String,
     val discardConfirmCta: String,
     val discardKeepCta: String,
+    val capacityHint: String = "",
+    val retryCta: String = "",
+    val dismissCta: String = "",
 )
 
 @Composable
@@ -162,6 +174,9 @@ fun defaultQuickReplyManagerCopy(
         discardBody = stringResource(R.string.discard_changes_dialog_body),
         discardConfirmCta = stringResource(R.string.discard_changes_dialog_confirm_cta),
         discardKeepCta = stringResource(R.string.discard_changes_dialog_keep_cta),
+        capacityHint = stringResource(R.string.quick_reply_manager_capacity_hint, maxTemplatesCount),
+        retryCta = stringResource(R.string.quick_reply_manager_retry_cta),
+        dismissCta = stringResource(R.string.quick_reply_manager_dismiss_cta),
     )
 
 /**
@@ -185,6 +200,9 @@ fun QuickReplyManagerBottomSheet(
     modifier: Modifier = Modifier,
     maxTemplateLength: Int = QuickReplyDefaults.MAX_TEMPLATE_LENGTH,
     maxTemplatesCount: Int = QuickReplyDefaults.MAX_TEMPLATES_COUNT,
+    errorMessage: String? = null,
+    onRetryError: (() -> Unit)? = null,
+    onDismissError: (() -> Unit)? = null,
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -217,6 +235,9 @@ fun QuickReplyManagerBottomSheet(
                 onReorderTemplate = onReorderTemplate,
                 maxTemplateLength = maxTemplateLength,
                 maxTemplatesCount = maxTemplatesCount,
+                errorMessage = errorMessage,
+                onRetryError = onRetryError,
+                onDismissError = onDismissError,
             )
         }
     }
@@ -252,16 +273,38 @@ fun QuickReplyManagerContent(
     rowContentSpacing: Dp = 4.dp,
     templateListSpacing: Dp = 8.dp,
     emptyStateTextStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    errorMessage: String? = null,
+    onRetryError: (() -> Unit)? = null,
+    onDismissError: (() -> Unit)? = null,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    val isAtCapacity = templates.size >= maxTemplatesCount
+    val isAtDefaults = templates == QuickReplyDefaults.DEFAULT_TEMPLATES
+    val resolvedCapacityHint =
+        copy.capacityHint.ifBlank {
+            stringResource(R.string.quick_reply_manager_capacity_hint, maxTemplatesCount)
+        }
+    val resolvedRetryCta = copy.retryCta.ifBlank { stringResource(R.string.quick_reply_manager_retry_cta) }
+    val resolvedDismissCta = copy.dismissCta.ifBlank { stringResource(R.string.quick_reply_manager_dismiss_cta) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (!errorMessage.isNullOrBlank()) {
+            QuickReplyManagerErrorBanner(
+                errorMessage = errorMessage,
+                retryCta = resolvedRetryCta,
+                dismissCta = resolvedDismissCta,
+                tags = tags,
+                onRetryError = onRetryError,
+                onDismissError = onDismissError,
+            )
+        }
+
         if (templates.isEmpty()) {
             val emptyModifier =
                 if (tags.emptyState != null) {
@@ -299,10 +342,11 @@ fun QuickReplyManagerContent(
 
         OutlinedButton(
             onClick = { showAddDialog = true },
+            enabled = !isAtCapacity,
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .testTag(tags.addButton),
             shape = CircleShape,
         ) {
@@ -312,12 +356,22 @@ fun QuickReplyManagerContent(
             )
         }
 
+        if (isAtCapacity) {
+            Text(
+                text = resolvedCapacityHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(tags.capacityHint),
+            )
+        }
+
         TextButton(
             onClick = { showResetConfirm = true },
+            enabled = !isAtDefaults,
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .testTag(tags.resetButton),
             shape = CircleShape,
         ) {
@@ -399,6 +453,54 @@ fun QuickReplyManagerContent(
             onDismiss = { showResetConfirm = false },
         )
     }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun QuickReplyManagerErrorBanner(
+    errorMessage: String,
+    retryCta: String,
+    dismissCta: String,
+    tags: QuickReplyManagerTags,
+    onRetryError: (() -> Unit)?,
+    onDismissError: (() -> Unit)?,
+) {
+    AccessibleStatusBanner(
+        message = errorMessage,
+        severity = AccessibleStatusBannerSeverity.Error,
+        modifier = Modifier.testTag(tags.errorBanner),
+        actionsContent =
+            if (onRetryError != null || onDismissError != null) {
+                {
+                    if (onRetryError != null) {
+                        OutlinedButton(
+                            onClick = onRetryError,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(tags.errorRetryButton),
+                        ) {
+                            Text(text = retryCta)
+                        }
+                    }
+                    if (onDismissError != null) {
+                        TextButton(
+                            onClick = onDismissError,
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(tags.errorDismissButton),
+                        ) {
+                            Text(text = dismissCta)
+                        }
+                    }
+                }
+            } else {
+                null
+            },
+    )
 }
 
 @Composable
@@ -577,6 +679,9 @@ private fun QuickReplyManagerEditorDialog(
     var inputText by remember(initialValue, editingIndex) { mutableStateOf(initialValue) }
     var validationError by remember(initialValue, editingIndex) { mutableStateOf<String?>(null) }
     var showDiscardConfirm by remember(initialValue, editingIndex) { mutableStateOf(false) }
+    val trimmedLength = inputText.trim().length
+    val isOverLengthLimit = trimmedLength > maxTemplateLength
+    val characterCounterText = "$trimmedLength / $maxTemplateLength"
     val hasUnsavedChanges = inputText != initialValue
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
@@ -601,7 +706,15 @@ private fun QuickReplyManagerEditorDialog(
                     },
                     label = copy.inputLabel,
                     placeholder = copy.inputPlaceholder,
+                    supportingText = characterCounterText,
+                    isError = isOverLengthLimit || validationError != null,
                     errorMessage = validationError,
+                    errorSpokenMessage =
+                        if (isOverLengthLimit && validationError == null) {
+                            "${copy.tooLongError} $characterCounterText"
+                        } else {
+                            null
+                        },
                     singleLine = true,
                     modifier =
                         Modifier

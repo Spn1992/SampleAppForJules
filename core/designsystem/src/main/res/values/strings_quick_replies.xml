@@ -32,4 +32,12 @@
     <string name="quick_reply_reset_confirm_title">Reset quick replies?</string>
     <string name="quick_reply_reset_confirm_body">Resetting restores the default quick reply templates and replaces your custom quick replies.</string>
     <string name="quick_reply_reset_confirm_cta">Reset to defaults</string>
+    <string name="quick_reply_manager_capacity_hint">Maximum of %1$d quick replies reached. Delete one to add another.</string>
+    <string name="quick_reply_manager_retry_cta">Retry</string>
+    <string name="quick_reply_manager_dismiss_cta">Dismiss</string>
+    <string name="quick_reply_persistence_error_add">Couldn\u2019t save quick reply. Your saved list is unchanged.</string>
+    <string name="quick_reply_persistence_error_edit">Couldn\u2019t update quick reply. Your saved list is unchanged.</string>
+    <string name="quick_reply_persistence_error_delete">Couldn\u2019t delete quick reply. Your saved list is unchanged.</string>
+    <string name="quick_reply_persistence_error_reorder">Couldn\u2019t reorder quick replies. Your saved list is unchanged.</string>
+    <string name="quick_reply_persistence_error_reset">Couldn\u2019t reset quick replies. Your saved list is unchanged.</string>
 </resources>

@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.estimateDraftMmsBudget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -28,6 +29,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 /**
  * Metadata key for persisting whether GSM-7 simple-characters conversion is enabled in composers.
@@ -255,6 +258,29 @@ fun <T> refreshExactAlarmCapabilityIntoState(
         }
     }
 
+enum class QuickReplyMutationOperation {
+    ADD,
+    EDIT,
+    DELETE,
+    REORDER,
+    RESET,
+}
+
+data class QuickReplyPersistenceError(
+    val id: Long,
+    val operation: QuickReplyMutationOperation,
+)
+
+@StringRes
+fun quickReplyPersistenceErrorRes(operation: QuickReplyMutationOperation): Int =
+    when (operation) {
+        QuickReplyMutationOperation.ADD -> DesignSystemR.string.quick_reply_persistence_error_add
+        QuickReplyMutationOperation.EDIT -> DesignSystemR.string.quick_reply_persistence_error_edit
+        QuickReplyMutationOperation.DELETE -> DesignSystemR.string.quick_reply_persistence_error_delete
+        QuickReplyMutationOperation.REORDER -> DesignSystemR.string.quick_reply_persistence_error_reorder
+        QuickReplyMutationOperation.RESET -> DesignSystemR.string.quick_reply_persistence_error_reset
+    }
+
 /**
  * Reusable ViewModel delegate that observes and mutates custom quick reply templates in [uiState],
  * persisting changes via [store] on [ioDispatcher] or falling back to in-memory validation when
@@ -269,7 +295,14 @@ class QuickReplyTemplatesController<T>(
     private val readTemplates: (T) -> List<String>,
     private val withTemplates: (T, List<String>) -> T,
     private val canMutate: (T) -> Boolean = { true },
+    private val onPersistenceError: ((QuickReplyPersistenceError) -> Unit)? = null,
+    private val onMutationSucceeded: (() -> Unit)? = null,
 ) {
+    private val nextErrorId = AtomicLong(1L)
+
+    @Volatile
+    private var lastFailedAction: (() -> Unit)? = null
+
     fun observe() {
         val activeStore = store ?: return
         scope.launch {
@@ -290,15 +323,15 @@ class QuickReplyTemplatesController<T>(
     }
 
     fun addTemplate(rawText: String) {
-        if (!canMutate(uiState.value)) return
-        scope.launch {
+        launchPersistenceMutation(
+            operation = QuickReplyMutationOperation.ADD,
+            retryAction = { addTemplate(rawText) },
+        ) {
             val result =
                 store?.let { activeStore ->
                     withContext(ioDispatcher) { activeStore.addTemplate(rawText) }
                 } ?: CustomQuickRepliesStore.validateAndAdd(readTemplates(uiState.value), rawText)
-            if (result.isSuccess) {
-                uiState.update { withTemplates(it, result.templates) }
-            }
+            if (result.isSuccess) result.templates else null
         }
     }
 
@@ -306,26 +339,26 @@ class QuickReplyTemplatesController<T>(
         index: Int,
         newText: String,
     ) {
-        if (!canMutate(uiState.value)) return
-        scope.launch {
+        launchPersistenceMutation(
+            operation = QuickReplyMutationOperation.EDIT,
+            retryAction = { editTemplate(index = index, newText = newText) },
+        ) {
             val result =
                 store?.let { activeStore ->
                     withContext(ioDispatcher) { activeStore.updateTemplate(index = index, rawText = newText) }
                 } ?: CustomQuickRepliesStore.validateAndUpdate(readTemplates(uiState.value), index, newText)
-            if (result.isSuccess) {
-                uiState.update { withTemplates(it, result.templates) }
-            }
+            if (result.isSuccess) result.templates else null
         }
     }
 
     fun deleteTemplate(index: Int) {
-        if (!canMutate(uiState.value)) return
-        scope.launch {
-            val updated =
-                store?.let { activeStore ->
-                    withContext(ioDispatcher) { activeStore.deleteTemplate(index) }
-                } ?: readTemplates(uiState.value).filterIndexed { i, _ -> i != index }
-            uiState.update { withTemplates(it, updated) }
+        launchPersistenceMutation(
+            operation = QuickReplyMutationOperation.DELETE,
+            retryAction = { deleteTemplate(index) },
+        ) {
+            store?.let { activeStore ->
+                withContext(ioDispatcher) { activeStore.deleteTemplate(index) }
+            } ?: readTemplates(uiState.value).filterIndexed { i, _ -> i != index }
         }
     }
 
@@ -333,8 +366,10 @@ class QuickReplyTemplatesController<T>(
         fromIndex: Int,
         toIndex: Int,
     ) {
-        if (!canMutate(uiState.value)) return
-        scope.launch {
+        launchPersistenceMutation(
+            operation = QuickReplyMutationOperation.REORDER,
+            retryAction = { reorderTemplate(fromIndex = fromIndex, toIndex = toIndex) },
+        ) {
             val result =
                 store?.let { activeStore ->
                     withContext(ioDispatcher) {
@@ -345,20 +380,55 @@ class QuickReplyTemplatesController<T>(
                     fromIndex,
                     toIndex,
                 )
-            if (result.isSuccess) {
-                uiState.update { withTemplates(it, result.templates) }
-            }
+            if (result.isSuccess) result.templates else null
         }
     }
 
     fun resetToDefaults() {
+        launchPersistenceMutation(
+            operation = QuickReplyMutationOperation.RESET,
+            retryAction = { resetToDefaults() },
+        ) {
+            store?.let { activeStore ->
+                withContext(ioDispatcher) { activeStore.resetToDefaults() }
+            } ?: QuickReplyDefaults.DEFAULT_TEMPLATES
+        }
+    }
+
+    fun retryLastFailedMutation() {
+        val action = lastFailedAction ?: return
+        action()
+    }
+
+    fun clearLastFailedMutation() {
+        lastFailedAction = null
+    }
+
+    private fun launchPersistenceMutation(
+        operation: QuickReplyMutationOperation,
+        retryAction: () -> Unit,
+        block: suspend () -> List<String>?,
+    ) {
         if (!canMutate(uiState.value)) return
         scope.launch {
-            val defaults =
-                store?.let { activeStore ->
-                    withContext(ioDispatcher) { activeStore.resetToDefaults() }
-                } ?: QuickReplyDefaults.DEFAULT_TEMPLATES
-            uiState.update { withTemplates(it, defaults) }
+            runCatching {
+                block()
+            }.onSuccess { updatedTemplates ->
+                lastFailedAction = null
+                onMutationSucceeded?.invoke()
+                if (updatedTemplates != null) {
+                    uiState.update { withTemplates(it, updatedTemplates) }
+                }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                lastFailedAction = retryAction
+                onPersistenceError?.invoke(
+                    QuickReplyPersistenceError(
+                        id = nextErrorId.getAndIncrement(),
+                        operation = operation,
+                    ),
+                )
+            }
         }
     }
 }

@@ -1,6 +1,13 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import android.os.Build
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -9,9 +16,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -154,5 +163,80 @@ class QuickReplyManagerContentTest {
         composeRule.onNodeWithTag(QuickReplyManagerTestTags.RESET_BUTTON).performClick()
         composeRule.onNodeWithTag(QuickReplyManagerTestTags.RESET_CONFIRM_BUTTON).performClick()
         assertEquals(1, resetCount)
+    }
+
+    @Test
+    fun quickReplyManagerContent_disablesAddAtCapacityWithHintAndDisablesResetOnDefaults() {
+        val twentyTemplates = (1..QuickReplyDefaults.MAX_TEMPLATES_COUNT).map { "Template $it" }
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    QuickReplyManagerContent(
+                        templates = twentyTemplates,
+                        onAddTemplate = {},
+                        onEditTemplate = { _, _ -> },
+                        onDeleteTemplate = {},
+                        onResetToDefaults = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ADD_BUTTON).performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.CAPACITY_HINT).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.RESET_BUTTON).performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun quickReplyManagerContent_disablesResetWhenMatchingDefaults() {
+        composeRule.setContent {
+            MySmsTheme {
+                QuickReplyManagerContent(
+                    templates = QuickReplyDefaults.DEFAULT_TEMPLATES,
+                    onAddTemplate = {},
+                    onEditTemplate = { _, _ -> },
+                    onDeleteTemplate = {},
+                    onResetToDefaults = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ADD_BUTTON).assertIsEnabled()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.CAPACITY_HINT).assertDoesNotExist()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.RESET_BUTTON).assertIsNotEnabled()
+    }
+
+    @Test
+    fun quickReplyManagerContent_showsLiveTrimmedCharacterCounterAndOverflowErrorState() {
+        composeRule.setContent {
+            MySmsTheme {
+                QuickReplyManagerContent(
+                    templates = listOf("On my way"),
+                    onAddTemplate = {},
+                    onEditTemplate = { _, _ -> },
+                    onDeleteTemplate = {},
+                    onResetToDefaults = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.ADD_BUTTON).performClick()
+        composeRule.onNodeWithText("0 / 160").assertIsDisplayed()
+
+        // Trimmed length excludes leading/trailing whitespace
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DIALOG_INPUT).performTextInput("  Hello  ")
+        composeRule.onNodeWithText("5 / 160").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(QuickReplyManagerTestTags.DIALOG_INPUT)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+
+        // Exceeding 160 characters immediately enters error state
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DIALOG_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(QuickReplyManagerTestTags.DIALOG_INPUT).performTextInput("a".repeat(161))
+        composeRule.onNodeWithText("161 / 160").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(QuickReplyManagerTestTags.DIALOG_INPUT)
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
     }
 }
