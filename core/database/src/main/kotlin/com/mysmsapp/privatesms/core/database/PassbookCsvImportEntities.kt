@@ -1,0 +1,258 @@
+package com.mysmsapp.privatesms.core.database
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Transaction
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Encrypted Room entity recording metadata for each offline CSV statement import batch
+ * (`imported_statement_batches`).
+ *
+ * Kept strictly isolated from `sms_message_meta` and `financial_transactions` so Golden Message
+ * Safety is never violated and batch undo deletes only imported transactions.
+ */
+@Entity(
+    tableName = "imported_statement_batches",
+    indices = [
+        Index(value = ["imported_at_epoch_millis"]),
+    ],
+)
+data class ImportedStatementBatchEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "batch_id")
+    val batchId: String,
+    @ColumnInfo(name = "file_name")
+    val fileName: String,
+    @ColumnInfo(name = "source_preset")
+    val sourcePreset: String,
+    @ColumnInfo(name = "total_rows")
+    val totalRows: Int,
+    @ColumnInfo(name = "imported_count")
+    val importedCount: Int,
+    @ColumnInfo(name = "duplicate_skipped_count")
+    val duplicateSkippedCount: Int,
+    @ColumnInfo(name = "error_count")
+    val errorCount: Int,
+    @ColumnInfo(name = "imported_at_epoch_millis")
+    val importedAtEpochMillis: Long,
+)
+
+/**
+ * Encrypted Room entity persisting offline CSV-imported transactions inside SQLCipher
+ * (`imported_financial_transactions`).
+ *
+ * Linked exclusively to [ImportedStatementBatchEntity] via `ON DELETE CASCADE` so undoing a batch
+ * removes every imported row cleanly without touching SMS-derived `financial_transactions` or
+ * `sms_message_meta`.
+ */
+@Entity(
+    tableName = "imported_financial_transactions",
+    foreignKeys = [
+        ForeignKey(
+            entity = ImportedStatementBatchEntity::class,
+            parentColumns = ["batch_id"],
+            childColumns = ["batch_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["batch_id"]),
+        Index(value = ["occurred_at_epoch_millis"]),
+        Index(value = ["account_id", "occurred_at_epoch_millis"]),
+        Index(value = ["last4", "merchant_normalized", "amount_paise", "occurred_at_epoch_millis"]),
+        Index(value = ["rrn"]),
+    ],
+)
+data class ImportedFinancialTransactionEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id")
+    val id: String,
+    @ColumnInfo(name = "batch_id")
+    val batchId: String,
+    @ColumnInfo(name = "row_number")
+    val rowNumber: Int,
+    @ColumnInfo(name = "account_id")
+    val accountId: String,
+    @ColumnInfo(name = "institution")
+    val institution: String,
+    @ColumnInfo(name = "account_kind")
+    val accountKind: AccountKind,
+    @ColumnInfo(name = "last4")
+    val last4: String,
+    @ColumnInfo(name = "state")
+    val state: FinancialTransactionState,
+    @ColumnInfo(name = "rrn")
+    val rrn: String? = null,
+    @ColumnInfo(name = "merchant_raw")
+    val merchantRaw: String,
+    @ColumnInfo(name = "merchant_normalized")
+    val merchantNormalized: String,
+    @ColumnInfo(name = "merchant_display_name")
+    val merchantDisplayName: String,
+    @ColumnInfo(name = "amount_paise")
+    val amountPaise: Long,
+    @ColumnInfo(name = "occurred_at_epoch_millis")
+    val occurredAtEpochMillis: Long,
+    @ColumnInfo(name = "payment_rail")
+    val paymentRail: PaymentRail,
+    @ColumnInfo(name = "direction")
+    val direction: TransactionDirection,
+    @ColumnInfo(name = "currency_code", defaultValue = "'INR'")
+    val currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
+    @ColumnInfo(name = "category_name")
+    val categoryName: String? = null,
+    @ColumnInfo(name = "tags_serialized")
+    val tagsSerialized: String? = null,
+    @ColumnInfo(name = "note")
+    val note: String? = null,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+) {
+    init {
+        AccountMaskValidator.requireMaskedLast4(last4)
+    }
+
+    fun toDomain(): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = id,
+            accountId = accountId,
+            institution = institution,
+            accountKind = accountKind,
+            last4 = last4,
+            state = state,
+            mandateStatus = MandateLifecycleStatus.NONE,
+            rrn = rrn,
+            merchantRaw = merchantRaw,
+            merchantNormalized = merchantNormalized,
+            merchantDisplayName = merchantDisplayName,
+            amountPaise = amountPaise,
+            occurredAtEpochMillis = occurredAtEpochMillis,
+            paymentRail = paymentRail,
+            direction = direction,
+            confidence = 1.0f,
+            userOverridden = false,
+            currencyCode = currencyCode,
+        )
+}
+
+@Suppress("TooManyFunctions")
+@Dao
+interface PassbookCsvImportDao {
+    @Query(
+        "SELECT * FROM imported_statement_batches " +
+            "ORDER BY imported_at_epoch_millis DESC, batch_id DESC LIMIT :limit",
+    )
+    fun observeRecentBatches(limit: Int = DEFAULT_RECENT_BATCH_LIMIT): Flow<List<ImportedStatementBatchEntity>>
+
+    @Query(
+        "SELECT * FROM imported_statement_batches " +
+            "ORDER BY imported_at_epoch_millis DESC, batch_id DESC LIMIT :limit",
+    )
+    suspend fun getRecentBatchesSnapshot(limit: Int = DEFAULT_RECENT_BATCH_LIMIT): List<ImportedStatementBatchEntity>
+
+    @Query("SELECT * FROM imported_statement_batches WHERE batch_id = :batchId LIMIT 1")
+    suspend fun getBatchById(batchId: String): ImportedStatementBatchEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBatch(batch: ImportedStatementBatchEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTransactions(transactions: List<ImportedFinancialTransactionEntity>)
+
+    @Transaction
+    suspend fun commitBatch(
+        batch: ImportedStatementBatchEntity,
+        transactions: List<ImportedFinancialTransactionEntity>,
+    ) {
+        insertBatch(batch)
+        transactions.chunked(INSERT_CHUNK_SIZE).forEach { chunk ->
+            insertTransactions(chunk)
+        }
+    }
+
+    @Query("DELETE FROM imported_financial_transactions WHERE batch_id = :batchId")
+    suspend fun deleteTransactionsByBatchId(batchId: String): Int
+
+    @Query("DELETE FROM imported_statement_batches WHERE batch_id = :batchId")
+    suspend fun deleteBatchById(batchId: String): Int
+
+    @Transaction
+    suspend fun undoBatch(batchId: String): Int {
+        val deletedRows = deleteTransactionsByBatchId(batchId)
+        deleteBatchById(batchId)
+        return deletedRows
+    }
+
+    @Query(
+        "SELECT * FROM imported_financial_transactions " +
+            "WHERE occurred_at_epoch_millis >= :startInclusiveMillis " +
+            "AND occurred_at_epoch_millis < :endExclusiveMillis " +
+            "ORDER BY occurred_at_epoch_millis DESC, id DESC",
+    )
+    fun observeTransactionsInWindow(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): Flow<List<ImportedFinancialTransactionEntity>>
+
+    @Query("SELECT * FROM imported_financial_transactions ORDER BY occurred_at_epoch_millis DESC, id DESC")
+    fun observeAllTransactions(): Flow<List<ImportedFinancialTransactionEntity>>
+
+    @Query("SELECT * FROM imported_financial_transactions ORDER BY occurred_at_epoch_millis DESC, id DESC")
+    suspend fun getAllTransactionsSnapshot(): List<ImportedFinancialTransactionEntity>
+
+    @Query(
+        "SELECT * FROM imported_financial_transactions " +
+            "WHERE occurred_at_epoch_millis >= :startInclusiveMillis " +
+            "AND occurred_at_epoch_millis < :endExclusiveMillis " +
+            "ORDER BY occurred_at_epoch_millis DESC, id DESC",
+    )
+    suspend fun getTransactionsInWindowSnapshot(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<ImportedFinancialTransactionEntity>
+
+    @Query("SELECT * FROM imported_financial_transactions WHERE batch_id = :batchId ORDER BY row_number ASC")
+    suspend fun getTransactionsByBatchId(batchId: String): List<ImportedFinancialTransactionEntity>
+
+    @Query("SELECT * FROM imported_financial_transactions WHERE id = :transactionId LIMIT 1")
+    suspend fun getTransactionById(transactionId: String): ImportedFinancialTransactionEntity?
+
+    @Query(
+        "SELECT MIN(occurred_at_epoch_millis) AS minTimestampMillis, " +
+            "MAX(occurred_at_epoch_millis) AS maxTimestampMillis " +
+            "FROM imported_financial_transactions",
+    )
+    fun observeTransactionTimeBounds(): Flow<TransactionTimeBoundsProjection>
+
+    @Query(
+        """
+        SELECT DISTINCT strftime('%Y-%m', (occurred_at_epoch_millis + 19800000) / 1000, 'unixepoch')
+        FROM imported_financial_transactions
+        ORDER BY 1 ASC
+        """,
+    )
+    fun observeDistinctTransactionYearMonths(): Flow<List<String>>
+
+    companion object {
+        const val DEFAULT_RECENT_BATCH_LIMIT: Int = 50
+        private const val INSERT_CHUNK_SIZE: Int = 250
+    }
+}

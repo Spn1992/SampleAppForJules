@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
@@ -34,13 +35,18 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
@@ -549,6 +555,36 @@ internal fun PrivateVaultMessageReaderSheet(
         remember(subject, body) {
             listOfNotNull(subject, body).joinToString(separator = "\n\n")
         }
+    val copySensitiveText: (String) -> Unit = { text ->
+        onUserInteraction()
+        val result =
+            if (onCopyText != null) {
+                onCopyText(text)
+            } else {
+                SensitiveClipboardCopier.copyTextWithResult(
+                    context = context,
+                    label = copyClipLabel,
+                    text = text,
+                    isSensitive = true,
+                    autoClearDelaySeconds = VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                )
+            }
+        copyFeedback =
+            if (result.isSuccess) {
+                copySuccessMessage to AccessibleStatusBannerSeverity.Info
+            } else {
+                copyFailedMessage to AccessibleStatusBannerSeverity.Error
+            }
+    }
+    val baseClipboard = LocalClipboard.current
+    val currentCopySensitiveText by rememberUpdatedState(copySensitiveText)
+    val sensitiveSelectionClipboard =
+        remember(baseClipboard) {
+            SensitiveVaultSelectionClipboard(
+                baseClipboard = baseClipboard,
+                onCopySelectedText = { selectedText -> currentCopySensitiveText(selectedText) },
+            )
+        }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -623,30 +659,32 @@ internal fun PrivateVaultMessageReaderSheet(
                     modifier = Modifier.testTag("vault_reader_loading"),
                 )
             } else {
-                SelectionContainer(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("vault_reader_selection_container"),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                CompositionLocalProvider(LocalClipboard provides sensitiveSelectionClipboard) {
+                    SelectionContainer(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_reader_selection_container"),
                     ) {
-                        if (subject != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (subject != null) {
+                                Text(
+                                    text = stringResource(R.string.private_vault_reader_subject_format, subject),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("vault_reader_subject"),
+                                )
+                            }
                             Text(
-                                text = stringResource(R.string.private_vault_reader_subject_format, subject),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                text = body ?: stringResource(R.string.private_vault_reader_no_text),
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("vault_reader_subject"),
+                                modifier = Modifier.testTag("vault_reader_body"),
                             )
                         }
-                        Text(
-                            text = body ?: stringResource(R.string.private_vault_reader_no_text),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("vault_reader_body"),
-                        )
                     }
                 }
 
@@ -687,27 +725,7 @@ internal fun PrivateVaultMessageReaderSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
-                    onClick = {
-                        onUserInteraction()
-                        val result =
-                            if (onCopyText != null) {
-                                onCopyText(copyableText)
-                            } else {
-                                SensitiveClipboardCopier.copyTextWithResult(
-                                    context = context,
-                                    label = copyClipLabel,
-                                    text = copyableText,
-                                    isSensitive = true,
-                                    autoClearDelaySeconds = VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                                )
-                            }
-                        copyFeedback =
-                            if (result.isSuccess) {
-                                copySuccessMessage to AccessibleStatusBannerSeverity.Info
-                            } else {
-                                copyFailedMessage to AccessibleStatusBannerSeverity.Error
-                            }
-                    },
+                    onClick = { copySensitiveText(copyableText) },
                     enabled = !isLoading && copyableText.isNotBlank(),
                     shape = CircleShape,
                     modifier =
@@ -744,6 +762,43 @@ internal fun PrivateVaultMessageReaderSheet(
                     Text(text = stringResource(R.string.vault_detail_trash_cta))
                 }
             }
+        }
+    }
+}
+
+internal class SensitiveVaultSelectionClipboard(
+    private val baseClipboard: Clipboard,
+    private val onCopySelectedText: (String) -> Unit,
+) : Clipboard {
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override val nativeClipboard: ClipboardManager
+        get() = baseClipboard.nativeClipboard
+
+    override suspend fun getClipEntry(): ClipEntry? = baseClipboard.getClipEntry()
+
+    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+        if (clipEntry == null) {
+            baseClipboard.setClipEntry(null)
+            return
+        }
+        val clipData = clipEntry.clipData
+        val extractedText =
+            buildString {
+                for (index in 0 until clipData.itemCount) {
+                    val itemText =
+                        clipData
+                            .getItemAt(index)
+                            .text
+                            ?.toString()
+                            .orEmpty()
+                    if (itemText.isNotEmpty()) {
+                        if (isNotEmpty()) append('\n')
+                        append(itemText)
+                    }
+                }
+            }
+        if (extractedText.isNotBlank()) {
+            onCopySelectedText(extractedText)
         }
     }
 }

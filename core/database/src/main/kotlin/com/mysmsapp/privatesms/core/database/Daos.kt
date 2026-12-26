@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -1218,6 +1219,13 @@ data class FinancialTransactionSmsIdPairProjection(
     val pairedSourceSmsId: String?,
 )
 
+data class ExtractedOfferUpdatedAtProjection(
+    @ColumnInfo(name = "offer_id")
+    val offerId: String,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
 @Dao
 interface ReminderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -1328,6 +1336,34 @@ interface ExtractedOfferDao {
 
     suspend fun getSuppressedSourceSmsIds(): List<String> = emptyList()
 
+    suspend fun getSuppressedProviderIdsForProtocol(
+        protocol: String,
+        providerIds: List<Long>,
+    ): List<Long> {
+        if (providerIds.isEmpty()) return emptyList()
+        val prefix = if (protocol.equals("MMS", ignoreCase = true)) "mms:" else "sms:"
+        val targets = providerIds.toSet()
+        return getSuppressedSourceSmsIds()
+            .asSequence()
+            .filter { it.startsWith(prefix, ignoreCase = true) }
+            .mapNotNull { it.substring(prefix.length).toLongOrNull() }
+            .filter { it in targets }
+            .toList()
+    }
+
+    suspend fun getOfferUpdatedAtByIds(offerIds: List<String>): List<ExtractedOfferUpdatedAtProjection> {
+        if (offerIds.isEmpty()) return emptyList()
+        val targetIds = offerIds.toSet()
+        return getAllOffersSnapshot()
+            .filter { it.offerId in targetIds }
+            .map {
+                ExtractedOfferUpdatedAtProjection(
+                    offerId = it.offerId,
+                    updatedAtEpochMillis = it.updatedAtEpochMillis,
+                )
+            }
+    }
+
     @Transaction
     suspend fun syncExtractedOffersBatch(
         ineligibleSourceSmsIds: List<String>,
@@ -1416,6 +1452,7 @@ interface ExtractedOfferDao {
     companion object {
         const val DEFAULT_OFFERS_LIMIT = 500
         internal const val DELETE_CHUNK_SIZE = 250
+        internal const val RESTORE_LOOKUP_CHUNK_SIZE = 200
     }
 }
 
@@ -1622,9 +1659,64 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
             WHEN 'MMS' THEN 'mms:' || provider_message_id
         END
         FROM message_meta
-        WHERE provider_message_id IS NOT NULL
-          AND storage_state != 'PROVIDER_BACKED'
+        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND provider_message_id IS NOT NULL
         """,
     )
     abstract override suspend fun getSuppressedSourceSmsIds(): List<String>
+
+    @Query(
+        """
+        SELECT suppressed_provider_id
+        FROM suppression_tombstone
+        WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND protocol = :protocol
+          AND suppressed_provider_id IN (:providerIds)
+        UNION ALL
+        SELECT provider_message_id
+        FROM message_meta
+        WHERE protocol = :protocol
+          AND provider_message_id IN (:providerIds)
+          AND storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+        """,
+    )
+    suspend fun getSuppressedProviderIdsForProtocolChunk(
+        protocol: String,
+        providerIds: List<Long>,
+    ): List<Long>
+
+    override suspend fun getSuppressedProviderIdsForProtocol(
+        protocol: String,
+        providerIds: List<Long>,
+    ): List<Long> {
+        if (providerIds.isEmpty()) return emptyList()
+        val suppressed = ArrayList<Long>()
+        for (chunk in providerIds.distinct().chunked(ExtractedOfferDao.RESTORE_LOOKUP_CHUNK_SIZE)) {
+            suppressed.addAll(
+                getSuppressedProviderIdsForProtocolChunk(
+                    protocol = protocol,
+                    providerIds = chunk,
+                ),
+            )
+        }
+        return suppressed
+    }
+
+    @Query(
+        """
+        SELECT offer_id, updated_at_epoch_millis
+        FROM extracted_offers
+        WHERE offer_id IN (:offerIds)
+        """,
+    )
+    suspend fun getOfferUpdatedAtByIdsChunk(offerIds: List<String>): List<ExtractedOfferUpdatedAtProjection>
+
+    override suspend fun getOfferUpdatedAtByIds(offerIds: List<String>): List<ExtractedOfferUpdatedAtProjection> {
+        if (offerIds.isEmpty()) return emptyList()
+        val results = ArrayList<ExtractedOfferUpdatedAtProjection>()
+        for (chunk in offerIds.distinct().chunked(ExtractedOfferDao.RESTORE_LOOKUP_CHUNK_SIZE)) {
+            results.addAll(getOfferUpdatedAtByIdsChunk(chunk))
+        }
+        return results
+    }
 }

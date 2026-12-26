@@ -5,6 +5,7 @@ import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -53,6 +54,23 @@ sealed interface BlockingTextResource {
         @PluralsRes val resId: Int,
         val quantity: Int,
     ) : BlockingTextResource
+
+    data class BulkBlockSummary(
+        val newlyBlockedCount: Int,
+        val alreadyBlockedCount: Int,
+        val skippedInvalidCount: Int,
+    ) : BlockingTextResource
+}
+
+data class PendingSenderBlockUndo(
+    val createdRuleIds: List<String>,
+    val reEnabledRuleIds: List<String>,
+    val singleSenderDisplay: String? = null,
+    val bannerMessage: String? = null,
+    val bannerRes: BlockingTextResource? = null,
+) {
+    val totalAffectedCount: Int
+        get() = createdRuleIds.size + reEnabledRuleIds.size
 }
 
 enum class BlockingTab {
@@ -192,6 +210,9 @@ sealed interface BlockingOverlayState {
 
     data class ReviewingQuarantined(
         val item: QuarantinedMessageItem,
+        val errorMessage: String? = null,
+        val errorMessageRes: BlockingTextResource? = null,
+        val isBlockingSender: Boolean = false,
     ) : BlockingOverlayState
 
     data class ConfirmDeleteRule(
@@ -261,7 +282,42 @@ data class BlockingUiState(
         if (quarantineUnknownSenders) UnknownSenderQuarantineMode.ALL else UnknownSenderQuarantineMode.OFF,
     val report1909HistoryState: Report1909HistoryContentState = Report1909HistoryContentState.Loading,
     val report1909HistoryFilterQuery: String = "",
+    val enabledBlockedSenderPatterns: Set<String> = emptySet(),
+    val pendingSenderBlockUndo: PendingSenderBlockUndo? = null,
+    val isUndoingSenderBlock: Boolean = false,
 ) {
+    val activeSenderBlockUndo: PendingSenderBlockUndo?
+        get() =
+            pendingSenderBlockUndo?.takeIf { undo ->
+                statusBannerMessage != null &&
+                    !statusBannerIsError &&
+                    statusBannerTransfer == null &&
+                    (undo.bannerMessage == null || statusBannerMessage == undo.bannerMessage) &&
+                    (undo.bannerRes == null || statusBannerRes == undo.bannerRes)
+            }
+
+    fun isQuarantinedSenderBlocked(item: QuarantinedMessageItem): Boolean {
+        val trimmed = item.senderAddress.trim()
+        val normalized =
+            if (trimmed.isEmpty()) {
+                ""
+            } else {
+                BlockRuleMatcher.normalizePattern(BlockRuleType.SENDER, trimmed)
+            }
+        if (normalized.isNotBlank()) {
+            if (normalized in enabledBlockedSenderPatterns) return true
+            val visibleRules = (contentState as? BlockingContentState.Populated)?.rules.orEmpty()
+            val matchesVisibleRule =
+                visibleRules.any { rule ->
+                    rule.isEnabled &&
+                        rule.kind == BlockingRuleKind.SENDER &&
+                        BlockRuleMatcher.normalizePattern(BlockRuleType.SENDER, rule.pattern) == normalized
+                }
+            if (matchesVisibleRule) return true
+        }
+        return (item.reason as? QuarantineReason.BlockedRule)?.ruleKind == BlockingRuleKind.SENDER
+    }
+
     val report1909History: List<Trai1909ReportItem>
         get() = (report1909HistoryState as? Report1909HistoryContentState.Populated)?.reports.orEmpty()
 
@@ -1044,7 +1100,19 @@ class BlockingViewModel(
                     repository.blockQuarantinedSenders(selectedItems.map { it.senderAddress })
                 }
             }.onSuccess { result ->
-                val (bannerText, bannerRes) = formatBulkBlockSendersBanner(result)
+                val (bannerText, bannerRes, isError) = formatBulkBlockSendersBanner(result)
+                val undoAction =
+                    if (result.canUndo) {
+                        PendingSenderBlockUndo(
+                            createdRuleIds = result.createdRuleIds,
+                            reEnabledRuleIds = result.reEnabledRuleIds,
+                            singleSenderDisplay = null,
+                            bannerMessage = bannerText,
+                            bannerRes = bannerRes,
+                        )
+                    } else {
+                        null
+                    }
                 _uiState.update { state ->
                     state.copy(
                         selectedQuarantinedIds = emptySet(),
@@ -1052,7 +1120,9 @@ class BlockingViewModel(
                         statusBannerMessage = bannerText,
                         statusBannerRes = bannerRes,
                         statusBannerTransfer = null,
-                        statusBannerIsError = false,
+                        statusBannerIsError = isError,
+                        pendingSenderBlockUndo = undoAction,
+                        isUndoingSenderBlock = false,
                     )
                 }
             }.onFailure { error ->
@@ -1063,36 +1133,80 @@ class BlockingViewModel(
                         statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_bulk_block_senders),
                         statusBannerTransfer = null,
                         statusBannerIsError = true,
+                        pendingSenderBlockUndo = null,
+                        isUndoingSenderBlock = false,
                     )
                 }
             }
         }
     }
 
-    private fun formatBulkBlockSendersBanner(result: BatchBlockSendersResult): Pair<String, BlockingTextResource> =
+    private fun formatBulkBlockSendersBanner(result: BatchBlockSendersResult): Triple<String, BlockingTextResource, Boolean> =
         when {
-            result.newlyActiveCount > 0 -> {
-                val count = result.newlyActiveCount
-                val fallback = if (count == 1) "Blocked 1 sender." else "Blocked $count senders."
-                fallback to
-                    BlockingTextResource.Plural(
-                        resId = R.plurals.blocking_status_bulk_senders_blocked,
-                        quantity = count,
-                    )
-            }
+            result.newlyActiveCount > 0 -> formatNewlyBlockedSendersBanner(result)
 
             result.alreadyBlockedCount > 0 && result.skippedInvalidCount == 0 ->
-                "All selected senders are already blocked." to
-                    BlockingTextResource.Plain(R.string.blocking_status_bulk_senders_already_blocked)
+                Triple(
+                    "All selected senders are already blocked.",
+                    BlockingTextResource.Plain(R.string.blocking_status_bulk_senders_already_blocked),
+                    false,
+                )
 
-            result.alreadyBlockedCount > 0 ->
-                "Selected senders are already blocked or unavailable." to
-                    BlockingTextResource.Plain(R.string.blocking_status_bulk_senders_already_blocked_or_invalid)
+            result.alreadyBlockedCount > 0 -> {
+                val alreadyLabel =
+                    if (result.alreadyBlockedCount == 1) {
+                        "1 sender already blocked"
+                    } else {
+                        "${result.alreadyBlockedCount} senders already blocked"
+                    }
+                Triple(
+                    "$alreadyLabel, ${result.skippedInvalidCount} invalid skipped.",
+                    BlockingTextResource.BulkBlockSummary(
+                        newlyBlockedCount = 0,
+                        alreadyBlockedCount = result.alreadyBlockedCount,
+                        skippedInvalidCount = result.skippedInvalidCount,
+                    ),
+                    false,
+                )
+            }
 
             else ->
-                "No valid sender addresses to block." to
-                    BlockingTextResource.Plain(R.string.blocking_status_bulk_senders_invalid)
+                Triple(
+                    "No valid sender addresses to block.",
+                    BlockingTextResource.Plain(R.string.blocking_status_bulk_senders_invalid),
+                    true,
+                )
         }
+
+    private fun formatNewlyBlockedSendersBanner(result: BatchBlockSendersResult): Triple<String, BlockingTextResource, Boolean> {
+        val count = result.newlyActiveCount
+        val base = if (count == 1) "Blocked 1 sender" else "Blocked $count senders"
+        val details =
+            buildList {
+                if (result.alreadyBlockedCount > 0) add("${result.alreadyBlockedCount} already blocked")
+                if (result.skippedInvalidCount > 0) add("${result.skippedInvalidCount} invalid skipped")
+            }
+        return if (details.isEmpty()) {
+            Triple(
+                "$base.",
+                BlockingTextResource.Plural(
+                    resId = R.plurals.blocking_status_bulk_senders_blocked,
+                    quantity = count,
+                ),
+                false,
+            )
+        } else {
+            Triple(
+                "$base (${details.joinToString(", ")}).",
+                BlockingTextResource.BulkBlockSummary(
+                    newlyBlockedCount = count,
+                    alreadyBlockedCount = result.alreadyBlockedCount,
+                    skippedInvalidCount = result.skippedInvalidCount,
+                ),
+                false,
+            )
+        }
+    }
 
     fun requestDeleteSelectedQuarantined() {
         val current = _uiState.value
@@ -1338,7 +1452,7 @@ class BlockingViewModel(
             is BlockingOverlayState.ReviewingQuarantined -> {
                 val refreshed = messages.firstOrNull { it.smsId == overlay.item.smsId }
                 if (refreshed != null) {
-                    BlockingOverlayState.ReviewingQuarantined(refreshed)
+                    overlay.copy(item = refreshed)
                 } else {
                     BlockingOverlayState.None
                 }
@@ -1569,38 +1683,63 @@ class BlockingViewModel(
     }
 
     fun blockQuarantinedSender(item: QuarantinedMessageItem) {
+        val currentOverlay = _uiState.value.activeOverlay as? BlockingOverlayState.ReviewingQuarantined
+        if (currentOverlay != null && currentOverlay.item.smsId == item.smsId && currentOverlay.isBlockingSender) {
+            return
+        }
+        _uiState.update { current ->
+            val overlay = current.activeOverlay as? BlockingOverlayState.ReviewingQuarantined
+            if (overlay != null && overlay.item.smsId == item.smsId) {
+                current.copy(
+                    activeOverlay =
+                        overlay.copy(
+                            errorMessage = null,
+                            errorMessageRes = null,
+                            isBlockingSender = true,
+                        ),
+                )
+            } else {
+                current
+            }
+        }
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
                     repository.blockQuarantinedSenders(listOf(item.senderAddress))
                 }
             }.onSuccess { result ->
-                val displaySender = item.senderAddress.trim()
-                val (bannerText, bannerRes, isError) =
-                    when {
-                        result.newlyActiveCount > 0 ->
-                            Triple(
-                                "Blocked $displaySender.",
-                                BlockingTextResource.WithArg(R.string.blocking_status_sender_blocked, displaySender),
-                                false,
-                            )
+                handleSingleSenderBlockSuccess(item = item, result = result)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                handleSingleSenderBlockFailure(
+                    item = item,
+                    message = "Could not block sender. Please try again.",
+                    messageRes = BlockingTextResource.Plain(R.string.blocking_error_block_sender),
+                )
+            }
+        }
+    }
 
-                        result.alreadyBlockedCount > 0 ->
-                            Triple(
-                                "$displaySender is already blocked.",
-                                BlockingTextResource.WithArg(
-                                    R.string.blocking_status_sender_already_blocked,
-                                    displaySender,
-                                ),
-                                false,
-                            )
-
-                        else ->
-                            Triple(
-                                "Could not block sender because the address is unavailable.",
-                                BlockingTextResource.Plain(R.string.blocking_status_sender_block_invalid),
-                                true,
-                            )
+    private fun handleSingleSenderBlockSuccess(
+        item: QuarantinedMessageItem,
+        result: BatchBlockSendersResult,
+    ) {
+        val displaySender = item.senderAddress.trim()
+        when {
+            result.newlyActiveCount > 0 -> {
+                val bannerText = "Blocked $displaySender."
+                val bannerRes = BlockingTextResource.WithArg(R.string.blocking_status_sender_blocked, displaySender)
+                val undoAction =
+                    if (result.canUndo) {
+                        PendingSenderBlockUndo(
+                            createdRuleIds = result.createdRuleIds,
+                            reEnabledRuleIds = result.reEnabledRuleIds,
+                            singleSenderDisplay = displaySender,
+                            bannerMessage = bannerText,
+                            bannerRes = bannerRes,
+                        )
+                    } else {
+                        null
                     }
                 _uiState.update { current ->
                     current.copy(
@@ -1608,22 +1747,132 @@ class BlockingViewModel(
                         statusBannerMessage = bannerText,
                         statusBannerRes = bannerRes,
                         statusBannerTransfer = null,
-                        statusBannerIsError = isError,
+                        statusBannerIsError = false,
+                        pendingSenderBlockUndo = undoAction,
+                        isUndoingSenderBlock = false,
+                    )
+                }
+            }
+
+            result.alreadyBlockedCount > 0 -> {
+                val bannerText = "$displaySender is already blocked."
+                val bannerRes =
+                    BlockingTextResource.WithArg(
+                        R.string.blocking_status_sender_already_blocked,
+                        displaySender,
+                    )
+                _uiState.update { current ->
+                    current.copy(
+                        activeOverlay = clearSingleQuarantinedOverlayIfMatches(current.activeOverlay, item.smsId),
+                        statusBannerMessage = bannerText,
+                        statusBannerRes = bannerRes,
+                        statusBannerTransfer = null,
+                        statusBannerIsError = false,
+                        pendingSenderBlockUndo = null,
+                        isUndoingSenderBlock = false,
+                    )
+                }
+            }
+
+            else ->
+                handleSingleSenderBlockFailure(
+                    item = item,
+                    message = "Could not block sender because the address is unavailable.",
+                    messageRes = BlockingTextResource.Plain(R.string.blocking_status_sender_block_invalid),
+                )
+        }
+    }
+
+    private fun handleSingleSenderBlockFailure(
+        item: QuarantinedMessageItem,
+        message: String,
+        messageRes: BlockingTextResource,
+    ) {
+        _uiState.update { current ->
+            val overlay = current.activeOverlay as? BlockingOverlayState.ReviewingQuarantined
+            if (overlay != null && overlay.item.smsId == item.smsId) {
+                current.copy(
+                    activeOverlay =
+                        overlay.copy(
+                            errorMessage = message,
+                            errorMessageRes = messageRes,
+                            isBlockingSender = false,
+                        ),
+                )
+            } else {
+                current.copy(
+                    statusBannerMessage = message,
+                    statusBannerRes = messageRes,
+                    statusBannerTransfer = null,
+                    statusBannerIsError = true,
+                    pendingSenderBlockUndo = null,
+                    isUndoingSenderBlock = false,
+                )
+            }
+        }
+    }
+
+    fun undoLastSenderBlock() {
+        val current = _uiState.value
+        val pending = current.activeSenderBlockUndo ?: return
+        if (current.isUndoingSenderBlock) return
+        _uiState.update { it.copy(isUndoingSenderBlock = true) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.rollbackBlockedSenders(
+                        createdRuleIds = pending.createdRuleIds,
+                        reEnabledRuleIds = pending.reEnabledRuleIds,
+                        nowEpochMillis = nowMillisProvider(),
+                    )
+                }
+            }.onSuccess { result ->
+                val (bannerText, bannerRes) = formatUndoSenderBlockBanner(pending, result)
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = bannerText,
+                        statusBannerRes = bannerRes,
+                        statusBannerTransfer = null,
+                        statusBannerIsError = false,
+                        pendingSenderBlockUndo = null,
+                        isUndoingSenderBlock = false,
                     )
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 _uiState.update {
                     it.copy(
-                        statusBannerMessage = "Could not block sender. Please try again.",
-                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_block_sender),
+                        statusBannerMessage = "Could not undo sender block. Please try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_undo_sender_block),
                         statusBannerTransfer = null,
                         statusBannerIsError = true,
+                        pendingSenderBlockUndo = null,
+                        isUndoingSenderBlock = false,
                     )
                 }
             }
         }
     }
+
+    private fun formatUndoSenderBlockBanner(
+        pending: PendingSenderBlockUndo,
+        result: RollbackBlockedSendersResult,
+    ): Pair<String, BlockingTextResource> =
+        if (pending.singleSenderDisplay != null) {
+            "Undid block for ${pending.singleSenderDisplay}." to
+                BlockingTextResource.WithArg(
+                    R.string.blocking_status_sender_block_undone,
+                    pending.singleSenderDisplay,
+                )
+        } else {
+            val count = result.revertedCount.takeIf { it > 0 } ?: pending.totalAffectedCount
+            val fallback = if (count == 1) "Undid block for 1 sender." else "Undid block for $count senders."
+            fallback to
+                BlockingTextResource.Plural(
+                    resId = R.plurals.blocking_status_bulk_senders_block_undone,
+                    quantity = count,
+                )
+        }
 
     fun selectFilter(type: BlockRuleType?) {
         _uiState.update {
@@ -2301,6 +2550,8 @@ class BlockingViewModel(
                 statusBannerRes = null,
                 statusBannerTransfer = null,
                 statusBannerIsError = false,
+                pendingSenderBlockUndo = null,
+                isUndoingSenderBlock = false,
             )
         }
     }
@@ -2559,6 +2810,13 @@ class BlockingViewModel(
                 else -> BlockingContentState.Populated(filtered)
             }
         val nextStats = computeSpamProtectionStats(allRules, allQuarantinedMessages)
+        val enabledSenderPatterns =
+            allRules
+                .asSequence()
+                .filter { it.isEnabled && it.kind == BlockingRuleKind.SENDER }
+                .map { BlockRuleMatcher.normalizePattern(BlockRuleType.SENDER, it.pattern) }
+                .filter { it.isNotBlank() }
+                .toSet()
         _uiState.update { current ->
             val reconciledOverlay =
                 when (val overlay = current.activeOverlay) {
@@ -2575,6 +2833,7 @@ class BlockingViewModel(
                 contentState = nextContent,
                 activeOverlay = reconciledOverlay,
                 spamStats = nextStats,
+                enabledBlockedSenderPatterns = enabledSenderPatterns,
             )
         }
     }
