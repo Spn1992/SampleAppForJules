@@ -74,35 +74,31 @@ class WaveU1AppSecurityHardeningTest {
             .commit()
 
         val firstStore = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
-        assertFalse(firstStore.isWholeAppFlagSecureEnabled())
         assertFalse(firstStore.wholeAppFlagSecureEnabled.value)
-        assertFalse(firstStore.isIncognitoKeyboardEnabled())
         assertFalse(firstStore.incognitoKeyboardEnabled.value)
 
         firstStore.setWholeAppFlagSecureEnabled(true)
         firstStore.setIncognitoKeyboardEnabled(true)
-        assertTrue(firstStore.isWholeAppFlagSecureEnabled())
         assertTrue(firstStore.wholeAppFlagSecureEnabled.value)
-        assertTrue(firstStore.isIncognitoKeyboardEnabled())
         assertTrue(firstStore.incognitoKeyboardEnabled.value)
 
         val reloadedStore = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
-        assertTrue(reloadedStore.isWholeAppFlagSecureEnabled())
-        assertTrue(reloadedStore.isIncognitoKeyboardEnabled())
+        assertTrue(reloadedStore.wholeAppFlagSecureEnabled.value)
+        assertTrue(reloadedStore.incognitoKeyboardEnabled.value)
 
         reloadedStore.setWholeAppFlagSecureEnabled(false)
         reloadedStore.setIncognitoKeyboardEnabled(false)
         val afterDisable = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
-        assertFalse(afterDisable.isWholeAppFlagSecureEnabled())
-        assertFalse(afterDisable.isIncognitoKeyboardEnabled())
+        assertFalse(afterDisable.wholeAppFlagSecureEnabled.value)
+        assertFalse(afterDisable.incognitoKeyboardEnabled.value)
 
         // Database erasure must reset incognitoKeyboardEnabled back to false and clear SharedPreferences.
         afterDisable.setIncognitoKeyboardEnabled(true)
-        assertTrue(afterDisable.isIncognitoKeyboardEnabled())
+        assertTrue(afterDisable.incognitoKeyboardEnabled.value)
         DatabaseDataErasureNotifier.notifyAllAppDataErased()
-        assertFalse(afterDisable.isIncognitoKeyboardEnabled())
+        assertFalse(afterDisable.incognitoKeyboardEnabled.value)
         assertFalse(
-            SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined).isIncognitoKeyboardEnabled(),
+            SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined).incognitoKeyboardEnabled.value,
         )
     }
 
@@ -138,18 +134,18 @@ class WaveU1AppSecurityHardeningTest {
             0,
             getPrefsCalls.get(),
         )
-        assertFalse(hydratingStore.isWholeAppFlagSecureEnabled())
+        assertFalse(hydratingStore.wholeAppFlagSecureEnabled.value)
 
         hydrationDispatcher.scheduler.advanceUntilIdle()
         assertEquals(1, getPrefsCalls.get())
-        assertTrue(hydratingStore.isWholeAppFlagSecureEnabled())
+        assertTrue(hydratingStore.wholeAppFlagSecureEnabled.value)
 
         // Pre-hydration write must win over older persisted true value once hydration completes.
         val preWriteDispatcher = StandardTestDispatcher()
         val preWriteStore = SharedPreferencesAppSecurityPreferencesStore(spyContext, preWriteDispatcher)
         preWriteStore.setWholeAppFlagSecureEnabled(false)
         preWriteDispatcher.scheduler.advanceUntilIdle()
-        assertFalse(preWriteStore.isWholeAppFlagSecureEnabled())
+        assertFalse(preWriteStore.wholeAppFlagSecureEnabled.value)
         assertFalse(
             baseContext
                 .getSharedPreferences(
@@ -174,7 +170,7 @@ class WaveU1AppSecurityHardeningTest {
         val failingDispatcher = StandardTestDispatcher()
         val failingStore = SharedPreferencesAppSecurityPreferencesStore(failingContext, failingDispatcher)
         failingDispatcher.scheduler.advanceUntilIdle()
-        assertFalse(failingStore.isWholeAppFlagSecureEnabled())
+        assertFalse(failingStore.wholeAppFlagSecureEnabled.value)
     }
 
     @Test

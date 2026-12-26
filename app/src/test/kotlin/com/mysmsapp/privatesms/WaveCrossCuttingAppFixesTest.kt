@@ -175,14 +175,14 @@ class WaveCrossCuttingAppFixesTest {
         otpExpiryStore.setExpiryMinutes(30)
         InboxAvatarBitmapCache.put("contact://1", ImageBitmap(4, 4))
 
-        assertTrue(securityStore.isWholeAppFlagSecureEnabled())
+        assertTrue(securityStore.wholeAppFlagSecureEnabled.value)
         assertEquals(120, securityStore.otpClipboardAutoClearSeconds.value)
         assertEquals(30, otpExpiryStore.expiryMinutes.value)
         assertTrue(InboxAvatarBitmapCache.get("contact://1") != null)
 
         DatabaseDataErasureNotifier.notifyAllAppDataErased()
 
-        assertFalse(securityStore.isWholeAppFlagSecureEnabled())
+        assertFalse(securityStore.wholeAppFlagSecureEnabled.value)
         assertEquals(0, securityStore.otpClipboardAutoClearSeconds.value)
         assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, otpExpiryStore.expiryMinutes.value)
         assertNull(InboxAvatarBitmapCache.get("contact://1"))
@@ -190,7 +190,7 @@ class WaveCrossCuttingAppFixesTest {
         // Reload from SharedPreferences to verify persisted values were also wiped.
         val reloadedSecurity = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
         val reloadedOtp = SharedPreferencesOtpExpiryPreferencesStore(context, Dispatchers.Unconfined)
-        assertFalse(reloadedSecurity.isWholeAppFlagSecureEnabled())
+        assertFalse(reloadedSecurity.wholeAppFlagSecureEnabled.value)
         assertEquals(0, reloadedSecurity.otpClipboardAutoClearSeconds.value)
         assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, reloadedOtp.expiryMinutes.value)
     }

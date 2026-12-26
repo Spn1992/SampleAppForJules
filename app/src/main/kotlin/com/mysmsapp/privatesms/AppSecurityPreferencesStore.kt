@@ -39,10 +39,6 @@ interface AppSecurityPreferencesStore {
     val incognitoKeyboardEnabled: StateFlow<Boolean>
         get() = MutableStateFlow(false)
 
-    fun isWholeAppFlagSecureEnabled(): Boolean = wholeAppFlagSecureEnabled.value
-
-    fun isIncognitoKeyboardEnabled(): Boolean = incognitoKeyboardEnabled.value
-
     fun setWholeAppFlagSecureEnabled(enabled: Boolean)
 
     fun setOtpClipboardAutoClearSeconds(seconds: Int) = Unit
