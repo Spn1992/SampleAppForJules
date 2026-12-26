@@ -45,10 +45,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -108,6 +113,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSettings
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -259,6 +265,7 @@ object ComposeTestTags {
     const val GROUP_MMS_CARRIER_DISABLED_NOTE = "compose_group_mms_carrier_disabled_note"
     const val MORE_OPTIONS_BUTTON = "compose_more_options_button"
     const val TOGGLE_SUBJECT_MENU_ITEM = "compose_toggle_subject_menu_item"
+    const val SNACKBAR_HOST = "compose_snackbar_host"
     const val SUBJECT_INPUT = "compose_subject_input"
     const val SUBJECT_CLEAR_BUTTON = "compose_subject_clear_button"
     const val SUBJECT_COUNTER = "compose_subject_counter"
@@ -416,6 +423,11 @@ data class ScheduledEditBaseline(
 internal var composeUiStateTransliterator: (String) -> String =
     SmsSimpleCharacterTransliterator::transliterate
 
+data class ComposeSubjectRemovalUndoEvent(
+    val id: Long,
+    val removedSubject: String,
+)
+
 data class ComposeUiState(
     val recipients: String = "",
     val body: String = "",
@@ -481,6 +493,7 @@ data class ComposeUiState(
     val simHighlightColors: Map<Int, Int> = emptyMap(),
     val subject: String = "",
     val isSubjectFieldVisible: Boolean = false,
+    val subjectRemovalUndoEvent: ComposeSubjectRemovalUndoEvent? = null,
     val outgoingSendMode: OutgoingSendModeSnapshot = OutgoingSendModeSnapshot(),
     val forceSmsForLongDraft: Boolean = false,
     val smsSendDelaySeconds: Int = 0,
@@ -1051,12 +1064,21 @@ class ComposeViewModel(
     fun onToggleSubjectFieldVisibility() {
         val current = _uiState.value
         if (!current.canEditSubject || current.isSendCountdownActive) return
-        val hidingWithText = current.isSubjectFieldVisible && current.subject.isNotBlank()
+        val isCurrentlyVisible = current.isSubjectFieldVisible || current.subject.isNotBlank()
+        val hidingWithText = isCurrentlyVisible && current.subject.isNotBlank()
+        val removedSubject = if (hidingWithText) current.subject else null
         _uiState.update { state ->
-            val nextVisible = !state.isSubjectFieldVisible
+            val nextVisible = !isCurrentlyVisible
             state.copy(
                 isSubjectFieldVisible = nextVisible,
                 subject = if (nextVisible) state.subject else "",
+                subjectRemovalUndoEvent =
+                    removedSubject?.let { priorSubject ->
+                        ComposeSubjectRemovalUndoEvent(
+                            id = nextSubjectRemovalUndoId++,
+                            removedSubject = priorSubject,
+                        )
+                    },
                 statusMessage = null,
                 statusText = null,
                 isStatusError = false,
@@ -1069,6 +1091,41 @@ class ComposeViewModel(
         }
     }
 
+    fun onUndoRemoveSubject(removedSubject: String? = null) {
+        val current = _uiState.value
+        if (!current.canEditSubject || current.isSendCountdownActive) return
+        val subjectToRestore = removedSubject ?: current.subjectRemovalUndoEvent?.removedSubject ?: return
+        if (subjectToRestore.isBlank()) {
+            onConsumeSubjectRemovalUndoEvent()
+            return
+        }
+        val restored = sanitizeMmsSubjectInput(subjectToRestore)
+        _uiState.update { state ->
+            state.copy(
+                subject = restored,
+                isSubjectFieldVisible = true,
+                subjectRemovalUndoEvent = null,
+                statusMessage = null,
+                statusText = null,
+                isStatusError = false,
+                lastFailedAction = null,
+                isDraftSaved = false,
+            )
+        }
+        scheduleDraftPersist()
+    }
+
+    fun onConsumeSubjectRemovalUndoEvent(eventId: Long? = null) {
+        _uiState.update { current ->
+            val currentEvent = current.subjectRemovalUndoEvent
+            if (currentEvent == null || (eventId != null && currentEvent.id != eventId)) {
+                current
+            } else {
+                current.copy(subjectRemovalUndoEvent = null)
+            }
+        }
+    }
+
     fun onSubjectChanged(next: String) {
         val current = _uiState.value
         if (!current.canEditSubject || current.isSendCountdownActive) return
@@ -1077,6 +1134,7 @@ class ComposeViewModel(
             state.copy(
                 subject = sanitized,
                 isSubjectFieldVisible = state.isSubjectFieldVisible || sanitized.isNotEmpty(),
+                subjectRemovalUndoEvent = null,
                 statusMessage = null,
                 statusText = null,
                 isStatusError = false,
@@ -2185,6 +2243,7 @@ class ComposeViewModel(
     }
 
     private var nextSavedListFeedbackId: Long = 1L
+    private var nextSubjectRemovalUndoId: Long = 1L
 
     fun onOverwriteSavedRecipientList(listId: String) {
         val current = _uiState.value
@@ -3789,6 +3848,7 @@ internal object ComposeViewModelHelpers {
                 scheduledMmsAttachments = emptyList(),
                 subject = "",
                 isSubjectFieldVisible = false,
+                subjectRemovalUndoEvent = null,
                 scheduledConfirmationMessage = null,
                 scheduledConfirmationText = confirmation,
                 statusMessage = null,
@@ -4062,6 +4122,7 @@ internal object ComposeViewModelHelpers {
                             isDraftSaved = false,
                             subject = "",
                             isSubjectFieldVisible = false,
+                            subjectRemovalUndoEvent = null,
                             forceSmsForLongDraft = false,
                             pendingAttachments = emptyList(),
                             mmsBudget = null,
@@ -4415,6 +4476,8 @@ fun ComposeRoute(
         onDismissVoiceTypingHint = viewModel::dismissVoiceTypingHint,
         onToggleSubjectField = viewModel::onToggleSubjectFieldVisibility,
         onSubjectChanged = viewModel::onSubjectChanged,
+        onUndoRemoveSubject = viewModel::onUndoRemoveSubject,
+        onConsumeSubjectRemovalUndoEvent = viewModel::onConsumeSubjectRemovalUndoEvent,
         onForceSmsForLongDraftClick = viewModel::onForceSmsForLongDraftClicked,
         onCancelPendingSmsSend = viewModel::onCancelPendingSmsSend,
         onSendPendingSmsNow = viewModel::onSendPendingSmsNow,
@@ -4456,6 +4519,7 @@ private object ComposeScreenHeader {
         isEditingScheduledSms: Boolean,
         isSubjectFieldVisible: Boolean,
         onBackClick: () -> Unit,
+        hasSubjectText: Boolean = false,
         onToggleSubjectField: (() -> Unit)? = null,
         isEditingScheduledMms: Boolean = false,
     ) {
@@ -4530,10 +4594,11 @@ private object ComposeScreenHeader {
                                     Text(
                                         text =
                                             stringResource(
-                                                if (isSubjectFieldVisible) {
-                                                    R.string.compose_menu_hide_subject
-                                                } else {
-                                                    R.string.compose_menu_show_subject
+                                                when {
+                                                    isSubjectFieldVisible && hasSubjectText ->
+                                                        R.string.compose_menu_remove_subject
+                                                    isSubjectFieldVisible -> R.string.compose_menu_hide_subject
+                                                    else -> R.string.compose_menu_show_subject
                                                 },
                                             ),
                                     )
@@ -4612,6 +4677,8 @@ fun ComposeScreen(
     onDismissVoiceTypingHint: () -> Unit = {},
     onToggleSubjectField: (() -> Unit)? = null,
     onSubjectChanged: ((String) -> Unit)? = null,
+    onUndoRemoveSubject: ((String) -> Unit)? = null,
+    onConsumeSubjectRemovalUndoEvent: (Long) -> Unit = {},
     onForceSmsForLongDraftClick: (() -> Unit)? = null,
     onCancelPendingSmsSend: () -> Unit = {},
     onSendPendingSmsNow: (() -> Unit)? = null,
@@ -4632,10 +4699,34 @@ fun ComposeScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
+    val accessibilityManager = LocalAccessibilityManager.current
+    val snackbarHostState = remember { SnackbarHostState() }
     val voiceTypingPrompt = stringResource(R.string.compose_voice_typing_prompt)
     val voiceTypingUnavailableHint = stringResource(R.string.compose_voice_typing_unavailable_hint)
     var showQuickReplyStrip by remember { mutableStateOf(false) }
     var showQuickReplyManagerSheet by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose {
+            snackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
+    LaunchedEffect(uiState.subjectRemovalUndoEvent?.id) {
+        val undoEvent = uiState.subjectRemovalUndoEvent ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result =
+            showAccessibleActionSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
+                message = resources.getString(R.string.compose_subject_removed_snackbar),
+                actionLabel = resources.getString(R.string.compose_subject_undo_cta),
+            )
+        if (result == SnackbarResult.ActionPerformed) {
+            onUndoRemoveSubject?.invoke(undoEvent.removedSubject)
+        } else {
+            onConsumeSubjectRemovalUndoEvent(undoEvent.id)
+        }
+    }
     val canManageQuickReplies =
         onAddQuickReplyTemplate != null &&
             onEditQuickReplyTemplate != null &&
@@ -4707,10 +4798,17 @@ fun ComposeScreen(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.testTag(ComposeTestTags.SNACKBAR_HOST),
+                )
+            },
             topBar = {
                 ComposeScreenHeader.TopBar(
                     isEditingScheduledSms = uiState.isEditingScheduledSms,
                     isSubjectFieldVisible = uiState.isSubjectFieldVisible || uiState.subject.isNotBlank(),
+                    hasSubjectText = uiState.subject.isNotBlank(),
                     onBackClick = onBackClick,
                     onToggleSubjectField = if (uiState.isSendCountdownActive) null else onToggleSubjectField,
                     isEditingScheduledMms = uiState.isEditingScheduledMms,

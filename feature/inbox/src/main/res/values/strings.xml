@@ -85,6 +85,8 @@
     <string name="inbox_message_details_timestamp">Date &amp; time</string>
     <string name="inbox_menu_show_subject">Show subject field</string>
     <string name="inbox_menu_hide_subject">Hide subject field</string>
+    <string name="inbox_menu_remove_subject">Remove subject</string>
+    <string name="inbox_subject_removed_snackbar">Subject removed</string>
     <string name="inbox_reply_subject_label">Subject (MMS)</string>
     <string name="inbox_reply_subject_placeholder">Add a subject</string>
     <string name="inbox_reply_subject_clear_cd">Clear subject</string>
@@ -252,11 +254,12 @@
     <string name="inbox_options_sheet_title">Conversation options</string>
     <string name="inbox_options_sheet_subtitle">Quick thread actions, reminders, and organization</string>
     <string name="inbox_options_section_thread">Thread actions</string>
-    <string name="inbox_options_section_appearance">Appearance &amp; details</string>
+    <string name="inbox_options_section_appearance">Appearance</string>
+    <string name="inbox_options_section_messaging_data">Messaging &amp; data</string>
     <string name="inbox_options_section_privacy">Privacy &amp; safety</string>
     <string name="inbox_menu_details_and_privacy">Thread details &amp; privacy</string>
     <string name="inbox_details_sheet_title">Thread details &amp; privacy</string>
-    <string name="inbox_details_sheet_subtitle">Appearance, auto-delete, export, and safety controls</string>
+    <string name="inbox_details_sheet_subtitle">Appearance, messaging, data, and safety controls</string>
     <string name="inbox_menu_auto_delete_timer">Auto-delete timer</string>
     <string name="inbox_menu_auto_delete_timer_cd">Auto-delete timer, %1$s</string>
     <string name="inbox_menu_signature">Signature</string>

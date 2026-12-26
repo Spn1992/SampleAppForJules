@@ -434,6 +434,7 @@ class LiveConversationViewModel(
     private val markReadMutationsInFlight = AtomicInteger(0)
     private val evaluationMutex = Mutex()
     private val bindGeneration = AtomicLong(0L)
+    private var nextSubjectRemovalUndoId: Long = 1L
     private val evaluatedCacheByMessageId =
         LinkedHashMap<String, Pair<MessageEvalSignature, EvaluatedSmsMessage>>()
     private val resolvedGroupContactCache = LinkedHashMap<String, ContactSummary?>()
@@ -463,6 +464,8 @@ class LiveConversationViewModel(
             onLoadFullExportMessages = { loadFullExportMessages() },
             onToggleSubjectField = { onToggleSubjectFieldVisibility() },
             onSubjectChanged = { subject -> onReplySubjectChanged(subject) },
+            onUndoRemoveSubject = { subject -> onUndoRemoveSubject(subject) },
+            onConsumeSubjectRemovalUndoEvent = { eventId -> onConsumeSubjectRemovalUndoEvent(eventId) },
             onForceSmsForLongDraft = { onForceSmsForLongDraftClicked() },
             onRetryFailedMessageWithSim = { uri, subId -> onRetryFailedMessageWithSim(uri, subId) },
             onCancelDelayedSend = { cancelPendingDelayedSend() },
@@ -2802,13 +2805,25 @@ class LiveConversationViewModel(
     }
 
     fun onToggleSubjectFieldVisibility() {
-        val hiding = _uiState.value.isSubjectFieldVisible
+        val currentUi = _uiState.value
+        val previousSubject = _replyDraftState.value.subject.ifEmpty { currentUi.replySubject }
+        val hiding = currentUi.isSubjectFieldVisible || previousSubject.isNotBlank()
         if (hiding) {
-            _replyDraftState.update { it.copy(subject = "") }
+            val removedNonBlank = previousSubject.isNotBlank()
+            _replyDraftState.update { it.copy(subject = "", isDraftSaved = false) }
             _uiState.update {
                 it.copy(
                     isSubjectFieldVisible = false,
                     replySubject = "",
+                    subjectRemovalUndoEvent =
+                        if (removedNonBlank) {
+                            SubjectRemovalUndoEvent(
+                                id = nextSubjectRemovalUndoId++,
+                                removedSubject = previousSubject,
+                            )
+                        } else {
+                            null
+                        },
                     mmsStatusMessage = null,
                     scheduleConfirmationMessage = null,
                 )
@@ -2824,9 +2839,52 @@ class LiveConversationViewModel(
             _uiState.update {
                 it.copy(
                     isSubjectFieldVisible = true,
+                    subjectRemovalUndoEvent = null,
                     mmsStatusMessage = null,
                     scheduleConfirmationMessage = null,
                 )
+            }
+        }
+    }
+
+    fun onUndoRemoveSubject(removedSubject: String? = null) {
+        val subjectToRestore = removedSubject ?: _uiState.value.subjectRemovalUndoEvent?.removedSubject ?: return
+        if (subjectToRestore.isBlank()) {
+            onConsumeSubjectRemovalUndoEvent()
+            return
+        }
+        val sanitized = sanitizeMmsSubjectInput(subjectToRestore)
+        _replyDraftState.update { current ->
+            current.copy(
+                subject = sanitized,
+                isDraftSaved = false,
+            )
+        }
+        _uiState.update { current ->
+            current.copy(
+                replySubject = sanitized,
+                isSubjectFieldVisible = true,
+                subjectRemovalUndoEvent = null,
+                mmsStatusMessage = null,
+                scheduleConfirmationMessage = null,
+            )
+        }
+        subjectDraftSaveJob?.cancel()
+        val address = boundSenderAddress?.trim().orEmpty()
+        val threadId = boundThreadId
+        subjectDraftSaveJob =
+            viewModelScope.launch {
+                persistReplySubjectDraft(threadId = threadId, address = address, subject = sanitized)
+            }
+    }
+
+    fun onConsumeSubjectRemovalUndoEvent(eventId: Long? = null) {
+        _uiState.update { current ->
+            val currentEvent = current.subjectRemovalUndoEvent
+            if (currentEvent == null || (eventId != null && currentEvent.id != eventId)) {
+                current
+            } else {
+                current.copy(subjectRemovalUndoEvent = null)
             }
         }
     }
@@ -2843,6 +2901,7 @@ class LiveConversationViewModel(
             current.copy(
                 replySubject = sanitized,
                 isSubjectFieldVisible = current.isSubjectFieldVisible || sanitized.isNotEmpty(),
+                subjectRemovalUndoEvent = null,
                 mmsStatusMessage = null,
                 scheduleConfirmationMessage = null,
             )
@@ -3536,6 +3595,7 @@ class LiveConversationViewModel(
                         activeQuotedReply = null,
                         pendingAttachments = emptyList(),
                         isSubjectFieldVisible = false,
+                        subjectRemovalUndoEvent = null,
                         isDraftSaved = false,
                         selectedScheduleRecurrenceRule = null,
                         selectedScheduleRecurrenceEndEpochMillis = null,
@@ -5179,6 +5239,7 @@ class LiveConversationViewModel(
                 replySubject = "",
                 activeQuotedReply = null,
                 isSubjectFieldVisible = false,
+                subjectRemovalUndoEvent = null,
                 forceSmsForLongDraft = false,
                 isDraftSaved = false,
                 pendingAttachments = emptyList(),

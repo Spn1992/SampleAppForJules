@@ -394,6 +394,8 @@ class ConversationActionBridge(
     val onLoadFullExportMessages: (suspend () -> List<ExportableChatMessage>)? = null,
     val onToggleSubjectField: (() -> Unit)? = null,
     val onSubjectChanged: ((String) -> Unit)? = null,
+    val onUndoRemoveSubject: ((String) -> Unit)? = null,
+    val onConsumeSubjectRemovalUndoEvent: ((Long) -> Unit)? = null,
     val onForceSmsForLongDraft: (() -> Unit)? = null,
     val onRetryFailedMessageWithSim: ((String, Int) -> Unit)? = null,
     val onCancelDelayedSend: (() -> Unit)? = null,
@@ -421,6 +423,11 @@ class ConversationActionBridge(
     val onReorderQuickReplyTemplate: ((Int, Int) -> Unit)? = null,
     val onResetQuickReplyTemplates: (() -> Unit)? = null,
     val onSelectConversationSignatureOverride: ((ConversationSignatureOverride) -> Unit)? = null,
+)
+
+data class SubjectRemovalUndoEvent(
+    val id: Long,
+    val removedSubject: String,
 )
 
 data class ConversationMoveUiState(
@@ -452,6 +459,7 @@ data class ConversationMoveUiState(
     val replySubject: String = "",
     val activeQuotedReply: QuotedReplyTarget? = null,
     val isSubjectFieldVisible: Boolean = false,
+    val subjectRemovalUndoEvent: SubjectRemovalUndoEvent? = null,
     val outgoingSendMode: OutgoingSendModeSnapshot = OutgoingSendModeSnapshot(),
     val forceSmsForLongDraft: Boolean = false,
     val isDraftSaved: Boolean = false,
@@ -727,6 +735,23 @@ fun ConversationMoveRuleScreen(
     val resources = LocalResources.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val subjectUndoAccessibilityManager = LocalAccessibilityManager.current
+    LaunchedEffect(state.subjectRemovalUndoEvent?.id) {
+        val undoEvent = state.subjectRemovalUndoEvent ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result =
+            showAccessibleActionSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = subjectUndoAccessibilityManager,
+                message = resources.getString(R.string.inbox_subject_removed_snackbar),
+                actionLabel = resources.getString(R.string.inbox_action_undo),
+            )
+        if (result == SnackbarResult.ActionPerformed) {
+            state.actionBridge?.onUndoRemoveSubject?.invoke(undoEvent.removedSubject)
+        } else {
+            state.actionBridge?.onConsumeSubjectRemovalUndoEvent?.invoke(undoEvent.id)
+        }
+    }
     val selectedItem = remember(state.messages, state.selectedMessageId) { state.selectedItem }
     var viewerPhotoSession by remember { mutableStateOf<Pair<List<ThreadMmsPart>, Int>?>(null) }
     var pendingDeleteMessage by remember { mutableStateOf<EvaluatedSmsMessage?>(null) }
@@ -7105,6 +7130,7 @@ private fun ConversationReplyAttachButton(
     onInsertContactTextClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)?,
     isSubjectFieldVisible: Boolean = false,
+    hasSubjectText: Boolean = false,
     onToggleSubjectField: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -7152,6 +7178,7 @@ private fun ConversationReplyAttachButton(
                 onAttachDocumentClick = onAttachDocumentClick,
                 onInsertContactTextClick = onInsertContactTextClick,
                 isSubjectFieldVisible = isSubjectFieldVisible,
+                hasSubjectText = hasSubjectText,
                 onToggleSubjectField = onToggleSubjectField,
             )
         }
@@ -7972,6 +7999,7 @@ private fun ConversationReplyBar(
                         onInsertContactTextClick = onInsertContactTextClick,
                         onAttachDocumentClick = onAttachDocumentClick,
                         isSubjectFieldVisible = isSubjectFieldVisible || subject.isNotBlank(),
+                        hasSubjectText = subject.isNotBlank(),
                         onToggleSubjectField = onToggleSubjectField,
                     )
 
