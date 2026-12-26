@@ -327,10 +327,15 @@ fun ToggleableChecklistRow(
  * Separates a non-interactive outer [Surface], a primary clickable/toggleable [content] region,
  * and optional sibling [trailingActions] / [actions] slots so interactive controls never nest.
  *
- * When [isSelectionMode] is `true`, the primary region exposes [Role.Checkbox], [selected],
- * [ToggleableState], optional [stateDescription], and a localized [selectionClickLabel], while
- * rendering an optional visual [Checkbox] with `onCheckedChange = null` for single-stop TalkBack
- * navigation.
+ * When [isSelectionMode] is `true` and [selectionRole] is [Role.Checkbox] (default), the primary
+ * region exposes [Role.Checkbox], [ToggleableState], optional [stateDescription], and a localized
+ * [selectionClickLabel], while rendering an optional visual [Checkbox] with
+ * `onCheckedChange = null` for single-stop TalkBack navigation.
+ *
+ * When [isSelectionMode] is `true` and [selectionRole] is [Role.RadioButton] (intended to be placed
+ * inside a `Modifier.selectableGroup()` container), the primary region uses [Modifier.selectable]
+ * with [Role.RadioButton] and renders a decorative leading radio indicator
+ * (`contentDescription = null`) when [showCheckbox] is `true`.
  */
 @Suppress("LongParameterList")
 @Composable
@@ -346,6 +351,7 @@ fun SelectableActionCard(
     selectionClickLabel: String? = null,
     longClickLabel: String? = null,
     stateDescription: String? = null,
+    selectionRole: Role = Role.Checkbox,
     showCheckbox: Boolean = isSelectionMode,
     checkboxModifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.medium,
@@ -385,6 +391,7 @@ fun SelectableActionCard(
                 selectionClickLabel = selectionClickLabel,
                 longClickLabel = longClickLabel,
                 stateDescription = stateDescription,
+                selectionRole = selectionRole,
             ).then(contentModifier)
 
     Surface(
@@ -415,11 +422,30 @@ fun SelectableActionCard(
                     verticalAlignment = contentRowAlignment,
                 ) {
                     if (showCheckbox) {
-                        Checkbox(
-                            checked = isSelected,
-                            onCheckedChange = null,
-                            modifier = checkboxModifier,
-                        )
+                        if (selectionRole == Role.RadioButton) {
+                            Icon(
+                                imageVector =
+                                    if (isSelected) {
+                                        Icons.Filled.RadioButtonChecked
+                                    } else {
+                                        Icons.Filled.RadioButtonUnchecked
+                                    },
+                                contentDescription = null,
+                                tint =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                modifier = checkboxModifier.size(22.dp),
+                            )
+                        } else {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = null,
+                                modifier = checkboxModifier,
+                            )
+                        }
                     }
                     Column(
                         modifier = Modifier.weight(1f),
@@ -435,12 +461,16 @@ fun SelectableActionCard(
 }
 
 /**
- * Shared accessible selection-mode `combinedClickable` modifier satisfying WCAG 2.2 SC 4.1.2
- * (Techniques G10 and G135).
+ * Shared accessible selection-mode `combinedClickable` / `selectable` modifier satisfying WCAG 2.2
+ * SC 4.1.2 (Techniques G10 and G135).
  *
- * When [isSelectionMode] is `true`, exposes [Role.Checkbox], [ToggleableState], optional
- * [stateDescription], and a localized [selectionClickLabel] (defaulting to select/deselect item
- * strings) without setting conflicting `SemanticsProperties.Selected`.
+ * When [isSelectionMode] is `true` and [selectionRole] is [Role.Checkbox] (default), exposes
+ * [Role.Checkbox], [ToggleableState], optional [stateDescription], and a localized
+ * [selectionClickLabel] (defaulting to select/deselect item strings) without setting conflicting
+ * `SemanticsProperties.Selected`.
+ *
+ * When [isSelectionMode] is `true` and [selectionRole] is [Role.RadioButton], uses
+ * [Modifier.selectable] with [Role.RadioButton] and optional [stateDescription].
  *
  * When [isSelectionMode] is `false`, exposes [Role.Button], [primaryClickLabel], and—when
  * [onLongClick] is non-null—a localized [longClickLabel], a matching [CustomAccessibilityAction],
@@ -458,6 +488,7 @@ fun Modifier.selectableActionItem(
     selectionClickLabel: String? = null,
     longClickLabel: String? = null,
     stateDescription: String? = null,
+    selectionRole: Role = Role.Checkbox,
 ): Modifier {
     val resolvedSelectionClickLabel =
         selectionClickLabel
@@ -481,6 +512,7 @@ fun Modifier.selectableActionItem(
             selectionClickLabel = resolvedSelectionClickLabel,
             longClickLabel = resolvedLongClickLabel,
             stateDescription = stateDescription,
+            selectionRole = selectionRole,
             contentModifier = Modifier,
         ),
     )
@@ -497,9 +529,25 @@ private fun buildSelectableActionPrimaryModifier(
     selectionClickLabel: String,
     longClickLabel: String,
     stateDescription: String?,
+    selectionRole: Role,
     contentModifier: Modifier,
 ): Modifier =
     when {
+        isSelectionMode && selectionRole == Role.RadioButton -> {
+            Modifier
+                .selectable(
+                    selected = isSelected,
+                    role = Role.RadioButton,
+                    onClick = onToggleSelect,
+                ).let { base ->
+                    if (!stateDescription.isNullOrBlank()) {
+                        base.semantics { this.stateDescription = stateDescription }
+                    } else {
+                        base
+                    }
+                }.then(contentModifier)
+        }
+
         isSelectionMode -> {
             Modifier
                 .combinedClickable(
