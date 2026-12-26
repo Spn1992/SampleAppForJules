@@ -177,6 +177,27 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<MessageMetaEntity>
 
+    @Query(QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_PAGE_SQL)
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedOutboundFilteredPage(
+        isOutbound: Boolean,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity>
+
     @Query(SEARCH_PROVIDER_BACKED_FTS_WITH_BODY_PAGE_SQL)
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedFtsWithBodyPage(
@@ -214,6 +235,29 @@ interface BoundedMessageQueryDao {
         unreadOnly: Boolean = false,
         contactFilterPattern: String? = null,
         isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Query(QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_WITH_BODY_PAGE_SQL)
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedOutboundFilteredWithBodyPage(
+        isOutbound: Boolean,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
         amountOnly: Boolean = false,
         linksOnly: Boolean = false,
         category: String? = null,
@@ -538,7 +582,7 @@ interface BoundedMessageQueryDao {
           )
             """
 
-        private const val PROVIDER_BACKED_SEARCH_FILTERS_SQL =
+        private const val PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL =
             """
           AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
           AND (:maxTimestampMillis IS NULL OR m.timestamp_millis <= :maxTimestampMillis)
@@ -559,6 +603,11 @@ interface BoundedMessageQueryDao {
               OR m.display_title LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
               OR m.address LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
           )
+            """
+
+        private const val PROVIDER_BACKED_SEARCH_FILTERS_SQL =
+            """
+$PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL
           AND (:isOutbound IS NULL OR m.is_outbound = :isOutbound)
             """
 
@@ -641,6 +690,15 @@ $PROVIDER_BACKED_SEARCH_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_SQL
         """
 
+        internal const val QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_PAGE_SQL =
+            """
+        SELECT m.* FROM message_meta AS m
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.is_outbound = :isOutbound
+$PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_TAIL_SQL
+        """
+
         internal const val SEARCH_PROVIDER_BACKED_FTS_WITH_BODY_PAGE_SQL =
             """
         SELECT m.*, fts.searchable_body AS searchable_body
@@ -660,6 +718,18 @@ $PROVIDER_BACKED_SEARCH_TAIL_SQL
         LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
         WHERE m.storage_state = 'PROVIDER_BACKED'
 $PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_BODY_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_TAIL_SQL
+        """
+
+        internal const val QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_WITH_BODY_PAGE_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.is_outbound = :isOutbound
+$PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_SQL
         """
