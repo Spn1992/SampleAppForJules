@@ -367,32 +367,20 @@ class OkHttpGoogleDriveSyncClient(
     ): Set<String> =
         withContext(Dispatchers.IO) {
             validateAllowedScope(scopeMode)
-            val rootFolderId =
-                when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
-                    is FolderResolution.Ok -> root.folderId
-                    is FolderResolution.Error ->
-                        throw IOException(
-                            "Failed to resolve Google Drive backup root folder (${root.failure.diagnosticCode})",
-                        )
-                    is FolderResolution.NotFound -> return@withContext emptySet()
-                }
             val blobsFolderId =
-                when (
-                    val blobs =
-                        resolveSubfolder(
-                            accessToken,
-                            scopeMode,
-                            rootFolderId,
-                            DriveSyncClient.BLOBS_SUBFOLDER_NAME,
-                            createIfMissing = false,
-                        )
-                ) {
-                    is FolderResolution.Ok -> blobs.folderId
-                    is FolderResolution.Error ->
+                when (val resolution = resolveBlobsFolder(accessToken, scopeMode, createIfMissing = false)) {
+                    is BlobsFolderResolution.Ok -> resolution.folderId
+                    BlobsFolderResolution.RootNotFound,
+                    BlobsFolderResolution.BlobsNotFound,
+                    -> return@withContext emptySet()
+                    is BlobsFolderResolution.RootError ->
                         throw IOException(
-                            "Failed to resolve Google Drive blobs subfolder (${blobs.failure.diagnosticCode})",
+                            "Failed to resolve Google Drive backup root folder (${resolution.failure.diagnosticCode})",
                         )
-                    is FolderResolution.NotFound -> return@withContext emptySet()
+                    is BlobsFolderResolution.BlobsError ->
+                        throw IOException(
+                            "Failed to resolve Google Drive blobs subfolder (${resolution.failure.diagnosticCode})",
+                        )
                 }
             val listed = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
             if (!listed.complete) {
@@ -419,23 +407,9 @@ class OkHttpGoogleDriveSyncClient(
         withContext(Dispatchers.IO) {
             validateAllowedScope(scopeMode)
             val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
-            val rootFolderId =
-                when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
-                    is FolderResolution.Ok -> root.folderId
-                    else -> return@withContext false
-                }
             val blobsFolderId =
-                when (
-                    val blobs =
-                        resolveSubfolder(
-                            accessToken,
-                            scopeMode,
-                            rootFolderId,
-                            DriveSyncClient.BLOBS_SUBFOLDER_NAME,
-                            createIfMissing = false,
-                        )
-                ) {
-                    is FolderResolution.Ok -> blobs.folderId
+                when (val resolution = resolveBlobsFolder(accessToken, scopeMode, createIfMissing = false)) {
+                    is BlobsFolderResolution.Ok -> resolution.folderId
                     else -> return@withContext false
                 }
             findFileInFolder(accessToken, scopeMode, blobsFolderId, fileName) != null
@@ -453,32 +427,21 @@ class OkHttpGoogleDriveSyncClient(
             val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
 
             try {
-                val rootFolderId =
-                    when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = true)) {
-                        is FolderResolution.Ok -> root.folderId
-                        is FolderResolution.Error -> return@withContext root.failure
-                        is FolderResolution.NotFound -> return@withContext DriveUploadOutcome.Failure(
-                            DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-                            "root_folder_not_found",
-                        )
-                    }
                 val blobsFolderId =
-                    when (
-                        val blobs =
-                            resolveSubfolder(
-                                accessToken = accessToken,
-                                scopeMode = scopeMode,
-                                parentFolderId = rootFolderId,
-                                folderName = DriveSyncClient.BLOBS_SUBFOLDER_NAME,
-                                createIfMissing = true,
+                    when (val resolution = resolveBlobsFolder(accessToken, scopeMode, createIfMissing = true)) {
+                        is BlobsFolderResolution.Ok -> resolution.folderId
+                        BlobsFolderResolution.RootNotFound ->
+                            return@withContext DriveUploadOutcome.Failure(
+                                DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                                "root_folder_not_found",
                             )
-                    ) {
-                        is FolderResolution.Ok -> blobs.folderId
-                        is FolderResolution.Error -> return@withContext blobs.failure
-                        is FolderResolution.NotFound -> return@withContext DriveUploadOutcome.Failure(
-                            DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-                            "blobs_folder_not_found",
-                        )
+                        BlobsFolderResolution.BlobsNotFound ->
+                            return@withContext DriveUploadOutcome.Failure(
+                                DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                                "blobs_folder_not_found",
+                            )
+                        is BlobsFolderResolution.RootError -> return@withContext resolution.failure
+                        is BlobsFolderResolution.BlobsError -> return@withContext resolution.failure
                     }
 
                 val metadata =
@@ -572,24 +535,15 @@ class OkHttpGoogleDriveSyncClient(
         normalizedSha: String,
         fileName: String,
     ): InputStream {
-        val rootFolderId =
-            when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
-                is FolderResolution.Ok -> root.folderId
-                else -> throw IOException("Remote backup root folder not found")
-            }
         val blobsFolderId =
-            when (
-                val blobs =
-                    resolveSubfolder(
-                        accessToken,
-                        scopeMode,
-                        rootFolderId,
-                        DriveSyncClient.BLOBS_SUBFOLDER_NAME,
-                        createIfMissing = false,
-                    )
-            ) {
-                is FolderResolution.Ok -> blobs.folderId
-                else -> throw IOException("Remote blobs/ folder not found")
+            when (val resolution = resolveBlobsFolder(accessToken, scopeMode, createIfMissing = false)) {
+                is BlobsFolderResolution.Ok -> resolution.folderId
+                BlobsFolderResolution.RootNotFound,
+                is BlobsFolderResolution.RootError,
+                -> throw IOException("Remote backup root folder not found")
+                BlobsFolderResolution.BlobsNotFound,
+                is BlobsFolderResolution.BlobsError,
+                -> throw IOException("Remote blobs/ folder not found")
             }
         val fileItem =
             findFileInFolder(accessToken, scopeMode, blobsFolderId, fileName)
@@ -691,23 +645,9 @@ class OkHttpGoogleDriveSyncClient(
         withContext(Dispatchers.IO) {
             validateAllowedScope(scopeMode)
             val normalizedReferenced = referencedBlobShas.map { it.lowercase() }.toSet()
-            val rootFolderId =
-                when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
-                    is FolderResolution.Ok -> root.folderId
-                    else -> return@withContext 0
-                }
             val blobsFolderId =
-                when (
-                    val blobs =
-                        resolveSubfolder(
-                            accessToken,
-                            scopeMode,
-                            rootFolderId,
-                            DriveSyncClient.BLOBS_SUBFOLDER_NAME,
-                            createIfMissing = false,
-                        )
-                ) {
-                    is FolderResolution.Ok -> blobs.folderId
+                when (val resolution = resolveBlobsFolder(accessToken, scopeMode, createIfMissing = false)) {
+                    is BlobsFolderResolution.Ok -> resolution.folderId
                     else -> return@withContext 0
                 }
 
@@ -1080,6 +1020,51 @@ class OkHttpGoogleDriveSyncClient(
         data class Error(
             val failure: DriveUploadOutcome.Failure,
         ) : FolderResolution
+    }
+
+    private sealed interface BlobsFolderResolution {
+        data class Ok(
+            val folderId: String,
+        ) : BlobsFolderResolution
+
+        data object RootNotFound : BlobsFolderResolution
+
+        data object BlobsNotFound : BlobsFolderResolution
+
+        data class RootError(
+            val failure: DriveUploadOutcome.Failure,
+        ) : BlobsFolderResolution
+
+        data class BlobsError(
+            val failure: DriveUploadOutcome.Failure,
+        ) : BlobsFolderResolution
+    }
+
+    private suspend fun resolveBlobsFolder(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        createIfMissing: Boolean,
+    ): BlobsFolderResolution {
+        val rootFolderId =
+            when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = createIfMissing)) {
+                is FolderResolution.Ok -> root.folderId
+                is FolderResolution.NotFound -> return BlobsFolderResolution.RootNotFound
+                is FolderResolution.Error -> return BlobsFolderResolution.RootError(root.failure)
+            }
+        return when (
+            val blobs =
+                resolveSubfolder(
+                    accessToken = accessToken,
+                    scopeMode = scopeMode,
+                    parentFolderId = rootFolderId,
+                    folderName = DriveSyncClient.BLOBS_SUBFOLDER_NAME,
+                    createIfMissing = createIfMissing,
+                )
+        ) {
+            is FolderResolution.Ok -> BlobsFolderResolution.Ok(blobs.folderId)
+            is FolderResolution.NotFound -> BlobsFolderResolution.BlobsNotFound
+            is FolderResolution.Error -> BlobsFolderResolution.BlobsError(blobs.failure)
+        }
     }
 
     private suspend fun resolveBackupRootFolder(
