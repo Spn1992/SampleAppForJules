@@ -4,17 +4,17 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -56,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -65,7 +65,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -77,8 +77,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -137,13 +139,18 @@ private const val VAULT_PAN_STEP_FRACTION = 0.15f
 private val VAULT_ZOOM_IN_KEYS = setOf(Key.Plus, Key.Equals, Key.NumPadAdd)
 private val VAULT_ZOOM_OUT_KEYS = setOf(Key.Minus, Key.NumPadSubtract)
 private val VAULT_RESET_ZOOM_KEYS = setOf(Key.Zero, Key.NumPad0)
-private val VAULT_PAN_KEY_DELTAS =
-    mapOf(
-        Key.DirectionUp to (0f to 1f),
-        Key.DirectionDown to (0f to -1f),
-        Key.DirectionLeft to (1f to 0f),
-        Key.DirectionRight to (-1f to 0f),
-    )
+
+private enum class VaultLightboxNavButton {
+    Previous,
+    Next,
+}
+
+private class VaultLightboxNavFocusController(
+    val prevFocusRequester: FocusRequester,
+    val nextFocusRequester: FocusRequester,
+    val onPreviousFocusChanged: (Boolean) -> Unit,
+    val onNextFocusChanged: (Boolean) -> Unit,
+)
 
 /**
  * Decrypts and decodes an encrypted `.tink` vault image strictly in memory using two-pass
@@ -277,12 +284,18 @@ internal fun PrivateVaultPhotoLightboxDialog(
     val clampedInitial = initialIndex.coerceIn(0, photos.lastIndex)
     val pagerState = rememberPagerState(initialPage = clampedInitial, pageCount = { photos.size })
     val coroutineScope = rememberCoroutineScope()
-    val focusRequester = remember { FocusRequester() }
+    val closeButtonFocusRequester = remember { FocusRequester() }
     val activePhoto = photos[pagerState.currentPage.coerceIn(0, photos.lastIndex)]
     val activeKey = activePhoto.encryptedAttachment?.relativeFilePath ?: "${pagerState.currentPage}:${activePhoto.displayName}"
     val hasMultiplePhotos = photos.size > 1
     val canGoPrevious = hasMultiplePhotos && pagerState.currentPage > 0
     val canGoNext = hasMultiplePhotos && pagerState.currentPage < photos.lastIndex
+    val navFocusController =
+        VaultLightboxFocusHelpers.rememberNavFocusController(
+            canGoPrevious = canGoPrevious,
+            canGoNext = canGoNext,
+            closeButtonFocusRequester = closeButtonFocusRequester,
+        )
 
     var scale by remember(pagerState.currentPage, activeKey) { mutableFloatStateOf(VAULT_MIN_ZOOM_SCALE) }
     var offset by remember(pagerState.currentPage, activeKey) { mutableStateOf(Offset.Zero) }
@@ -322,7 +335,6 @@ internal fun PrivateVaultPhotoLightboxDialog(
         if (pagerState.currentPage != clampedInitial) {
             latestOnUserInteraction()
         }
-        runCatching { focusRequester.requestFocus() }
     }
 
     MySmsModalDialog(
@@ -336,17 +348,15 @@ internal fun PrivateVaultPhotoLightboxDialog(
         contentColor = Color.White,
         testTag = "vault_photo_lightbox_dialog",
         modifier =
-            Modifier.onPreviewKeyEvent { event ->
+            Modifier.onKeyEvent { event ->
                 VaultPhotoLightboxHelpers.handleKeyEvent(
                     event = event,
                     isLoaded = activePageLoaded,
-                    isZoomed = scale > VAULT_MIN_ZOOM_SCALE,
                     canGoPrevious = canGoPrevious,
                     canGoNext = canGoNext,
                     onZoomIn = zoomIn,
                     onZoomOut = zoomOut,
                     onResetZoom = resetZoom,
-                    onPan = { dxSign, dySign -> panBy(dxSign * panStepX, dySign * panStepY) },
                     onPreviousPage = { goToPageOffset(-1) },
                     onNextPage = { goToPageOffset(1) },
                 )
@@ -358,8 +368,7 @@ internal fun PrivateVaultPhotoLightboxDialog(
                     .fillMaxSize()
                     .background(Color.Black)
                     .onSizeChanged { viewportSize = it }
-                    .focusRequester(focusRequester)
-                    .focusable(),
+                    .semantics { isTraversalGroup = true },
         ) {
             VaultPhotoLightboxPagerContent(
                 photos = photos,
@@ -376,6 +385,11 @@ internal fun PrivateVaultPhotoLightboxDialog(
                     offset = nextOffset
                 },
                 onDoubleTap = { updateZoom(VaultPhotoLightboxHelpers.nextDoubleTapScale(scale)) },
+                modifier =
+                    Modifier.semantics {
+                        isTraversalGroup = true
+                        traversalIndex = 1f
+                    },
             )
 
             if (hasMultiplePhotos) {
@@ -384,7 +398,17 @@ internal fun PrivateVaultPhotoLightboxDialog(
                     canGoNext = canGoNext,
                     onPrevious = { goToPageOffset(-1) },
                     onNext = { goToPageOffset(1) },
-                    modifier = Modifier.fillMaxSize(),
+                    prevFocusRequester = navFocusController.prevFocusRequester,
+                    nextFocusRequester = navFocusController.nextFocusRequester,
+                    onPreviousFocusChanged = navFocusController.onPreviousFocusChanged,
+                    onNextFocusChanged = navFocusController.onNextFocusChanged,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .semantics {
+                                isTraversalGroup = true
+                                traversalIndex = 2f
+                            },
                 )
             }
 
@@ -405,7 +429,14 @@ internal fun PrivateVaultPhotoLightboxDialog(
                     latestOnUserInteraction()
                     onDismiss()
                 },
-                modifier = Modifier.align(Alignment.TopCenter),
+                closeButtonFocusRequester = closeButtonFocusRequester,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .semantics {
+                            isTraversalGroup = true
+                            traversalIndex = 0f
+                        },
             )
 
             if (activePageLoaded) {
@@ -418,7 +449,13 @@ internal fun PrivateVaultPhotoLightboxDialog(
                     onPanUp = { panBy(0f, panStepY) },
                     onPanDown = { panBy(0f, -panStepY) },
                     onPanRight = { panBy(-panStepX, 0f) },
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .semantics {
+                                isTraversalGroup = true
+                                traversalIndex = 3f
+                            },
                 )
             }
         }
@@ -435,6 +472,7 @@ private fun VaultPhotoLightboxPagerContent(
     onActivePageLoadedChanged: (Boolean) -> Unit,
     onTransform: (pan: Offset, zoom: Float) -> Unit,
     onDoubleTap: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     if (photos.size > 1) {
         HorizontalPager(
@@ -442,7 +480,7 @@ private fun VaultPhotoLightboxPagerContent(
             userScrollEnabled = scale <= VAULT_MIN_ZOOM_SCALE,
             key = { page -> "$page:${photos[page].encryptedAttachment?.relativeFilePath ?: photos[page].displayName}" },
             modifier =
-                Modifier
+                modifier
                     .fillMaxSize()
                     .testTag("vault_photo_lightbox_pager"),
         ) { page ->
@@ -467,7 +505,7 @@ private fun VaultPhotoLightboxPagerContent(
     } else {
         Box(
             modifier =
-                Modifier
+                modifier
                     .fillMaxSize()
                     .testTag("vault_photo_lightbox_pager"),
         ) {
@@ -612,9 +650,15 @@ private fun VaultPhotoLightboxTopBar(
     title: String,
     pageCounterLabel: String?,
     onDismiss: () -> Unit,
+    closeButtonFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
+
+    LaunchedEffect(Unit) {
+        runCatching { closeButtonFocusRequester.requestFocus() }
+    }
+
     Row(
         modifier =
             modifier
@@ -630,12 +674,11 @@ private fun VaultPhotoLightboxTopBar(
             shape = CircleShape,
             modifier = Modifier.size(48.dp),
         ) {
-            IconButton(
+            VaultLightboxFocusHelpers.LightboxIconButton(
                 onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("vault_photo_lightbox_close"),
+                testTag = "vault_photo_lightbox_close",
+                focusColor = mediaOverlay.content,
+                modifier = Modifier.focusRequester(closeButtonFocusRequester),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
@@ -678,6 +721,10 @@ private fun VaultPhotoLightboxPageNavButtons(
     canGoNext: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    prevFocusRequester: FocusRequester,
+    nextFocusRequester: FocusRequester,
+    onPreviousFocusChanged: (Boolean) -> Unit,
+    onNextFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
@@ -690,13 +737,13 @@ private fun VaultPhotoLightboxPageNavButtons(
                     .align(Alignment.CenterStart)
                     .size(48.dp),
         ) {
-            IconButton(
+            VaultLightboxFocusHelpers.LightboxIconButton(
                 onClick = onPrevious,
                 enabled = canGoPrevious,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("vault_photo_lightbox_prev"),
+                testTag = "vault_photo_lightbox_prev",
+                focusColor = mediaOverlay.content,
+                onFocusedChanged = onPreviousFocusChanged,
+                modifier = Modifier.focusRequester(prevFocusRequester),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
@@ -714,13 +761,13 @@ private fun VaultPhotoLightboxPageNavButtons(
                     .align(Alignment.CenterEnd)
                     .size(48.dp),
         ) {
-            IconButton(
+            VaultLightboxFocusHelpers.LightboxIconButton(
                 onClick = onNext,
                 enabled = canGoNext,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("vault_photo_lightbox_next"),
+                testTag = "vault_photo_lightbox_next",
+                focusColor = mediaOverlay.content,
+                onFocusedChanged = onNextFocusChanged,
+                modifier = Modifier.focusRequester(nextFocusRequester),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -756,21 +803,17 @@ private fun VaultPhotoLightboxBottomControls(
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .testTag("vault_photo_lightbox_zoom_controls"),
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(
+            VaultLightboxFocusHelpers.LightboxIconButton(
                 onClick = onZoomOut,
                 enabled = isZoomed,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("vault_photo_lightbox_zoom_out"),
+                testTag = "vault_photo_lightbox_zoom_out",
+                focusColor = mediaOverlay.content,
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ZoomOut,
@@ -790,13 +833,11 @@ private fun VaultPhotoLightboxBottomControls(
                         .testTag("vault_photo_lightbox_zoom_level"),
             )
 
-            IconButton(
+            VaultLightboxFocusHelpers.LightboxIconButton(
                 onClick = onResetZoom,
                 enabled = isZoomed,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("vault_photo_lightbox_zoom_reset"),
+                testTag = "vault_photo_lightbox_zoom_reset",
+                focusColor = mediaOverlay.content,
             ) {
                 Icon(
                     imageVector = Icons.Outlined.CenterFocusStrong,
@@ -805,13 +846,11 @@ private fun VaultPhotoLightboxBottomControls(
                 )
             }
 
-            IconButton(
+            VaultLightboxFocusHelpers.LightboxIconButton(
                 onClick = onZoomIn,
                 enabled = canZoomIn,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("vault_photo_lightbox_zoom_in"),
+                testTag = "vault_photo_lightbox_zoom_in",
+                focusColor = mediaOverlay.content,
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ZoomIn,
@@ -821,12 +860,10 @@ private fun VaultPhotoLightboxBottomControls(
             }
 
             if (isZoomed) {
-                IconButton(
+                VaultLightboxFocusHelpers.LightboxIconButton(
                     onClick = onPanLeft,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("vault_photo_lightbox_pan_left"),
+                    testTag = "vault_photo_lightbox_pan_left",
+                    focusColor = mediaOverlay.content,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
@@ -834,12 +871,10 @@ private fun VaultPhotoLightboxBottomControls(
                         tint = Color.White,
                     )
                 }
-                IconButton(
+                VaultLightboxFocusHelpers.LightboxIconButton(
                     onClick = onPanUp,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("vault_photo_lightbox_pan_up"),
+                    testTag = "vault_photo_lightbox_pan_up",
+                    focusColor = mediaOverlay.content,
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowUp,
@@ -847,12 +882,10 @@ private fun VaultPhotoLightboxBottomControls(
                         tint = Color.White,
                     )
                 }
-                IconButton(
+                VaultLightboxFocusHelpers.LightboxIconButton(
                     onClick = onPanDown,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("vault_photo_lightbox_pan_down"),
+                    testTag = "vault_photo_lightbox_pan_down",
+                    focusColor = mediaOverlay.content,
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
@@ -860,12 +893,10 @@ private fun VaultPhotoLightboxBottomControls(
                         tint = Color.White,
                     )
                 }
-                IconButton(
+                VaultLightboxFocusHelpers.LightboxIconButton(
                     onClick = onPanRight,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("vault_photo_lightbox_pan_right"),
+                    testTag = "vault_photo_lightbox_pan_right",
+                    focusColor = mediaOverlay.content,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -875,6 +906,89 @@ private fun VaultPhotoLightboxBottomControls(
                 }
             }
         }
+    }
+}
+
+private object VaultLightboxFocusHelpers {
+    @Composable
+    fun rememberNavFocusController(
+        canGoPrevious: Boolean,
+        canGoNext: Boolean,
+        closeButtonFocusRequester: FocusRequester,
+    ): VaultLightboxNavFocusController {
+        val prevFocusRequester = remember { FocusRequester() }
+        val nextFocusRequester = remember { FocusRequester() }
+        var focusedNavButton by remember { mutableStateOf<VaultLightboxNavButton?>(null) }
+        val latestCanGoPrevious by rememberUpdatedState(canGoPrevious)
+        val latestCanGoNext by rememberUpdatedState(canGoNext)
+
+        LaunchedEffect(canGoPrevious) {
+            if (!canGoPrevious && focusedNavButton == VaultLightboxNavButton.Previous) {
+                focusedNavButton = null
+                val target = if (canGoNext) nextFocusRequester else closeButtonFocusRequester
+                runCatching { target.requestFocus() }
+            }
+        }
+
+        LaunchedEffect(canGoNext) {
+            if (!canGoNext && focusedNavButton == VaultLightboxNavButton.Next) {
+                focusedNavButton = null
+                val target = if (canGoPrevious) prevFocusRequester else closeButtonFocusRequester
+                runCatching { target.requestFocus() }
+            }
+        }
+
+        return remember(prevFocusRequester, nextFocusRequester) {
+            VaultLightboxNavFocusController(
+                prevFocusRequester = prevFocusRequester,
+                nextFocusRequester = nextFocusRequester,
+                onPreviousFocusChanged = { focused ->
+                    if (focused) {
+                        focusedNavButton = VaultLightboxNavButton.Previous
+                    } else if (latestCanGoPrevious && focusedNavButton == VaultLightboxNavButton.Previous) {
+                        focusedNavButton = null
+                    }
+                },
+                onNextFocusChanged = { focused ->
+                    if (focused) {
+                        focusedNavButton = VaultLightboxNavButton.Next
+                    } else if (latestCanGoNext && focusedNavButton == VaultLightboxNavButton.Next) {
+                        focusedNavButton = null
+                    }
+                },
+            )
+        }
+    }
+
+    @Composable
+    fun LightboxIconButton(
+        onClick: () -> Unit,
+        testTag: String,
+        focusColor: Color,
+        modifier: Modifier = Modifier,
+        enabled: Boolean = true,
+        onFocusedChanged: ((Boolean) -> Unit)? = null,
+        content: @Composable () -> Unit,
+    ) {
+        var isFocused by remember { mutableStateOf(false) }
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier =
+                modifier
+                    .size(48.dp)
+                    .onFocusChanged { focusState ->
+                        isFocused = focusState.isFocused
+                        onFocusedChanged?.invoke(focusState.isFocused)
+                    }.then(
+                        if (isFocused) {
+                            Modifier.border(width = 2.dp, color = focusColor, shape = CircleShape)
+                        } else {
+                            Modifier
+                        },
+                    ).testTag(testTag),
+            content = content,
+        )
     }
 }
 
@@ -1009,45 +1123,36 @@ private object VaultPhotoLightboxHelpers {
     fun handleKeyEvent(
         event: KeyEvent,
         isLoaded: Boolean,
-        isZoomed: Boolean,
         canGoPrevious: Boolean,
         canGoNext: Boolean,
         onZoomIn: () -> Unit,
         onZoomOut: () -> Unit,
         onResetZoom: () -> Unit,
-        onPan: (dxSign: Float, dySign: Float) -> Unit,
         onPreviousPage: () -> Unit,
         onNextPage: () -> Unit,
     ): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val key = event.key
-        if (!isZoomed) {
-            if (key == Key.DirectionLeft && canGoPrevious) {
-                onPreviousPage()
-                return true
-            }
-            if (key == Key.DirectionRight && canGoNext) {
-                onNextPage()
-                return true
-            }
+        if (key == Key.PageUp && canGoPrevious) {
+            onPreviousPage()
+            return true
+        }
+        if (key == Key.PageDown && canGoNext) {
+            onNextPage()
+            return true
         }
         if (!isLoaded) return false
-        val panDelta = VAULT_PAN_KEY_DELTAS[key]
-        return when {
-            key in VAULT_ZOOM_IN_KEYS -> {
+        return when (key) {
+            in VAULT_ZOOM_IN_KEYS -> {
                 onZoomIn()
                 true
             }
-            key in VAULT_ZOOM_OUT_KEYS -> {
+            in VAULT_ZOOM_OUT_KEYS -> {
                 onZoomOut()
                 true
             }
-            key in VAULT_RESET_ZOOM_KEYS -> {
+            in VAULT_RESET_ZOOM_KEYS -> {
                 onResetZoom()
-                true
-            }
-            panDelta != null && isZoomed -> {
-                onPan(panDelta.first, panDelta.second)
                 true
             }
             else -> false

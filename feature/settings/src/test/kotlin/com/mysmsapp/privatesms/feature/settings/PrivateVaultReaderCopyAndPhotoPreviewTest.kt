@@ -9,25 +9,36 @@ import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
@@ -661,16 +672,262 @@ class PrivateVaultReaderCopyAndPhotoPreviewTest {
         }
     }
 
+    @Test
+    fun privateVaultPhotoLightbox_initialFocusOnClose_directionalKeysDoNotTrap_andPageUpDownZoomWork() {
+        val (crypto, photos) = createEncryptedTestPhotos(tempFolder, count = 2, folderName = "vault_a11y_keys")
+        withNonTouchKeyboardMode {
+            renderVaultPhotoLightbox(composeRule, crypto, photos)
+            assertInitialCloseFocusAndKeyboardShortcuts(composeRule)
+        }
+    }
+
+    @Test
+    fun privateVaultPhotoLightbox_semanticsTraversalOrderMatchesVisualTopToBottomLayout() {
+        val (crypto, photos) = createEncryptedTestPhotos(tempFolder, count = 2, folderName = "vault_a11y_traversal")
+        renderVaultPhotoLightbox(composeRule, crypto, photos)
+
+        assertEquals(0f, findTraversalIndexForTag(composeRule, "vault_photo_lightbox_close"))
+        assertEquals(1f, findTraversalIndexForTag(composeRule, "vault_photo_lightbox_pager"))
+        assertEquals(2f, findTraversalIndexForTag(composeRule, "vault_photo_lightbox_next"))
+        assertEquals(3f, findTraversalIndexForTag(composeRule, "vault_photo_lightbox_zoom_controls"))
+    }
+
+    @Test
+    fun privateVaultPhotoLightbox_singlePhotoTraversalOrderOmitsPageNavAndPreservesSequence() {
+        val (crypto, photos) = createEncryptedTestPhotos(tempFolder, count = 1, folderName = "vault_a11y_single_traversal")
+        renderVaultPhotoLightbox(composeRule, crypto, photos)
+
+        composeRule.onNodeWithTag("vault_photo_lightbox_prev").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_photo_lightbox_next").assertDoesNotExist()
+        assertEquals(0f, findTraversalIndexForTag(composeRule, "vault_photo_lightbox_close"))
+        assertEquals(1f, findTraversalIndexForTag(composeRule, "vault_photo_lightbox_pager"))
+        assertEquals(3f, findTraversalIndexForTag(composeRule, "vault_photo_lightbox_zoom_controls"))
+    }
+
+    @Test
+    fun privateVaultPhotoLightbox_preservesFocusAcrossPageTurnsAndTransitionsCleanlyWhenNavDisabled() {
+        val (crypto, photos) = createEncryptedTestPhotos(tempFolder, count = 3, folderName = "vault_a11y_focus_nav")
+        withNonTouchKeyboardMode {
+            renderVaultPhotoLightbox(composeRule, crypto, photos)
+            assertNavFocusPreservedAndTransitionsCleanly(composeRule)
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h640dp-xxhdpi")
+    fun privateVaultPhotoLightbox_bottomControlsReflowWithoutHorizontalClippingAt320dpWidth() {
+        val (crypto, photos) = createEncryptedTestPhotos(tempFolder, count = 1, folderName = "vault_a11y_reflow_320dp")
+        renderVaultPhotoLightbox(composeRule, crypto, photos)
+        assertBottomControlsReflowAt320dp(composeRule)
+    }
+
     private fun createPngBytes(
         width: Int,
         height: Int,
         color: Int,
-    ): ByteArray {
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(color)
-        val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        bitmap.recycle()
-        return out.toByteArray()
+    ): ByteArray = createTestPngBytes(width, height, color)
+}
+
+private inline fun withNonTouchKeyboardMode(block: () -> Unit) {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    instrumentation.setInTouchMode(false)
+    try {
+        block()
+    } finally {
+        instrumentation.setInTouchMode(true)
     }
+}
+
+private fun createEncryptedTestPhotos(
+    tempFolder: TemporaryFolder,
+    count: Int,
+    folderName: String,
+): Pair<TinkStreamingAttachmentCrypto, List<VaultAttachmentMetadata>> {
+    val filesRoot = tempFolder.newFolder(folderName)
+    val crypto = TinkStreamingAttachmentCrypto(filesRoot, EphemeralAesGcmKeyWrapper())
+    val colors = listOf(Color.RED, Color.GREEN, Color.BLUE)
+    val photos =
+        (0 until count).map { index ->
+            val meta =
+                crypto.encryptAndVerifyAttachment(
+                    plaintextSource = ByteArrayInputStream(createTestPngBytes(120, 90, colors[index % colors.size])),
+                    associatedData = "vault:msg:901:part:$index",
+                    attachmentFileStem = "vault_photo_${index + 1}",
+                )
+            VaultAttachmentMetadata(
+                displayName = "photo_${index + 1}.png",
+                mimeType = "image/png",
+                byteSize = meta.plaintextByteSize,
+                encryptedAttachment = meta,
+            )
+        }
+    return crypto to photos
+}
+
+private fun renderVaultPhotoLightbox(
+    composeRule: ComposeContentTestRule,
+    crypto: TinkStreamingAttachmentCrypto,
+    photos: List<VaultAttachmentMetadata>,
+) {
+    composeRule.setContent {
+        MySmsTheme {
+            PrivateVaultPhotoLightboxDialog(
+                photos = photos,
+                initialIndex = 0,
+                onDecodeVaultImage = { metadata, maxDim ->
+                    decodeEncryptedVaultImage(crypto, metadata, maxDim)
+                },
+                onUserInteraction = {},
+                onDismiss = {},
+            )
+        }
+    }
+    composeRule.waitUntil(timeoutMillis = 5_000L) {
+        runCatching {
+            composeRule.onNodeWithTag("vault_photo_lightbox_image").assertIsDisplayed()
+            true
+        }.getOrDefault(false)
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun assertInitialCloseFocusAndKeyboardShortcuts(composeRule: ComposeContentTestRule) {
+    composeRule
+        .onNodeWithTag("vault_photo_lightbox_close")
+        .assertIsDisplayed()
+        .assertIsFocused()
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput {
+        pressKey(Key.DirectionRight)
+        pressKey(Key.DirectionLeft)
+        pressKey(Key.DirectionDown)
+        pressKey(Key.DirectionUp)
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("1 / 2")
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput { pressKey(Key.PageDown) }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("2 / 2")
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput { pressKey(Key.PageUp) }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("1 / 2")
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput { pressKey(Key.Plus) }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("150%")
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput {
+        pressKey(Key.DirectionRight)
+        pressKey(Key.DirectionLeft)
+        pressKey(Key.DirectionUp)
+        pressKey(Key.DirectionDown)
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("1 / 2")
+    composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("150%")
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput { pressKey(Key.Minus) }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("100%")
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput {
+        pressKey(Key.Plus)
+        pressKey(Key.Zero)
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("100%")
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun assertNavFocusPreservedAndTransitionsCleanly(composeRule: ComposeContentTestRule) {
+    composeRule.onNodeWithTag("vault_photo_lightbox_next").requestFocus()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_next").assertIsFocused()
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_next").performKeyInput { pressKey(Key.Enter) }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("2 / 3")
+    composeRule.onNodeWithTag("vault_photo_lightbox_next").assertIsEnabled().assertIsFocused()
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_next").performKeyInput { pressKey(Key.Enter) }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("3 / 3")
+    composeRule.onNodeWithTag("vault_photo_lightbox_next").assertIsNotEnabled()
+    composeRule.onNodeWithTag("vault_photo_lightbox_prev").assertIsEnabled().assertIsFocused()
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_prev").performKeyInput { pressKey(Key.Enter) }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("2 / 3")
+    composeRule.onNodeWithTag("vault_photo_lightbox_prev").assertIsEnabled().assertIsFocused()
+
+    composeRule.onNodeWithTag("vault_photo_lightbox_prev").performKeyInput { pressKey(Key.Enter) }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("1 / 3")
+    composeRule.onNodeWithTag("vault_photo_lightbox_prev").assertIsNotEnabled()
+    composeRule.onNodeWithTag("vault_photo_lightbox_next").assertIsEnabled().assertIsFocused()
+}
+
+private fun assertBottomControlsReflowAt320dp(composeRule: ComposeContentTestRule) {
+    composeRule.onNodeWithTag("vault_photo_lightbox_zoom_in").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("150%")
+
+    val dialogBounds = composeRule.onNodeWithTag("vault_photo_lightbox_dialog").fetchSemanticsNode().boundsInRoot
+    val controlsBounds =
+        composeRule.onNodeWithTag("vault_photo_lightbox_zoom_controls").fetchSemanticsNode().boundsInRoot
+    assertTrue("Bottom controls must not clip on left at 320dp", controlsBounds.left >= dialogBounds.left)
+    assertTrue("Bottom controls must not clip on right at 320dp", controlsBounds.right <= dialogBounds.right)
+
+    val buttonTags =
+        listOf(
+            "vault_photo_lightbox_zoom_out",
+            "vault_photo_lightbox_zoom_reset",
+            "vault_photo_lightbox_zoom_in",
+            "vault_photo_lightbox_pan_left",
+            "vault_photo_lightbox_pan_up",
+            "vault_photo_lightbox_pan_down",
+            "vault_photo_lightbox_pan_right",
+        )
+    val controlTops =
+        (buttonTags + "vault_photo_lightbox_zoom_level").map { tag ->
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
+            val bounds = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            assertTrue("Control $tag must stay within dialog left", bounds.left >= dialogBounds.left)
+            assertTrue("Control $tag must stay within dialog right", bounds.right <= dialogBounds.right)
+            bounds.top
+        }
+    buttonTags.forEach { tag ->
+        composeRule.onNodeWithTag(tag).assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+    }
+    assertTrue("Zoomed controls must wrap onto multiple rows at 320dp", controlTops.max() > controlTops.min() + 1f)
+}
+
+private fun findTraversalIndexForTag(
+    composeRule: ComposeContentTestRule,
+    tag: String,
+): Float? {
+    var current: SemanticsNode? = composeRule.onNodeWithTag(tag).fetchSemanticsNode()
+    while (current != null) {
+        val index = current.config.getOrNull(SemanticsProperties.TraversalIndex)
+        if (index != null) {
+            return index
+        }
+        current = current.parent
+    }
+    return null
+}
+
+private fun createTestPngBytes(
+    width: Int,
+    height: Int,
+    color: Int,
+): ByteArray {
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(color)
+    val out = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+    bitmap.recycle()
+    return out.toByteArray()
 }
