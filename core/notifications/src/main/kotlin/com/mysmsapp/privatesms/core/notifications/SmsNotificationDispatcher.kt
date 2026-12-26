@@ -351,6 +351,12 @@ interface SmsNotificationDispatcher {
         sender: String? = null,
     ) = Unit
 
+    fun cancelConversationNotifications(conversations: Collection<Pair<Long?, String?>>) {
+        for ((threadId, sender) in conversations) {
+            cancelConversationNotification(threadId = threadId, sender = sender)
+        }
+    }
+
     fun cancelAllActiveNotifications() = Unit
 
     fun cancelActiveBudgetAlertNotifications() = Unit
@@ -1445,19 +1451,15 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadId: Long?,
         sender: String?,
     ) {
-        val validThreadId = threadId?.takeIf { it > 0L }
-        val trimmedSender = sender?.trim()?.takeIf { it.isNotEmpty() }
-        if (validThreadId == null && trimmedSender == null) return
-        val normalizedSender =
-            trimmedSender?.let { SenderAddressNormalizer.DEFAULT.normalize(it).takeIf(String::isNotEmpty) }
+        cancelConversationNotifications(listOf(threadId to sender))
+    }
+
+    override fun cancelConversationNotifications(conversations: Collection<Pair<Long?, String?>>) {
+        if (conversations.isEmpty()) return
+        val keys = resolveConversationKeys(conversations)
+        if (keys.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java)
-        val idsToCancel =
-            collectConversationNotificationIds(
-                validThreadId = validThreadId,
-                trimmedSender = trimmedSender,
-                normalizedSender = normalizedSender,
-                manager = manager,
-            )
+        val idsToCancel = collectConversationNotificationIdsBatch(keys = keys, manager = manager)
         for (id in idsToCancel) {
             threadStates.remove(id)
             redactedRepeatContexts.remove(id)
@@ -1471,61 +1473,65 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
     }
 
-    private fun collectConversationNotificationIds(
-        validThreadId: Long?,
-        trimmedSender: String?,
-        normalizedSender: String?,
+    private data class NormalizedConversationKey(
+        val validThreadId: Long?,
+        val trimmedSender: String?,
+        val normalizedSender: String?,
+    )
+
+    private fun resolveConversationKeys(conversations: Collection<Pair<Long?, String?>>): Set<NormalizedConversationKey> {
+        val keys = LinkedHashSet<NormalizedConversationKey>(conversations.size)
+        for ((threadId, sender) in conversations) {
+            val validThreadId = threadId?.takeIf { it > 0L }
+            val trimmedSender = sender?.trim()?.takeIf { it.isNotEmpty() }
+            if (validThreadId == null && trimmedSender == null) continue
+            val normalizedSender =
+                trimmedSender?.let { SenderAddressNormalizer.DEFAULT.normalize(it).takeIf(String::isNotEmpty) }
+            keys.add(
+                NormalizedConversationKey(
+                    validThreadId = validThreadId,
+                    trimmedSender = trimmedSender,
+                    normalizedSender = normalizedSender,
+                ),
+            )
+        }
+        return keys
+    }
+
+    private fun collectConversationNotificationIdsBatch(
+        keys: Set<NormalizedConversationKey>,
         manager: NotificationManager?,
     ): Set<Int> {
         val ids = LinkedHashSet<Int>()
-        if (validThreadId != null) {
-            ids.add(threadNotificationId(threadId = validThreadId, sender = null))
+        for (key in keys) {
+            if (key.validThreadId != null) {
+                ids.add(threadNotificationId(threadId = key.validThreadId, sender = null))
+            }
+            if (key.trimmedSender != null) {
+                ids.add(threadNotificationId(threadId = null, sender = key.trimmedSender))
+            }
+            if (key.normalizedSender != null && key.normalizedSender != key.trimmedSender) {
+                ids.add(threadNotificationId(threadId = null, sender = key.normalizedSender))
+            }
         }
-        if (trimmedSender != null) {
-            ids.add(threadNotificationId(threadId = null, sender = trimmedSender))
-        }
-        if (normalizedSender != null && normalizedSender != trimmedSender) {
-            ids.add(threadNotificationId(threadId = null, sender = normalizedSender))
-        }
-        collectTrackedIdsMatchingConversation(
-            validThreadId = validThreadId,
-            trimmedSender = trimmedSender,
-            normalizedSender = normalizedSender,
-            destination = ids,
-        )
+        collectTrackedIdsMatchingConversations(keys = keys, destination = ids)
         if (manager != null) {
-            collectActiveShortcutIdsMatchingConversation(
-                validThreadId = validThreadId,
-                trimmedSender = trimmedSender,
-                normalizedSender = normalizedSender,
-                manager = manager,
-                destination = ids,
-            )
+            collectActiveShortcutIdsMatchingConversations(keys = keys, manager = manager, destination = ids)
         }
         return ids
     }
 
-    private fun collectTrackedIdsMatchingConversation(
-        validThreadId: Long?,
-        trimmedSender: String?,
-        normalizedSender: String?,
+    private fun collectTrackedIdsMatchingConversations(
+        keys: Set<NormalizedConversationKey>,
         destination: MutableSet<Int>,
     ) {
         for ((id, state) in threadStates.entries) {
-            if (matchesConversationKey(state.threadId, state.sender, validThreadId, trimmedSender, normalizedSender)) {
+            if (keys.any { key -> matchesConversationKey(state.threadId, state.sender, key) }) {
                 destination.add(id)
             }
         }
         for ((id, repeatContext) in redactedRepeatContexts.entries) {
-            if (
-                matchesConversationKey(
-                    repeatContext.threadId,
-                    repeatContext.sender,
-                    validThreadId,
-                    trimmedSender,
-                    normalizedSender,
-                )
-            ) {
+            if (keys.any { key -> matchesConversationKey(repeatContext.threadId, repeatContext.sender, key) }) {
                 destination.add(id)
             }
         }
@@ -1534,37 +1540,35 @@ class AndroidSmsNotificationDispatcher private constructor(
     private fun matchesConversationKey(
         candidateThreadId: Long?,
         candidateSender: String,
-        validThreadId: Long?,
-        trimmedSender: String?,
-        normalizedSender: String?,
+        key: NormalizedConversationKey,
     ): Boolean {
-        if (validThreadId != null && candidateThreadId == validThreadId) return true
+        if (key.validThreadId != null && candidateThreadId == key.validThreadId) return true
         val candidateTrimmed = candidateSender.trim()
-        if (trimmedSender != null && candidateTrimmed.equals(trimmedSender, ignoreCase = true)) return true
-        if (normalizedSender != null && candidateTrimmed.isNotEmpty()) {
+        if (key.trimmedSender != null && candidateTrimmed.equals(key.trimmedSender, ignoreCase = true)) return true
+        if (key.normalizedSender != null && candidateTrimmed.isNotEmpty()) {
             val candidateNormalized = SenderAddressNormalizer.DEFAULT.normalize(candidateTrimmed)
-            if (candidateNormalized.isNotEmpty() && candidateNormalized == normalizedSender) return true
+            if (candidateNormalized.isNotEmpty() && candidateNormalized == key.normalizedSender) return true
         }
         return false
     }
 
-    private fun collectActiveShortcutIdsMatchingConversation(
-        validThreadId: Long?,
-        trimmedSender: String?,
-        normalizedSender: String?,
+    private fun collectActiveShortcutIdsMatchingConversations(
+        keys: Set<NormalizedConversationKey>,
         manager: NotificationManager,
         destination: MutableSet<Int>,
     ) {
         val shortcutIds =
             buildSet {
-                if (validThreadId != null) {
-                    ConversationBubbleSupport.shortcutIdForConversation(validThreadId, null)?.let(::add)
-                }
-                if (trimmedSender != null) {
-                    ConversationBubbleSupport.shortcutIdForConversation(null, trimmedSender)?.let(::add)
-                }
-                if (normalizedSender != null) {
-                    ConversationBubbleSupport.shortcutIdForConversation(null, normalizedSender)?.let(::add)
+                for (key in keys) {
+                    if (key.validThreadId != null) {
+                        ConversationBubbleSupport.shortcutIdForConversation(key.validThreadId, null)?.let(::add)
+                    }
+                    if (key.trimmedSender != null) {
+                        ConversationBubbleSupport.shortcutIdForConversation(null, key.trimmedSender)?.let(::add)
+                    }
+                    if (key.normalizedSender != null) {
+                        ConversationBubbleSupport.shortcutIdForConversation(null, key.normalizedSender)?.let(::add)
+                    }
                 }
             }
         if (shortcutIds.isEmpty()) return
