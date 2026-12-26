@@ -14,7 +14,6 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
-import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageInput
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartStatusInput
@@ -126,11 +125,18 @@ class SchedulerViewModel(
         val retryingScheduleUuids: Set<String> = emptySet(),
     )
 
+    private data class SchedulerFilterCriteria(
+        val query: String = "",
+        val statusFilter: SchedulerStatusFilter = SchedulerStatusFilter.ALL,
+    )
+
     private val transientStatusMessage = MutableStateFlow<SchedulerStatusBannerState?>(null)
     private val errorMessageState = MutableStateFlow<SchedulerErrorBannerState?>(null)
     private val retryingScheduleUuids = MutableStateFlow<Set<String>>(emptySet())
     private val streamRetryTrigger = MutableStateFlow(0)
     private val simRefreshTrigger = MutableStateFlow(0)
+    private val searchQueryState = MutableStateFlow("")
+    private val selectedStatusFilterState = MutableStateFlow(SchedulerStatusFilter.ALL)
 
     @Volatile
     private var lastLoadedMessages: List<ScheduledMessageWithParts> = emptyList()
@@ -187,7 +193,7 @@ class SchedulerViewModel(
             }.distinctUntilChanged()
             .flowOn(dispatcherProvider.io)
 
-    private val baseUiStateFlow: Flow<SchedulerUiState> =
+    private val baseSnapshotFlow: Flow<SchedulerResolvedSnapshot> =
         combine(
             observedMessages,
             coordinator.canScheduleExactAlarms,
@@ -213,23 +219,40 @@ class SchedulerViewModel(
                             vaultedThreads = vaultedThreads,
                         )
                 }
-            buildSchedulerUiState(
+            buildSchedulerResolvedSnapshot(
                 allMessages = messages,
                 canScheduleExactAlarms = canExact,
-                armedDirectBootCount = 0,
-                statusMessage = null,
-                errorMessage = null,
-                canRetryError = false,
-                availableSims = emptyList(),
+                isLoading = isLoading,
+                hasLoadError = hasLoadError,
                 contactsResolver = contactsResolver,
                 contactDisplayNameCache = contactDisplayNameCache,
                 resources = appContext.resources,
-            ).copy(
-                isLoading = isLoading,
-                hasLoadError = hasLoadError,
             )
         }.distinctUntilChanged()
             .flowOn(dispatcherProvider.io)
+
+    private val filterCriteriaFlow: Flow<SchedulerFilterCriteria> =
+        combine(
+            searchQueryState,
+            selectedStatusFilterState,
+        ) { query, statusFilter ->
+            SchedulerFilterCriteria(
+                query = query,
+                statusFilter = statusFilter,
+            )
+        }.distinctUntilChanged()
+
+    private val baseUiStateFlow: Flow<SchedulerUiState> =
+        combine(
+            baseSnapshotFlow,
+            filterCriteriaFlow,
+        ) { snapshot, criteria ->
+            applySchedulerSearchAndFilter(
+                snapshot = snapshot,
+                searchQuery = criteria.query,
+                selectedStatusFilter = criteria.statusFilter,
+            )
+        }.distinctUntilChanged()
 
     private val actionOverlayFlow: Flow<SchedulerActionOverlayState> =
         combine(
@@ -272,6 +295,27 @@ class SchedulerViewModel(
                         canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
                     ),
             )
+
+    fun onSearchQueryChange(query: String) {
+        searchQueryState.value = query
+    }
+
+    fun onClearSearchQuery() {
+        searchQueryState.value = ""
+    }
+
+    fun onSelectStatusFilter(filter: SchedulerStatusFilter) {
+        selectedStatusFilterState.value = filter
+    }
+
+    fun onClearStatusFilter() {
+        selectedStatusFilterState.value = SchedulerStatusFilter.ALL
+    }
+
+    fun onResetSearchAndFilters() {
+        searchQueryState.value = ""
+        selectedStatusFilterState.value = SchedulerStatusFilter.ALL
+    }
 
     fun onForegroundResume() {
         simRefreshTrigger.value += 1
@@ -596,21 +640,18 @@ class SchedulerViewModel(
 }
 
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
-private fun buildSchedulerUiState(
+private fun buildSchedulerResolvedSnapshot(
     allMessages: List<ScheduledMessageWithParts>,
     canScheduleExactAlarms: Boolean,
-    armedDirectBootCount: Int,
-    statusMessage: String?,
-    errorMessage: String?,
-    canRetryError: Boolean,
-    availableSims: List<ActiveSimSlot>,
+    isLoading: Boolean,
+    hasLoadError: Boolean,
     contactsResolver: ContactsResolver,
     contactDisplayNameCache: ContactDisplayNameCache,
     resources: Resources,
-): SchedulerUiState {
-    val needsAttention = mutableListOf<NeedsAttentionMessageCardUiModel>()
-    val scheduled = mutableListOf<ScheduledQueueItemUiModel>()
-    val sent = mutableListOf<ScheduledQueueItemUiModel>()
+): SchedulerResolvedSnapshot {
+    val needsAttention = mutableListOf<ResolvedNeedsAttentionEntry>()
+    val scheduled = mutableListOf<ResolvedQueueEntry>()
+    val sent = mutableListOf<ResolvedQueueEntry>()
     val editableDetails = LinkedHashMap<String, ScheduledMessageActionSheetTarget>()
     val emissionContactCache = HashMap<String, String?>()
 
@@ -656,34 +697,59 @@ private fun buildSchedulerUiState(
                 resources = resources,
             )
 
+        val rawRecipientAddresses =
+            buildList {
+                if (bundle.message.recipientAddress.isNotBlank()) {
+                    add(bundle.message.recipientAddress)
+                }
+                for (address in resolvedRecipients) {
+                    if (address.isNotBlank() && address != bundle.message.recipientAddress) {
+                        add(address)
+                    }
+                }
+            }
+        val hasRecurrence = normalizedRecurrenceRule != null
+
         when (state) {
             ScheduledMessageState.NEEDS_ATTENTION,
             ScheduledMessageState.FAILED,
             -> {
                 val formattedTime = TelephonyTimeFormatters.formatDateTime(bundle.message.scheduledForEpochMillis)
                 needsAttention +=
-                    NeedsAttentionMessageCardMapper.map(
-                        input =
-                            NeedsAttentionMessageInput(
-                                scheduleUuid = bundle.message.scheduleUuid,
-                                recipientDisplayName = recipientTitle,
-                                recipientAddress = bundle.message.recipientAddress,
-                                simLabel = bundle.message.simLabel,
-                                scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
-                                isUnicode = SmsSegmentSplitter.isUnicodeUcs2(bundle.message.bodyText),
-                                parts =
-                                    orderedParts.map { part ->
-                                        ScheduledMessagePartStatusInput(
-                                            partIndex = part.partIndex,
-                                            stateName = part.state,
-                                            completedAtEpochMillis = part.completedAtEpochMillis,
-                                            failureReason = part.failureReason,
-                                        )
-                                    },
+                    ResolvedNeedsAttentionEntry(
+                        uiModel =
+                            NeedsAttentionMessageCardMapper.map(
+                                input =
+                                    NeedsAttentionMessageInput(
+                                        scheduleUuid = bundle.message.scheduleUuid,
+                                        recipientDisplayName = recipientTitle,
+                                        recipientAddress = bundle.message.recipientAddress,
+                                        simLabel = bundle.message.simLabel,
+                                        scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                                        isUnicode = SmsSegmentSplitter.isUnicodeUcs2(bundle.message.bodyText),
+                                        parts =
+                                            orderedParts.map { part ->
+                                                ScheduledMessagePartStatusInput(
+                                                    partIndex = part.partIndex,
+                                                    stateName = part.state,
+                                                    completedAtEpochMillis = part.completedAtEpochMillis,
+                                                    failureReason = part.failureReason,
+                                                )
+                                            },
+                                    ),
+                                formatDateTime = TelephonyTimeFormatters::formatDateTime,
+                                formatTimeOnly = TelephonyTimeFormatters::formatTimeOnly,
+                                fallbackOnBlankFailureReason = true,
                             ),
-                        formatDateTime = TelephonyTimeFormatters::formatDateTime,
-                        formatTimeOnly = TelephonyTimeFormatters::formatTimeOnly,
-                        fallbackOnBlankFailureReason = true,
+                        metadata =
+                            SearchableMetadata(
+                                recipientTitle = recipientTitle,
+                                rawRecipientAddresses = rawRecipientAddresses,
+                                bodyText = bundle.message.bodyText,
+                                mmsSubject = bundle.message.mmsSubject,
+                                isPaused = false,
+                                hasRecurrence = hasRecurrence,
+                            ),
                     )
                 editableDetails[bundle.message.scheduleUuid] =
                     ScheduledMessageActionSheetTarget(
@@ -746,21 +812,33 @@ private fun buildSchedulerUiState(
                 val canEditOrManage =
                     state == ScheduledMessageState.SCHEDULED || state == ScheduledMessageState.PAUSED
                 scheduled +=
-                    ScheduledQueueItemUiModel(
-                        scheduleUuid = bundle.message.scheduleUuid,
-                        recipientTitle = recipientTitle,
-                        timingSubtitle = timingLabel,
-                        bodyPreview = bodyPreview,
-                        simBadgeLabel = bundle.message.simLabel,
-                        recurrenceBadgeLabel = recurrenceBadgeLabel,
-                        isEditable = canEditOrManage,
-                        timingDisplay = timingDisplay,
-                        isMms = bundle.message.isMms,
-                        mmsSubject = bundle.message.mmsSubject,
-                        attachmentCount = attachmentCount,
-                        groupRecipientCount = groupRecipientCount,
-                        recurrenceProgressLabel = recurrenceProgressLabel,
-                        isPaused = isPaused,
+                    ResolvedQueueEntry(
+                        uiModel =
+                            ScheduledQueueItemUiModel(
+                                scheduleUuid = bundle.message.scheduleUuid,
+                                recipientTitle = recipientTitle,
+                                timingSubtitle = timingLabel,
+                                bodyPreview = bodyPreview,
+                                simBadgeLabel = bundle.message.simLabel,
+                                recurrenceBadgeLabel = recurrenceBadgeLabel,
+                                isEditable = canEditOrManage,
+                                timingDisplay = timingDisplay,
+                                isMms = bundle.message.isMms,
+                                mmsSubject = bundle.message.mmsSubject,
+                                attachmentCount = attachmentCount,
+                                groupRecipientCount = groupRecipientCount,
+                                recurrenceProgressLabel = recurrenceProgressLabel,
+                                isPaused = isPaused,
+                            ),
+                        metadata =
+                            SearchableMetadata(
+                                recipientTitle = recipientTitle,
+                                rawRecipientAddresses = rawRecipientAddresses,
+                                bodyText = bundle.message.bodyText,
+                                mmsSubject = bundle.message.mmsSubject,
+                                isPaused = isPaused,
+                                hasRecurrence = hasRecurrence,
+                            ),
                     )
                 editableDetails[bundle.message.scheduleUuid] =
                     ScheduledMessageActionSheetTarget(
@@ -788,51 +866,58 @@ private fun buildSchedulerUiState(
             ScheduledMessageState.SENT -> {
                 val formattedSentTime = TelephonyTimeFormatters.formatDateTime(bundle.message.updatedAtEpochMillis)
                 sent +=
-                    ScheduledQueueItemUiModel(
-                        scheduleUuid = bundle.message.scheduleUuid,
-                        recipientTitle = recipientTitle,
-                        timingSubtitle =
-                            if (bundle.message.isMms) {
-                                resources.getString(R.string.scheduler_sent_mms_format, formattedSentTime)
-                            } else {
-                                resources.getQuantityString(
-                                    R.plurals.scheduler_sent_sms_parts,
-                                    totalParts,
-                                    formattedSentTime,
-                                    totalParts,
-                                )
-                            },
-                        bodyPreview = normalizeBodyPreview(bundle.message.bodyText),
-                        simBadgeLabel = bundle.message.simLabel,
-                        isEditable = false,
-                        timingDisplay =
-                            if (bundle.message.isMms) {
-                                ScheduledTimingDisplay.SentMms(formattedSentTime)
-                            } else {
-                                ScheduledTimingDisplay.Sent(formattedSentTime, totalParts)
-                            },
-                        isMms = bundle.message.isMms,
-                        mmsSubject = bundle.message.mmsSubject,
-                        attachmentCount = attachmentCount,
-                        groupRecipientCount = groupRecipientCount,
+                    ResolvedQueueEntry(
+                        uiModel =
+                            ScheduledQueueItemUiModel(
+                                scheduleUuid = bundle.message.scheduleUuid,
+                                recipientTitle = recipientTitle,
+                                timingSubtitle =
+                                    if (bundle.message.isMms) {
+                                        resources.getString(R.string.scheduler_sent_mms_format, formattedSentTime)
+                                    } else {
+                                        resources.getQuantityString(
+                                            R.plurals.scheduler_sent_sms_parts,
+                                            totalParts,
+                                            formattedSentTime,
+                                            totalParts,
+                                        )
+                                    },
+                                bodyPreview = normalizeBodyPreview(bundle.message.bodyText),
+                                simBadgeLabel = bundle.message.simLabel,
+                                isEditable = false,
+                                timingDisplay =
+                                    if (bundle.message.isMms) {
+                                        ScheduledTimingDisplay.SentMms(formattedSentTime)
+                                    } else {
+                                        ScheduledTimingDisplay.Sent(formattedSentTime, totalParts)
+                                    },
+                                isMms = bundle.message.isMms,
+                                mmsSubject = bundle.message.mmsSubject,
+                                attachmentCount = attachmentCount,
+                                groupRecipientCount = groupRecipientCount,
+                            ),
+                        metadata =
+                            SearchableMetadata(
+                                recipientTitle = recipientTitle,
+                                rawRecipientAddresses = rawRecipientAddresses,
+                                bodyText = bundle.message.bodyText,
+                                mmsSubject = bundle.message.mmsSubject,
+                                isPaused = false,
+                                hasRecurrence = false,
+                            ),
                     )
             }
         }
     }
 
-    return SchedulerUiState(
-        isLoading = false,
+    return SchedulerResolvedSnapshot(
+        isLoading = isLoading,
+        hasLoadError = hasLoadError,
         canScheduleExactAlarms = canScheduleExactAlarms,
-        isDirectBootReady = true,
-        armedDirectBootCount = armedDirectBootCount,
-        needsAttentionItems = needsAttention,
-        scheduledItems = scheduled,
-        sentItems = sent,
+        needsAttentionEntries = needsAttention,
+        scheduledEntries = scheduled,
+        sentEntries = sent,
         editableDetailsByUuid = editableDetails,
-        availableSims = availableSims,
-        statusMessage = statusMessage,
-        errorMessage = errorMessage,
-        canRetryError = canRetryError,
     )
 }
 

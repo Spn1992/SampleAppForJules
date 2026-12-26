@@ -81,6 +81,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
+import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SimBadgePill
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
@@ -170,6 +171,52 @@ data class ScheduledQueueItemUiModel(
     val isPaused: Boolean = false,
 )
 
+enum class SchedulerStatusFilter {
+    ALL,
+    NEEDS_ATTENTION,
+    UPCOMING,
+    PAUSED,
+    RECURRING,
+    SENT,
+}
+
+data class SchedulerFilterCounts(
+    val all: Int = 0,
+    val needsAttention: Int = 0,
+    val upcoming: Int = 0,
+    val paused: Int = 0,
+    val recurring: Int = 0,
+    val sent: Int = 0,
+) {
+    fun countFor(filter: SchedulerStatusFilter): Int =
+        when (filter) {
+            SchedulerStatusFilter.ALL -> all
+            SchedulerStatusFilter.NEEDS_ATTENTION -> needsAttention
+            SchedulerStatusFilter.UPCOMING -> upcoming
+            SchedulerStatusFilter.PAUSED -> paused
+            SchedulerStatusFilter.RECURRING -> recurring
+            SchedulerStatusFilter.SENT -> sent
+        }
+}
+
+object SchedulerTestTags {
+    const val SEARCH_INPUT = "scheduler_search_input"
+    const val SEARCH_CLEAR_BUTTON = "scheduler_search_clear_button"
+    const val FILTER_ROW = "scheduler_filter_row"
+    const val FILTERED_EMPTY_STATE = "scheduler_filtered_empty_state"
+    const val FILTERED_EMPTY_RESET_BUTTON = "scheduler_filtered_empty_reset_button"
+
+    fun filterChip(filter: SchedulerStatusFilter): String =
+        when (filter) {
+            SchedulerStatusFilter.ALL -> "scheduler_filter_chip_all"
+            SchedulerStatusFilter.NEEDS_ATTENTION -> "scheduler_filter_chip_needs_attention"
+            SchedulerStatusFilter.UPCOMING -> "scheduler_filter_chip_upcoming"
+            SchedulerStatusFilter.PAUSED -> "scheduler_filter_chip_paused"
+            SchedulerStatusFilter.RECURRING -> "scheduler_filter_chip_recurring"
+            SchedulerStatusFilter.SENT -> "scheduler_filter_chip_sent"
+        }
+}
+
 data class SchedulerUiState(
     val isLoading: Boolean = false,
     val canScheduleExactAlarms: Boolean = true,
@@ -187,7 +234,22 @@ data class SchedulerUiState(
     @StringRes val errorMessageRes: Int? = null,
     val hasLoadError: Boolean = false,
     val retryingScheduleUuids: Set<String> = emptySet(),
-)
+    val searchQuery: String = "",
+    val selectedStatusFilter: SchedulerStatusFilter = SchedulerStatusFilter.ALL,
+    val filterCounts: SchedulerFilterCounts = SchedulerFilterCounts(),
+    val totalQueueCount: Int = 0,
+    val isFilteredEmpty: Boolean = false,
+) {
+    val hasActiveSearchOrFilter: Boolean
+        get() = searchQuery.isNotBlank() || selectedStatusFilter != SchedulerStatusFilter.ALL
+
+    val hasAnyQueueItems: Boolean
+        get() =
+            totalQueueCount > 0 ||
+                needsAttentionItems.isNotEmpty() ||
+                scheduledItems.isNotEmpty() ||
+                sentItems.isNotEmpty()
+}
 
 @Composable
 @Suppress("CyclomaticComplexMethod")
@@ -303,6 +365,10 @@ fun SchedulerRoute(
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
             onRetryErrorClick = viewModel::onRetryLastError,
             onDismissErrorClick = viewModel::onDismissError,
+            onSearchQueryChange = viewModel::onSearchQueryChange,
+            onClearSearchQuery = viewModel::onClearSearchQuery,
+            onSelectStatusFilter = viewModel::onSelectStatusFilter,
+            onResetSearchAndFilters = viewModel::onResetSearchAndFilters,
             onSelectBottomTab = onNavigateBottomTab,
             initialSelectedScheduleUuid = initialSelectedScheduleUuid,
             showBottomNavBar = showBottomNavBar,
@@ -592,6 +658,13 @@ fun SchedulerScreen(
             updateRecurrenceEndRules: Boolean,
         ) -> Unit
     )? = null,
+    onSearchQueryChange: (String) -> Unit = {},
+    onClearSearchQuery: () -> Unit = { onSearchQueryChange("") },
+    onSelectStatusFilter: (SchedulerStatusFilter) -> Unit = {},
+    onResetSearchAndFilters: () -> Unit = {
+        onClearSearchQuery()
+        onSelectStatusFilter(SchedulerStatusFilter.ALL)
+    },
 ) {
     var activeSheetUuid by remember { mutableStateOf(initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }) }
 
@@ -601,6 +674,13 @@ fun SchedulerScreen(
             activeSheetUuid = candidate
         }
     }
+
+    SearchFilterBackHandler(
+        hasActiveQuery = state.searchQuery.isNotBlank(),
+        hasActiveFilters = state.selectedStatusFilter != SchedulerStatusFilter.ALL,
+        onClearQuery = onClearSearchQuery,
+        onClearFilters = { onSelectStatusFilter(SchedulerStatusFilter.ALL) },
+    )
 
     val activeSheetTarget =
         activeSheetUuid?.let { uuid ->
@@ -709,6 +789,15 @@ fun SchedulerScreen(
                 state.errorMessageRes?.let { stringResource(it) }
                     ?: state.errorMessage?.takeIf { it.isNotBlank() }
             val showFullErrorState = !hasItems && !state.isLoading && state.hasLoadError
+            val showFilteredEmptyState =
+                !hasItems &&
+                    !state.isLoading &&
+                    !state.hasLoadError &&
+                    (state.isFilteredEmpty || (state.totalQueueCount > 0 && state.hasActiveSearchOrFilter))
+            val showSearchAndFilterControls =
+                !showFullErrorState &&
+                    (state.hasAnyQueueItems || state.hasActiveSearchOrFilter || state.isFilteredEmpty)
+            val resolvedFilterCounts = resolveEffectiveFilterCounts(state)
             val resolvedStatusMessage =
                 resolveSchedulerStatusMessage(state.statusMessageDisplay, state.statusMessage)
             LazyColumn(
@@ -716,9 +805,31 @@ fun SchedulerScreen(
                     Modifier
                         .fillMaxSize()
                         .padding(innerPadding),
-                contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (showSearchAndFilterControls) {
+                    item(
+                        key = "scheduler_search_and_filters",
+                        contentType = SchedulerListContentType.SEARCH_AND_FILTERS,
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            SchedulerSearchBar(
+                                query = state.searchQuery,
+                                onQueryChange = onSearchQueryChange,
+                                onClearQuery = onClearSearchQuery,
+                            )
+                            SchedulerStatusFilterRow(
+                                selectedFilter = state.selectedStatusFilter,
+                                counts = resolvedFilterCounts,
+                                onSelectFilter = onSelectStatusFilter,
+                            )
+                        }
+                    }
+                }
                 if (!resolvedErrorMessage.isNullOrBlank() && !showFullErrorState) {
                     item(
                         key = "scheduler_error_banner",
@@ -898,6 +1009,17 @@ fun SchedulerScreen(
                                             .fillMaxWidth()
                                             .padding(vertical = 16.dp)
                                             .testTag("scheduler_error_state"),
+                                )
+                            }
+                        }
+
+                        showFilteredEmptyState -> {
+                            item(
+                                key = "scheduler_filtered_empty_state",
+                                contentType = SchedulerListContentType.FILTERED_EMPTY_STATE,
+                            ) {
+                                SchedulerFilteredEmptyState(
+                                    onResetClick = onResetSearchAndFilters,
                                 )
                             }
                         }
@@ -1310,9 +1432,11 @@ private fun ScheduledQueueCardContent(
 }
 
 internal enum class SchedulerListContentType {
+    SEARCH_AND_FILTERS,
     ERROR_BANNER,
     STATUS_BANNER,
     SCHEDULED_QUEUE_CARD,
     LOADING_STATE,
     ERROR_STATE,
+    FILTERED_EMPTY_STATE,
 }
