@@ -98,6 +98,8 @@ class WaveN2InboxOverflowAndSendDelayTest {
 
     private fun createTestBridge(
         onToggleSubjectField: () -> Unit = {},
+        onUndoRemoveSubject: ((String) -> Unit)? = null,
+        onConsumeSubjectRemovalUndoEvent: ((Long) -> Unit)? = null,
         onSendDelayedNow: () -> Unit = {},
         onFlushDelayedSendOnExit: () -> Unit = {},
     ): ConversationActionBridge =
@@ -115,6 +117,8 @@ class WaveN2InboxOverflowAndSendDelayTest {
             onCancelScheduledMessage = {},
             onSelectChatThemeColor = {},
             onToggleSubjectField = onToggleSubjectField,
+            onUndoRemoveSubject = onUndoRemoveSubject,
+            onConsumeSubjectRemovalUndoEvent = onConsumeSubjectRemovalUndoEvent,
             onSendDelayedNow = onSendDelayedNow,
             onFlushDelayedSendOnExit = onFlushDelayedSendOnExit,
         )
@@ -215,6 +219,70 @@ class WaveN2InboxOverflowAndSendDelayTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("conversation_subject_input").assertDoesNotExist()
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_subject_removed_snackbar))
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun replyAttachMenu_removeNonBlankSubjectShowsUndoSnackbarAndRestores() {
+        var subjectVisible by mutableStateOf(true)
+        var replySubject by mutableStateOf("Trip Itinerary")
+        var undoEvent by mutableStateOf<SubjectRemovalUndoEvent?>(null)
+        val state =
+            createTestState(
+                createTestBridge(
+                    onToggleSubjectField = {
+                        val previous = replySubject
+                        subjectVisible = false
+                        replySubject = ""
+                        undoEvent = SubjectRemovalUndoEvent(id = 1L, removedSubject = previous)
+                    },
+                    onUndoRemoveSubject = { restored ->
+                        replySubject = restored
+                        subjectVisible = true
+                        undoEvent = null
+                    },
+                    onConsumeSubjectRemovalUndoEvent = { undoEvent = null },
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        state.copy(
+                            isSubjectFieldVisible = subjectVisible,
+                            replySubject = replySubject,
+                            subjectRemovalUndoEvent = undoEvent,
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule.onNodeWithTag("conversation_attach_button").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_menu_remove_subject))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_subject_input").assertDoesNotExist()
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_subject_removed_snackbar))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_action_undo))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(subjectVisible)
+        assertEquals("Trip Itinerary", replySubject)
+        composeRule.onNodeWithTag("conversation_subject_input").assertIsDisplayed()
     }
 
     @Test
@@ -281,8 +349,12 @@ class WaveN2InboxOverflowAndSendDelayTest {
         composeRule.onNodeWithTag("conversation_details_and_privacy_sheet").assertIsDisplayed()
 
         val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_details_sheet_subtitle))
+            .assertIsDisplayed()
         listOf(
             R.string.inbox_options_section_appearance,
+            R.string.inbox_options_section_messaging_data,
             R.string.inbox_options_section_privacy,
         ).forEach { headerRes ->
             composeRule.onNodeWithText(context.getString(headerRes)).performScrollTo().assertIsDisplayed()
@@ -291,8 +363,9 @@ class WaveN2InboxOverflowAndSendDelayTest {
         listOf(
             "conversation_menu_text_size",
             "conversation_menu_chat_theme",
-            "conversation_menu_auto_delete_timer",
+            "conversation_menu_signature",
             "conversation_menu_export_chat",
+            "conversation_menu_auto_delete_timer",
             "conversation_menu_lock_to_vault",
             "conversation_menu_block_sender",
             "conversation_menu_report_1909",
@@ -303,6 +376,60 @@ class WaveN2InboxOverflowAndSendDelayTest {
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp)
         }
+
+        assertDetailsAndPrivacySheetSectionOrder(context)
+    }
+
+    private fun assertDetailsAndPrivacySheetSectionOrder(context: Context) {
+        val appearanceTop =
+            composeRule
+                .onNodeWithText(context.getString(R.string.inbox_options_section_appearance))
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val chatThemeTop =
+            composeRule
+                .onNodeWithTag("conversation_menu_chat_theme")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val messagingDataTop =
+            composeRule
+                .onNodeWithText(
+                    context.getString(R.string.inbox_options_section_messaging_data),
+                ).fetchSemanticsNode()
+                .boundsInRoot.top
+        val signatureTop =
+            composeRule
+                .onNodeWithTag("conversation_menu_signature")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val exportTop =
+            composeRule
+                .onNodeWithTag("conversation_menu_export_chat")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val privacyTop =
+            composeRule
+                .onNodeWithText(context.getString(R.string.inbox_options_section_privacy))
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val autoDeleteTop =
+            composeRule
+                .onNodeWithTag("conversation_menu_auto_delete_timer")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val lockVaultTop =
+            composeRule
+                .onNodeWithTag("conversation_menu_lock_to_vault")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+
+        assertTrue("Expected Chat theme below Appearance", chatThemeTop > appearanceTop)
+        assertTrue("Expected Messaging & data below Chat theme", messagingDataTop > chatThemeTop)
+        assertTrue("Expected Signature below Messaging & data", signatureTop > messagingDataTop)
+        assertTrue("Expected Export conversation below Signature", exportTop > signatureTop)
+        assertTrue("Expected Privacy & safety below Export conversation", privacyTop > exportTop)
+        assertTrue("Expected Auto-delete timer below Privacy & safety", autoDeleteTop > privacyTop)
+        assertTrue("Expected Lock to vault below Auto-delete timer", lockVaultTop > autoDeleteTop)
     }
 
     @Test

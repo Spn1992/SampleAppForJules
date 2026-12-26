@@ -12,6 +12,9 @@
     <string name="compose_more_options_cd">More compose options</string>
     <string name="compose_menu_show_subject">Show subject field</string>
     <string name="compose_menu_hide_subject">Hide subject field</string>
+    <string name="compose_menu_remove_subject">Remove subject</string>
+    <string name="compose_subject_removed_snackbar">Subject removed</string>
+    <string name="compose_subject_undo_cta">Undo</string>
     <string name="compose_subject_label">Subject (MMS)</string>
     <string name="compose_subject_placeholder">Add a subject</string>
     <string name="compose_subject_clear_cd">Clear subject</string>

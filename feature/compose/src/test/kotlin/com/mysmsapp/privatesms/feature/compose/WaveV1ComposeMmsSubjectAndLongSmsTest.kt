@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -280,6 +281,112 @@ class WaveV1ComposeMmsSubjectAndLongSmsTest {
                 assertEquals("Board Agenda", restoredVm.uiState.value.subject)
                 assertTrue(restoredVm.uiState.value.isSubjectFieldVisible)
                 assertEquals("See attached notes", restoredVm.uiState.value.body)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun composeSubject_hideBlankCollapsesSilentlyWithoutSnackbar() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val viewModel = buildViewModel()
+
+        composeRule.setContent {
+            val uiState by viewModel.uiState.collectAsState()
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = uiState,
+                    onRecipientsChanged = viewModel::onRecipientsChanged,
+                    onBodyChanged = viewModel::onBodyChanged,
+                    onSubjectChanged = viewModel::onSubjectChanged,
+                    onToggleSubjectField = viewModel::onToggleSubjectFieldVisibility,
+                    onUndoRemoveSubject = viewModel::onUndoRemoveSubject,
+                    onConsumeSubjectRemovalUndoEvent = viewModel::onConsumeSubjectRemovalUndoEvent,
+                    onSendClick = viewModel::onSendClicked,
+                    onBackClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(ComposeTestTags.MORE_OPTIONS_BUTTON).performClick()
+        composeRule
+            .onNodeWithText(context.getString(R.string.compose_menu_show_subject))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithTag(ComposeTestTags.SUBJECT_INPUT).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(ComposeTestTags.MORE_OPTIONS_BUTTON).performClick()
+        composeRule
+            .onNodeWithText(context.getString(R.string.compose_menu_hide_subject))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.SUBJECT_INPUT).assertDoesNotExist()
+        assertNull(viewModel.uiState.value.subjectRemovalUndoEvent)
+        composeRule
+            .onNodeWithText(context.getString(R.string.compose_subject_removed_snackbar))
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun composeSubject_removeNonBlankShowsUndoSnackbarAndRestoresDraft() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val dao = db.appMetadataDao()
+                val viewModel = buildViewModel(appMetadataDao = dao)
+                viewModel.onToggleSubjectFieldVisibility()
+                viewModel.onSubjectChanged("Quarterly Review")
+                viewModel.persistDraftImmediately()
+
+                composeRule.setContent {
+                    val uiState by viewModel.uiState.collectAsState()
+                    MySmsTheme {
+                        ComposeScreen(
+                            uiState = uiState,
+                            onRecipientsChanged = viewModel::onRecipientsChanged,
+                            onBodyChanged = viewModel::onBodyChanged,
+                            onSubjectChanged = viewModel::onSubjectChanged,
+                            onToggleSubjectField = viewModel::onToggleSubjectFieldVisibility,
+                            onUndoRemoveSubject = viewModel::onUndoRemoveSubject,
+                            onConsumeSubjectRemovalUndoEvent = viewModel::onConsumeSubjectRemovalUndoEvent,
+                            onSendClick = viewModel::onSendClicked,
+                            onBackClick = {},
+                        )
+                    }
+                }
+
+                composeRule.onNodeWithTag(ComposeTestTags.MORE_OPTIONS_BUTTON).performClick()
+                composeRule
+                    .onNodeWithText(context.getString(R.string.compose_menu_remove_subject))
+                    .assertIsDisplayed()
+                    .performClick()
+                composeRule.waitForIdle()
+
+                assertEquals("", viewModel.uiState.value.subject)
+                assertFalse(viewModel.uiState.value.isSubjectFieldVisible)
+                composeRule.onNodeWithTag(ComposeTestTags.SUBJECT_INPUT).assertDoesNotExist()
+                composeRule
+                    .onNodeWithText(context.getString(R.string.compose_subject_removed_snackbar))
+                    .assertIsDisplayed()
+
+                composeRule
+                    .onNodeWithText(context.getString(R.string.compose_subject_undo_cta))
+                    .assertIsDisplayed()
+                    .performClick()
+                composeRule.waitForIdle()
+                viewModel.persistDraftImmediately()
+
+                assertEquals("Quarterly Review", viewModel.uiState.value.subject)
+                assertTrue(viewModel.uiState.value.isSubjectFieldVisible)
+                assertNull(viewModel.uiState.value.subjectRemovalUndoEvent)
+                composeRule.onNodeWithTag(ComposeTestTags.SUBJECT_INPUT).assertIsDisplayed()
+
+                val restoredVm = buildViewModel(appMetadataDao = dao)
+                assertEquals("Quarterly Review", restoredVm.uiState.value.subject)
+                assertTrue(restoredVm.uiState.value.isSubjectFieldVisible)
             } finally {
                 db.close()
             }

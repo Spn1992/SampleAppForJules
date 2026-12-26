@@ -161,6 +161,7 @@ internal fun ConversationAttachPickerMenu(
     onAttachDocumentClick: (() -> Unit)?,
     onInsertContactTextClick: (() -> Unit)? = null,
     isSubjectFieldVisible: Boolean = false,
+    hasSubjectText: Boolean = false,
     onToggleSubjectField: (() -> Unit)? = null,
 ) {
     AttachmentPickerMenu(
@@ -180,10 +181,11 @@ internal fun ConversationAttachPickerMenu(
                             Text(
                                 text =
                                     stringResource(
-                                        if (isSubjectFieldVisible) {
-                                            R.string.inbox_menu_hide_subject
-                                        } else {
-                                            R.string.inbox_menu_show_subject
+                                        when {
+                                            isSubjectFieldVisible && hasSubjectText ->
+                                                R.string.inbox_menu_remove_subject
+                                            isSubjectFieldVisible -> R.string.inbox_menu_hide_subject
+                                            else -> R.string.inbox_menu_show_subject
                                         },
                                     ),
                             )

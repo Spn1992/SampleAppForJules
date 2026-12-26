@@ -304,6 +304,57 @@ class WaveV1InboxMmsSubjectLongSmsAndContrastTest {
         }
 
     @Test
+    fun liveConversationViewModel_removeNonBlankSubjectEmitsUndoAndRestoresDraft_blankHidesSilently() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val vm = createViewModel(db = db)
+                vm.bindConversation(senderAddress = "+919876543210", threadId = 42L)
+
+                // Show then hide blank subject -> no undo event emitted
+                vm.onToggleSubjectFieldVisibility()
+                assertTrue(vm.uiState.value.isSubjectFieldVisible)
+                vm.onToggleSubjectFieldVisibility()
+                assertFalse(vm.uiState.value.isSubjectFieldVisible)
+                assertNull(vm.uiState.value.subjectRemovalUndoEvent)
+
+                // Show, type non-blank subject, then remove -> clears, hides, persists empty, emits undo event
+                vm.onToggleSubjectFieldVisibility()
+                vm.onReplySubjectChanged("Flight Confirmation")
+                assertEquals("Flight Confirmation", vm.replyDraftState.value.subject)
+
+                vm.onToggleSubjectFieldVisibility()
+                assertFalse(vm.uiState.value.isSubjectFieldVisible)
+                assertEquals("", vm.replyDraftState.value.subject)
+                assertEquals("", vm.uiState.value.replySubject)
+                val undoEvent = vm.uiState.value.subjectRemovalUndoEvent
+                assertTrue("Expected undo event when removing non-blank subject", undoEvent != null)
+                assertEquals("Flight Confirmation", undoEvent!!.removedSubject)
+
+                // Verify empty subject persisted while hidden
+                val afterRemoveVm = createViewModel(db = db)
+                afterRemoveVm.bindConversation(senderAddress = "+919876543210", threadId = 42L)
+                assertEquals("", afterRemoveVm.replyDraftState.value.subject)
+                assertFalse(afterRemoveVm.uiState.value.isSubjectFieldVisible)
+
+                // Undo -> restores subject, reopens field, clears undo event, and re-persists draft
+                vm.onUndoRemoveSubject(undoEvent.removedSubject)
+                assertTrue(vm.uiState.value.isSubjectFieldVisible)
+                assertEquals("Flight Confirmation", vm.replyDraftState.value.subject)
+                assertEquals("Flight Confirmation", vm.uiState.value.replySubject)
+                assertNull(vm.uiState.value.subjectRemovalUndoEvent)
+
+                val restoredVm = createViewModel(db = db)
+                restoredVm.bindConversation(senderAddress = "+919876543210", threadId = 42L)
+                assertEquals("Flight Confirmation", restoredVm.replyDraftState.value.subject)
+                assertTrue(restoredVm.uiState.value.isSubjectFieldVisible)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
     fun liveConversationViewModel_longSmsAutoUpgradesPreservesUnicodeAndSupportsOverride() =
         runBlocking {
             val context = ApplicationProvider.getApplicationContext<Context>()

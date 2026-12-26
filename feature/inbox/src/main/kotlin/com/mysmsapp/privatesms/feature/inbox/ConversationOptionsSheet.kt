@@ -208,47 +208,42 @@ internal fun ConversationDetailsAndPrivacySheet(
                     triageActions.onOpenChatThemePicker()
                 },
             )
-            triageActions.onOpenSignatureOverrideSheet?.let { onOpenSignatureOverrideSheet ->
-                val currentSignatureLabel =
-                    formatConversationSignatureOverrideLabel(triageActions.conversationSignatureOverride)
-                ConversationOptionsActionRow(
-                    label = stringResource(R.string.inbox_menu_signature),
-                    trailingLabel = currentSignatureLabel,
-                    contentDescriptionOverride =
-                        stringResource(R.string.inbox_menu_signature_cd, currentSignatureLabel),
-                    icon = Icons.Outlined.Edit,
-                    testTag = "conversation_menu_signature",
-                    onClick = {
-                        onDismiss()
-                        onOpenSignatureOverrideSheet()
-                    },
+            if (triageActions.onOpenSignatureOverrideSheet != null || triageActions.onExportChat != null) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = extended.cardBorder,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                 )
-            }
-            triageActions.onOpenAutoDeleteTimerSheet?.let { onOpenAutoDeleteTimerSheet ->
-                val currentTimerLabel = formatThreadAutoDeleteWindowLabel(triageActions.autoDeleteWindow)
-                ConversationOptionsActionRow(
-                    label = stringResource(R.string.inbox_menu_auto_delete_timer),
-                    trailingLabel = currentTimerLabel,
-                    contentDescriptionOverride =
-                        stringResource(R.string.inbox_menu_auto_delete_timer_cd, currentTimerLabel),
-                    icon = Icons.Outlined.Timer,
-                    testTag = "conversation_menu_auto_delete_timer",
-                    onClick = {
-                        onDismiss()
-                        onOpenAutoDeleteTimerSheet()
-                    },
+                ConversationOptionsSectionHeader(
+                    title = stringResource(R.string.inbox_options_section_messaging_data),
                 )
-            }
-            triageActions.onExportChat?.let { onExportChat ->
-                ConversationOptionsActionRow(
-                    label = stringResource(R.string.inbox_menu_export_conversation),
-                    icon = Icons.Outlined.Download,
-                    testTag = "conversation_menu_export_chat",
-                    onClick = {
-                        onDismiss()
-                        onExportChat()
-                    },
-                )
+                triageActions.onOpenSignatureOverrideSheet?.let { onOpenSignatureOverrideSheet ->
+                    val currentSignatureLabel =
+                        formatConversationSignatureOverrideLabel(triageActions.conversationSignatureOverride)
+                    ConversationOptionsActionRow(
+                        label = stringResource(R.string.inbox_menu_signature),
+                        trailingLabel = currentSignatureLabel,
+                        contentDescriptionOverride =
+                            stringResource(R.string.inbox_menu_signature_cd, currentSignatureLabel),
+                        icon = Icons.Outlined.Edit,
+                        testTag = "conversation_menu_signature",
+                        onClick = {
+                            onDismiss()
+                            onOpenSignatureOverrideSheet()
+                        },
+                    )
+                }
+                triageActions.onExportChat?.let { onExportChat ->
+                    ConversationOptionsActionRow(
+                        label = stringResource(R.string.inbox_menu_export_conversation),
+                        icon = Icons.Outlined.Download,
+                        testTag = "conversation_menu_export_chat",
+                        onClick = {
+                            onDismiss()
+                            onExportChat()
+                        },
+                    )
+                }
             }
             HorizontalDivider(
                 thickness = 1.dp,
@@ -377,6 +372,21 @@ private fun ConversationOptionsPrivacyActionsSection(
     ConversationOptionsSectionHeader(
         title = stringResource(R.string.inbox_options_section_privacy),
     )
+    triageActions.onOpenAutoDeleteTimerSheet?.let { onOpenAutoDeleteTimerSheet ->
+        val currentTimerLabel = formatThreadAutoDeleteWindowLabel(triageActions.autoDeleteWindow)
+        ConversationOptionsActionRow(
+            label = stringResource(R.string.inbox_menu_auto_delete_timer),
+            trailingLabel = currentTimerLabel,
+            contentDescriptionOverride =
+                stringResource(R.string.inbox_menu_auto_delete_timer_cd, currentTimerLabel),
+            icon = Icons.Outlined.Timer,
+            testTag = "conversation_menu_auto_delete_timer",
+            onClick = {
+                onDismiss()
+                onOpenAutoDeleteTimerSheet()
+            },
+        )
+    }
     ConversationOptionsActionRow(
         label = stringResource(R.string.inbox_menu_lock_to_vault),
         icon = Icons.Outlined.Lock,
