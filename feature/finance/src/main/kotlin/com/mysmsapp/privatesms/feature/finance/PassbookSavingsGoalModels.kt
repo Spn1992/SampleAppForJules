@@ -93,7 +93,7 @@ object PassbookSavingsGoalCalculator {
         val targetPaise = goal.targetAmountPaise.coerceAtLeast(1L)
         val savedPaise = sortedContributions.sumOf { it.amountPaise }
         val nonNegativeSavedPaise = savedPaise.coerceAtLeast(0L)
-        val remainingPaise = (targetPaise - savedPaise).coerceAtLeast(0L)
+        val remainingPaise = (targetPaise - nonNegativeSavedPaise).coerceAtLeast(0L)
         val progressRatio = (nonNegativeSavedPaise.toDouble() / targetPaise.toDouble()).toFloat().coerceIn(0f, 1f)
         val progressPercent = ((nonNegativeSavedPaise * PERCENT_SCALE) / targetPaise).toInt().coerceAtLeast(0)
 

@@ -5,14 +5,18 @@ import android.os.Build
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.InMemoryFinancePinStore
@@ -362,5 +366,304 @@ class WaveN644PassbookSavingsGoalsTest {
 
         assertEquals("Emergency Fund", savedName)
         assertEquals(2_500_000L, savedTargetPaise)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class WaveN644PassbookSavingsGoalsEdgeStatesTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val utc = ZoneOffset.UTC
+
+    private fun epochMillisOf(
+        year: Int,
+        month: Int,
+        day: Int,
+    ): Long =
+        LocalDate
+            .of(year, month, day)
+            .atStartOfDay(utc)
+            .toInstant()
+            .toEpochMilli()
+
+    @Test
+    fun `calculator clamps remainingPaise and monthly pace when savedPaise is negative`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val goal =
+            PassbookSavingsGoal(
+                goalId = "g-neg",
+                name = "Rainy Day",
+                targetAmountPaise = 1_000_000L,
+                targetDateEpochMillis = epochMillisOf(2026, 5, 1), // 4 months ahead
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        val contributions =
+            listOf(
+                PassbookSavingsGoalContribution("c1", "g-neg", 100_000L, occurredAtEpochMillis = now),
+                PassbookSavingsGoalContribution("c2", "g-neg", -350_000L, occurredAtEpochMillis = now),
+            )
+
+        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, contributions, now, utc)
+
+        assertEquals(-250_000L, progress.savedPaise)
+        assertEquals(1_000_000L, progress.remainingPaise)
+        assertEquals(0f, progress.progressRatio, 0.001f)
+        assertEquals(0, progress.progressPercent)
+        assertEquals(4, progress.remainingMonths)
+        assertEquals(250_000L, progress.requiredMonthlyPacePaise)
+    }
+
+    @Test
+    fun `contribution sheet blocks over-withdrawal, clears error on mode switch, and allows exact balance`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val goal = PassbookSavingsGoal(goalId = "g-w", name = "Buffer", targetAmountPaise = 500_000L, createdAtEpochMillis = now)
+        val progress =
+            PassbookSavingsGoalCalculator.evaluateGoal(
+                goal = goal,
+                contributions = listOf(PassbookSavingsGoalContribution("c1", "g-w", 50_000L, occurredAtEpochMillis = now)),
+                referenceTimeMillis = now,
+                zoneId = utc,
+            )
+        var loggedAmount: Long? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalContributionSheet(
+                    progress = progress,
+                    hideBalances = false,
+                    onDismiss = {},
+                    onLogContribution = { _, amountPaise, _ -> loggedAmount = amountPaise },
+                    onDeleteContribution = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_WITHDRAW).performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_AMOUNT_INPUT).performTextInput("600")
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON).performClick()
+
+        assertNull(loggedAmount)
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertTextContains("500", substring = true)
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_ADD).performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_WITHDRAW).performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_AMOUNT_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_AMOUNT_INPUT).performTextInput("500")
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON).performClick()
+
+        assertEquals(-50_000L, loggedAmount)
+    }
+
+    @Test
+    fun `contribution sheet masks over-withdrawal error under hideBalances`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val goal = PassbookSavingsGoal(goalId = "g-mask", name = "Private Goal", targetAmountPaise = 500_000L, createdAtEpochMillis = now)
+        val progress =
+            PassbookSavingsGoalCalculator.evaluateGoal(
+                goal = goal,
+                contributions = listOf(PassbookSavingsGoalContribution("c1", "g-mask", 45_000L, occurredAtEpochMillis = now)),
+                referenceTimeMillis = now,
+                zoneId = utc,
+            )
+        var loggedAmount: Long? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalContributionSheet(
+                    progress = progress,
+                    hideBalances = true,
+                    onDismiss = {},
+                    onLogContribution = { _, amountPaise, _ -> loggedAmount = amountPaise },
+                    onDeleteContribution = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_WITHDRAW).performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_AMOUNT_INPUT).performTextInput("500")
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON).performClick()
+
+        assertNull(loggedAmount)
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("450", substring = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `contribution sheet blocks further withdrawal when existing savedPaise is negative`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val goal = PassbookSavingsGoal(goalId = "g-neg-w", name = "Legacy Goal", targetAmountPaise = 500_000L, createdAtEpochMillis = now)
+        val progress =
+            PassbookSavingsGoalCalculator.evaluateGoal(
+                goal = goal,
+                contributions = listOf(PassbookSavingsGoalContribution("c1", "g-neg-w", -20_000L, occurredAtEpochMillis = now)),
+                referenceTimeMillis = now,
+                zoneId = utc,
+            )
+        var loggedAmount: Long? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalContributionSheet(
+                    progress = progress,
+                    hideBalances = false,
+                    onDismiss = {},
+                    onLogContribution = { _, amountPaise, _ -> loggedAmount = amountPaise },
+                    onDeleteContribution = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_MODE_WITHDRAW).performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_AMOUNT_INPUT).performTextInput("1")
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON).performClick()
+
+        assertNull(loggedAmount)
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_ERROR).assertIsDisplayed()
+    }
+
+    @Test
+    fun `PassbookSavingsGoalsCard renders archived-only empty-active guidance with add CTA and archived toggle`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val archivedGoal =
+            PassbookSavingsGoal(
+                goalId = "g-arch",
+                name = "Old Car Fund",
+                targetAmountPaise = 1_000_000L,
+                isArchived = true,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        val progress = PassbookSavingsGoalCalculator.evaluateGoal(archivedGoal, emptyList(), now, utc)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalsCard(
+                    goalProgresses = listOf(progress),
+                    hideBalances = false,
+                    onAddGoalClick = {},
+                    onContributeClick = {},
+                    onEditGoalClick = {},
+                    onToggleArchiveGoal = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.ARCHIVED_ONLY_EMPTY_STATE).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EMPTY_STATE).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.ADD_GOAL_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.ARCHIVED_TOGGLE).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.goalCard("g-arch")).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.ARCHIVED_TOGGLE).performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.goalCard("g-arch")).assertIsDisplayed()
+    }
+
+    @Test
+    fun `contribution sheet displays total count and expands history beyond 15 entries`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val goal = PassbookSavingsGoal(goalId = "g-hist", name = "House", targetAmountPaise = 5_000_000L, createdAtEpochMillis = now)
+        val contributions =
+            (1..18).map { index ->
+                PassbookSavingsGoalContribution(
+                    contributionId = "c$index",
+                    goalId = "g-hist",
+                    amountPaise = 10_000L,
+                    note = "Deposit $index",
+                    occurredAtEpochMillis = now + (19 - index) * 86_400_000L,
+                )
+            }
+        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, contributions, now, utc)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalContributionSheet(
+                    progress = progress,
+                    hideBalances = false,
+                    onDismiss = {},
+                    onLogContribution = { _, _, _ -> },
+                    onDeleteContribution = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_HISTORY_HEADING)
+            .performScrollTo()
+            .assertTextContains("18", substring = true)
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.deleteContributionButton("c16")).assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_HISTORY_TOGGLE)
+            .performScrollTo()
+            .performClick()
+
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.deleteContributionButton("c16"))
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.deleteContributionButton("c18"))
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_HISTORY_TOGGLE)
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.deleteContributionButton("c16")).assertDoesNotExist()
+    }
+
+    @Test
+    fun `contribution delete requires confirmation and masks amount under hideBalances`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val goal = PassbookSavingsGoal(goalId = "g-del", name = "Laptop", targetAmountPaise = 1_000_000L, createdAtEpochMillis = now)
+        val progress =
+            PassbookSavingsGoalCalculator.evaluateGoal(
+                goal = goal,
+                contributions = listOf(PassbookSavingsGoalContribution("c-del-1", "g-del", 450_000L, occurredAtEpochMillis = now)),
+                referenceTimeMillis = now,
+                zoneId = utc,
+            )
+        var deletedId: String? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalContributionSheet(
+                    progress = progress,
+                    hideBalances = true,
+                    onDismiss = {},
+                    onLogContribution = { _, _, _ -> },
+                    onDeleteContribution = { deletedId = it },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.deleteContributionButton("c-del-1"))
+            .performScrollTo()
+            .performClick()
+
+        assertNull(deletedId)
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("4,500", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("4500", substring = true).fetchSemanticsNodes().isEmpty())
+
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON).performClick()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertDoesNotExist()
+        assertNull(deletedId)
+
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalsTestTags.deleteContributionButton("c-del-1"))
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
+
+        assertEquals("c-del-1", deletedId)
     }
 }

@@ -740,6 +740,8 @@
     <string name="passbook_savings_goals_add_cta">Add Savings Goal</string>
     <string name="passbook_savings_goals_empty_title">Plan for what matters next</string>
     <string name="passbook_savings_goals_empty_body">Set a savings target and optional deadline to track progress and monthly pace offline.</string>
+    <string name="passbook_savings_goals_archived_only_title">No active savings goals</string>
+    <string name="passbook_savings_goals_archived_only_body">All your savings goals are archived. Expand Archived below to view or unarchive them, or add a new goal.</string>
     <string name="passbook_savings_goals_archived_toggle">Archived (%1$d)</string>
     <string name="passbook_savings_goal_status_on_track">On track</string>
     <string name="passbook_savings_goal_status_behind">Behind</string>
@@ -786,12 +788,18 @@
     <string name="passbook_savings_goal_contribution_amount_placeholder">e.g. 5000</string>
     <string name="passbook_savings_goal_contribution_privacy_hint">Amounts are masked in Passbook privacy mode.</string>
     <string name="passbook_savings_goal_contribution_amount_invalid">Enter a positive amount.</string>
+    <string name="passbook_savings_goal_contribution_withdraw_exceeds_balance">Withdrawal exceeds available saved balance (%1$s).</string>
+    <string name="passbook_savings_goal_contribution_withdraw_exceeds_balance_masked">Withdrawal exceeds available saved balance.</string>
     <string name="passbook_savings_goal_contribution_note_label">Note (optional)</string>
     <string name="passbook_savings_goal_contribution_note_placeholder">Monthly transfer, bonus…</string>
     <string name="passbook_savings_goal_contribution_log_cta">Log entry</string>
-    <string name="passbook_savings_goal_contribution_history_title">Recent entries</string>
+    <string name="passbook_savings_goal_contribution_history_title">Recent entries (%1$d)</string>
     <string name="passbook_savings_goal_contribution_history_empty">No contributions logged yet.</string>
+    <string name="passbook_savings_goal_contribution_history_show_all">Show all (%1$d)</string>
+    <string name="passbook_savings_goal_contribution_history_show_less">Show fewer</string>
     <string name="passbook_savings_goal_contribution_delete_cd">Delete contribution entry</string>
+    <string name="passbook_savings_goal_contribution_delete_confirm_title">Delete entry?</string>
+    <string name="passbook_savings_goal_contribution_delete_confirm_message">Remove the %1$s entry from %2$s? This updates your savings goal progress.</string>
 
     <!-- Wave N646: Passbook IOU Tracker -->
     <string name="passbook_iou_section_title">IOU Tracker</string>
