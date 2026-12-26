@@ -78,7 +78,9 @@ class WaveN709MerchantBudgetModelsTest {
 
         assertEquals(120_000L, snapshot.spendForScope(PassbookMonthlyBudgetEntity.SCOPE_OVERALL))
         assertEquals(50_000L, snapshot.spendForScope("CATEGORY:FOOD_AND_DINING"))
+        assertEquals(50_000L, snapshot.spendForScope("FOOD_AND_DINING"))
         assertEquals(35_000L, snapshot.spendForScope("MERCHANT:swiggy"))
+        assertEquals(0L, snapshot.spendForScope("MERCHANT:FOOD_AND_DINING"))
         assertEquals(0L, snapshot.spendForScope("MERCHANT:zomato"))
         assertEquals(0L, snapshot.spendForScope("MERCHANT:   "))
     }

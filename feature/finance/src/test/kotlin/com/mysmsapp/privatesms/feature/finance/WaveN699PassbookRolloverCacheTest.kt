@@ -35,24 +35,16 @@ class WaveN699PassbookRolloverCacheTest {
         val categorizer = testCategorizer(customCategories)
 
         val expected =
-            lookbackMonths.associate { ym ->
-                val bounds = SmsDateFormatter.financialCycleEpochBounds(ym, startDay, zone)
-                val agg =
-                    PassbookAnalyticsCalculator.computeCategoryAggregation(
-                        settledActivity = settled,
-                        periodBounds = bounds,
-                        selectedAccountId = "acct_1",
-                        categorizer = categorizer,
-                        annotations = annotations,
-                        refundTotalsByDebitId = refunds,
-                        customCategories = customCategories,
-                    )
-                ym.toString() to
-                    PassbookMonthlySpendSnapshot(
-                        netSpendPaise = agg.totalSpendPaise,
-                        categoryTotalsByKeyPaise = agg.totalsByKey,
-                    )
-            }
+            computeMultiPassHistoricalSpend(
+                settledActivity = settled,
+                lookbackMonths = lookbackMonths,
+                selectedAccountId = "acct_1",
+                categorizer = categorizer,
+                annotations = annotations,
+                refundTotalsByDebitId = refunds,
+                customCategories = customCategories,
+                financialMonthStartDay = startDay,
+            )
 
         val actual =
             PassbookAnalyticsCalculator.computeHistoricalMonthlySpend(
@@ -72,6 +64,9 @@ class WaveN699PassbookRolloverCacheTest {
         assertEquals(0L, actual.getValue("2026-02").netSpendPaise)
         assertEquals(45_000L, actual.getValue("2026-01").categoryTotalsByKeyPaise[foodKey])
         assertEquals(50_000L, actual.getValue("2026-03").categoryTotalsByKeyPaise[customKey])
+        assertEquals(mapOf("swiggy" to 45_000L), actual.getValue("2026-01").merchantTotalsByKeyPaise)
+        assertEquals(emptyMap<String, Long>(), actual.getValue("2026-02").merchantTotalsByKeyPaise)
+        assertEquals(mapOf("uber" to 80_000L), actual.getValue("2026-03").merchantTotalsByKeyPaise)
     }
 
     @Test
@@ -211,29 +206,59 @@ class WaveN699PassbookRolloverCacheTest {
             )
 
         val multiPassResult =
-            lookbackMonths.associate { ym ->
-                val bounds = SmsDateFormatter.financialCycleEpochBounds(ym, 1, zone)
-                val agg =
-                    PassbookAnalyticsCalculator.computeCategoryAggregation(
-                        settledActivity = settled,
-                        periodBounds = bounds,
-                        selectedAccountId = null,
-                        categorizer = { txn ->
-                            multiPassCalls.incrementAndGet()
-                            baseCategorizer(txn)
-                        },
-                    )
-                ym.toString() to
-                    PassbookMonthlySpendSnapshot(
-                        netSpendPaise = agg.totalSpendPaise,
-                        categoryTotalsByKeyPaise = agg.totalsByKey,
-                    )
-            }
+            computeMultiPassHistoricalSpend(
+                settledActivity = settled,
+                lookbackMonths = lookbackMonths,
+                selectedAccountId = null,
+                categorizer = { txn ->
+                    multiPassCalls.incrementAndGet()
+                    baseCategorizer(txn)
+                },
+            )
 
         assertEquals(multiPassResult, singlePassResult)
         assertEquals(settled.size, singlePassCalls.get())
         assertEquals(settled.size, multiPassCalls.get())
     }
+
+    @Suppress("LongParameterList")
+    private fun computeMultiPassHistoricalSpend(
+        settledActivity: List<FinancialTransaction>,
+        lookbackMonths: List<YearMonth>,
+        selectedAccountId: String?,
+        categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        customCategories: List<PassbookCustomCategory> = emptyList(),
+        financialMonthStartDay: Int = 1,
+    ): Map<String, PassbookMonthlySpendSnapshot> =
+        lookbackMonths.associate { ym ->
+            val bounds = SmsDateFormatter.financialCycleEpochBounds(ym, financialMonthStartDay, zone)
+            val agg =
+                PassbookAnalyticsCalculator.computeCategoryAggregation(
+                    settledActivity = settledActivity,
+                    periodBounds = bounds,
+                    selectedAccountId = selectedAccountId,
+                    categorizer = categorizer,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                    customCategories = customCategories,
+                )
+            val merchantAgg =
+                PassbookAnalyticsCalculator.computeMerchantSpendAggregation(
+                    settledActivity = settledActivity,
+                    periodBounds = bounds,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                )
+            ym.toString() to
+                PassbookMonthlySpendSnapshot(
+                    netSpendPaise = agg.totalSpendPaise,
+                    categoryTotalsByKeyPaise = agg.totalsByKey,
+                    merchantTotalsByKeyPaise = merchantAgg.totalsByKeyPaise,
+                )
+        }
 
     private fun buildRolloverUiState(
         activeYearMonth: YearMonth,

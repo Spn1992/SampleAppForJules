@@ -48,7 +48,7 @@ data class PassbookMonthlySpendSnapshot(
                     0L
                 }
             }
-            scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX) -> {
+            else -> {
                 val rawName = scopeKey.removePrefix(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
                 val key = PassbookCategoryKey.fromPersistedOrNull(rawName)
                 if (key != null) {
@@ -57,7 +57,6 @@ data class PassbookMonthlySpendSnapshot(
                     0L
                 }
             }
-            else -> 0L
         }
 }
 
@@ -98,11 +97,13 @@ data class PassbookBudgetConfig(
 
     val categoryKey: PassbookCategoryKey?
         get() =
-            if (scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)) {
+            if (scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL ||
+                scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX)
+            ) {
+                null
+            } else {
                 val rawName = scopeKey.removePrefix(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
                 PassbookCategoryKey.fromPersistedOrNull(rawName)
-            } else {
-                null
             }
 
     val merchantKey: String?
@@ -372,8 +373,10 @@ object PassbookBudgetCalculator {
         val categoryProgresses =
             effectiveByScope.values
                 .asSequence()
-                .filter { it.scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX) }
-                .mapNotNull { cfg ->
+                .filter {
+                    it.scopeKey != PassbookMonthlyBudgetEntity.SCOPE_OVERALL &&
+                        !it.scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX)
+                }.mapNotNull { cfg ->
                     val key = cfg.categoryKey ?: return@mapNotNull null
                     val builtIn = key.builtInOrNull
                     val label =
