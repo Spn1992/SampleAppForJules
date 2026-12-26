@@ -274,6 +274,72 @@ class PassbookCsvExporterTest {
         )
     }
 
+    @Test
+    fun `csv export resolves manualCashCategories with override precedence and merchant rule fallback`() {
+        val pets = PassbookCustomCategory(id = "pets", label = "Pets")
+        val coffee = PassbookCustomCategory(id = "coffee", label = "Specialty Coffee")
+        val customCategories = listOf(pets, coffee)
+        val txns = manualCashPrecedenceTxns()
+        val categoryKeyOverrides = mapOf("cash-key-override" to pets.key)
+        val categoryOverrides =
+            mapOf(
+                "cash-key-override" to PassbookExpenseCategory.TRAVEL,
+                "cash-legacy-override" to PassbookExpenseCategory.BILLS_AND_UTILITIES,
+            )
+        val manualCashCategories =
+            mapOf(
+                "cash-built-in" to PassbookExpenseCategory.TRAVEL,
+                "cash-key-override" to PassbookExpenseCategory.SHOPPING,
+                "cash-legacy-override" to PassbookExpenseCategory.SHOPPING,
+            )
+        val merchantRules =
+            mapOf(
+                "corner hardware" to PassbookCategoryKey.of(PassbookExpenseCategory.SUBSCRIPTIONS),
+                "blue tokai" to coffee.key,
+            )
+        val out = ByteArrayOutputStream()
+        val written =
+            PassbookCsvExporter.writeTransactionsToStream(
+                transactions = txns,
+                outputStream = out,
+                categoryOverrides = categoryOverrides,
+                categoryKeyOverrides = categoryKeyOverrides,
+                manualCashCategories = manualCashCategories,
+                merchantCategoryRules = merchantRules,
+                customCategories = customCategories,
+            )
+        assertEquals(5, written)
+        val lines = out.toString(StandardCharsets.UTF_8.name()).trim().split("\r\n")
+        assertEquals(6, lines.size)
+        assertTrue("Expected manualCashCategories built-in category to beat merchant rule", lines[1].contains(",Travel,"))
+        assertTrue("Expected categoryKeyOverrides to beat categoryOverrides and manualCashCategories", lines[2].contains(",Pets,"))
+        assertTrue("Expected categoryOverrides to beat manualCashCategories", lines[3].contains(",Bills & Utilities,"))
+        assertTrue("Expected merchant rule fallback when manualCashCategories is absent", lines[4].contains(",Specialty Coffee,"))
+        assertTrue("Expected keyword fallback when no override or rule applies", lines[5].contains(",Food & Dining,"))
+        txns.forEachIndexed { idx, txn ->
+            assertEquals(
+                lines[idx + 1],
+                PassbookCsvExporter.formatTransactionRow(
+                    txn = txn,
+                    categoryOverrides = categoryOverrides,
+                    categoryKeyOverrides = categoryKeyOverrides,
+                    manualCashCategories = manualCashCategories,
+                    merchantCategoryRules = merchantRules,
+                    customCategories = customCategories,
+                ),
+            )
+        }
+    }
+
+    private fun manualCashPrecedenceTxns(): List<FinancialTransaction> =
+        listOf(
+            sampleDebitTxn("cash-built-in", "corner hardware", "Corner Hardware"),
+            sampleDebitTxn("cash-key-override", "corner hardware", "Corner Hardware"),
+            sampleDebitTxn("cash-legacy-override", "corner hardware", "Corner Hardware"),
+            sampleDebitTxn("cash-rule-fallback", "blue tokai", "Blue Tokai"),
+            sampleDebitTxn("cash-keyword-fallback", "swiggy", "Swiggy"),
+        )
+
     private fun sampleDebitTxn(
         id: String,
         merchantNormalized: String,

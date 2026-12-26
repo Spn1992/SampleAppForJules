@@ -6,8 +6,11 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -464,6 +467,72 @@ class PassbookManualCashAndNotesTest {
         deleteManualCashViaDetailSheet(vm, createdCash.id)
         assertEquals(60_000L, vm.uiState.value.summary.netSpendPaise)
         composeRule.onNodeWithText("Chai Stall").assertDoesNotExist()
+    }
+
+    @Test
+    fun passbookScreen_settledActivityShowsBuiltInManualCashCategoryBadgeCustomOverrideAndMerchantRuleFallback() {
+        val vm = createSeededViewModel(localStore = InMemoryPassbookLocalMetadataStore())
+        val customPets = (vm.addCustomCategory("Pet Care") as PassbookCustomCategoryCreateResult.Created).category
+        vm.setMerchantCategoryRule("corner hardware", PassbookCategoryKey.of(PassbookExpenseCategory.SUBSCRIPTIONS))
+        vm.setMerchantCategoryRule("blue tokai", customPets.key)
+
+        // Built-in manual cash category with arbitrary description must display saved Travel badge over merchant rule
+        vm.upsertManualCashExpenseWithCategoryKey(
+            expense =
+                ManualCashExpense(
+                    id = "cash_builtin_badge",
+                    merchantName = "Corner Hardware",
+                    amountPaise = 28_000L,
+                    occurredAtEpochMillis = nov20Millis,
+                ),
+            categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL),
+        )
+        // Manual cash expense with custom category override must display custom Pet Care badge
+        vm.upsertManualCashExpenseWithCategoryKey(
+            expense =
+                ManualCashExpense(
+                    id = "cash_custom_badge",
+                    merchantName = "Neighborhood Vendor",
+                    amountPaise = 19_000L,
+                    occurredAtEpochMillis = nov20Millis,
+                ),
+            categoryKey = customPets.key,
+        )
+        // Manual cash expense without saved category must fall back to merchant rule (Pet Care)
+        vm.upsertManualCashExpense(
+            ManualCashExpense(
+                id = "cash_rule_badge",
+                merchantName = "Blue Tokai",
+                amountPaise = 15_000L,
+                category = null,
+                occurredAtEpochMillis = nov20Millis,
+            ),
+        )
+        ShadowLooper.idleMainLooper()
+
+        renderPassbook(vm)
+
+        assertSettledRowCategoryBadge(vm, merchantName = "Corner Hardware", expectedLabel = "Travel")
+        assertSettledRowCategoryBadge(vm, merchantName = "Neighborhood Vendor", expectedLabel = "Pet Care")
+        assertSettledRowCategoryBadge(vm, merchantName = "Blue Tokai", expectedLabel = "Pet Care")
+    }
+
+    private fun assertSettledRowCategoryBadge(
+        vm: PassbookViewModel,
+        merchantName: String,
+        expectedLabel: String,
+    ) {
+        val txn =
+            vm.uiState.value.summary.settledActivity
+                .first { it.merchantDisplayName == merchantName }
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("txn_row_${txn.sourceSmsId}"))
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("txn_category_badge_${txn.sourceSmsId}", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(hasAnyDescendant(hasText(expectedLabel)))
     }
 
     private fun createBudgetStoreForManualCashTest(): PassbookBudgetStore =

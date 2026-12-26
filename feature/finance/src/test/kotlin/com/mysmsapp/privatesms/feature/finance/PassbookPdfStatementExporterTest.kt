@@ -234,6 +234,56 @@ class PassbookPdfStatementExporterTest {
             ),
         )
     }
+
+    @Test
+    fun `pdf export resolves manualCashCategories with override precedence and merchant rule fallback`() {
+        val pets = PassbookCustomCategory(id = "pets", label = "Pet Care")
+        val coffee = PassbookCustomCategory(id = "coffee", label = "Specialty Coffee")
+        val transactions =
+            listOf(
+                samplePdfTxn(id = "cash-built-in", merchant = "Corner Hardware", amountPaise = 25000L),
+                samplePdfTxn(id = "cash-key-override", merchant = "Local Vendor", amountPaise = 30000L),
+                samplePdfTxn(id = "cash-legacy-override", merchant = "Neighborhood Store", amountPaise = 40000L),
+                samplePdfTxn(id = "cash-rule-fallback", merchant = "Blue Tokai", amountPaise = 15000L),
+            )
+        val out = ByteArrayOutputStream()
+        val count =
+            PassbookPdfStatementExporter.writeStatementToStream(
+                transactions = transactions,
+                outputStream = out,
+                options =
+                    PassbookPdfStatementOptions(
+                        periodLabel = "March 2026",
+                        categoryOverrides =
+                            mapOf(
+                                "cash-key-override" to PassbookExpenseCategory.TRAVEL,
+                                "cash-legacy-override" to PassbookExpenseCategory.BILLS_AND_UTILITIES,
+                            ),
+                        categoryKeyOverrides = mapOf("cash-key-override" to pets.key),
+                        manualCashCategories =
+                            mapOf(
+                                "cash-built-in" to PassbookExpenseCategory.TRAVEL,
+                                "cash-key-override" to PassbookExpenseCategory.SHOPPING,
+                                "cash-legacy-override" to PassbookExpenseCategory.SHOPPING,
+                            ),
+                        merchantCategoryRules =
+                            mapOf(
+                                "corner hardware" to PassbookCategoryKey.of(PassbookExpenseCategory.SUBSCRIPTIONS),
+                                "blue tokai" to coffee.key,
+                            ),
+                        customCategories = listOf(pets, coffee),
+                        zoneId = ZoneOffset.UTC,
+                    ),
+            )
+
+        assertEquals(4, count)
+        val pdf = out.toString(StandardCharsets.ISO_8859_1.name())
+        assertTrue("Expected manual cash Travel breakdown", pdf.contains("Travel - INR 250.00"))
+        assertTrue("Expected custom override Pet Care breakdown", pdf.contains("Pet Care - INR 300.00"))
+        assertTrue("Expected legacy override Bills & Utilities breakdown", pdf.contains("Bills & Utilities - INR 400.00"))
+        assertTrue("Expected merchant rule Specialty Coffee breakdown", pdf.contains("Specialty Coffee - INR 150.00"))
+        assertFalse("Must not fall back to Other when manualCashCategories is set", pdf.contains("Other - INR"))
+    }
 }
 
 private fun buildRefundSplitStatementOptions(customCat: PassbookCustomCategory): PassbookPdfStatementOptions =

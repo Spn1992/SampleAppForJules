@@ -185,6 +185,56 @@ class PassbookPdfExportViewModelTest {
         assertEquals("application/pdf", pdfIntent.type)
         assertEquals("privatesms-passbook-march-2026.pdf", pdfIntent.getStringExtra(Intent.EXTRA_TITLE))
     }
+
+    @Test
+    fun `exportCsvToStream and exportPdfToStream preserve built-in manualCashCategories and custom override precedence`() {
+        val viewModel =
+            PassbookViewModel(
+                initialReferenceTimeMillis = 1_773_100_800_000L,
+                financeAuthSessionManager = unlockedAuthManager(),
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        val customPets = (viewModel.addCustomCategory("Pet Care") as PassbookCustomCategoryCreateResult.Created).category
+        viewModel.upsertManualCashExpenseWithCategoryKey(
+            expense =
+                ManualCashExpense(
+                    id = "cash_built_in",
+                    merchantName = "Corner Hardware",
+                    amountPaise = 42_000L,
+                    occurredAtEpochMillis = 1_773_100_800_000L,
+                ),
+            categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL),
+        )
+        viewModel.upsertManualCashExpenseWithCategoryKey(
+            expense =
+                ManualCashExpense(
+                    id = "cash_custom",
+                    merchantName = "Local Groomer",
+                    amountPaise = 31_000L,
+                    occurredAtEpochMillis = 1_773_100_800_000L,
+                ),
+            categoryKey = customPets.key,
+        )
+        ShadowLooper.idleMainLooper()
+
+        val csvOut = ByteArrayOutputStream()
+        viewModel.exportCsvToStream(PassbookCsvExportScope.ACTIVE_FILTERED) { csvOut }
+        ShadowLooper.idleMainLooper()
+        val csv = csvOut.toString(StandardCharsets.UTF_8.name())
+        assertTrue("Expected built-in manual cash Travel category in CSV:\n$csv", csv.contains("Corner Hardware,Travel,"))
+        assertTrue("Expected custom manual cash Pet Care category in CSV:\n$csv", csv.contains("Local Groomer,Pet Care,"))
+        assertFalse("Must not misclassify manual cash as Other in CSV:\n$csv", csv.contains("Corner Hardware,Other,"))
+
+        val pdfOut = ByteArrayOutputStream()
+        viewModel.exportPdfToStream(PassbookCsvExportScope.ACTIVE_FILTERED) { pdfOut }
+        ShadowLooper.idleMainLooper()
+        val pdf = pdfOut.toString(StandardCharsets.ISO_8859_1.name())
+        assertTrue("Expected %PDF-1.4 output", pdf.startsWith("%PDF-1.4\n"))
+        assertTrue("Expected built-in manual cash Travel breakdown in PDF", pdf.contains("Travel - INR 420.00"))
+        assertTrue("Expected custom manual cash Pet Care breakdown in PDF", pdf.contains("Pet Care - INR 310.00"))
+        assertFalse("Must not misclassify manual cash as Other in PDF", pdf.contains("Other - INR"))
+    }
 }
 
 private fun unlockedAuthManager(): FinanceAuthSessionManager =
