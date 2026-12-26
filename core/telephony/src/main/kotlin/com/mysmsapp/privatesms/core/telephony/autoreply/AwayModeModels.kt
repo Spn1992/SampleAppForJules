@@ -76,9 +76,17 @@ data class AwayModeSettings(
 
     fun isExpiredAt(nowEpochMillis: Long): Boolean = expiresAtEpochMillis != null && nowEpochMillis >= expiresAtEpochMillis
 
-    fun isSimEnabled(subscriptionId: Int): Boolean =
-        subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID ||
-            subscriptionId !in disabledSubscriptionIds
+    fun isSimEnabled(subscriptionId: Int): Boolean {
+        if (!isValidSubscriptionId(subscriptionId)) {
+            return disabledSubscriptionIds.isEmpty()
+        }
+        return subscriptionId !in disabledSubscriptionIds
+    }
+
+    fun isSimEnabled(
+        subscriptionId: Int,
+        fallbackSubscriptionId: Int,
+    ): Boolean = isSimEnabled(resolveEffectiveSubscriptionId(subscriptionId, fallbackSubscriptionId))
 
     fun isSenderExcluded(
         rawAddress: String,
@@ -111,6 +119,21 @@ data class AwayModeSettings(
         fun defaultPresetMessages(): Map<AwayModePreset, String> = AwayModePreset.entries.associateWith { it.defaultReplyText }
 
         fun clampCooldownMinutes(minutes: Int): Int = minutes.coerceIn(MIN_COOLDOWN_MINUTES, MAX_COOLDOWN_MINUTES)
+
+        fun isValidSubscriptionId(subscriptionId: Int): Boolean =
+            subscriptionId >= 0 &&
+                subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+                subscriptionId != SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+
+        fun resolveEffectiveSubscriptionId(
+            subscriptionId: Int,
+            fallbackSubscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        ): Int =
+            when {
+                isValidSubscriptionId(subscriptionId) -> subscriptionId
+                isValidSubscriptionId(fallbackSubscriptionId) -> fallbackSubscriptionId
+                else -> SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            }
     }
 }
 

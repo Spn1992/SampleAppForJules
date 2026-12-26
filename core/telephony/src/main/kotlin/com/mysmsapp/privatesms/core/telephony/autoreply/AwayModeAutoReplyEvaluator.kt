@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony.autoreply
 
 import android.content.Context
+import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -139,10 +140,11 @@ class AwayModeAutoReplyEvaluator private constructor(
         if (replyBody.isEmpty()) {
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.EMPTY_REPLY)
         }
-        if (!settings.isSimEnabled(candidate.subId)) {
+        val targetSubId = resolveTargetOutboundSubId(candidate.subId)
+        if (!settings.isSimEnabled(targetSubId)) {
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.SIM_DISABLED)
         }
-        if (settings.pauseWhileRoaming && isRoamingSafely(candidate.subId)) {
+        if (settings.pauseWhileRoaming && isRoamingSafely(targetSubId)) {
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.ROAMING_PAUSED)
         }
 
@@ -172,10 +174,10 @@ class AwayModeAutoReplyEvaluator private constructor(
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.COOLDOWN_ACTIVE)
         }
 
-        val result = sendOutboundSms(rawSender, replyBody, candidate.subId, nowMillis)
+        val result = sendOutboundSms(rawSender, replyBody, targetSubId, nowMillis)
         return AwayModeEvaluationOutcome.Replied(
             normalizedSender = normalizedSender,
-            subId = candidate.subId,
+            subId = targetSubId,
             result = result,
         )
     }
@@ -213,8 +215,30 @@ class AwayModeAutoReplyEvaluator private constructor(
             true
         }
 
-    private fun isRoamingSafely(subId: Int): Boolean =
-        runCatchingNonCancellation { cellularRoamingChecker.isNetworkRoaming(subId) }.getOrDefault(false)
+    private fun resolveTargetOutboundSubId(inboundSubId: Int): Int {
+        if (AwayModeSettings.isValidSubscriptionId(inboundSubId)) {
+            return inboundSubId
+        }
+        val defaultSmsSubId =
+            runCatchingNonCancellation { activeSimProvider.getDefaultSmsSubscriptionId() }
+                .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        val resolvedDefault = AwayModeSettings.resolveEffectiveSubscriptionId(inboundSubId, defaultSmsSubId)
+        if (AwayModeSettings.isValidSubscriptionId(resolvedDefault)) {
+            return resolvedDefault
+        }
+        val fallbackSimSubId =
+            runCatchingNonCancellation { activeSimProvider.resolveUnambiguousFallbackSim()?.subscriptionId }
+                .getOrNull()
+                ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        return AwayModeSettings.resolveEffectiveSubscriptionId(inboundSubId, fallbackSimSubId)
+    }
+
+    private fun isRoamingSafely(subId: Int): Boolean {
+        if (!AwayModeSettings.isValidSubscriptionId(subId)) {
+            return true
+        }
+        return runCatchingNonCancellation { cellularRoamingChecker.isNetworkRoaming(subId) }.getOrDefault(true)
+    }
 
     private fun isSelfSimNumber(
         rawSender: String,
