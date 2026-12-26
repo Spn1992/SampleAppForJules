@@ -188,7 +188,7 @@ class WaveN641Report1909HistoryTest {
             )
         return BlockingViewModel(
             repository = repository,
-            report1909Dispatcher = Report1909Dispatcher { dispatchResultProvider() },
+            report1909Dispatcher = Report1909Dispatcher { _, _ -> dispatchResultProvider() },
             ioDispatcher = testDispatcher,
             computeDispatcher = testDispatcher,
         )

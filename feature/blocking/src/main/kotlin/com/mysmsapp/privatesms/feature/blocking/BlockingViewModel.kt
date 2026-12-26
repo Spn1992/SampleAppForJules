@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.telephony.SubscriptionManager
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
@@ -22,6 +23,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.inject.Inject
 
@@ -98,20 +102,41 @@ sealed interface QuarantinedContentState {
 data class Report1909Draft(
     val senderAddress: String,
     val messageExcerpt: String,
+    val incidentTimestampEpochMillis: Long = System.currentTimeMillis(),
+    val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
 ) {
     val isValid: Boolean
         get() = senderAddress.isNotBlank() && messageExcerpt.isNotBlank()
 
     fun buildComplaintPayload(): String {
-        val cleanExcerpt = messageExcerpt.trim().take(120)
-        val cleanSender = senderAddress.trim()
-        return buildString {
-            append(cleanExcerpt.ifEmpty { "Unsolicited commercial communication" })
-            if (cleanSender.isNotEmpty()) {
-                append(", ")
-                append(cleanSender)
-            }
-        }
+        val cleanExcerpt =
+            sanitizeField(messageExcerpt)
+                .take(MAX_EXCERPT_LENGTH)
+                .trimEnd()
+                .ifEmpty { DEFAULT_EXCERPT }
+        val cleanSender = sanitizeField(senderAddress)
+        val formattedDate =
+            Instant
+                .ofEpochMilli(incidentTimestampEpochMillis)
+                .atZone(TRAI_1909_ZONE_ID)
+                .format(TRAI_1909_DATE_FORMATTER)
+        return "$cleanExcerpt, $cleanSender, $formattedDate"
+    }
+
+    companion object {
+        private const val MAX_EXCERPT_LENGTH = 120
+        private const val DEFAULT_EXCERPT = "Unsolicited commercial communication"
+        private val TRAI_1909_ZONE_ID: ZoneId = ZoneId.of("Asia/Kolkata")
+        private val TRAI_1909_DATE_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("dd/MM/yy", Locale.ROOT)
+        private val FORBIDDEN_CHARS_REGEX = Regex("[,\\r\\n]")
+        private val REPEATED_SPACES_REGEX = Regex("\\s+")
+
+        private fun sanitizeField(raw: String): String =
+            raw
+                .replace(FORBIDDEN_CHARS_REGEX, " ")
+                .replace(REPEATED_SPACES_REGEX, " ")
+                .trim()
     }
 }
 
@@ -235,7 +260,7 @@ data class BlockingUiState(
 }
 
 @HiltViewModel
-@Suppress("TooManyFunctions", "LargeClass")
+@Suppress("LongParameterList", "TooManyFunctions", "LargeClass")
 class BlockingViewModel(
     private val repository: BlockingRepository,
     private val report1909Dispatcher: Report1909Dispatcher,
@@ -243,6 +268,7 @@ class BlockingViewModel(
     private val previewDebounceMillis: Long = DEFAULT_PREVIEW_DEBOUNCE_MILLIS,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val quarantineSearchDebounceMillis: Long = DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS,
+    private val nowMillisProvider: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -255,6 +281,7 @@ class BlockingViewModel(
         previewDebounceMillis = DEFAULT_PREVIEW_DEBOUNCE_MILLIS,
         computeDispatcher = Dispatchers.Default,
         quarantineSearchDebounceMillis = DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS,
+        nowMillisProvider = System::currentTimeMillis,
     )
 
     private val _uiState = MutableStateFlow(BlockingUiState())
@@ -680,6 +707,8 @@ class BlockingViewModel(
         sender: String?,
         reportBody: String?,
         openReport: Boolean,
+        incidentTimestampEpochMillis: Long? = null,
+        subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     ) {
         val cleanSender = sender?.trim().orEmpty()
         val cleanBody = reportBody?.trim().orEmpty()
@@ -688,6 +717,8 @@ class BlockingViewModel(
                 Report1909Draft(
                     senderAddress = cleanSender,
                     messageExcerpt = cleanBody,
+                    incidentTimestampEpochMillis = incidentTimestampEpochMillis?.takeIf { it > 0L } ?: nowMillisProvider(),
+                    subscriptionId = subscriptionId.takeIf { it >= 0 } ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID,
                 )
             _uiState.update {
                 it.copy(
@@ -1454,10 +1485,13 @@ class BlockingViewModel(
     }
 
     fun reportQuarantinedMessageTo1909(item: QuarantinedMessageItem) {
+        val resolvedSubId = repository.resolveSubscriptionIdForSimSlot(item.simSlot)
         val initialDraft =
             Report1909Draft(
                 senderAddress = item.senderAddress,
                 messageExcerpt = item.body,
+                incidentTimestampEpochMillis = item.timestampEpochMillis.takeIf { it > 0L } ?: nowMillisProvider(),
+                subscriptionId = resolvedSubId,
             )
         _uiState.update {
             it.copy(
@@ -1941,11 +1975,15 @@ class BlockingViewModel(
     fun openReport1909Dialog(
         senderAddress: String = "",
         messageExcerpt: String = "",
+        incidentTimestampEpochMillis: Long? = null,
+        subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     ) {
         val initialDraft =
             Report1909Draft(
                 senderAddress = senderAddress,
                 messageExcerpt = messageExcerpt,
+                incidentTimestampEpochMillis = incidentTimestampEpochMillis?.takeIf { it > 0L } ?: nowMillisProvider(),
+                subscriptionId = subscriptionId.takeIf { it >= 0 } ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID,
             )
         _uiState.update {
             it.copy(
@@ -2027,7 +2065,10 @@ class BlockingViewModel(
         viewModelScope.launch {
             val result =
                 withContext(ioDispatcher) {
-                    report1909Dispatcher.queueReportSms(payload)
+                    report1909Dispatcher.queueReportSms(
+                        payload = payload,
+                        subId = draft.subscriptionId,
+                    )
                 }
             runCatching {
                 withContext(ioDispatcher) {

@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.provider.Telephony
+import android.telephony.SubscriptionManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -347,11 +348,15 @@ object AppRoutes {
         sender: String? = null,
         reportBody: String? = null,
         openReport: Boolean = false,
+        incidentTimestampEpochMillis: Long? = null,
+        subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     ): BlockingDestination =
         BlockingDestination(
             sender = sender.orEmpty(),
             reportBody = reportBody.orEmpty(),
             openReport = openReport,
+            incidentTimestampEpochMillis = incidentTimestampEpochMillis?.takeIf { it > 0L } ?: 0L,
+            subscriptionId = subscriptionId,
         )
 
     fun composeRouteWithAttachments(
@@ -1067,6 +1072,8 @@ class MainActivity : FragmentActivity() {
                                     sender = handoff.sender,
                                     reportBody = handoff.reportBody,
                                     openReport = handoff.openReport,
+                                    incidentTimestampEpochMillis = handoff.incidentTimestampEpochMillis,
+                                    subscriptionId = handoff.subscriptionId,
                                 ),
                             ) {
                                 launchSingleTop = true
@@ -2466,12 +2473,20 @@ class MainActivity : FragmentActivity() {
                                                         launchSingleTop = true
                                                     }
                                                 },
-                                                onOpenBlocking = { targetSender, reportBody, openReport ->
+                                                onOpenBlocking = {
+                                                    targetSender,
+                                                    reportBody,
+                                                    openReport,
+                                                    incidentTimestampEpochMillis,
+                                                    subscriptionId,
+                                                    ->
                                                     navController.navigate(
                                                         AppRoutes.blockingRoute(
                                                             sender = targetSender,
                                                             reportBody = reportBody,
                                                             openReport = openReport,
+                                                            incidentTimestampEpochMillis = incidentTimestampEpochMillis,
+                                                            subscriptionId = subscriptionId,
                                                         ),
                                                     ) {
                                                         launchSingleTop = true
@@ -2549,6 +2564,9 @@ class MainActivity : FragmentActivity() {
                                         initialSender = initialSender,
                                         initialReportBody = initialReportBody,
                                         openReportOnLaunch = openReport,
+                                        initialIncidentTimestampEpochMillis =
+                                            route.incidentTimestampEpochMillis.takeIf { it > 0L },
+                                        initialSubscriptionId = route.subscriptionId,
                                         onBackClick = { navController.popBackStack() },
                                     )
                                 }

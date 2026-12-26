@@ -451,7 +451,7 @@ class BubbleConversationActivityTest {
             isVaultPinConfigured = { false },
             onHandoffVaultPinSetup = {},
             onHandoffForward = { _, _ -> },
-            onHandoffBlocking = { _, _, _ -> },
+            onHandoffBlocking = { _, _, _, _, _ -> },
             onHandoffScheduler = {},
             onHandoffMessageParticipant = {},
             onOpenSystemNotificationSettings = {},

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms
 
 import android.content.Context
 import android.content.Intent
+import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import java.security.SecureRandom
@@ -12,6 +13,8 @@ internal data class PendingBlockingHandoff(
     val sender: String,
     val reportBody: String? = null,
     val openReport: Boolean = false,
+    val incidentTimestampEpochMillis: Long? = null,
+    val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
 )
 
 internal data class PendingVaultLockPinSetupHandoff(
@@ -125,6 +128,8 @@ internal object BubbleMainActivityHandoff {
     const val EXTRA_BLOCKING_SENDER = "com.mysmsapp.privatesms.extra.BLOCKING_SENDER"
     const val EXTRA_BLOCKING_REPORT_BODY = "com.mysmsapp.privatesms.extra.BLOCKING_REPORT_BODY"
     const val EXTRA_BLOCKING_OPEN_REPORT = "com.mysmsapp.privatesms.extra.BLOCKING_OPEN_REPORT"
+    const val EXTRA_BLOCKING_INCIDENT_TIMESTAMP = "com.mysmsapp.privatesms.extra.BLOCKING_INCIDENT_TIMESTAMP"
+    const val EXTRA_BLOCKING_SUBSCRIPTION_ID = "com.mysmsapp.privatesms.extra.BLOCKING_SUBSCRIPTION_ID"
 
     const val EXTRA_OPEN_VAULT_LOCK_PIN_SETUP = "com.mysmsapp.privatesms.extra.OPEN_VAULT_LOCK_PIN_SETUP"
     const val EXTRA_VAULT_LOCK_SENDER = "com.mysmsapp.privatesms.extra.VAULT_LOCK_SENDER"
@@ -189,11 +194,14 @@ internal object BubbleMainActivityHandoff {
             )
         }
 
+    @Suppress("LongParameterList")
     fun createBlockingIntent(
         context: Context,
         sender: String,
         reportBody: String? = null,
         openReport: Boolean = false,
+        incidentTimestampEpochMillis: Long? = null,
+        subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     ): Intent =
         Intent(context, MainActivity::class.java).apply {
             flags = HANDOFF_FLAGS
@@ -203,6 +211,12 @@ internal object BubbleMainActivityHandoff {
                 putExtra(EXTRA_BLOCKING_REPORT_BODY, reportBody)
             }
             putExtra(EXTRA_BLOCKING_OPEN_REPORT, openReport)
+            if (incidentTimestampEpochMillis != null && incidentTimestampEpochMillis > 0L) {
+                putExtra(EXTRA_BLOCKING_INCIDENT_TIMESTAMP, incidentTimestampEpochMillis)
+            }
+            if (subscriptionId >= 0) {
+                putExtra(EXTRA_BLOCKING_SUBSCRIPTION_ID, subscriptionId)
+            }
             putExtra(EXTRA_HANDOFF_TOKEN, tokenStore.issue(HandoffTokenKind.BLOCKING))
         }
 
@@ -228,10 +242,16 @@ internal object BubbleMainActivityHandoff {
         val sender = source.getStringExtra(EXTRA_BLOCKING_SENDER)?.trim().orEmpty()
         val reportBody = source.getStringExtra(EXTRA_BLOCKING_REPORT_BODY)?.takeIf { it.isNotBlank() }
         val openReport = source.getBooleanExtra(EXTRA_BLOCKING_OPEN_REPORT, false)
+        val incidentTimestampEpochMillis =
+            source.getLongExtra(EXTRA_BLOCKING_INCIDENT_TIMESTAMP, 0L).takeIf { it > 0L }
+        val subscriptionId =
+            source.getIntExtra(EXTRA_BLOCKING_SUBSCRIPTION_ID, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
         return PendingBlockingHandoff(
             sender = sender,
             reportBody = reportBody,
             openReport = openReport,
+            incidentTimestampEpochMillis = incidentTimestampEpochMillis,
+            subscriptionId = subscriptionId,
         )
     }
 
@@ -240,6 +260,8 @@ internal object BubbleMainActivityHandoff {
         target?.removeExtra(EXTRA_BLOCKING_SENDER)
         target?.removeExtra(EXTRA_BLOCKING_REPORT_BODY)
         target?.removeExtra(EXTRA_BLOCKING_OPEN_REPORT)
+        target?.removeExtra(EXTRA_BLOCKING_INCIDENT_TIMESTAMP)
+        target?.removeExtra(EXTRA_BLOCKING_SUBSCRIPTION_ID)
         target?.removeExtra(EXTRA_HANDOFF_TOKEN)
     }
 

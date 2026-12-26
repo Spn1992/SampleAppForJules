@@ -260,7 +260,7 @@ interface PassbookDao {
 
     @Query(
         """
-        SELECT smsId, senderAddress, previewBody, timestampEpochMillis, category
+        SELECT smsId, senderAddress, previewBody, timestampEpochMillis, category, simSlot
         FROM sms_message_meta
         WHERE smsId NOT IN (
             SELECT CASE protocol
@@ -1210,6 +1210,7 @@ data class QuarantineCandidateMessageProjection(
     val previewBody: String,
     val timestampEpochMillis: Long,
     val category: String,
+    val simSlot: Int = 0,
 )
 
 data class FinancialTransactionSmsIdPairProjection(

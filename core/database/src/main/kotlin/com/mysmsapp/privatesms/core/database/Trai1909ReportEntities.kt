@@ -106,6 +106,19 @@ interface Trai1909ReportDao {
         acknowledgedAtEpochMillis: Long,
     ): Int
 
+    @Query(
+        "UPDATE trai_1909_reports " +
+            "SET status = 'FAILED', " +
+            "failure_reason = :failureReason, " +
+            "updated_at_epoch_millis = :updatedAtEpochMillis " +
+            "WHERE report_id = :reportId AND status = 'QUEUED'",
+    )
+    suspend fun markFailed(
+        reportId: String,
+        failureReason: String,
+        updatedAtEpochMillis: Long,
+    ): Int
+
     @Query("DELETE FROM trai_1909_reports WHERE report_id = :reportId")
     suspend fun deleteById(reportId: String): Int
 

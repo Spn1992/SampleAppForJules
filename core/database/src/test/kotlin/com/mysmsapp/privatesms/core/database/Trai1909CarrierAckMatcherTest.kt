@@ -162,4 +162,139 @@ class Trai1909CarrierAckMatcherTest {
                 db.close()
             }
         }
+
+    @Test
+    fun `parseCarrierReply returns Rejected with matched reason and mentioned senders for all rejection phrases`() {
+        val phrases =
+            listOf(
+                "invalid format",
+                "incorrect format",
+                "wrong format",
+                "unable to register",
+                "could not be registered",
+                "could not register",
+                "not registered",
+                "failed to register",
+                "complaint rejected",
+                "request rejected",
+                "cannot be registered",
+            )
+
+        for (phrase in phrases) {
+            val reply =
+                Trai1909CarrierAckParser.parseCarrierReply(
+                    "Dear customer, your complaint against VM-SPAMCO-P ($phrase). Please retry.",
+                )
+            assertTrue("Expected Rejected for phrase '$phrase', got $reply", reply is ParsedTrai1909CarrierReply.Rejected)
+            val rejected = reply as ParsedTrai1909CarrierReply.Rejected
+            assertTrue(
+                "Expected rejectionReason '${rejected.rejectionReason}' to contain '$phrase'",
+                rejected.rejectionReason.lowercase().contains(phrase),
+            )
+            assertTrue("VM-SPAMCO-P" in rejected.mentionedNormalizedSenders)
+        }
+    }
+
+    @Test
+    fun `matchAndAcknowledge transitions sender-matched QUEUED report to FAILED on rejection`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val dao = db.trai1909ReportDao()
+                dao.upsertAll(
+                    listOf(
+                        Trai1909ReportEntity(
+                            reportId = "rep-sender-match",
+                            senderAddress = "VM-LOANSP-P",
+                            normalizedSender = "VM-LOANSP-P",
+                            complaintExcerpt = "Instant loan spam",
+                            dispatchedPayload = "Instant loan spam, VM-LOANSP-P, 25/12/26",
+                            status = Trai1909ReportStatus.QUEUED.name,
+                            createdAtEpochMillis = 100_000L,
+                            updatedAtEpochMillis = 100_000L,
+                        ),
+                        Trai1909ReportEntity(
+                            reportId = "rep-other",
+                            senderAddress = "9876543210",
+                            normalizedSender = "+919876543210",
+                            complaintExcerpt = "Other spam",
+                            dispatchedPayload = "Other spam, 9876543210, 25/12/26",
+                            status = Trai1909ReportStatus.QUEUED.name,
+                            createdAtEpochMillis = 200_000L,
+                            updatedAtEpochMillis = 200_000L,
+                        ),
+                    ),
+                )
+
+                val senderRejection =
+                    Trai1909CarrierAckMatcher.matchAndAcknowledge(
+                        dao = dao,
+                        senderAddress = "1909",
+                        body = "Complaint rejected for VM-LOANSP-P due to incorrect format.",
+                        receivedAtEpochMillis = 250_000L,
+                    )
+                assertNotNull(senderRejection)
+                assertEquals("rep-sender-match", senderRejection?.reportId)
+                assertEquals(Trai1909ReportStatus.FAILED, senderRejection?.status)
+                assertFalse(senderRejection?.failureReason.isNullOrBlank())
+
+                val failedRow = dao.getById("rep-sender-match")
+                assertEquals(Trai1909ReportStatus.FAILED.name, failedRow?.status)
+                assertFalse(failedRow?.failureReason.isNullOrBlank())
+                assertEquals(250_000L, failedRow?.updatedAtEpochMillis)
+                assertEquals(Trai1909ReportStatus.QUEUED.name, dao.getById("rep-other")?.status)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `matchAndAcknowledge falls back on generic rejection and ignores conflicting senders`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val dao = db.trai1909ReportDao()
+                dao.upsert(
+                    Trai1909ReportEntity(
+                        reportId = "rep-other",
+                        senderAddress = "9876543210",
+                        normalizedSender = "+919876543210",
+                        complaintExcerpt = "Other spam",
+                        dispatchedPayload = "Other spam, 9876543210, 25/12/26",
+                        status = Trai1909ReportStatus.QUEUED.name,
+                        createdAtEpochMillis = 200_000L,
+                        updatedAtEpochMillis = 200_000L,
+                    ),
+                )
+
+                val conflictingRejection =
+                    Trai1909CarrierAckMatcher.matchAndAcknowledge(
+                        dao = dao,
+                        senderAddress = "VM-1909",
+                        body = "Unable to register complaint against AD-UNKNOWN-P.",
+                        receivedAtEpochMillis = 260_000L,
+                    )
+                assertNull(conflictingRejection)
+                assertEquals(Trai1909ReportStatus.QUEUED.name, dao.getById("rep-other")?.status)
+
+                val genericRejection =
+                    Trai1909CarrierAckMatcher.matchAndAcknowledge(
+                        dao = dao,
+                        senderAddress = "1909",
+                        body = "Invalid format. Please send SMS as <description>, <sender>, <dd/mm/yy> to 1909.",
+                        receivedAtEpochMillis = 270_000L,
+                    )
+                assertNotNull(genericRejection)
+                assertEquals("rep-other", genericRejection?.reportId)
+                assertEquals(Trai1909ReportStatus.FAILED, genericRejection?.status)
+                val updatedOther = dao.getById("rep-other")
+                assertEquals(Trai1909ReportStatus.FAILED.name, updatedOther?.status)
+                assertFalse(updatedOther?.failureReason.isNullOrBlank())
+                assertEquals(270_000L, updatedOther?.updatedAtEpochMillis)
+            } finally {
+                db.close()
+            }
+        }
 }

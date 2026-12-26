@@ -456,7 +456,7 @@ class WaveN28QuarantineReconcileDeleteTest {
                         computeDispatcher = dispatcher,
                         recordedReconciledUris = reconciledUris,
                     )
-                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+                viewModel = BlockingViewModel(repository, { _, _ -> Report1909DispatchResult.Queued }, dispatcher)
 
                 withTimeout(5_000L) {
                     viewModel.uiState.first { state ->
@@ -517,7 +517,7 @@ class WaveN28QuarantineReconcileDeleteTest {
                     body = "Orphaned local spam",
                 )
                 val repository = createRepository(providerGateway = gateway, computeDispatcher = dispatcher)
-                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+                viewModel = BlockingViewModel(repository, { _, _ -> Report1909DispatchResult.Queued }, dispatcher)
 
                 withTimeout(5_000L) {
                     viewModel.uiState.first { state ->
@@ -574,7 +574,7 @@ class WaveN28QuarantineReconcileDeleteTest {
                     body = "Cannot reconcile without SMS permission",
                 )
                 val repository = createRepository(providerGateway = gateway, computeDispatcher = dispatcher)
-                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+                viewModel = BlockingViewModel(repository, { _, _ -> Report1909DispatchResult.Queued }, dispatcher)
 
                 val item =
                     withTimeout(5_000L) {

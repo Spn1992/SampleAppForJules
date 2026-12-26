@@ -258,7 +258,7 @@ class WaveT2UnknownSenderQuarantineTest {
             val viewModel =
                 BlockingViewModel(
                     repository = repository,
-                    report1909Dispatcher = Report1909Dispatcher { Report1909DispatchResult.Queued },
+                    report1909Dispatcher = Report1909Dispatcher { _, _ -> Report1909DispatchResult.Queued },
                     ioDispatcher = testDispatcher,
                 )
             try {

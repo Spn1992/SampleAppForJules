@@ -336,7 +336,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                         stateMachine = createStateMachine(providerGateway),
                         computeDispatcher = dispatcher,
                     )
-                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+                viewModel = BlockingViewModel(repository, { _, _ -> Report1909DispatchResult.Queued }, dispatcher)
                 assertEquals(1, database.vaultTrashDao().searchProviderBackedMessages("uniquetoken42").size)
 
                 val item = awaitSingleQuarantinedItem(viewModel)
@@ -391,7 +391,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                         stateMachine = createStateMachine(providerGateway),
                         computeDispatcher = dispatcher,
                     )
-                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+                viewModel = BlockingViewModel(repository, { _, _ -> Report1909DispatchResult.Queued }, dispatcher)
 
                 val item = awaitSingleQuarantinedItem(viewModel)
                 viewModel.requestDeleteQuarantinedMessage(item)
@@ -452,7 +452,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                     ),
                 )
                 val repository = createRepository(computeDispatcher = dispatcher)
-                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+                viewModel = BlockingViewModel(repository, { _, _ -> Report1909DispatchResult.Queued }, dispatcher)
 
                 val item =
                     withTimeout(5_000L) {
@@ -544,7 +544,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                         stateMachine = createStateMachine(providerGateway),
                         computeDispatcher = dispatcher,
                     )
-                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+                viewModel = BlockingViewModel(repository, { _, _ -> Report1909DispatchResult.Queued }, dispatcher)
 
                 val item =
                     withTimeout(5_000L) {
@@ -595,7 +595,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                 viewModel =
                     BlockingViewModel(
                         repository = repository,
-                        report1909Dispatcher = { Report1909DispatchResult.Failed("SIM not ready") },
+                        report1909Dispatcher = { _, _ -> Report1909DispatchResult.Failed("SIM not ready") },
                         ioDispatcher = dispatcher,
                     )
 
@@ -653,7 +653,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                 viewModel =
                     BlockingViewModel(
                         createRepository(computeDispatcher = dispatcher),
-                        { Report1909DispatchResult.Queued },
+                        { _, _ -> Report1909DispatchResult.Queued },
                         dispatcher,
                     )
                 viewModel.selectTab(BlockingTab.QUARANTINED)
