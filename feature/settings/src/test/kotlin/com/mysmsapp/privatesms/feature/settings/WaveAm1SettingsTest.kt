@@ -621,6 +621,8 @@ private class WaveAm1InMemoryKeywordSortingRuleDao : KeywordSortingRuleDao {
 
     override fun observeAll(): Flow<List<KeywordSortingRuleEntity>> = rules.map { it.sortedRules() }
 
+    override fun observeEnabled(): Flow<List<KeywordSortingRuleEntity>> = rules.map { it.sortedRules().filter { rule -> rule.isEnabled } }
+
     override suspend fun getAllSnapshot(): List<KeywordSortingRuleEntity> = rules.value.sortedRules()
 
     override suspend fun getEnabledSnapshot(): List<KeywordSortingRuleEntity> = rules.value.sortedRules().filter { it.isEnabled }

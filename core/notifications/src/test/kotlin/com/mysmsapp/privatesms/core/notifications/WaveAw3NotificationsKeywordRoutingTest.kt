@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
@@ -19,13 +21,17 @@ import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.intelligence.rules.CompiledKeywordRuleMatcher
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -33,12 +39,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class WaveAw3NotificationsKeywordRoutingTest {
     private lateinit var context: Context
     private lateinit var db: PrivateSmsDatabase
+    private lateinit var privacyFilter: MessageNotificationPrivacyFilter
+    private lateinit var routingStores: NotificationRoutingStores
     private lateinit var dispatcher: AndroidSmsNotificationDispatcher
 
     @Before
@@ -52,13 +61,13 @@ class WaveAw3NotificationsKeywordRoutingTest {
                 .setQueryExecutor(Runnable::run)
                 .setTransactionExecutor(Runnable::run)
                 .build()
-        val privacyFilter =
+        privacyFilter =
             MessageNotificationPrivacyFilter(
                 dao = db.vaultTrashDao(),
                 threadTriageStateDao = db.threadTriageStateDao(),
                 blockRuleDao = db.blockRuleDao(),
             )
-        val routingStores =
+        routingStores =
             NotificationRoutingStores(
                 appMetadataDao = db.appMetadataDao(),
                 scopedMoveRuleDao = db.scopedMoveRuleDao(),
@@ -76,6 +85,7 @@ class WaveAw3NotificationsKeywordRoutingTest {
 
     @After
     fun tearDown() {
+        routingStores.clearKeywordRuleMatcherCache()
         db.close()
     }
 
@@ -444,6 +454,223 @@ class WaveAw3NotificationsKeywordRoutingTest {
             )
             assertEquals(NotificationChannelRouter.CHANNEL_TRANSACTIONS, notificationForThread(836L, "AD-ACMEBK-S").channelId)
         }
+
+    @Test
+    fun `repeated incoming SMS dispatches reuse cached keyword matcher with a single initial DB read`() =
+        runBlocking {
+            db.keywordSortingRuleDao().upsert(keywordRule("kw-cache", "invoice", SmsCategory.TRANSACTIONS))
+            val countingDao = CountingKeywordSortingRuleDao(db.keywordSortingRuleDao())
+            val cachedStores = NotificationRoutingStores(keywordSortingRuleDao = countingDao)
+            val cachedDispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    routingStores = cachedStores,
+                )
+            try {
+                // Lazy initialization: constructor must not query or observe the DAO
+                assertEquals(0, countingDao.getEnabledSnapshotCalls.get())
+                assertEquals(0, countingDao.observeEnabledCalls.get())
+
+                repeat(4) { index ->
+                    cachedDispatcher.notifyIncomingSms(
+                        messageUri = Uri.parse("content://sms/inbox/${8301 + index}"),
+                        sender = "+91980000${8301 + index}",
+                        body = "Monthly invoice #$index is ready",
+                        threadId = 840L + index,
+                        senderDisplayName = "Billing",
+                        category = SmsCategory.PERSONAL,
+                    )
+                    assertEquals(
+                        NotificationChannelRouter.CHANNEL_TRANSACTIONS,
+                        notificationForThread(840L + index, "+91980000${8301 + index}").channelId,
+                    )
+                }
+
+                assertEquals(1, countingDao.getEnabledSnapshotCalls.get())
+                assertEquals(1, countingDao.observeEnabledCalls.get())
+                assertSame(
+                    cachedStores.compiledKeywordRuleMatcherOrNull(),
+                    cachedStores.compiledKeywordRuleMatcherOrNull(),
+                )
+            } finally {
+                cachedStores.clearKeywordRuleMatcherCache()
+            }
+        }
+
+    @Test
+    fun `rule upserts and enable toggles refresh cached keyword matcher reactively`() =
+        runBlocking {
+            val countingDao = CountingKeywordSortingRuleDao(db.keywordSortingRuleDao())
+            val cachedStores = NotificationRoutingStores(keywordSortingRuleDao = countingDao)
+            val cachedDispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    routingStores = cachedStores,
+                )
+            try {
+                // Warm cache while empty
+                cachedDispatcher.notifyIncomingSms(
+                    messageUri = Uri.parse("content://sms/inbox/8311"),
+                    sender = "+919800008311",
+                    body = "Weekly newsletter digest for Sunday",
+                    threadId = 851L,
+                    senderDisplayName = "Updates",
+                    category = SmsCategory.PERSONAL,
+                )
+                assertEquals(NotificationChannelRouter.CHANNEL_PERSONAL, notificationForThread(851L, "+919800008311").channelId)
+
+                // Upsert enabled rule and await reactive refresh
+                db.keywordSortingRuleDao().upsert(keywordRule("kw-newsletter", "newsletter", SmsCategory.PROMOTIONS))
+                awaitCondition { cachedStores.compiledKeywordRuleMatcherOrNull()?.findFirstMatch("newsletter") != null }
+                cachedDispatcher.notifyIncomingSms(
+                    messageUri = Uri.parse("content://sms/inbox/8312"),
+                    sender = "+919800008312",
+                    body = "Weekly newsletter digest for Sunday",
+                    threadId = 852L,
+                    senderDisplayName = "Updates",
+                    category = SmsCategory.PERSONAL,
+                )
+                assertEquals(NotificationChannelRouter.CHANNEL_PROMOTIONS, notificationForThread(852L, "+919800008312").channelId)
+
+                // Disable rule and await reactive refresh
+                db.keywordSortingRuleDao().setEnabled("kw-newsletter", isEnabled = false, updatedAtEpochMs = 2_000L)
+                awaitCondition { cachedStores.compiledKeywordRuleMatcherOrNull()?.isEmpty == true }
+                cachedDispatcher.notifyIncomingSms(
+                    messageUri = Uri.parse("content://sms/inbox/8313"),
+                    sender = "+919800008313",
+                    body = "Weekly newsletter digest for Sunday",
+                    threadId = 853L,
+                    senderDisplayName = "Updates",
+                    category = SmsCategory.PERSONAL,
+                )
+                assertEquals(NotificationChannelRouter.CHANNEL_PERSONAL, notificationForThread(853L, "+919800008313").channelId)
+                assertEquals(1, countingDao.getEnabledSnapshotCalls.get())
+            } finally {
+                cachedStores.clearKeywordRuleMatcherCache()
+            }
+        }
+
+    @Test
+    fun `data erasure clears cached keyword matcher and resets observation`() =
+        runBlocking {
+            db.keywordSortingRuleDao().upsert(keywordRule("kw-erase", "receipt", SmsCategory.TRANSACTIONS))
+            val countingDao = CountingKeywordSortingRuleDao(db.keywordSortingRuleDao())
+            val cachedStores = NotificationRoutingStores(keywordSortingRuleDao = countingDao)
+            val cachedDispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    routingStores = cachedStores,
+                )
+            try {
+                cachedDispatcher.notifyIncomingSms(
+                    messageUri = Uri.parse("content://sms/inbox/8321"),
+                    sender = "+919800008321",
+                    body = "Payment receipt attached",
+                    threadId = 861L,
+                    senderDisplayName = "Store",
+                    category = SmsCategory.PERSONAL,
+                )
+                assertEquals(NotificationChannelRouter.CHANNEL_TRANSACTIONS, notificationForThread(861L, "+919800008321").channelId)
+                assertEquals(1, countingDao.getEnabledSnapshotCalls.get())
+                assertEquals(1, countingDao.observeEnabledCalls.get())
+
+                db.keywordSortingRuleDao().clearAll()
+                DatabaseDataErasureNotifier.notifyAllAppDataErased()
+
+                cachedDispatcher.notifyIncomingSms(
+                    messageUri = Uri.parse("content://sms/inbox/8322"),
+                    sender = "+919800008322",
+                    body = "Payment receipt attached",
+                    threadId = 862L,
+                    senderDisplayName = "Store",
+                    category = SmsCategory.PERSONAL,
+                )
+                assertEquals(NotificationChannelRouter.CHANNEL_PERSONAL, notificationForThread(862L, "+919800008322").channelId)
+                assertEquals(2, countingDao.getEnabledSnapshotCalls.get())
+                assertEquals(2, countingDao.observeEnabledCalls.get())
+            } finally {
+                cachedStores.clearKeywordRuleMatcherCache()
+            }
+        }
+
+    @Test
+    fun `empty enabled rule sets are cached without repeated DB queries and errors recover cleanly`() =
+        runBlocking {
+            val countingDao = CountingKeywordSortingRuleDao(db.keywordSortingRuleDao())
+            val cachedStores = NotificationRoutingStores(keywordSortingRuleDao = countingDao)
+            val cachedDispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    routingStores = cachedStores,
+                )
+            try {
+                countingDao.failNextGetEnabledSnapshot = true
+                assertNull(cachedStores.compiledKeywordRuleMatcherOrNull())
+                assertEquals(1, countingDao.getEnabledSnapshotCalls.get())
+                assertEquals(0, countingDao.observeEnabledCalls.get())
+
+                repeat(3) { index ->
+                    cachedDispatcher.notifyIncomingSms(
+                        messageUri = Uri.parse("content://sms/inbox/${8331 + index}"),
+                        sender = "+91980000${8331 + index}",
+                        body = "Hello there #$index",
+                        threadId = 870L + index,
+                        senderDisplayName = "Friend",
+                        category = SmsCategory.PERSONAL,
+                    )
+                    assertEquals(
+                        NotificationChannelRouter.CHANNEL_PERSONAL,
+                        notificationForThread(870L + index, "+91980000${8331 + index}").channelId,
+                    )
+                }
+
+                assertEquals(2, countingDao.getEnabledSnapshotCalls.get())
+                assertEquals(1, countingDao.observeEnabledCalls.get())
+                assertSame(CompiledKeywordRuleMatcher.EMPTY, cachedStores.compiledKeywordRuleMatcherOrNull())
+            } finally {
+                cachedStores.clearKeywordRuleMatcherCache()
+            }
+        }
+}
+
+private class CountingKeywordSortingRuleDao(
+    private val delegate: KeywordSortingRuleDao,
+) : KeywordSortingRuleDao by delegate {
+    val getEnabledSnapshotCalls = AtomicInteger(0)
+    val observeEnabledCalls = AtomicInteger(0)
+
+    @Volatile
+    var failNextGetEnabledSnapshot: Boolean = false
+
+    override suspend fun getEnabledSnapshot(): List<KeywordSortingRuleEntity> {
+        getEnabledSnapshotCalls.incrementAndGet()
+        if (failNextGetEnabledSnapshot) {
+            failNextGetEnabledSnapshot = false
+            throw IllegalStateException("Simulated SQLCipher read failure")
+        }
+        return delegate.getEnabledSnapshot()
+    }
+
+    override fun observeEnabled(): Flow<List<KeywordSortingRuleEntity>> {
+        observeEnabledCalls.incrementAndGet()
+        return delegate.observeEnabled()
+    }
+}
+
+private suspend fun awaitCondition(
+    timeoutMs: Long = 2_000L,
+    predicate: suspend () -> Boolean,
+) {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while (System.currentTimeMillis() < deadline) {
+        if (predicate()) return
+        delay(10L)
+    }
+    assertTrue("Condition was not met within ${timeoutMs}ms", predicate())
 }
 
 private fun allNonOtpScopedRule(
