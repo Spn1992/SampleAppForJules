@@ -19,6 +19,10 @@ fun interface CellularRoamingChecker {
 class SystemCellularRoamingChecker internal constructor(
     private val context: Context,
     private val perSubRoamingQuery: ((TelephonyManager, Int) -> Boolean)? = null,
+    private val defaultSmsSubIdProvider: () -> Int = {
+        runCatching { SubscriptionManager.getDefaultSmsSubscriptionId() }
+            .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+    },
 ) : CellularRoamingChecker {
     @Inject
     constructor(
@@ -31,11 +35,20 @@ class SystemCellularRoamingChecker internal constructor(
                 .getOrNull()
                 ?: return false
 
-        if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && subId > 0) {
+        val targetSubId =
+            if (isValidSubscriptionId(subId)) {
+                subId
+            } else {
+                runCatching { defaultSmsSubIdProvider() }
+                    .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                    .takeIf(::isValidSubscriptionId)
+            }
+
+        if (targetSubId != null) {
             val perSubResult =
                 runCatching {
-                    perSubRoamingQuery?.invoke(defaultManager, subId)
-                        ?: defaultManager.createForSubscriptionId(subId).isNetworkRoaming
+                    perSubRoamingQuery?.invoke(defaultManager, targetSubId)
+                        ?: defaultManager.createForSubscriptionId(targetSubId).isNetworkRoaming
                 }
             if (perSubResult.isSuccess) {
                 return perSubResult.getOrDefault(false)
@@ -44,4 +57,9 @@ class SystemCellularRoamingChecker internal constructor(
 
         return runCatching { defaultManager.isNetworkRoaming }.getOrDefault(false)
     }
+
+    private fun isValidSubscriptionId(subId: Int): Boolean =
+        subId >= 0 &&
+            subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+            subId != SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
 }
