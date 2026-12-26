@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,7 +36,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
@@ -70,6 +74,96 @@ object QuickReplyManagerTestTags {
     fun deleteButton(index: Int): String = "quick_reply_manager_delete_$index"
 }
 
+@Immutable
+data class QuickReplyManagerTags(
+    val emptyState: String? = QuickReplyManagerTestTags.EMPTY_STATE,
+    val addButton: String = QuickReplyManagerTestTags.ADD_BUTTON,
+    val resetButton: String = QuickReplyManagerTestTags.RESET_BUTTON,
+    val dialogInput: String = QuickReplyManagerTestTags.DIALOG_INPUT,
+    val dialogSaveButton: String = QuickReplyManagerTestTags.DIALOG_SAVE_BUTTON,
+    val dialogCancelButton: String = QuickReplyManagerTestTags.DIALOG_CANCEL_BUTTON,
+    val deleteConfirmDialog: String = QuickReplyManagerTestTags.DELETE_CONFIRM_DIALOG,
+    val deleteConfirmButton: String = QuickReplyManagerTestTags.DELETE_CONFIRM_BUTTON,
+    val deleteDismissButton: String = QuickReplyManagerTestTags.DELETE_DISMISS_BUTTON,
+    val resetConfirmDialog: String = QuickReplyManagerTestTags.RESET_CONFIRM_DIALOG,
+    val resetConfirmButton: String = QuickReplyManagerTestTags.RESET_CONFIRM_BUTTON,
+    val resetDismissButton: String = QuickReplyManagerTestTags.RESET_DISMISS_BUTTON,
+    val discardDialog: String = QuickReplyManagerTestTags.DISCARD_DIALOG,
+    val discardConfirmButton: String = QuickReplyManagerTestTags.DISCARD_CONFIRM_BUTTON,
+    val discardKeepButton: String = QuickReplyManagerTestTags.DISCARD_KEEP_BUTTON,
+    val templateRow: ((Int) -> String)? = QuickReplyManagerTestTags::templateRow,
+    val moveUpButton: (Int) -> String = QuickReplyManagerTestTags::moveUpButton,
+    val moveDownButton: (Int) -> String = QuickReplyManagerTestTags::moveDownButton,
+    val editButton: (Int) -> String = QuickReplyManagerTestTags::editButton,
+    val deleteButton: (Int) -> String = QuickReplyManagerTestTags::deleteButton,
+)
+
+@Immutable
+data class QuickReplyManagerCopy(
+    val emptyMessage: String,
+    val addCta: String,
+    val resetCta: String,
+    val addDialogTitle: String,
+    val editDialogTitle: String,
+    val inputLabel: String,
+    val inputPlaceholder: String,
+    val saveCta: String,
+    val cancelCta: String,
+    val emptyError: String,
+    val duplicateError: String,
+    val tooLongError: String,
+    val limitError: String,
+    val deleteConfirmTitle: String,
+    @StringRes val deleteConfirmBodyRes: Int,
+    val deleteConfirmCta: String,
+    val resetConfirmTitle: String,
+    val resetConfirmBody: String,
+    val resetConfirmCta: String,
+    @StringRes val moveUpContentDescriptionRes: Int,
+    @StringRes val moveDownContentDescriptionRes: Int,
+    @StringRes val editContentDescriptionRes: Int,
+    @StringRes val deleteContentDescriptionRes: Int,
+    val discardTitle: String,
+    val discardBody: String,
+    val discardConfirmCta: String,
+    val discardKeepCta: String,
+)
+
+@Composable
+fun defaultQuickReplyManagerCopy(
+    maxTemplateLength: Int = QuickReplyDefaults.MAX_TEMPLATE_LENGTH,
+    maxTemplatesCount: Int = QuickReplyDefaults.MAX_TEMPLATES_COUNT,
+): QuickReplyManagerCopy =
+    QuickReplyManagerCopy(
+        emptyMessage = stringResource(R.string.quick_reply_manager_empty),
+        addCta = stringResource(R.string.quick_reply_manager_add_cta),
+        resetCta = stringResource(R.string.quick_reply_manager_reset_cta),
+        addDialogTitle = stringResource(R.string.quick_reply_manager_add_dialog_title),
+        editDialogTitle = stringResource(R.string.quick_reply_manager_edit_dialog_title),
+        inputLabel = stringResource(R.string.quick_reply_manager_input_label),
+        inputPlaceholder = stringResource(R.string.quick_reply_manager_input_placeholder),
+        saveCta = stringResource(R.string.quick_reply_manager_save_cta),
+        cancelCta = stringResource(R.string.quick_reply_manager_cancel_cta),
+        emptyError = stringResource(R.string.quick_reply_error_empty),
+        duplicateError = stringResource(R.string.quick_reply_error_duplicate),
+        tooLongError = stringResource(R.string.quick_reply_error_too_long, maxTemplateLength),
+        limitError = stringResource(R.string.quick_reply_error_limit, maxTemplatesCount),
+        deleteConfirmTitle = stringResource(R.string.quick_reply_delete_confirm_title),
+        deleteConfirmBodyRes = R.string.quick_reply_delete_confirm_body,
+        deleteConfirmCta = stringResource(R.string.quick_reply_delete_confirm_cta),
+        resetConfirmTitle = stringResource(R.string.quick_reply_reset_confirm_title),
+        resetConfirmBody = stringResource(R.string.quick_reply_reset_confirm_body),
+        resetConfirmCta = stringResource(R.string.quick_reply_reset_confirm_cta),
+        moveUpContentDescriptionRes = R.string.quick_reply_move_up_cd,
+        moveDownContentDescriptionRes = R.string.quick_reply_move_down_cd,
+        editContentDescriptionRes = R.string.quick_reply_edit_cd,
+        deleteContentDescriptionRes = R.string.quick_reply_delete_cd,
+        discardTitle = stringResource(R.string.discard_changes_dialog_title),
+        discardBody = stringResource(R.string.discard_changes_dialog_body),
+        discardConfirmCta = stringResource(R.string.discard_changes_dialog_confirm_cta),
+        discardKeepCta = stringResource(R.string.discard_changes_dialog_keep_cta),
+    )
+
 /**
  * Shared accessible bottom sheet for inline management of quick-reply templates from
  * Conversation and Compose screens.
@@ -92,11 +186,6 @@ fun QuickReplyManagerBottomSheet(
     maxTemplateLength: Int = QuickReplyDefaults.MAX_TEMPLATE_LENGTH,
     maxTemplatesCount: Int = QuickReplyDefaults.MAX_TEMPLATES_COUNT,
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
-    var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
-    var showResetConfirm by remember { mutableStateOf(false) }
-
     MySmsModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
@@ -119,72 +208,136 @@ fun QuickReplyManagerBottomSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            if (templates.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.quick_reply_manager_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag(QuickReplyManagerTestTags.EMPTY_STATE),
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    templates.forEachIndexed { index, template ->
-                        QuickReplyManagerTemplateRow(
-                            template = template,
-                            index = index,
-                            lastIndex = templates.lastIndex,
-                            onMoveUp = { onReorderTemplate(index, index - 1) },
-                            onMoveDown = { onReorderTemplate(index, index + 1) },
-                            onEdit = { editingIndex = index },
-                            onDelete = { pendingDeleteIndex = index },
-                        )
-                        if (index < templates.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        }
+            QuickReplyManagerContent(
+                templates = templates,
+                onAddTemplate = onAddTemplate,
+                onEditTemplate = onEditTemplate,
+                onDeleteTemplate = onDeleteTemplate,
+                onResetToDefaults = onResetToDefaults,
+                onReorderTemplate = onReorderTemplate,
+                maxTemplateLength = maxTemplateLength,
+                maxTemplatesCount = maxTemplatesCount,
+            )
+        }
+    }
+}
+
+/**
+ * Shared accessible content for managing quick-reply templates across bottom sheets
+ * and Settings cards.
+ *
+ * Encapsulates the empty state, template list rows, Add and Reset actions, validation,
+ * and all four modal dialogs (Add, Edit, Delete confirmation, Reset confirmation).
+ */
+@Composable
+@Suppress("LongParameterList")
+fun QuickReplyManagerContent(
+    templates: List<String>,
+    onAddTemplate: (String) -> Unit,
+    onEditTemplate: (index: Int, newText: String) -> Unit,
+    onDeleteTemplate: (index: Int) -> Unit,
+    onResetToDefaults: () -> Unit,
+    modifier: Modifier = Modifier,
+    onReorderTemplate: ((fromIndex: Int, toIndex: Int) -> Unit)? = null,
+    maxTemplateLength: Int = QuickReplyDefaults.MAX_TEMPLATE_LENGTH,
+    maxTemplatesCount: Int = QuickReplyDefaults.MAX_TEMPLATES_COUNT,
+    tags: QuickReplyManagerTags = QuickReplyManagerTags(),
+    copy: QuickReplyManagerCopy =
+        defaultQuickReplyManagerCopy(
+            maxTemplateLength = maxTemplateLength,
+            maxTemplatesCount = maxTemplatesCount,
+        ),
+    templateMaxLines: Int = 3,
+    showRowDividers: Boolean = true,
+    rowContentSpacing: Dp = 4.dp,
+    templateListSpacing: Dp = 8.dp,
+    emptyStateTextStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (templates.isEmpty()) {
+            val emptyModifier =
+                if (tags.emptyState != null) {
+                    Modifier.testTag(tags.emptyState)
+                } else {
+                    Modifier
+                }
+            Text(
+                text = copy.emptyMessage,
+                style = emptyStateTextStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = emptyModifier,
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(templateListSpacing)) {
+                templates.forEachIndexed { index, template ->
+                    QuickReplyManagerTemplateRow(
+                        template = template,
+                        index = index,
+                        lastIndex = templates.lastIndex,
+                        onReorderTemplate = onReorderTemplate,
+                        onEdit = { editingIndex = index },
+                        onDelete = { pendingDeleteIndex = index },
+                        tags = tags,
+                        copy = copy,
+                        templateMaxLines = templateMaxLines,
+                        rowContentSpacing = rowContentSpacing,
+                    )
+                    if (showRowDividers && index < templates.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     }
                 }
             }
+        }
 
-            OutlinedButton(
-                onClick = { showAddDialog = true },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(QuickReplyManagerTestTags.ADD_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = stringResource(R.string.quick_reply_manager_add_cta),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
+        OutlinedButton(
+            onClick = { showAddDialog = true },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(tags.addButton),
+            shape = CircleShape,
+        ) {
+            Text(
+                text = copy.addCta,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
 
-            TextButton(
-                onClick = { showResetConfirm = true },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(QuickReplyManagerTestTags.RESET_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = stringResource(R.string.quick_reply_manager_reset_cta),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
+        TextButton(
+            onClick = { showResetConfirm = true },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(tags.resetButton),
+            shape = CircleShape,
+        ) {
+            Text(
+                text = copy.resetCta,
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
 
     if (showAddDialog) {
         QuickReplyManagerEditorDialog(
-            title = stringResource(R.string.quick_reply_manager_add_dialog_title),
+            title = copy.addDialogTitle,
             initialValue = "",
             existingTemplates = templates,
             editingIndex = null,
             maxTemplateLength = maxTemplateLength,
             maxTemplatesCount = maxTemplatesCount,
+            tags = tags,
+            copy = copy,
             onDismiss = { showAddDialog = false },
             onSave = { cleaned ->
                 onAddTemplate(cleaned)
@@ -196,12 +349,14 @@ fun QuickReplyManagerBottomSheet(
     val editIdx = editingIndex
     if (editIdx != null && editIdx in templates.indices) {
         QuickReplyManagerEditorDialog(
-            title = stringResource(R.string.quick_reply_manager_edit_dialog_title),
+            title = copy.editDialogTitle,
             initialValue = templates[editIdx],
             existingTemplates = templates,
             editingIndex = editIdx,
             maxTemplateLength = maxTemplateLength,
             maxTemplatesCount = maxTemplatesCount,
+            tags = tags,
+            copy = copy,
             onDismiss = { editingIndex = null },
             onSave = { cleaned ->
                 onEditTemplate(editIdx, cleaned)
@@ -213,17 +368,13 @@ fun QuickReplyManagerBottomSheet(
     val deleteIdx = pendingDeleteIndex
     if (deleteIdx != null && deleteIdx in templates.indices) {
         DestructiveActionConfirmDialog(
-            title = stringResource(R.string.quick_reply_delete_confirm_title),
-            impactSummary =
-                stringResource(
-                    R.string.quick_reply_delete_confirm_body,
-                    templates[deleteIdx],
-                ),
-            confirmLabel = stringResource(R.string.quick_reply_delete_confirm_cta),
-            cancelLabel = stringResource(R.string.quick_reply_manager_cancel_cta),
-            dialogTestTag = QuickReplyManagerTestTags.DELETE_CONFIRM_DIALOG,
-            confirmTestTag = QuickReplyManagerTestTags.DELETE_CONFIRM_BUTTON,
-            dismissTestTag = QuickReplyManagerTestTags.DELETE_DISMISS_BUTTON,
+            title = copy.deleteConfirmTitle,
+            impactSummary = stringResource(copy.deleteConfirmBodyRes, templates[deleteIdx]),
+            confirmLabel = copy.deleteConfirmCta,
+            cancelLabel = copy.cancelCta,
+            dialogTestTag = tags.deleteConfirmDialog,
+            confirmTestTag = tags.deleteConfirmButton,
+            dismissTestTag = tags.deleteDismissButton,
             onConfirm = {
                 pendingDeleteIndex = null
                 onDeleteTemplate(deleteIdx)
@@ -234,13 +385,13 @@ fun QuickReplyManagerBottomSheet(
 
     if (showResetConfirm) {
         DestructiveActionConfirmDialog(
-            title = stringResource(R.string.quick_reply_reset_confirm_title),
-            impactSummary = stringResource(R.string.quick_reply_reset_confirm_body),
-            confirmLabel = stringResource(R.string.quick_reply_reset_confirm_cta),
-            cancelLabel = stringResource(R.string.quick_reply_manager_cancel_cta),
-            dialogTestTag = QuickReplyManagerTestTags.RESET_CONFIRM_DIALOG,
-            confirmTestTag = QuickReplyManagerTestTags.RESET_CONFIRM_BUTTON,
-            dismissTestTag = QuickReplyManagerTestTags.RESET_DISMISS_BUTTON,
+            title = copy.resetConfirmTitle,
+            impactSummary = copy.resetConfirmBody,
+            confirmLabel = copy.resetConfirmCta,
+            cancelLabel = copy.cancelCta,
+            dialogTestTag = tags.resetConfirmDialog,
+            confirmTestTag = tags.resetConfirmButton,
+            dismissTestTag = tags.resetDismissButton,
             onConfirm = {
                 showResetConfirm = false
                 onResetToDefaults()
@@ -306,23 +457,31 @@ private fun QuickReplyManagerTemplateRow(
     template: String,
     index: Int,
     lastIndex: Int,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
+    onReorderTemplate: ((fromIndex: Int, toIndex: Int) -> Unit)?,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    tags: QuickReplyManagerTags,
+    copy: QuickReplyManagerCopy,
+    templateMaxLines: Int,
+    rowContentSpacing: Dp,
 ) {
-    Column(
-        modifier =
+    val rowModifier =
+        if (tags.templateRow != null) {
             Modifier
                 .fillMaxWidth()
-                .testTag(QuickReplyManagerTestTags.templateRow(index)),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+                .testTag(tags.templateRow.invoke(index))
+        } else {
+            Modifier.fillMaxWidth()
+        }
+    Column(
+        modifier = rowModifier,
+        verticalArrangement = Arrangement.spacedBy(rowContentSpacing),
     ) {
         Text(
             text = template,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 3,
+            maxLines = templateMaxLines,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -331,54 +490,56 @@ private fun QuickReplyManagerTemplateRow(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(
-                onClick = onMoveUp,
-                enabled = index > 0,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(QuickReplyManagerTestTags.moveUpButton(index)),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowUp,
-                    contentDescription = stringResource(R.string.quick_reply_move_up_cd, template),
-                    tint =
-                        if (index > 0) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        },
-                )
-            }
-            IconButton(
-                onClick = onMoveDown,
-                enabled = index < lastIndex,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(QuickReplyManagerTestTags.moveDownButton(index)),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = stringResource(R.string.quick_reply_move_down_cd, template),
-                    tint =
-                        if (index < lastIndex) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        },
-                )
+            if (onReorderTemplate != null) {
+                IconButton(
+                    onClick = { onReorderTemplate(index, index - 1) },
+                    enabled = index > 0,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(tags.moveUpButton(index)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowUp,
+                        contentDescription = stringResource(copy.moveUpContentDescriptionRes, template),
+                        tint =
+                            if (index > 0) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            },
+                    )
+                }
+                IconButton(
+                    onClick = { onReorderTemplate(index, index + 1) },
+                    enabled = index < lastIndex,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(tags.moveDownButton(index)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(copy.moveDownContentDescriptionRes, template),
+                        tint =
+                            if (index < lastIndex) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            },
+                    )
+                }
             }
             IconButton(
                 onClick = onEdit,
                 modifier =
                     Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(QuickReplyManagerTestTags.editButton(index)),
+                        .testTag(tags.editButton(index)),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Edit,
-                    contentDescription = stringResource(R.string.quick_reply_edit_cd, template),
+                    contentDescription = stringResource(copy.editContentDescriptionRes, template),
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -387,11 +548,11 @@ private fun QuickReplyManagerTemplateRow(
                 modifier =
                     Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(QuickReplyManagerTestTags.deleteButton(index)),
+                        .testTag(tags.deleteButton(index)),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Delete,
-                    contentDescription = stringResource(R.string.quick_reply_delete_cd, template),
+                    contentDescription = stringResource(copy.deleteContentDescriptionRes, template),
                     tint = MaterialTheme.colorScheme.error,
                 )
             }
@@ -408,6 +569,8 @@ private fun QuickReplyManagerEditorDialog(
     editingIndex: Int?,
     maxTemplateLength: Int,
     maxTemplatesCount: Int,
+    tags: QuickReplyManagerTags,
+    copy: QuickReplyManagerCopy,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
@@ -422,10 +585,6 @@ private fun QuickReplyManagerEditorDialog(
             onDismiss()
         }
     }
-    val emptyError = stringResource(R.string.quick_reply_error_empty)
-    val duplicateError = stringResource(R.string.quick_reply_error_duplicate)
-    val tooLongError = stringResource(R.string.quick_reply_error_too_long, maxTemplateLength)
-    val limitError = stringResource(R.string.quick_reply_error_limit, maxTemplatesCount)
 
     PrivateSmsAlertDialog(
         onDismissRequest = requestDismiss,
@@ -440,20 +599,24 @@ private fun QuickReplyManagerEditorDialog(
                         inputText = it
                         validationError = null
                     },
-                    label = stringResource(R.string.quick_reply_manager_input_label),
-                    placeholder = stringResource(R.string.quick_reply_manager_input_placeholder),
+                    label = copy.inputLabel,
+                    placeholder = copy.inputPlaceholder,
                     errorMessage = validationError,
                     singleLine = true,
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .testTag(QuickReplyManagerTestTags.DIALOG_INPUT),
+                            .testTag(tags.dialogInput),
                 )
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
+                    if (editingIndex != null && editingIndex !in existingTemplates.indices) {
+                        onDismiss()
+                        return@TextButton
+                    }
                     val trimmed = inputText.trim()
                     val errorMessage =
                         validateQuickReplyEditorInput(
@@ -462,15 +625,10 @@ private fun QuickReplyManagerEditorDialog(
                             editingIndex = editingIndex,
                             maxTemplateLength = maxTemplateLength,
                             maxTemplatesCount = maxTemplatesCount,
-                            emptyError = emptyError,
-                            duplicateError = duplicateError,
-                            tooLongError = tooLongError,
-                            limitError = limitError,
+                            copy = copy,
                         )
                     if (errorMessage != null) {
                         validationError = errorMessage
-                    } else if (editingIndex != null && editingIndex !in existingTemplates.indices) {
-                        onDismiss()
                     } else {
                         onSave(trimmed)
                     }
@@ -478,9 +636,9 @@ private fun QuickReplyManagerEditorDialog(
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(QuickReplyManagerTestTags.DIALOG_SAVE_BUTTON),
+                        .testTag(tags.dialogSaveButton),
             ) {
-                Text(text = stringResource(R.string.quick_reply_manager_save_cta))
+                Text(text = copy.saveCta)
             }
         },
         dismissButton = {
@@ -489,18 +647,22 @@ private fun QuickReplyManagerEditorDialog(
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(QuickReplyManagerTestTags.DIALOG_CANCEL_BUTTON),
+                        .testTag(tags.dialogCancelButton),
             ) {
-                Text(text = stringResource(R.string.quick_reply_manager_cancel_cta))
+                Text(text = copy.cancelCta)
             }
         },
     )
 
     if (showDiscardConfirm) {
         UnsavedChangesDiscardDialog(
-            dialogTestTag = QuickReplyManagerTestTags.DISCARD_DIALOG,
-            confirmTestTag = QuickReplyManagerTestTags.DISCARD_CONFIRM_BUTTON,
-            dismissTestTag = QuickReplyManagerTestTags.DISCARD_KEEP_BUTTON,
+            title = copy.discardTitle,
+            body = copy.discardBody,
+            confirmLabel = copy.discardConfirmCta,
+            keepEditingLabel = copy.discardKeepCta,
+            dialogTestTag = tags.discardDialog,
+            confirmTestTag = tags.discardConfirmButton,
+            dismissTestTag = tags.discardKeepButton,
             onConfirmDiscard = {
                 showDiscardConfirm = false
                 onDismiss()
@@ -517,18 +679,15 @@ private fun validateQuickReplyEditorInput(
     editingIndex: Int?,
     maxTemplateLength: Int,
     maxTemplatesCount: Int,
-    emptyError: String,
-    duplicateError: String,
-    tooLongError: String,
-    limitError: String,
+    copy: QuickReplyManagerCopy,
 ): String? {
-    if (trimmed.isEmpty()) return emptyError
-    if (trimmed.length > maxTemplateLength) return tooLongError
-    if (editingIndex == null && existingTemplates.size >= maxTemplatesCount) return limitError
+    if (trimmed.isEmpty()) return copy.emptyError
+    if (trimmed.length > maxTemplateLength) return copy.tooLongError
+    if (editingIndex == null && existingTemplates.size >= maxTemplatesCount) return copy.limitError
     val duplicateExists =
         existingTemplates.withIndex().any { (index, existing) ->
             index != editingIndex && existing.equals(trimmed, ignoreCase = true)
         }
-    if (duplicateExists) return duplicateError
+    if (duplicateExists) return copy.duplicateError
     return null
 }
