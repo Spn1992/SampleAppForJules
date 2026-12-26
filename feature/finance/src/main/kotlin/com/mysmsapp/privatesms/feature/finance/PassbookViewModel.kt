@@ -310,6 +310,8 @@ class PassbookDerivedCache {
         val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
         val refundLinks: List<RefundLink> = emptyList(),
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        val hiddenAccountIds: Set<String> = emptySet(),
+        val loadedLedgerWindowBounds: Pair<Long, Long>? = null,
     )
 
     private data class BudgetSummaryResult(
@@ -1165,6 +1167,8 @@ class PassbookDerivedCache {
                 transactionAnnotations = state.transactionAnnotations,
                 refundLinks = state.refundLinks,
                 financialMonthStartDay = normalizedStartDay,
+                hiddenAccountIds = state.hiddenAccountIds,
+                loadedLedgerWindowBounds = state.loadedLedgerWindowBounds,
             )
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
         budgetSummaryComputeCount.incrementAndGet()
@@ -1175,26 +1179,46 @@ class PassbookDerivedCache {
             } else {
                 periodTotals(state).netSpendPaise
             }
-        val activeYearMonth =
+        val activeYm =
             monthMetadata(
                 summary = state.summary,
                 persistedAvailableYearMonths = state.persistedAvailableYearMonths,
                 financialMonthStartDay = normalizedStartDay,
-            ).selectedYearMonth?.toString().orEmpty()
-        val lookbackMonths =
-            PassbookBudgetCalculator.computeRolloverLookbackYearMonths(
-                activeYearMonth = activeYearMonth,
-                budgets = state.budgetConfigs,
-            )
-        val historicalSpendByYearMonth =
-            if (lookbackMonths.isEmpty()) {
-                emptyMap()
+            ).selectedYearMonth
+        val activeYearMonth = activeYm?.toString().orEmpty()
+        val rolloverHistory =
+            if (activeYm == null) {
+                RolloverHistoryResult.EMPTY
             } else {
-                computeHistoricalSpendByYearMonth(
-                    state = state,
-                    lookbackMonths = lookbackMonths,
-                    financialMonthStartDay = normalizedStartDay,
-                )
+                val rolloverRequirement =
+                    BudgetRolloverHistoryResolver.resolveWindowRequirement(
+                        budgets = state.budgetConfigs,
+                        activeYearMonth = activeYm,
+                    )
+                val lookbackMonths =
+                    BudgetRolloverHistoryResolver.resolveLookbackYearMonths(
+                        activeYearMonth = activeYm,
+                        requirement = rolloverRequirement,
+                    )
+                if (lookbackMonths.isEmpty()) {
+                    RolloverHistoryResult.EMPTY
+                } else {
+                    BudgetRolloverHistoryResolver.resolveHistoricalSpend(
+                        RolloverHistoryResolutionInput(
+                            lookbackMonths = lookbackMonths,
+                            transactions = state.summary.settledActivity,
+                            manualCashExpenses = state.manualCashExpenses,
+                            hiddenAccountIds = state.hiddenAccountIds,
+                            categoryKeyOverrides = effectiveKeyOverrides,
+                            merchantCategoryRules = state.merchantCategoryRules,
+                            customCategories = state.customCategories,
+                            transactionAnnotations = state.transactionAnnotations,
+                            refundLinks = state.refundLinks,
+                            financialMonthStartDay = normalizedStartDay,
+                            loadedWindowBounds = state.loadedLedgerWindowBounds,
+                        ),
+                    )
+                }
             }
         val baseComputed =
             PassbookBudgetCalculator.computeSummaryByCategoryKey(
@@ -1203,7 +1227,8 @@ class PassbookDerivedCache {
                 categoryTotalsByKeyPaise = categoryTotals.totalsByKey,
                 budgets = state.budgetConfigs,
                 customCategories = state.customCategories,
-                historicalSpendByYearMonth = historicalSpendByYearMonth,
+                historicalSpendByYearMonth = rolloverHistory.snapshotsByYearMonth,
+                loadedLookbackMonths = rolloverHistory.loadedLookbackMonths,
             )
         val computed =
             if (state.selectedAccountId != null && activeFilteredDismissals.isNotEmpty()) {
@@ -1219,60 +1244,45 @@ class PassbookDerivedCache {
         return computed
     }
 
-    fun historicalBudgetSpendByYearMonth(state: PassbookUiState): Map<String, PassbookMonthlySpendSnapshot> {
-        if (state.periodScope !is PassbookPeriodScope.Month) return emptyMap()
+    fun rolloverHistoryForEditorPreview(state: PassbookUiState): RolloverHistoryResult {
+        if (state.periodScope !is PassbookPeriodScope.Month) return RolloverHistoryResult.EMPTY
         val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
         val activeYm =
             monthMetadata(
                 summary = state.summary,
                 persistedAvailableYearMonths = state.persistedAvailableYearMonths,
                 financialMonthStartDay = normalizedStartDay,
-            ).selectedYearMonth ?: return emptyMap()
+            ).selectedYearMonth ?: return RolloverHistoryResult.EMPTY
+        val previewRequirement =
+            BudgetRolloverHistoryResolver.resolveWindowRequirement(
+                budgets = state.budgetConfigs,
+                activeYearMonth = activeYm,
+                includeEditorPreview = true,
+            )
         val lookbackMonths =
-            buildList {
-                var cursor = activeYm.minusMonths(PassbookBudgetCalculator.MAX_ROLLOVER_LOOKBACK_CYCLES)
-                while (cursor.isBefore(activeYm)) {
-                    add(cursor)
-                    cursor = cursor.plusMonths(1)
-                }
-            }
-        return computeHistoricalSpendByYearMonth(
-            state = state,
-            lookbackMonths = lookbackMonths,
-            financialMonthStartDay = normalizedStartDay,
+            BudgetRolloverHistoryResolver.resolveLookbackYearMonths(
+                activeYearMonth = activeYm,
+                requirement = previewRequirement,
+            )
+        return BudgetRolloverHistoryResolver.resolveHistoricalSpend(
+            RolloverHistoryResolutionInput(
+                lookbackMonths = lookbackMonths,
+                transactions = state.summary.settledActivity,
+                manualCashExpenses = state.manualCashExpenses,
+                hiddenAccountIds = state.hiddenAccountIds,
+                categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
+                transactionAnnotations = state.transactionAnnotations,
+                refundLinks = state.refundLinks,
+                financialMonthStartDay = normalizedStartDay,
+                loadedWindowBounds = state.loadedLedgerWindowBounds,
+            ),
         )
     }
 
-    private fun computeHistoricalSpendByYearMonth(
-        state: PassbookUiState,
-        lookbackMonths: List<YearMonth>,
-        financialMonthStartDay: Int,
-    ): Map<String, PassbookMonthlySpendSnapshot> {
-        if (lookbackMonths.isEmpty() || state.summary.settledActivity.isEmpty()) return emptyMap()
-        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
-        val categorizerKey = buildCategoryTotalsKey(state = state, periodBounds = null)
-        val categorizer = buildResolvedCategorizer(state, categorizerKey)
-        val snapshots = LinkedHashMap<String, PassbookMonthlySpendSnapshot>(lookbackMonths.size)
-        for (ym in lookbackMonths) {
-            val bounds = SmsDateFormatter.financialCycleEpochBounds(ym, financialMonthStartDay)
-            val aggregated =
-                PassbookAnalyticsCalculator.computeCategoryAggregation(
-                    settledActivity = state.summary.settledActivity,
-                    periodBounds = bounds,
-                    selectedAccountId = state.selectedAccountId,
-                    categorizer = categorizer,
-                    annotations = state.transactionAnnotations,
-                    refundTotalsByDebitId = refundTotalsByDebitId,
-                    customCategories = state.customCategories,
-                )
-            snapshots[ym.toString()] =
-                PassbookMonthlySpendSnapshot(
-                    netSpendPaise = aggregated.totalSpendPaise,
-                    categoryTotalsByKeyPaise = aggregated.totalsByKey,
-                )
-        }
-        return snapshots
-    }
+    fun historicalBudgetSpendByYearMonth(state: PassbookUiState): Map<String, PassbookMonthlySpendSnapshot> =
+        rolloverHistoryForEditorPreview(state).snapshotsByYearMonth
 
     private fun applyFilteredAlertDismissals(
         summary: PassbookBudgetSummary,
@@ -1922,6 +1932,7 @@ data class PassbookUiState(
     internal val persistedExcludedIncomeSmsIds: Set<String> = emptySet(),
     internal val loadedSelectedTransaction: FinancialTransaction? = null,
     internal val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+    internal val loadedLedgerWindowBounds: Pair<Long, Long>? = null,
     val savingsGoals: List<PassbookSavingsGoal> = emptyList(),
     val savingsGoalContributions: List<PassbookSavingsGoalContribution> = emptyList(),
     val iouEntries: List<PassbookIouEntry> = emptyList(),
@@ -2320,6 +2331,7 @@ class PassbookViewModel(
         val persistedAvailableYearMonths: List<YearMonth> = emptyList(),
         val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
         val excludedIncomeSmsIds: Set<String> = emptySet(),
+        val loadedLedgerWindowBounds: Pair<Long, Long>? = null,
     )
 
     private data class LocalSummaryAdjustments(
@@ -2885,6 +2897,12 @@ class PassbookViewModel(
                 } else {
                     current.recurringCadenceHistory
                 },
+            loadedLedgerWindowBounds =
+                if (projection.base.isHydrated) {
+                    projection.base.loadedLedgerWindowBounds
+                } else {
+                    current.loadedLedgerWindowBounds
+                },
             isLoading = if (projection.base.isHydrated) false else current.isLoading,
             loadErrorMessage = if (projection.base.isHydrated) null else current.loadErrorMessage,
             loadErrorMessageRes = if (projection.base.isHydrated) null else current.loadErrorMessageRes,
@@ -2908,6 +2926,7 @@ class PassbookViewModel(
         val timeConfig: LedgerTimeConfig,
         val periodScope: PassbookPeriodScope,
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        val loadedWindowBounds: Pair<Long, Long>? = null,
     )
 
     @OptIn(FlowPreview::class)
@@ -2952,6 +2971,7 @@ class PassbookViewModel(
                                 persistedAvailableYearMonths = input.metadata.availableYearMonths,
                                 financialMonthStartDay = input.financialMonthStartDay,
                                 excludedIncomeSmsIds = excludedIncomeSmsIds,
+                                loadedWindowBounds = input.loadedWindowBounds,
                             )
                     }.catch { err ->
                         if (err is CancellationException) throw err
@@ -2983,17 +3003,10 @@ class PassbookViewModel(
                 )
             }.distinctUntilChanged()
 
-        val earliestRolloverStartFlow =
+        val rolloverBudgetConfigsFlow =
             budgetStore.budgets
                 .map { configs ->
-                    configs
-                        .asSequence()
-                        .filter { it.rolloverPolicy.isEnabled && it.limitPaise > 0L }
-                        .mapNotNull { cfg ->
-                            cfg.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
-                                runCatching { YearMonth.parse(raw) }.getOrNull()
-                            }
-                        }.minOrNull()
+                    configs.filter { it.limitPaise > 0L }
                 }.distinctUntilChanged()
 
         val windowRequestFlow =
@@ -3002,8 +3015,8 @@ class PassbookViewModel(
                 timeConfigFlow,
                 periodScopeFlow,
                 localMetadataStore.financialMonthStartDay,
-                earliestRolloverStartFlow,
-            ) { metadata, timeConfig, periodScope, financialMonthStartDay, earliestRolloverStart ->
+                rolloverBudgetConfigsFlow,
+            ) { metadata, timeConfig, periodScope, financialMonthStartDay, rolloverBudgetConfigs ->
                 val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
                 val (startInclusiveMillis, endExclusiveMillis) =
                     resolveLedgerWindowBounds(
@@ -3012,7 +3025,7 @@ class PassbookViewModel(
                         maxTimestampMillis = metadata.maxTimestampMillis,
                         availableYearMonths = metadata.availableYearMonths,
                         financialMonthStartDay = normalizedStartDay,
-                        earliestRolloverStart = earliestRolloverStart,
+                        budgets = rolloverBudgetConfigs,
                     )
                 val (creditCardCycleStartInclusiveMillis, creditCardCycleEndExclusiveMillis) =
                     resolveCreditCardCycleLookbackBounds(
@@ -3076,6 +3089,7 @@ class PassbookViewModel(
                         timeConfig = request.timeConfig,
                         periodScope = request.periodScope,
                         financialMonthStartDay = request.financialMonthStartDay,
+                        loadedWindowBounds = request.startInclusiveMillis to request.endExclusiveMillis,
                     )
                 }
             }.distinctUntilChanged()
@@ -3128,7 +3142,8 @@ class PassbookViewModel(
                 currentBase.overrides == baseState.overrides &&
                 currentBase.persistedAvailableYearMonths == baseState.persistedAvailableYearMonths &&
                 currentBase.recurringCadenceHistory == baseState.recurringCadenceHistory &&
-                currentBase.excludedIncomeSmsIds == baseState.excludedIncomeSmsIds
+                currentBase.excludedIncomeSmsIds == baseState.excludedIncomeSmsIds &&
+                currentBase.loadedLedgerWindowBounds == baseState.loadedLedgerWindowBounds
         if (!isEquivalent) {
             baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
         }
@@ -3141,7 +3156,7 @@ class PassbookViewModel(
         maxTimestampMillis: Long?,
         availableYearMonths: List<YearMonth>,
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
-        earliestRolloverStart: YearMonth? = null,
+        budgets: List<PassbookBudgetConfig> = emptyList(),
     ): Pair<Long, Long> {
         val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
         val anchorTimeMillis =
@@ -3160,17 +3175,18 @@ class PassbookViewModel(
                         .takeLast(PassbookSpendTrendComparison.MAX_TREND_MONTHS)
                         .firstOrNull()
                         ?: defaultLookbackStart
-                val boundedRolloverStart =
-                    earliestRolloverStart?.takeIf { it.isBefore(activeMonth) }?.let { start ->
-                        maxOf(start, activeMonth.minusMonths(PassbookBudgetCalculator.MAX_ROLLOVER_LOOKBACK_CYCLES))
-                    }
                 val baseStartMonth = minOf(earliestTrendMonth, defaultLookbackStart)
+                val rolloverRequirement =
+                    BudgetRolloverHistoryResolver.resolveWindowRequirement(
+                        budgets = budgets,
+                        activeYearMonth = activeMonth,
+                    )
                 val windowStartMonth =
-                    if (boundedRolloverStart != null) {
-                        minOf(baseStartMonth, boundedRolloverStart)
-                    } else {
-                        baseStartMonth
-                    }
+                    BudgetRolloverHistoryResolver.resolveWindowStartMonth(
+                        activeMonth = activeMonth,
+                        baseStartMonth = baseStartMonth,
+                        requirement = rolloverRequirement,
+                    )
                 val startInclusive = SmsDateFormatter.financialCycleEpochBounds(windowStartMonth, normalizedStartDay).first
                 val endExclusive = SmsDateFormatter.financialCycleEpochBounds(activeMonth, normalizedStartDay).second
                 startInclusive to endExclusive
@@ -3196,6 +3212,7 @@ class PassbookViewModel(
         persistedAvailableYearMonths: List<YearMonth> = emptyList(),
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         excludedIncomeSmsIds: Set<String> = emptySet(),
+        loadedWindowBounds: Pair<Long, Long>? = null,
     ): BaseLedgerState {
         val activeCycleReferenceTimeMillis =
             resolveActiveCycleReferenceTimeMillis(
@@ -3248,6 +3265,7 @@ class PassbookViewModel(
             persistedAvailableYearMonths = effectiveAvailableYearMonths,
             recurringCadenceHistory = persisted.recurringCadenceHistory,
             excludedIncomeSmsIds = excludedIncomeSmsIds,
+            loadedLedgerWindowBounds = loadedWindowBounds,
         )
     }
 
@@ -4160,6 +4178,9 @@ class PassbookViewModel(
         }
     }
 
+    fun rolloverHistoryForEditorPreview(state: PassbookUiState): RolloverHistoryResult =
+        state.derivedCache.rolloverHistoryForEditorPreview(state)
+
     fun historicalBudgetSpendByYearMonth(state: PassbookUiState): Map<String, PassbookMonthlySpendSnapshot> =
         state.derivedCache.historicalBudgetSpendByYearMonth(state)
 
@@ -5022,6 +5043,7 @@ class PassbookViewModel(
             userOverrides = nextBase.overrides,
             persistedAvailableYearMonths = nextBase.persistedAvailableYearMonths,
             persistedExcludedIncomeSmsIds = nextBase.excludedIncomeSmsIds,
+            loadedLedgerWindowBounds = nextBase.loadedLedgerWindowBounds,
             isLoading = if (ingestedMessages != null) false else current.isLoading,
             loadErrorMessage = if (ingestedMessages != null) null else current.loadErrorMessage,
             loadErrorMessageRes = if (ingestedMessages != null) null else current.loadErrorMessageRes,

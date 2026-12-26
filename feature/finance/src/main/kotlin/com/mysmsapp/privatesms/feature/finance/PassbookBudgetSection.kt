@@ -757,6 +757,7 @@ internal fun PassbookBudgetEditorDialog(
     onClearAccountFilter: (() -> Unit)? = null,
     onSaveWithRollover: ((PassbookCategoryKey?, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
     historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot> = emptyMap(),
+    rolloverHistory: RolloverHistoryResult? = null,
 ) {
     val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     var selectedCategoryKey by remember(initialCategoryKey) { mutableStateOf(initialCategoryKey) }
@@ -943,6 +944,14 @@ internal fun PassbookBudgetEditorDialog(
             if (selectedRolloverPolicy.isEnabled) {
                 val previewBaseLimitPaise = amountState.resolveRequiredPaise() ?: effectiveSavedConfig?.limitPaise
                 if (previewBaseLimitPaise != null && previewBaseLimitPaise > 0L) {
+                    val effectiveSnapshots = rolloverHistory?.snapshotsByYearMonth ?: historicalSpendByYearMonth
+                    val effectiveLoadedLookbackMonths =
+                        remember(rolloverHistory, historicalSpendByYearMonth) {
+                            rolloverHistory?.loadedLookbackMonths
+                                ?: historicalSpendByYearMonth.keys
+                                    .mapNotNull { raw -> runCatching { java.time.YearMonth.parse(raw) }.getOrNull() }
+                                    .toSet()
+                        }
                     val previewCarryoverPaise =
                         remember(
                             selectedScopeKey,
@@ -950,7 +959,8 @@ internal fun PassbookBudgetEditorDialog(
                             selectedRolloverPolicy,
                             resolvedRolloverStartYearMonth,
                             existingBudgets,
-                            historicalSpendByYearMonth,
+                            effectiveSnapshots,
+                            effectiveLoadedLookbackMonths,
                         ) {
                             PassbookBudgetCalculator.previewCarryoverPaise(
                                 scopeKey = selectedScopeKey,
@@ -958,7 +968,8 @@ internal fun PassbookBudgetEditorDialog(
                                 candidateRolloverPolicy = selectedRolloverPolicy,
                                 candidateStartYearMonth = resolvedRolloverStartYearMonth,
                                 budgets = existingBudgets,
-                                historicalSpendByYearMonth = historicalSpendByYearMonth,
+                                historicalSpendByYearMonth = effectiveSnapshots,
+                                loadedLookbackMonths = effectiveLoadedLookbackMonths,
                             )
                         }
                     PassbookBudgetRolloverPreview(

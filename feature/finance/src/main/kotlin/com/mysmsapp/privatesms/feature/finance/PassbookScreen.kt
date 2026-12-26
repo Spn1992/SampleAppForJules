@@ -222,6 +222,7 @@ fun PassbookScreen(
     onSaveBudgetForKey: ((PassbookCategoryKey?, Long, Boolean) -> Unit)? = null,
     onSaveBudgetWithRollover: ((PassbookCategoryKey?, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
     loadHistoricalBudgetSpend: (() -> Map<String, PassbookMonthlySpendSnapshot>)? = null,
+    loadRolloverHistory: (() -> RolloverHistoryResult)? = null,
     onClearBudgetForKey: ((PassbookCategoryKey?, Boolean) -> Unit)? = null,
     onSaveManualCashWithCategoryKey: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
     onSelectPeriodScope: ((PassbookPeriodScope) -> Unit)? = null,
@@ -1969,9 +1970,13 @@ fun PassbookScreen(
         }
 
         if (showBudgetEditor && !state.isFinanceLocked) {
+            val rolloverHistory =
+                remember(state, loadRolloverHistory) {
+                    loadRolloverHistory?.invoke()
+                }
             val historicalBudgetSpend =
-                remember(state, loadHistoricalBudgetSpend) {
-                    loadHistoricalBudgetSpend?.invoke().orEmpty()
+                remember(state, rolloverHistory, loadHistoricalBudgetSpend) {
+                    rolloverHistory?.snapshotsByYearMonth ?: loadHistoricalBudgetSpend?.invoke().orEmpty()
                 }
             PassbookBudgetEditorDialog(
                 initialCategory = budgetEditorInitialCategoryKey?.builtInOrNull,
@@ -1987,6 +1992,7 @@ fun PassbookScreen(
                 onSaveByKey = effectiveOnSaveBudgetForKey,
                 onSaveWithRollover = effectiveOnSaveBudgetWithRollover,
                 historicalSpendByYearMonth = historicalBudgetSpend,
+                rolloverHistory = rolloverHistory,
                 onClearByKey = effectiveOnClearBudgetForKey,
                 budgetAlertNotificationsEnabled = state.budgetAlertNotificationsEnabled,
                 onSetBudgetAlertNotificationsEnabled = effectiveOnSetBudgetAlertNotificationsEnabled,
