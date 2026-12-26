@@ -20,7 +20,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Savings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -56,10 +56,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedBut
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
 
 object PassbookSavingsGoalsTestTags {
     const val SECTION_CARD = "passbook_savings_goals_section_card"
@@ -73,6 +71,13 @@ object PassbookSavingsGoalsTestTags {
     const val EDITOR_TARGET_INPUT = "passbook_savings_goal_editor_target_input"
     const val EDITOR_TARGET_REVEAL_BUTTON = "passbook_savings_goal_editor_target_reveal_button"
     const val EDITOR_DATE_INPUT = "passbook_savings_goal_editor_date_input"
+    const val EDITOR_DATE_PICKER_BUTTON = "passbook_savings_goal_editor_date_picker_button"
+    const val EDITOR_DATE_CLEAR_BUTTON = "passbook_savings_goal_editor_date_clear_button"
+    const val EDITOR_DATE_PICKER_CONFIRM = "passbook_savings_goal_editor_date_picker_confirm"
+    const val EDITOR_DATE_PICKER_CANCEL = "passbook_savings_goal_editor_date_picker_cancel"
+    const val EDITOR_DATE_PRESET_3M = "passbook_savings_goal_editor_date_preset_3m"
+    const val EDITOR_DATE_PRESET_6M = "passbook_savings_goal_editor_date_preset_6m"
+    const val EDITOR_DATE_PRESET_12M = "passbook_savings_goal_editor_date_preset_12m"
     const val EDITOR_NOTE_INPUT = "passbook_savings_goal_editor_note_input"
     const val EDITOR_ERROR = "passbook_savings_goal_editor_error"
     const val EDITOR_SAVE_BUTTON = "passbook_savings_goal_editor_save_button"
@@ -85,6 +90,7 @@ object PassbookSavingsGoalsTestTags {
     const val CONTRIBUTION_NOTE_INPUT = "passbook_savings_goal_contribution_note_input"
     const val CONTRIBUTION_ERROR = "passbook_savings_goal_contribution_error"
     const val CONTRIBUTION_SUBMIT_BUTTON = "passbook_savings_goal_contribution_submit_button"
+    const val CONTRIBUTION_CANCEL_BUTTON = "passbook_savings_goal_contribution_cancel_button"
     const val CONTRIBUTION_HISTORY_HEADING = "passbook_savings_goal_contribution_history_heading"
     const val CONTRIBUTION_HISTORY_TOGGLE = "passbook_savings_goal_contribution_history_toggle"
 
@@ -99,7 +105,6 @@ object PassbookSavingsGoalsTestTags {
     fun deleteContributionButton(contributionId: String): String = "passbook_savings_goal_contrib_delete_$contributionId"
 }
 
-private val ISO_LOCAL_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 private val DISPLAY_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
 @Suppress("LongMethod", "LongParameterList")
@@ -503,7 +508,7 @@ private fun PassbookSavingsGoalItemCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookSavingsGoalEditorDialog(
@@ -514,42 +519,72 @@ internal fun PassbookSavingsGoalEditorDialog(
     onSave: (name: String, targetAmountPaise: Long, targetDateEpochMillis: Long?, note: String?) -> Unit,
     onDelete: ((String) -> Unit)? = null,
 ) {
-    var name by remember(existingGoal?.goalId) { mutableStateOf(existingGoal?.name.orEmpty()) }
+    val systemZone = ZoneId.systemDefault()
+    val locale = LocalLocale.current.platformLocale
+    val initialName = existingGoal?.name.orEmpty()
+    var name by remember(existingGoal?.goalId) { mutableStateOf(initialName) }
     val targetAmountState =
         rememberPassbookPrivacyAmountState(
             savedPaise = existingGoal?.targetAmountPaise,
             hideBalances = hideBalances,
             existingGoal?.goalId,
         )
-    var targetDateText by remember(existingGoal?.goalId) {
-        mutableStateOf(
-            existingGoal
-                ?.targetDateEpochMillis
-                ?.let { millis ->
-                    Instant
-                        .ofEpochMilli(millis)
-                        .atZone(ZoneId.systemDefault())
-                        .toLocalDate()
-                        .format(ISO_LOCAL_DATE_FORMATTER)
-                }.orEmpty(),
-        )
+    val initialTargetDateMillis = existingGoal?.targetDateEpochMillis
+    var selectedTargetDateMillis by remember(existingGoal?.goalId) {
+        mutableStateOf(initialTargetDateMillis)
     }
-    var note by remember(existingGoal?.goalId) { mutableStateOf(existingGoal?.note.orEmpty()) }
-    var validationError by remember { mutableStateOf<String?>(null) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val initialNote = existingGoal?.note.orEmpty()
+    var note by remember(existingGoal?.goalId) { mutableStateOf(initialNote) }
+    var validationError by remember(existingGoal?.goalId) { mutableStateOf<String?>(null) }
+    var showDatePicker by remember(existingGoal?.goalId) { mutableStateOf(false) }
+    var showDeleteConfirm by remember(existingGoal?.goalId) { mutableStateOf(false) }
+    var showDiscardConfirm by remember(existingGoal?.goalId) { mutableStateOf(false) }
+
+    val hasUnsavedChanges =
+        name.trim() != initialName.trim() ||
+            targetAmountState.isDirty ||
+            selectedTargetDateMillis != initialTargetDateMillis ||
+            note.trim() != initialNote.trim()
+
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     val nameRequiredError = stringResource(R.string.passbook_savings_goal_error_name_required)
     val targetInvalidError = stringResource(R.string.passbook_savings_goal_error_target_invalid)
-    val dateInvalidError = stringResource(R.string.passbook_savings_goal_error_date_invalid)
     val baseDate =
-        remember(referenceTimeMillis) {
-            Instant.ofEpochMilli(referenceTimeMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+        remember(referenceTimeMillis, systemZone) {
+            Instant.ofEpochMilli(referenceTimeMillis).atZone(systemZone).toLocalDate()
         }
+    val selectedLocalDate =
+        remember(selectedTargetDateMillis, systemZone) {
+            selectedTargetDateMillis?.let { Instant.ofEpochMilli(it).atZone(systemZone).toLocalDate() }
+        }
+    val targetDateButtonCd =
+        selectedTargetDateMillis?.let { millis ->
+            val formatted = PassbookDateFormatters.formatCashDate(millis, locale = locale, zoneId = systemZone)
+            stringResource(R.string.passbook_savings_goal_date_button_cd, formatted)
+        } ?: stringResource(R.string.passbook_savings_goal_date_unset_cd)
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.EDITOR_DIALOG),
-        title = {
+    MySmsModalBottomSheet(
+        onDismissRequest = requestDismiss,
+        testTag = PassbookSavingsGoalsTestTags.EDITOR_DIALOG,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(
                 text =
                     stringResource(
@@ -559,173 +594,166 @@ internal fun PassbookSavingsGoalEditorDialog(
                             R.string.passbook_savings_goal_editor_edit_title
                         },
                     ),
+                style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+
+            PrivateSmsLabeledTextField(
+                value = name,
+                onValueChange = {
+                    name = it
+                    validationError = null
+                },
+                label = stringResource(R.string.passbook_savings_goal_name_label),
+                placeholder = stringResource(R.string.passbook_savings_goal_name_placeholder),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.EDITOR_NAME_INPUT),
+            )
+
+            PassbookPrivacyAmountField(
+                state = targetAmountState,
+                label = stringResource(R.string.passbook_savings_goal_target_label),
+                placeholder = stringResource(R.string.passbook_savings_goal_target_placeholder),
+                privacyHint = stringResource(R.string.passbook_savings_goal_target_privacy_hint),
+                revealContentDescription = stringResource(R.string.passbook_savings_goal_target_reveal_cd),
+                hideContentDescription = stringResource(R.string.passbook_savings_goal_target_hide_cd),
+                onUserValueChange = { validationError = null },
+                inputTestTag = PassbookSavingsGoalsTestTags.EDITOR_TARGET_INPUT,
+                revealButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_TARGET_REVEAL_BUTTON,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            PassbookDateSelectorField(
+                label = stringResource(R.string.passbook_savings_goal_date_label),
+                selectedEpochMillis = selectedTargetDateMillis,
+                unsetPlaceholder = stringResource(R.string.passbook_savings_goal_date_unset),
+                buttonContentDescription = targetDateButtonCd,
+                onOpenDatePicker = { showDatePicker = true },
+                pickerButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_DATE_PICKER_BUTTON,
+                valueTextTestTag = PassbookSavingsGoalsTestTags.EDITOR_DATE_INPUT,
+                zoneId = systemZone,
+                clearContentDescription = stringResource(R.string.passbook_savings_goal_date_clear_cd),
+                clearButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_DATE_CLEAR_BUTTON,
+                onClearDate = {
+                    selectedTargetDateMillis = null
+                    validationError = null
+                },
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                PrivateSmsLabeledTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
+                val threeMonthsDate = baseDate.plusMonths(3)
+                val sixMonthsDate = baseDate.plusMonths(6)
+                val twelveMonthsDate = baseDate.plusMonths(12)
+                PrivateSmsFilterChip(
+                    selected = selectedLocalDate == threeMonthsDate,
+                    onClick = {
+                        selectedTargetDateMillis = localDateToEndOfDayMillis(threeMonthsDate, systemZone)
                         validationError = null
                     },
-                    label = stringResource(R.string.passbook_savings_goal_name_label),
-                    placeholder = stringResource(R.string.passbook_savings_goal_name_placeholder),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.EDITOR_NAME_INPUT),
+                    label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_3m)) },
+                    modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_PRESET_3M),
                 )
-
-                PassbookPrivacyAmountField(
-                    state = targetAmountState,
-                    label = stringResource(R.string.passbook_savings_goal_target_label),
-                    placeholder = stringResource(R.string.passbook_savings_goal_target_placeholder),
-                    privacyHint = stringResource(R.string.passbook_savings_goal_target_privacy_hint),
-                    revealContentDescription = stringResource(R.string.passbook_savings_goal_target_reveal_cd),
-                    hideContentDescription = stringResource(R.string.passbook_savings_goal_target_hide_cd),
-                    onUserValueChange = { validationError = null },
-                    inputTestTag = PassbookSavingsGoalsTestTags.EDITOR_TARGET_INPUT,
-                    revealButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_TARGET_REVEAL_BUTTON,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                PrivateSmsLabeledTextField(
-                    value = targetDateText,
-                    onValueChange = {
-                        targetDateText = it
+                PrivateSmsFilterChip(
+                    selected = selectedLocalDate == sixMonthsDate,
+                    onClick = {
+                        selectedTargetDateMillis = localDateToEndOfDayMillis(sixMonthsDate, systemZone)
                         validationError = null
                     },
-                    label = stringResource(R.string.passbook_savings_goal_date_label),
-                    placeholder = stringResource(R.string.passbook_savings_goal_date_placeholder),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_INPUT),
+                    label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_6m)) },
+                    modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_PRESET_6M),
                 )
+                PrivateSmsFilterChip(
+                    selected = selectedLocalDate == twelveMonthsDate,
+                    onClick = {
+                        selectedTargetDateMillis = localDateToEndOfDayMillis(twelveMonthsDate, systemZone)
+                        validationError = null
+                    },
+                    label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_12m)) },
+                    modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_PRESET_12M),
+                )
+            }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            PrivateSmsLabeledTextField(
+                value = note,
+                onValueChange = { note = it },
+                label = stringResource(R.string.passbook_savings_goal_note_label),
+                placeholder = stringResource(R.string.passbook_savings_goal_note_placeholder),
+                singleLine = false,
+                modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.EDITOR_NOTE_INPUT),
+            )
+
+            validationError?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag(PassbookSavingsGoalsTestTags.EDITOR_ERROR),
+                )
+            }
+
+            if (existingGoal != null && onDelete != null) {
+                PrivateSmsOutlinedButton(
+                    onClick = { showDeleteConfirm = true },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookSavingsGoalsTestTags.EDITOR_DELETE_BUTTON),
                 ) {
-                    PrivateSmsFilterChip(
-                        selected = false,
-                        onClick = {
-                            targetDateText = baseDate.plusMonths(3).format(ISO_LOCAL_DATE_FORMATTER)
-                            validationError = null
-                        },
-                        label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_3m)) },
-                    )
-                    PrivateSmsFilterChip(
-                        selected = false,
-                        onClick = {
-                            targetDateText = baseDate.plusMonths(6).format(ISO_LOCAL_DATE_FORMATTER)
-                            validationError = null
-                        },
-                        label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_6m)) },
-                    )
-                    PrivateSmsFilterChip(
-                        selected = false,
-                        onClick = {
-                            targetDateText = baseDate.plusMonths(12).format(ISO_LOCAL_DATE_FORMATTER)
-                            validationError = null
-                        },
-                        label = { Text(stringResource(R.string.passbook_savings_goal_date_preset_12m)) },
-                    )
-                    if (targetDateText.isNotBlank()) {
-                        PrivateSmsFilterChip(
-                            selected = false,
-                            onClick = {
-                                targetDateText = ""
-                                validationError = null
-                            },
-                            label = { Text(stringResource(R.string.passbook_savings_goal_date_clear)) },
-                        )
-                    }
-                }
-
-                PrivateSmsLabeledTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = stringResource(R.string.passbook_savings_goal_note_label),
-                    placeholder = stringResource(R.string.passbook_savings_goal_note_placeholder),
-                    singleLine = false,
-                    modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.EDITOR_NOTE_INPUT),
-                )
-
-                validationError?.let { error ->
                     Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = stringResource(R.string.passbook_savings_goal_delete_cta),
                         color = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag(PassbookSavingsGoalsTestTags.EDITOR_ERROR),
                     )
                 }
+            }
 
-                if (existingGoal != null && onDelete != null) {
-                    TextButton(
-                        onClick = { showDeleteConfirm = true },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookSavingsGoalsTestTags.EDITOR_DELETE_BUTTON),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.passbook_savings_goal_delete_cta),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookSavingsGoalsTestTags.EDITOR_CANCEL_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_savings_goal_cancel_cta))
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
+            PassbookSheetActionFooter(
+                primaryLabel = stringResource(R.string.passbook_savings_goal_save_cta),
+                onDismiss = requestDismiss,
+                onPrimaryClick = {
                     val sanitizedName = PassbookSavingsGoalCalculator.sanitizeName(name)
                     if (sanitizedName.isEmpty()) {
                         validationError = nameRequiredError
-                        return@Button
+                        return@PassbookSheetActionFooter
                     }
                     val targetPaise = targetAmountState.resolveRequiredPaise()
                     if (targetPaise == null || targetPaise <= 0L) {
                         validationError = targetInvalidError
-                        return@Button
+                        return@PassbookSheetActionFooter
                     }
-                    val parsedDateMillis: Long? =
-                        if (targetDateText.isBlank()) {
-                            null
-                        } else {
-                            parseIsoDateEndOfDayMillis(targetDateText.trim()) ?: run {
-                                validationError = dateInvalidError
-                                return@Button
-                            }
-                        }
-                    onSave(sanitizedName, targetPaise, parsedDateMillis, note.trim().ifEmpty { null })
+                    onSave(sanitizedName, targetPaise, selectedTargetDateMillis, note.trim().ifEmpty { null })
                     onDismiss()
                 },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_savings_goal_save_cta))
-            }
-        },
-    )
+                cancelButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_CANCEL_BUTTON,
+                primaryButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON,
+                cancelLabel = stringResource(R.string.passbook_savings_goal_cancel_cta),
+            )
+        }
+    }
+
+    if (showDatePicker) {
+        PassbookDatePickerModal(
+            initialEpochMillis = selectedTargetDateMillis ?: referenceTimeMillis,
+            confirmButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_DATE_PICKER_CONFIRM,
+            cancelButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_DATE_PICKER_CANCEL,
+            mapSelectedUtcMillis = { utcMillis ->
+                fromUtcDatePickerEndOfDayMillis(utcMillis = utcMillis, zoneId = systemZone)
+            },
+            onDismiss = { showDatePicker = false },
+            onConfirmEpochMillis = { pickedMillis ->
+                selectedTargetDateMillis = pickedMillis
+                validationError = null
+                showDatePicker = false
+            },
+            zoneId = systemZone,
+        )
+    }
 
     if (showDeleteConfirm && existingGoal != null && onDelete != null) {
         DestructiveActionConfirmDialog(
@@ -739,6 +767,16 @@ internal fun PassbookSavingsGoalEditorDialog(
                 onDismiss()
             },
             onDismiss = { showDeleteConfirm = false },
+        )
+    }
+
+    if (showDiscardConfirm) {
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { showDiscardConfirm = false },
+            onDiscard = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
         )
     }
 }
@@ -762,6 +800,21 @@ internal fun PassbookSavingsGoalContributionSheet(
         )
     var note by remember(progress.goal.goalId) { mutableStateOf("") }
     var validationError by remember(progress.goal.goalId) { mutableStateOf<String?>(null) }
+    var showDiscardConfirm by remember(progress.goal.goalId) { mutableStateOf(false) }
+
+    val hasUnsavedChanges =
+        isWithdrawal ||
+            amountState.isDirty ||
+            note.trim().isNotEmpty()
+
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
     val invalidAmountError = stringResource(R.string.passbook_savings_goal_contribution_amount_invalid)
     val availableSavedPaise = progress.savedPaise.coerceAtLeast(0L)
     val availableSavedDisplay =
@@ -781,8 +834,9 @@ internal fun PassbookSavingsGoalContributionSheet(
         }
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SHEET),
+        onDismissRequest = requestDismiss,
+        testTag = PassbookSavingsGoalsTestTags.CONTRIBUTION_SHEET,
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             modifier =
@@ -859,29 +913,27 @@ internal fun PassbookSavingsGoalContributionSheet(
                 )
             }
 
-            Button(
-                onClick = {
+            PassbookSheetActionFooter(
+                primaryLabel = stringResource(R.string.passbook_savings_goal_contribution_log_cta),
+                onDismiss = requestDismiss,
+                onPrimaryClick = {
                     val amountPaise = amountState.resolveRequiredPaise()
                     if (amountPaise == null || amountPaise <= 0L) {
                         validationError = invalidAmountError
-                        return@Button
+                        return@PassbookSheetActionFooter
                     }
                     if (isWithdrawal && amountPaise > availableSavedPaise) {
                         validationError = withdrawExceedsError
-                        return@Button
+                        return@PassbookSheetActionFooter
                     }
                     val signedAmount = if (isWithdrawal) -amountPaise else amountPaise
                     onLogContribution(progress.goal.goalId, signedAmount, note.trim().ifEmpty { null })
                     onDismiss()
                 },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_savings_goal_contribution_log_cta))
-            }
+                cancelButtonTestTag = PassbookSavingsGoalsTestTags.CONTRIBUTION_CANCEL_BUTTON,
+                primaryButtonTestTag = PassbookSavingsGoalsTestTags.CONTRIBUTION_SUBMIT_BUTTON,
+                cancelLabel = stringResource(R.string.passbook_savings_goal_cancel_cta),
+            )
 
             HorizontalDivider()
 
@@ -893,6 +945,16 @@ internal fun PassbookSavingsGoalContributionSheet(
                 onDeleteContribution = onDeleteContribution,
             )
         }
+    }
+
+    if (showDiscardConfirm) {
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { showDiscardConfirm = false },
+            onDiscard = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+        )
     }
 }
 
@@ -1044,13 +1106,5 @@ private fun PassbookSavingsGoalContributionHistorySection(
         )
     }
 }
-
-private fun parseIsoDateEndOfDayMillis(raw: String): Long? =
-    try {
-        val date = LocalDate.parse(raw, ISO_LOCAL_DATE_FORMATTER)
-        date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    } catch (_: DateTimeParseException) {
-        null
-    }
 
 private const val MAX_RECENT_CONTRIBUTIONS_DISPLAYED = 15

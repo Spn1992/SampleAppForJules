@@ -22,6 +22,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
@@ -210,6 +213,35 @@ class CashDatePickerModalComposeTest {
 
         assertNull(confirmedMillis)
         assertEquals(1, dismissCount)
+    }
+
+    @Test
+    fun datePickerUtcConversions_preserveCalendarDateAcrossTimeZonesForStartAndEndOfDay() {
+        listOf(ZoneId.of("America/Los_Angeles"), ZoneId.of("Asia/Kolkata"), ZoneId.of("UTC")).forEach { zone ->
+            val targetDate = LocalDate.of(2026, 11, 18)
+            val lateEveningMillis =
+                targetDate
+                    .atTime(23, 30)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            val utcInitial = toUtcDatePickerInitialMillis(lateEveningMillis, zone)
+
+            val startOfDayMillis = fromUtcDatePickerStartOfDayMillis(utcInitial, zone)
+            val endOfDayMillis = fromUtcDatePickerEndOfDayMillis(utcInitial, zone)
+
+            assertEquals(targetDate, Instant.ofEpochMilli(startOfDayMillis).atZone(zone).toLocalDate())
+            assertEquals(targetDate, Instant.ofEpochMilli(endOfDayMillis).atZone(zone).toLocalDate())
+            assertEquals(targetDate.atStartOfDay(zone).toInstant().toEpochMilli(), startOfDayMillis)
+            assertEquals(
+                targetDate
+                    .plusDays(1)
+                    .atStartOfDay(zone)
+                    .toInstant()
+                    .toEpochMilli() - 1L,
+                endOfDayMillis,
+            )
+        }
     }
 
     private fun clearDatePickerSelectionToNull() {
