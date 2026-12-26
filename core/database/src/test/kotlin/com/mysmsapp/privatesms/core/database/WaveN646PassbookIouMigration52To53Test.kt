@@ -86,7 +86,10 @@ class WaveN646PassbookIouMigration52To53Test {
 
                 assertEquals(listOf("iou-dinner-1"), dao.getAllEntriesSnapshot().map { it.iouId })
                 assertEquals(listOf("settle-1"), dao.getAllSettlementLinksSnapshot().map { it.settlementId })
-                assertEquals("iou-dinner-1", dao.getEntryBySourceTransactionId("SMS-101")?.iouId)
+                assertEquals(
+                    "iou-dinner-1",
+                    dao.getAllEntriesSnapshot().firstOrNull { it.sourceTransactionId == "SMS-101" }?.iouId,
+                )
 
                 // Re-running MIGRATION_52_53 must be idempotent and preserve rows
                 DatabaseMigrations.MIGRATION_52_53.migrate(migratedDb.openHelper.writableDatabase)
@@ -173,7 +176,10 @@ class WaveN646PassbookIouMigration52To53Test {
                 dao.deleteEntryById("iou-1")
 
                 assertEquals(listOf("iou-2"), dao.getAllEntriesSnapshot().map { it.iouId })
-                assertEquals(emptyList<String>(), dao.getSettlementLinksForIou("iou-1").map { it.settlementId })
+                assertEquals(
+                    emptyList<String>(),
+                    dao.getAllSettlementLinksSnapshot().filter { it.iouId == "iou-1" }.map { it.settlementId },
+                )
                 assertEquals(listOf("s-2a"), dao.getAllSettlementLinksSnapshot().map { it.settlementId })
             } finally {
                 db.close()
