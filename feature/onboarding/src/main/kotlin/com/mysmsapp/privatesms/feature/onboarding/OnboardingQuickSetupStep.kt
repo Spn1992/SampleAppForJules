@@ -22,13 +22,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
@@ -57,6 +60,8 @@ internal data class QuickSetupCallbacks(
     val onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
     val onToggleWholeAppFlagSecure: (Boolean) -> Unit = {},
     val onToggleHidePassbookBalances: (Boolean) -> Unit = {},
+    val onImportSystemBlocklistClick: () -> Unit = {},
+    val onDismissSystemBlocklistImportClick: () -> Unit = {},
 )
 
 @Composable
@@ -89,6 +94,14 @@ internal fun QuickSetupStepScreen(
                 )
             },
         ) {
+            if (uiState.isSmsRoleHeld && uiState.systemBlocklistImport.shouldShowCard) {
+                QuickSetupSystemBlocklistCard(
+                    importState = uiState.systemBlocklistImport,
+                    onImportClick = callbacks.onImportSystemBlocklistClick,
+                    onSkipClick = callbacks.onDismissSystemBlocklistImportClick,
+                )
+            }
+
             QuickSetupChoiceCard(
                 title = stringResource(R.string.onboarding_quick_setup_theme_title),
                 subtitle = stringResource(R.string.onboarding_quick_setup_theme_subtitle),
@@ -156,6 +169,82 @@ internal fun QuickSetupStepScreen(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun QuickSetupSystemBlocklistCard(
+    importState: OnboardingSystemBlocklistImportState,
+    onImportClick: () -> Unit,
+    onSkipClick: () -> Unit,
+) {
+    val importedCount = importState.importedCount
+    val subtitle =
+        if (importedCount != null && importedCount > 0) {
+            pluralStringResource(
+                R.plurals.onboarding_quick_setup_system_blocklist_imported,
+                importedCount,
+                importedCount,
+            )
+        } else {
+            pluralStringResource(
+                R.plurals.onboarding_quick_setup_system_blocklist_body,
+                importState.importableCount,
+                importState.importableCount,
+            )
+        }
+    QuickSetupSectionCard(
+        title = stringResource(R.string.onboarding_quick_setup_system_blocklist_title),
+        subtitle = subtitle,
+        modifier = Modifier.testTag(OnboardingTestTags.QUICK_SETUP_SYSTEM_BLOCKLIST_CARD),
+    ) {
+        if (importedCount != null && importedCount > 0) {
+            Text(
+                text =
+                    pluralStringResource(
+                        R.plurals.onboarding_quick_setup_system_blocklist_imported,
+                        importedCount,
+                        importedCount,
+                    ),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.primary,
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(OnboardingTestTags.QUICK_SETUP_SYSTEM_BLOCKLIST_IMPORTED_STATUS),
+            )
+        } else {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PrivateSmsOutlinedButton(
+                    onClick = onImportClick,
+                    enabled = !importState.isImporting,
+                    modifier = Modifier.testTag(OnboardingTestTags.QUICK_SETUP_SYSTEM_BLOCKLIST_IMPORT_BUTTON),
+                ) {
+                    Text(
+                        text =
+                            if (importState.isImporting) {
+                                stringResource(R.string.onboarding_quick_setup_system_blocklist_importing)
+                            } else {
+                                stringResource(R.string.onboarding_quick_setup_system_blocklist_import_cta)
+                            },
+                    )
+                }
+                TextButton(
+                    onClick = onSkipClick,
+                    enabled = !importState.isImporting,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(OnboardingTestTags.QUICK_SETUP_SYSTEM_BLOCKLIST_SKIP_BUTTON),
+                ) {
+                    Text(stringResource(R.string.onboarding_quick_setup_system_blocklist_skip_cta))
+                }
+            }
         }
     }
 }

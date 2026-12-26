@@ -82,6 +82,8 @@ internal object BlocklistTransferCodec {
             BlocklistImportFormat.JSON -> parseJson(trimmed, maxRows)
             BlocklistImportFormat.CSV -> BlocklistLineParser.parseCsv(trimmed, maxRows)
             BlocklistImportFormat.TXT -> BlocklistLineParser.parseTxt(trimmed, maxRows)
+            BlocklistImportFormat.SYSTEM_BLOCKLIST ->
+                BlocklistParseResult.Failure(BlocklistTransferErrorReason.UNREADABLE_STREAM)
         }
     }
 
@@ -90,27 +92,15 @@ internal object BlocklistTransferCodec {
         existingRules: List<BlockRuleItem>,
         existingTrustedSenders: List<String>,
     ): BlocklistImportPreviewData {
-        val existingRuleKeys =
-            existingRules.mapNotNullTo(HashSet(existingRules.size)) { item ->
-                val normalized =
-                    runCatching {
-                        normalizeRule(item.kind, item.pattern)?.normalizedPattern
-                    }.getOrNull()
-                if (normalized != null) item.kind.storageType to normalized else null
-            }
-        val existingTrustedComparisonKeys = HashSet<String>(existingTrustedSenders.size)
-        val existingTrustedNormalizedAddresses = HashSet<String>(existingTrustedSenders.size)
-        for (sender in existingTrustedSenders) {
-            val compKey = TrustedSenderMatcher.normalizeComparisonKey(sender)
-            if (compKey.isNotEmpty()) existingTrustedComparisonKeys.add(compKey)
-            val normAddr = BlockRuleMatcher.normalizeTrustedSenderAddress(sender)
-            if (normAddr.isNotEmpty()) existingTrustedNormalizedAddresses.add(normAddr)
-        }
+        val existingRuleKeys = collectExistingRuleKeys(existingRules)
+        val existingSenderDedupKeys = collectExistingSenderDedupKeys(parsed.format, existingRules)
+        val (existingTrustedComparisonKeys, existingTrustedNormalizedAddresses) =
+            collectExistingTrustedKeys(existingTrustedSenders)
 
         var newRules = 0
         var existingDuplicateRules = 0
         for (rule in parsed.rules) {
-            if (rule.dedupKey in existingRuleKeys) {
+            if (isDuplicatePreviewRule(parsed.format, rule, existingRuleKeys, existingSenderDedupKeys)) {
                 existingDuplicateRules++
             } else {
                 newRules++
@@ -123,11 +113,7 @@ internal object BlocklistTransferCodec {
             val isExisting =
                 sender.comparisonKey in existingTrustedComparisonKeys ||
                     sender.normalizedAddress in existingTrustedNormalizedAddresses
-            if (isExisting) {
-                existingDuplicateTrusted++
-            } else {
-                newTrusted++
-            }
+            if (isExisting) existingDuplicateTrusted++ else newTrusted++
         }
 
         return BlocklistImportPreviewData(
@@ -360,3 +346,53 @@ internal class ImportParseAccumulator {
             skippedInvalidCount = skippedInvalidCount,
         )
 }
+
+private fun collectExistingRuleKeys(existingRules: List<BlockRuleItem>): Set<Pair<String, String>> =
+    existingRules.mapNotNullTo(HashSet(existingRules.size)) { item ->
+        val normalized =
+            runCatching {
+                BlocklistTransferCodec.normalizeRule(item.kind, item.pattern)?.normalizedPattern
+            }.getOrNull()
+        if (normalized != null) item.kind.storageType to normalized else null
+    }
+
+private fun collectExistingSenderDedupKeys(
+    format: BlocklistImportFormat,
+    existingRules: List<BlockRuleItem>,
+): Set<String> {
+    if (format != BlocklistImportFormat.SYSTEM_BLOCKLIST) return emptySet()
+    return buildSet {
+        for (item in existingRules) {
+            if (item.kind == BlockingRuleKind.SENDER) {
+                addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(item.pattern))
+            }
+        }
+    }
+}
+
+private fun collectExistingTrustedKeys(existingTrustedSenders: List<String>): Pair<Set<String>, Set<String>> {
+    val comparisonKeys = HashSet<String>(existingTrustedSenders.size)
+    val normalizedAddresses = HashSet<String>(existingTrustedSenders.size)
+    for (sender in existingTrustedSenders) {
+        val compKey = TrustedSenderMatcher.normalizeComparisonKey(sender)
+        if (compKey.isNotEmpty()) comparisonKeys.add(compKey)
+        val normAddr = BlockRuleMatcher.normalizeTrustedSenderAddress(sender)
+        if (normAddr.isNotEmpty()) normalizedAddresses.add(normAddr)
+    }
+    return comparisonKeys to normalizedAddresses
+}
+
+private fun isDuplicatePreviewRule(
+    format: BlocklistImportFormat,
+    rule: ImportedBlockRuleCandidate,
+    existingRuleKeys: Set<Pair<String, String>>,
+    existingSenderDedupKeys: Set<String>,
+): Boolean =
+    rule.dedupKey in existingRuleKeys ||
+        (
+            format == BlocklistImportFormat.SYSTEM_BLOCKLIST &&
+                rule.kind == BlockingRuleKind.SENDER &&
+                SystemBlocklistSyncHelper
+                    .extractSenderDedupKeys(rule.displayPattern)
+                    .any { it in existingSenderDedupKeys }
+        )

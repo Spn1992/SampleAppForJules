@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
@@ -154,6 +155,11 @@ fun BlockingRoute(
                 )
             }
         }
+
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onBlockingScreenLoaded()
+        onPauseOrDispose { }
+    }
 
     LaunchedEffect(
         initialSender,
@@ -268,6 +274,9 @@ fun BlockingRoute(
         onSelectBlocklistImportMode = viewModel::selectBlocklistImportMode,
         onConfirmBlocklistImport = viewModel::confirmBlocklistImport,
         onDismissBlocklistImport = viewModel::dismissBlocklistImportPreview,
+        onImportSystemBlocklist = viewModel::prepareSystemBlocklistImport,
+        onToggleSystemBlocklistSync = viewModel::setSystemBlocklistSyncEnabled,
+        onSyncSystemBlocklistNow = viewModel::syncSystemBlocklistNow,
         modifier = modifier,
     )
 }
@@ -347,6 +356,9 @@ fun BlockingScreen(
     onBlockQuarantinedSender: (QuarantinedMessageItem) -> Unit = {},
     onBlockSelectedQuarantinedSenders: () -> Unit = {},
     onUndoSenderBlock: () -> Unit = {},
+    onImportSystemBlocklist: () -> Unit = {},
+    onToggleSystemBlocklistSync: (Boolean) -> Unit = {},
+    onSyncSystemBlocklistNow: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -443,6 +455,8 @@ fun BlockingScreen(
                                         onOpenReport1909History = onOpenReport1909History,
                                         onExportBlocklist = onExportBlocklist,
                                         onImportBlocklist = onImportBlocklist,
+                                        isSystemBlocklistAvailable = state.isSystemBlocklistAvailable,
+                                        onImportSystemBlocklist = onImportSystemBlocklist,
                                     )
                                 }
                             },
@@ -577,6 +591,8 @@ fun BlockingScreen(
                             onTrustedSenderInputChanged = onTrustedSenderInputChanged,
                             onAddTrustedSender = onAddTrustedSender,
                             onRemoveTrustedSender = onRemoveTrustedSender,
+                            onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
+                            onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
                         )
                     }
                 }
@@ -1432,6 +1448,8 @@ private fun BlockRulesTabContent(
     onTrustedSenderInputChanged: (String) -> Unit = {},
     onAddTrustedSender: () -> Unit = {},
     onRemoveTrustedSender: (String) -> Unit = {},
+    onToggleSystemBlocklistSync: (Boolean) -> Unit = {},
+    onSyncSystemBlocklistNow: () -> Unit = {},
 ) {
     val resolvedTrustedSenderError =
         state.trustedSenderInputErrorRes?.resolve() ?: state.trustedSenderInputError
@@ -1506,6 +1524,8 @@ private fun BlockRulesTabContent(
                     onTrustedSenderInputChanged = onTrustedSenderInputChanged,
                     onAddTrustedSender = onAddTrustedSender,
                     onRemoveTrustedSender = onRemoveTrustedSender,
+                    onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
+                    onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
                 ) {
                     PrivateSmsOutlinedButton(
                         onClick = onOpenAddRule,
@@ -1538,6 +1558,8 @@ private fun BlockRulesTabContent(
                     onTrustedSenderInputChanged = onTrustedSenderInputChanged,
                     onAddTrustedSender = onAddTrustedSender,
                     onRemoveTrustedSender = onRemoveTrustedSender,
+                    onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
+                    onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
                 ) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -1614,6 +1636,19 @@ private fun BlockRulesTabContent(
                         onRemoveClick = onRemoveTrustedSender,
                     )
                 }
+                item(
+                    key = "system_blocklist_sync",
+                    contentType = BlockingListContentType.SYSTEM_BLOCKLIST_SYNC,
+                ) {
+                    SystemBlocklistSyncCard(
+                        isSyncEnabled = state.isSystemBlocklistSyncEnabled,
+                        isAvailable = state.isSystemBlocklistAvailable,
+                        unavailableReason = state.systemBlocklistUnavailableReason,
+                        isSyncing = state.isSystemBlocklistSyncing,
+                        onToggleSync = onToggleSystemBlocklistSync,
+                        onSyncNow = onSyncSystemBlocklistNow,
+                    )
+                }
             }
         }
     }
@@ -1625,6 +1660,7 @@ internal enum class BlockingListContentType {
     BLOCK_RULES_HEADER,
     BLOCK_RULE_CARD,
     TRUSTED_SENDERS_ALLOWLIST,
+    SYSTEM_BLOCKLIST_SYNC,
 }
 
 @Composable

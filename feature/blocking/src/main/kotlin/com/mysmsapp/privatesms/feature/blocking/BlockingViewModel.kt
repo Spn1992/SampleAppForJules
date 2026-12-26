@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistReadResult
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistUnavailableReason
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -285,6 +287,10 @@ data class BlockingUiState(
     val enabledBlockedSenderPatterns: Set<String> = emptySet(),
     val pendingSenderBlockUndo: PendingSenderBlockUndo? = null,
     val isUndoingSenderBlock: Boolean = false,
+    val isSystemBlocklistSyncEnabled: Boolean = false,
+    val isSystemBlocklistAvailable: Boolean = false,
+    val systemBlocklistUnavailableReason: SystemBlocklistUnavailableReason? = null,
+    val isSystemBlocklistSyncing: Boolean = false,
 ) {
     val activeSenderBlockUndo: PendingSenderBlockUndo?
         get() =
@@ -372,6 +378,8 @@ class BlockingViewModel(
     private var observeUnknownSenderPolicyJob: Job? = null
     private var observeTrustedSendersJob: Job? = null
     private var observeReport1909HistoryJob: Job? = null
+    private var observeSystemBlocklistSyncJob: Job? = null
+    private var observeSystemSyncIssuesJob: Job? = null
     private var previewJob: Job? = null
     private var quarantineFilterJob: Job? = null
     private var quarantineFilterGeneration: Long = 0L
@@ -385,14 +393,270 @@ class BlockingViewModel(
     private var pendingUnknownSenderQuarantineMode: UnknownSenderQuarantineMode? = null
 
     init {
+        val systemUnavailableReason = repository.systemBlocklistUnavailableReason()
         _uiState.update {
-            it.copy(isContactsPermissionGranted = repository.hasContactsPermission())
+            it.copy(
+                isContactsPermissionGranted = repository.hasContactsPermission(),
+                isSystemBlocklistAvailable = systemUnavailableReason == null,
+                systemBlocklistUnavailableReason = systemUnavailableReason,
+            )
         }
         startObservingRules()
         startObservingQuarantinedMessages()
         startObservingUnknownSenderPolicy()
         startObservingTrustedSenders()
         startObservingReport1909History()
+        startObservingSystemBlocklistSync()
+        startObservingSystemSyncIssues()
+    }
+
+    private fun startObservingSystemBlocklistSync() {
+        observeSystemBlocklistSyncJob?.cancel()
+        observeSystemBlocklistSyncJob =
+            viewModelScope.launch {
+                repository
+                    .observeSystemBlocklistSyncEnabled()
+                    .catch { /* keep last known sync state */ }
+                    .collect { enabled ->
+                        _uiState.update { it.copy(isSystemBlocklistSyncEnabled = enabled) }
+                    }
+            }
+    }
+
+    private fun startObservingSystemSyncIssues() {
+        observeSystemSyncIssuesJob?.cancel()
+        observeSystemSyncIssuesJob =
+            viewModelScope.launch {
+                repository
+                    .observeLastSystemSyncIssue()
+                    .collect { issue ->
+                        if (issue != null) {
+                            publishSystemBlocklistUnavailableBanner(issue)
+                        }
+                    }
+            }
+    }
+
+    fun onBlockingScreenLoaded() {
+        viewModelScope.launch {
+            val (unavailableReason, syncEnabled) =
+                withContext(ioDispatcher) {
+                    repository.systemBlocklistUnavailableReason() to repository.isSystemBlocklistSyncEnabled()
+                }
+            _uiState.update {
+                it.copy(
+                    isSystemBlocklistAvailable = unavailableReason == null,
+                    systemBlocklistUnavailableReason = unavailableReason,
+                    isSystemBlocklistSyncEnabled = syncEnabled,
+                )
+            }
+            if (!syncEnabled) return@launch
+            if (unavailableReason != null) {
+                publishSystemBlocklistUnavailableBanner(unavailableReason)
+            } else {
+                reconcileSystemBlocklistInternal(explicit = false)
+            }
+        }
+    }
+
+    fun setSystemBlocklistSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled) {
+                val unavailableReason =
+                    withContext(ioDispatcher) {
+                        repository.systemBlocklistUnavailableReason()
+                    }
+                if (unavailableReason != null) {
+                    publishSystemBlocklistUnavailableBanner(unavailableReason)
+                    return@launch
+                }
+                withContext(ioDispatcher) {
+                    repository.setSystemBlocklistSyncEnabled(true, nowEpochMillis = nowMillisProvider())
+                }
+                _uiState.update {
+                    it.copy(
+                        isSystemBlocklistSyncEnabled = true,
+                        isSystemBlocklistAvailable = true,
+                        systemBlocklistUnavailableReason = null,
+                        statusBannerMessage = "Android blocklist sync enabled.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_system_sync_enabled),
+                        statusBannerTransfer = null,
+                        statusBannerIsError = false,
+                    )
+                }
+                reconcileSystemBlocklistInternal(explicit = false)
+            } else {
+                withContext(ioDispatcher) {
+                    repository.setSystemBlocklistSyncEnabled(false, nowEpochMillis = nowMillisProvider())
+                }
+                _uiState.update {
+                    it.copy(
+                        isSystemBlocklistSyncEnabled = false,
+                        statusBannerMessage = "Android blocklist sync disabled. Local rules stay in Spam Quarantine.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_system_sync_disabled),
+                        statusBannerTransfer = null,
+                        statusBannerIsError = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncSystemBlocklistNow() {
+        viewModelScope.launch {
+            reconcileSystemBlocklistInternal(explicit = true)
+        }
+    }
+
+    private suspend fun reconcileSystemBlocklistInternal(explicit: Boolean) {
+        if (_uiState.value.isSystemBlocklistSyncing) return
+        _uiState.update { it.copy(isSystemBlocklistSyncing = true) }
+        val result =
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.reconcileSystemBlockedNumbers(nowEpochMillis = nowMillisProvider())
+                }
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                SystemBlocklistReconcileResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+            }
+        _uiState.update { it.copy(isSystemBlocklistSyncing = false) }
+        when (result) {
+            is SystemBlocklistReconcileResult.Unavailable -> {
+                publishSystemBlocklistUnavailableBanner(result.reason)
+            }
+
+            is SystemBlocklistReconcileResult.Success -> {
+                _uiState.update {
+                    it.copy(
+                        isSystemBlocklistAvailable = true,
+                        systemBlocklistUnavailableReason = null,
+                    )
+                }
+                if (result.importedCount > 0) {
+                    invalidateDraftPreviewSnapshot()
+                    val count = result.importedCount
+                    val fallback =
+                        if (count == 1) {
+                            "Synced 1 blocked number from Android."
+                        } else {
+                            "Synced $count blocked numbers from Android."
+                        }
+                    _uiState.update {
+                        it.copy(
+                            statusBannerMessage = fallback,
+                            statusBannerRes =
+                                BlockingTextResource.Plural(
+                                    R.plurals.blocking_status_system_sync_imported,
+                                    count,
+                                ),
+                            statusBannerTransfer = null,
+                            statusBannerIsError = false,
+                        )
+                    }
+                } else if (explicit) {
+                    _uiState.update {
+                        it.copy(
+                            statusBannerMessage = "Android system blocklist is already up to date.",
+                            statusBannerRes =
+                                BlockingTextResource.Plain(R.string.blocking_status_system_sync_up_to_date),
+                            statusBannerTransfer = null,
+                            statusBannerIsError = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun prepareSystemBlocklistImport() {
+        if (_uiState.value.isBlocklistTransferInProgress) return
+        _uiState.update { it.copy(isBlocklistTransferInProgress = true) }
+        viewModelScope.launch {
+            val readResult =
+                runCatching {
+                    withContext(ioDispatcher) { repository.querySystemBlockedNumbers() }
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                }
+            when (readResult) {
+                is SystemBlocklistReadResult.Unavailable -> {
+                    _uiState.update { it.copy(isBlocklistTransferInProgress = false) }
+                    publishSystemBlocklistUnavailableBanner(readResult.reason)
+                }
+
+                is SystemBlocklistReadResult.Success -> {
+                    openSystemBlocklistImportPreview(
+                        SystemBlocklistSyncHelper.toParsedBlocklistImport(readResult.entries),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun openSystemBlocklistImportPreview(parsed: ParsedBlocklistImport) {
+        if (parsed.rules.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    isBlocklistTransferInProgress = false,
+                    isSystemBlocklistAvailable = true,
+                    systemBlocklistUnavailableReason = null,
+                    statusBannerMessage = "No blocked phone numbers were found in Android's system blocklist.",
+                    statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_system_import_empty),
+                    statusBannerTransfer = null,
+                    statusBannerIsError = false,
+                )
+            }
+            return
+        }
+        val preview =
+            withContext(ioDispatcher) {
+                BlocklistTransferCodec.computePreview(
+                    parsed = parsed,
+                    existingRules = repository.getAllRulesSnapshot(),
+                    existingTrustedSenders = repository.getTrustedSenders(),
+                )
+            }
+        _uiState.update {
+            it.copy(
+                isBlocklistTransferInProgress = false,
+                isSystemBlocklistAvailable = true,
+                systemBlocklistUnavailableReason = null,
+                activeOverlay =
+                    BlockingOverlayState.BlocklistImportPreview(
+                        preview = preview,
+                        selectedMode = BlocklistImportMode.MERGE,
+                    ),
+            )
+        }
+    }
+
+    private fun publishSystemBlocklistUnavailableBanner(reason: SystemBlocklistUnavailableReason) {
+        val fallbackMessage =
+            when (reason) {
+                SystemBlocklistUnavailableReason.SMS_ROLE_NOT_HELD ->
+                    "Set this app as your default SMS app to import or sync with Android's system blocklist. Your local rules remain active."
+
+                SystemBlocklistUnavailableReason.USER_CANNOT_BLOCK ->
+                    "Android's system blocklist is unavailable for this user profile. Your local rules remain active."
+
+                SystemBlocklistUnavailableReason.SECURITY_EXCEPTION ->
+                    "Android denied access to the system blocklist. Your local rules remain intact."
+
+                SystemBlocklistUnavailableReason.PROVIDER_ERROR ->
+                    "Android's system blocklist is currently unavailable. Your local rules remain intact."
+            }
+        _uiState.update {
+            it.copy(
+                isSystemBlocklistAvailable = false,
+                systemBlocklistUnavailableReason = reason,
+                statusBannerMessage = fallbackMessage,
+                statusBannerRes = BlockingTextResource.Plain(reason.toUnavailableMessageRes()),
+                statusBannerTransfer = null,
+                statusBannerIsError = true,
+            )
+        }
     }
 
     fun retryReport1909HistoryLoad() {
