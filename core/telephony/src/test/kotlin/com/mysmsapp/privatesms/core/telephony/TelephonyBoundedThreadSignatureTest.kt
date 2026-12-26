@@ -61,13 +61,13 @@ class TelephonyBoundedThreadSignatureTest {
     }
 
     @Test
-    fun `readThreadSignature scans O(1) rows on 5000-row thread and beats unbounded scan by at least 80 percent`() =
+    fun `readThreadSignature executes O(1) bounded queries and reduces scanned rows by at least 80 percent on 5000-row thread`() =
         runTest {
             val threadId = 500L
-            for (id in 1L..5_000L) {
+            for (id in 1L..FULL_SCAN_THREAD_ROWS.toLong()) {
                 smsProvider.rows += BoundedSmsRow(id = id, threadId = threadId)
             }
-            mmsSmsProvider.messageCountByThreadId[threadId] = 5_000
+            mmsSmsProvider.messageCountByThreadId[threadId] = FULL_SCAN_THREAD_ROWS
             val repo = createRepo(UnconfinedTestDispatcher(testScheduler))
 
             // Warm up before timing
@@ -84,17 +84,11 @@ class TelephonyBoundedThreadSignatureTest {
             }
             val boundedElapsedNs = System.nanoTime() - boundedStartNs
 
-            assertNotNull(sig)
-            assertEquals(5_000, sig!!.smsCount)
-            assertEquals(5_000L, sig!!.maxSmsId)
-            assertTrue(
-                "SMS query must pass ORDER BY _id DESC LIMIT",
-                smsProvider.recordedSortOrders.any { it.contains("DESC LIMIT", ignoreCase = true) },
-            )
-            assertTrue(
-                "MMS query must pass ORDER BY _id DESC LIMIT",
-                mmsProvider.recordedSortOrders.any { it.contains("DESC LIMIT", ignoreCase = true) },
-            )
+            val resolvedSig = checkNotNull(sig)
+            assertEquals(FULL_SCAN_THREAD_ROWS, resolvedSig.smsCount)
+            assertEquals(FULL_SCAN_THREAD_ROWS.toLong(), resolvedSig.maxSmsId)
+            val queriesPerCall = assertBoundedSignatureQueries()
+
             val rowsPerCall =
                 (smsProvider.rowsReturned.get() + mmsProvider.rowsReturned.get() + mmsSmsProvider.rowsReturned.get()) /
                     BENCHMARK_ITERATIONS
@@ -106,25 +100,83 @@ class TelephonyBoundedThreadSignatureTest {
                 rowsPerCall <= maxAllowedRows,
             )
 
-            val fullScanElapsedNs = measureFullSmsScanNs(threadId)
+            // Reset counters before full scan so baseline queries never pollute bounded provider metrics.
+            smsProvider.resetCounters()
+            val fullScan = measureFullSmsScanNs(threadId)
+            assertEquals(FULL_SCAN_THREAD_ROWS, fullScan.rowsPerCall)
+            assertTrue(
+                "Expected >= 80% row-scan reduction (bounded=$rowsPerCall, full=${fullScan.rowsPerCall})",
+                rowsPerCall * 5 <= fullScan.rowsPerCall,
+            )
+
             val reductionPct =
-                if (fullScanElapsedNs > 0L) {
-                    (1.0 - boundedElapsedNs.toDouble() / fullScanElapsedNs.toDouble()) * 100.0
+                if (fullScan.elapsedNs > 0L) {
+                    (1.0 - boundedElapsedNs.toDouble() / fullScan.elapsedNs.toDouble()) * 100.0
                 } else {
                     0.0
                 }
             println(
-                "BOUNDED_SIGNATURE_BENCHMARK rows=5000 scanned_per_call=$rowsPerCall " +
-                    "bounded_us=${boundedElapsedNs / 1_000L} full_scan_us=${fullScanElapsedNs / 1_000L} " +
+                "BOUNDED_SIGNATURE_BENCHMARK rows=${fullScan.rowsPerCall} scanned_per_call=$rowsPerCall " +
+                    "queries_per_call=$queriesPerCall " +
+                    "bounded_us=${boundedElapsedNs / 1_000L} full_scan_us=${fullScan.elapsedNs / 1_000L} " +
                     "reduction_pct=${"%.1f".format(reductionPct)}",
-            )
-            assertTrue(
-                "Expected >= 80% runtime reduction (bounded=${boundedElapsedNs}ns, full=${fullScanElapsedNs}ns)",
-                boundedElapsedNs * 5L <= fullScanElapsedNs,
             )
         }
 
-    private fun measureFullSmsScanNs(threadId: Long): Long {
+    private fun assertBoundedSignatureQueries(): Int {
+        val smsQueriesTotal = smsProvider.queryCount.get()
+        val mmsQueriesTotal = mmsProvider.queryCount.get()
+        val threadsQueriesTotal = mmsSmsProvider.queryCount.get()
+        assertEquals(
+            "Expected O(1) SMS queries per call ($EXPECTED_SMS_QUERIES_PER_CALL * $BENCHMARK_ITERATIONS)",
+            EXPECTED_SMS_QUERIES_PER_CALL * BENCHMARK_ITERATIONS,
+            smsQueriesTotal,
+        )
+        assertEquals(
+            "Expected O(1) MMS queries per call ($EXPECTED_MMS_QUERIES_PER_CALL * $BENCHMARK_ITERATIONS)",
+            EXPECTED_MMS_QUERIES_PER_CALL * BENCHMARK_ITERATIONS,
+            mmsQueriesTotal,
+        )
+        assertEquals(
+            "Expected O(1) Threads queries per call ($EXPECTED_THREADS_QUERIES_PER_CALL * $BENCHMARK_ITERATIONS)",
+            EXPECTED_THREADS_QUERIES_PER_CALL * BENCHMARK_ITERATIONS,
+            threadsQueriesTotal,
+        )
+        assertBoundedSignatureSortOrders("SMS", smsProvider.recordedSortOrders.toList(), smsQueriesTotal)
+        assertBoundedSignatureSortOrders("MMS", mmsProvider.recordedSortOrders.toList(), mmsQueriesTotal)
+        return (smsQueriesTotal + mmsQueriesTotal + threadsQueriesTotal) / BENCHMARK_ITERATIONS
+    }
+
+    private fun assertBoundedSignatureSortOrders(
+        providerLabel: String,
+        sortOrders: List<String>,
+        expectedQueryCount: Int,
+    ) {
+        assertEquals(
+            "$providerLabel must record a bounded sortOrder for every signature query",
+            expectedQueryCount,
+            sortOrders.size,
+        )
+        assertTrue(
+            "$providerLabel query must pass ORDER BY _id DESC LIMIT",
+            sortOrders.any { it.contains("DESC LIMIT", ignoreCase = true) },
+        )
+        val maxAllowedLimit =
+            maxOf(
+                AndroidTelephonyThreadRepository.SIGNATURE_RECENT_WINDOW_LIMIT,
+                AndroidTelephonyThreadRepository.SIGNATURE_IN_FLIGHT_LIMIT,
+            )
+        for (sortOrder in sortOrders) {
+            val parsedLimit = parseSqlLimit(sortOrder)
+            assertNotNull("$providerLabel query must include SQL LIMIT: $sortOrder", parsedLimit)
+            assertTrue(
+                "$providerLabel SQL LIMIT must be in 1..$maxAllowedLimit for sortOrder=$sortOrder, got $parsedLimit",
+                parsedLimit!! in 1..maxAllowedLimit,
+            )
+        }
+    }
+
+    private fun measureFullSmsScanNs(threadId: Long): FullScanBenchmarkResult {
         val fullScanStartNs = System.nanoTime()
         var fullCount = 0
         var fullHash = 0L
@@ -149,9 +201,12 @@ class TelephonyBoundedThreadSignatureTest {
                 }
         }
         val elapsedNs = System.nanoTime() - fullScanStartNs
-        assertEquals(5_000 * BENCHMARK_ITERATIONS, fullCount)
+        assertEquals(FULL_SCAN_THREAD_ROWS * BENCHMARK_ITERATIONS, fullCount)
         assertTrue(fullHash != 0L)
-        return elapsedNs
+        return FullScanBenchmarkResult(
+            elapsedNs = elapsedNs,
+            rowsPerCall = fullCount / BENCHMARK_ITERATIONS,
+        )
     }
 
     @Test
@@ -371,6 +426,7 @@ internal data class BoundedMmsRow(
 internal class BoundedSignatureSmsProvider : ContentProvider() {
     val rows = CopyOnWriteArrayList<BoundedSmsRow>()
     val inFlightRows = CopyOnWriteArrayList<BoundedSmsRow>()
+    val queryCount = AtomicInteger(0)
     val rowsReturned = AtomicInteger(0)
     val recordedSortOrders = CopyOnWriteArrayList<String>()
 
@@ -389,6 +445,7 @@ internal class BoundedSignatureSmsProvider : ContentProvider() {
     }
 
     fun resetCounters() {
+        queryCount.set(0)
         rowsReturned.set(0)
         recordedSortOrders.clear()
     }
@@ -430,6 +487,7 @@ internal class BoundedSignatureSmsProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        queryCount.incrementAndGet()
         onQuery?.invoke()
         sortOrder?.let { recordedSortOrders += it }
         val limit = parseSqlLimit(sortOrder)
@@ -478,6 +536,7 @@ internal class BoundedSignatureSmsProvider : ContentProvider() {
 
 internal class BoundedSignatureMmsProvider : ContentProvider() {
     val rows = CopyOnWriteArrayList<BoundedMmsRow>()
+    val queryCount = AtomicInteger(0)
     val rowsReturned = AtomicInteger(0)
     val recordedSortOrders = CopyOnWriteArrayList<String>()
 
@@ -491,6 +550,7 @@ internal class BoundedSignatureMmsProvider : ContentProvider() {
     }
 
     fun resetCounters() {
+        queryCount.set(0)
         rowsReturned.set(0)
         recordedSortOrders.clear()
     }
@@ -512,6 +572,7 @@ internal class BoundedSignatureMmsProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        queryCount.incrementAndGet()
         onQuery?.invoke()
         sortOrder?.let { recordedSortOrders += it }
         val limit = parseSqlLimit(sortOrder)
@@ -565,6 +626,7 @@ internal class BoundedSignatureMmsProvider : ContentProvider() {
 
 internal class BoundedSignatureThreadsProvider : ContentProvider() {
     val messageCountByThreadId = LinkedHashMap<Long, Int>()
+    val queryCount = AtomicInteger(0)
     val rowsReturned = AtomicInteger(0)
 
     @Volatile
@@ -577,6 +639,7 @@ internal class BoundedSignatureThreadsProvider : ContentProvider() {
     }
 
     fun resetCounters() {
+        queryCount.set(0)
         rowsReturned.set(0)
     }
 
@@ -589,6 +652,7 @@ internal class BoundedSignatureThreadsProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        queryCount.incrementAndGet()
         onQuery?.invoke()
         val cursor = MatrixCursor(arrayOf(BaseColumns._ID, Telephony.ThreadsColumns.MESSAGE_COUNT))
         val targetThreadId = selectionArgs?.firstOrNull()?.toLongOrNull()
@@ -621,7 +685,16 @@ internal class BoundedSignatureThreadsProvider : ContentProvider() {
     ): Int = 0
 }
 
+private data class FullScanBenchmarkResult(
+    val elapsedNs: Long,
+    val rowsPerCall: Int,
+)
+
 private const val BENCHMARK_ITERATIONS = 5
+private const val FULL_SCAN_THREAD_ROWS = 5_000
+private const val EXPECTED_SMS_QUERIES_PER_CALL = 2
+private const val EXPECTED_MMS_QUERIES_PER_CALL = 1
+private const val EXPECTED_THREADS_QUERIES_PER_CALL = 1
 private val SQL_LIMIT_REGEX = Regex("LIMIT\\s+(\\d+)", RegexOption.IGNORE_CASE)
 
 private fun parseSqlLimit(sortOrder: String?): Int? =
