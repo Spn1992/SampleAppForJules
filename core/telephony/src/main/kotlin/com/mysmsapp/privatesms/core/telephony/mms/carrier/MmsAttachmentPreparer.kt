@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.telephony.mms.carrier
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
+import androidx.core.graphics.scale
 import com.mysmsapp.privatesms.core.common.ExifOrientationHelper
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import java.io.ByteArrayOutputStream
@@ -203,7 +204,7 @@ class MmsAttachmentPreparer
                 )
             val targetW = (bitmap.width * ratio).roundToInt().coerceAtLeast(1)
             val targetH = (bitmap.height * ratio).roundToInt().coerceAtLeast(1)
-            return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            return bitmap.scale(targetW, targetH)
         }
 
         private fun stepDownBitmap(bitmap: Bitmap): Bitmap {
@@ -218,7 +219,7 @@ class MmsAttachmentPreparer
             val targetW = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
             val targetH = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
             if (targetW == bitmap.width && targetH == bitmap.height) return bitmap
-            return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            return bitmap.scale(targetW, targetH)
         }
 
         private fun isCompressibleRasterImage(mimeType: String): Boolean =
