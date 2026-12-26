@@ -8929,6 +8929,7 @@ fun WhyIsThisHereSheetContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         AdaptiveHeaderRow(
+            minWidthForInline = 320.dp,
             titleContent = { titleModifier ->
                 SectionHeader(
                     title = stringResource(R.string.inbox_why_is_this_here_title),
