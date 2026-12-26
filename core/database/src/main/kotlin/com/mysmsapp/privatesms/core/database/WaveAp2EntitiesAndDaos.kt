@@ -288,6 +288,9 @@ interface KeywordSortingRuleDao {
     @Query("SELECT * FROM keyword_sorting_rules ORDER BY priority DESC, updated_at_epoch_ms DESC")
     fun observeAll(): Flow<List<KeywordSortingRuleEntity>>
 
+    @Query("SELECT * FROM keyword_sorting_rules WHERE is_enabled = 1 ORDER BY priority DESC, updated_at_epoch_ms DESC")
+    fun observeEnabled(): Flow<List<KeywordSortingRuleEntity>>
+
     @Query("SELECT * FROM keyword_sorting_rules ORDER BY priority DESC, updated_at_epoch_ms DESC")
     suspend fun getAllSnapshot(): List<KeywordSortingRuleEntity>
 

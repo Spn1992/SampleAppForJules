@@ -6,8 +6,10 @@ import android.net.Uri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
@@ -20,15 +22,25 @@ import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.intelligence.rules.CompiledKeywordRuleMatcher
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.KeywordSortingRuleMatcher
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.Lazy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -93,6 +105,22 @@ class NotificationRoutingStores private constructor(
         inboxThreadSummaryDaoProvider = inboxThreadSummaryDao?.let { dao -> { dao } },
     )
 
+    private val keywordRuleMatcherCache = KeywordRuleMatcherCache()
+
+    init {
+        val weakSelf = WeakReference(this)
+        lateinit var listener: () -> Unit
+        listener = {
+            val stores = weakSelf.get()
+            if (stores == null) {
+                DatabaseDataErasureNotifier.unregisterListener(listener)
+            } else {
+                stores.clearKeywordRuleMatcherCache()
+            }
+        }
+        DatabaseDataErasureNotifier.registerListener(listener)
+    }
+
     internal fun appMetadataDaoOrNull(): AppMetadataDao? = appMetadataDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
 
     internal fun scopedMoveRuleDaoOrNull(): ScopedMoveRuleDao? = scopedMoveRuleDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
@@ -106,6 +134,16 @@ class NotificationRoutingStores private constructor(
     internal fun keywordSortingRuleDaoOrNull(): KeywordSortingRuleDao? =
         keywordSortingRuleDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
 
+    internal suspend fun compiledKeywordRuleMatcherOrNull(): CompiledKeywordRuleMatcher? {
+        keywordRuleMatcherCache.currentOrNull()?.let { return it }
+        val dao = keywordSortingRuleDaoOrNull() ?: return null
+        return keywordRuleMatcherCache.getOrLoad(dao)
+    }
+
+    internal fun clearKeywordRuleMatcherCache() {
+        keywordRuleMatcherCache.clear()
+    }
+
     internal fun conversationNotificationPreferenceDaoOrNull(): ConversationNotificationPreferenceDao? =
         conversationNotificationPreferenceDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
 
@@ -114,6 +152,105 @@ class NotificationRoutingStores private constructor(
 
     internal fun inboxThreadSummaryDaoOrNull(): InboxThreadSummaryDao? =
         inboxThreadSummaryDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
+}
+
+private class KeywordRuleMatcherCache {
+    private data class CachedKeywordRuleMatcher(
+        val entities: List<KeywordSortingRuleEntity>,
+        val matcher: CompiledKeywordRuleMatcher,
+    )
+
+    private val stateLock = Any()
+    private val loadMutex = Mutex()
+    private val cachedMatcher = AtomicReference<CachedKeywordRuleMatcher?>(null)
+    private val observerJob = AtomicReference<Job?>(null)
+    private val observerScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> })
+    private var cacheGeneration: Long = 0L
+
+    fun currentOrNull(): CompiledKeywordRuleMatcher? = cachedMatcher.get()?.matcher
+
+    suspend fun getOrLoad(dao: KeywordSortingRuleDao): CompiledKeywordRuleMatcher? {
+        cachedMatcher.get()?.let { return it.matcher }
+        return loadMutex.withLock {
+            cachedMatcher.get()?.let { return@withLock it.matcher }
+            val loadGeneration = synchronized(stateLock) { cacheGeneration }
+            try {
+                val entities = dao.getEnabledSnapshot()
+                val compiled = compileMatcher(entities)
+                val committed =
+                    synchronized(stateLock) {
+                        if (cacheGeneration != loadGeneration) {
+                            false
+                        } else {
+                            cachedMatcher.set(CachedKeywordRuleMatcher(entities = entities, matcher = compiled))
+                            ensureObserverLocked(dao = dao, observerGeneration = loadGeneration)
+                            true
+                        }
+                    }
+                if (committed) compiled else null
+            } catch (throwable: CancellationException) {
+                throw throwable
+            } catch (_: Throwable) {
+                clear()
+                null
+            }
+        }
+    }
+
+    fun clear() {
+        synchronized(stateLock) {
+            cacheGeneration++
+            cachedMatcher.set(null)
+            observerJob.getAndSet(null)?.cancel()
+        }
+    }
+
+    private fun ensureObserverLocked(
+        dao: KeywordSortingRuleDao,
+        observerGeneration: Long,
+    ) {
+        val existing = observerJob.get()
+        if (existing != null && existing.isActive) return
+        val job =
+            observerScope.launch {
+                try {
+                    dao.observeEnabled().collect { entities ->
+                        if (synchronized(stateLock) { cacheGeneration != observerGeneration }) {
+                            return@collect
+                        }
+                        val current = cachedMatcher.get()
+                        if (current != null && current.entities == entities) {
+                            return@collect
+                        }
+                        val compiled = compileMatcher(entities)
+                        synchronized(stateLock) {
+                            if (cacheGeneration == observerGeneration) {
+                                cachedMatcher.set(
+                                    CachedKeywordRuleMatcher(entities = entities, matcher = compiled),
+                                )
+                            }
+                        }
+                    }
+                } catch (throwable: CancellationException) {
+                    throw throwable
+                } catch (_: Throwable) {
+                    synchronized(stateLock) {
+                        if (cacheGeneration == observerGeneration) {
+                            cacheGeneration++
+                            cachedMatcher.set(null)
+                            observerJob.getAndSet(null)?.cancel()
+                        }
+                    }
+                }
+            }
+        observerJob.getAndSet(job)?.cancel()
+    }
+
+    private fun compileMatcher(entities: List<KeywordSortingRuleEntity>): CompiledKeywordRuleMatcher {
+        if (entities.isEmpty()) return CompiledKeywordRuleMatcher.EMPTY
+        return KeywordSortingRuleMatcher.compile(entities.map { it.toMatchSpec() })
+    }
 }
 
 internal data class ResolvedNotificationRouting(
@@ -441,20 +578,11 @@ internal object NotificationSafetyAndRoutingResolver {
         body: String,
         stores: NotificationRoutingStores,
     ): SmsCategory? {
-        val dao = stores.keywordSortingRuleDaoOrNull() ?: return null
         if (body.isBlank() || NotificationChannelRouter.isOtpMessage(body)) return null
         if (TraiHeaderParser.parse(sender.trim()).suffix == TraiSuffix.P) return null
-        val specs =
-            runCatching {
-                dao.getEnabledSnapshot().map { it.toMatchSpec() }
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-            }.getOrNull()
-                .orEmpty()
-        if (specs.isEmpty()) return null
-        val matchedCategory =
-            KeywordSortingRuleMatcher.compile(specs).findFirstMatch(body)?.targetCategory
-                ?: return null
+        val matcher = stores.compiledKeywordRuleMatcherOrNull()
+        if (matcher == null || matcher.isEmpty) return null
+        val matchedCategory = matcher.findFirstMatch(body)?.targetCategory ?: return null
         if (matchedCategory != SmsCategory.TRANSACTIONS) {
             val baselineDecision = classifyBaselineSafely("notif-keyword-safety", sender, body)
             if (baselineDecision?.verifiedAnchor?.isProtectedFromScopedDemotion == true) {
