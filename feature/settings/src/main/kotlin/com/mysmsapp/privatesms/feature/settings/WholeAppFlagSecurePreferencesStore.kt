@@ -15,7 +15,6 @@ import javax.inject.Singleton
  * requiring changes to `:core:database`.
  */
 @Singleton
-@Suppress("TooManyFunctions")
 class WholeAppFlagSecurePreferencesStore
     @Inject
     constructor(
@@ -34,13 +33,6 @@ class WholeAppFlagSecurePreferencesStore
                 ?.metadataValue
                 ?.toBooleanStrictOrNull()
 
-        suspend fun isWholeAppFlagSecureEnabled(): Boolean =
-            appMetadataDao
-                .getByKey(KEY_WHOLE_APP_FLAG_SECURE_ENABLED)
-                ?.metadataValue
-                ?.toBooleanStrictOrNull()
-                ?: DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED
-
         suspend fun setWholeAppFlagSecureEnabled(
             enabled: Boolean,
             nowMillis: Long = System.currentTimeMillis(),
@@ -58,13 +50,6 @@ class WholeAppFlagSecurePreferencesStore
                 .map { entity ->
                     entity?.metadataValue?.toBooleanStrictOrNull() ?: false
                 }.distinctUntilChanged()
-
-        suspend fun isRootWarningDismissed(): Boolean =
-            appMetadataDao
-                .getByKey(KEY_ROOT_WARNING_DISMISSED)
-                ?.metadataValue
-                ?.toBooleanStrictOrNull()
-                ?: false
 
         suspend fun setRootWarningDismissed(
             dismissed: Boolean,
@@ -89,13 +74,6 @@ class WholeAppFlagSecurePreferencesStore
                 .getByKey(KEY_INCOGNITO_KEYBOARD_ENABLED)
                 ?.metadataValue
                 ?.toBooleanStrictOrNull()
-
-        suspend fun isIncognitoKeyboardEnabled(): Boolean =
-            appMetadataDao
-                .getByKey(KEY_INCOGNITO_KEYBOARD_ENABLED)
-                ?.metadataValue
-                ?.toBooleanStrictOrNull()
-                ?: DEFAULT_INCOGNITO_KEYBOARD_ENABLED
 
         suspend fun setIncognitoKeyboardEnabled(
             enabled: Boolean,

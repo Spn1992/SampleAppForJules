@@ -21,6 +21,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -213,12 +214,12 @@ class SettingsWaveU2Test {
             viewModel.onToggleWholeAppFlagSecure(true)
             advanceUntilIdle()
             assertTrue(viewModel.uiState.value.wholeAppFlagSecureEnabled)
-            assertTrue(flagPrefs.isWholeAppFlagSecureEnabled())
+            assertTrue(flagPrefs.observeWholeAppFlagSecureEnabled().first())
 
             viewModel.onDismissRootWarning()
             advanceUntilIdle()
             assertTrue(viewModel.uiState.value.isRootWarningDismissed)
-            assertTrue(flagPrefs.isRootWarningDismissed())
+            assertTrue(flagPrefs.observeRootWarningDismissed().first())
 
             viewModel.onRunDatabaseIntegrityCheck()
             advanceUntilIdle()

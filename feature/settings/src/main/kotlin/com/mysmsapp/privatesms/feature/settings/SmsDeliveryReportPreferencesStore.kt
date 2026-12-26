@@ -24,10 +24,6 @@ class SmsDeliveryReportPreferencesStore
                     entity?.metadataValue?.toBooleanStrictOrNull() ?: DEFAULT_ENABLED
                 }.distinctUntilChanged()
 
-        suspend fun isEnabled(): Boolean =
-            appMetadataDao.getByKey(KEY_SMS_DELIVERY_REPORTS_ENABLED)?.metadataValue?.toBooleanStrictOrNull()
-                ?: DEFAULT_ENABLED
-
         suspend fun setEnabled(
             enabled: Boolean,
             nowMillis: Long = System.currentTimeMillis(),

@@ -68,23 +68,19 @@ class IncognitoKeyboardSettingsTest {
             val dao = FakeIncognitoMetadataDao()
             val store = WholeAppFlagSecurePreferencesStore(dao)
 
-            assertFalse(store.isIncognitoKeyboardEnabled())
             assertNull(store.getExplicitIncognitoKeyboardEnabled())
             assertFalse(store.observeIncognitoKeyboardEnabled().first())
 
             store.setIncognitoKeyboardEnabled(true, nowMillis = 1000L)
-            assertTrue(store.isIncognitoKeyboardEnabled())
             assertEquals(true, store.getExplicitIncognitoKeyboardEnabled())
             assertTrue(store.observeIncognitoKeyboardEnabled().first())
 
             store.setIncognitoKeyboardEnabled(false, nowMillis = 2000L)
-            assertFalse(store.isIncognitoKeyboardEnabled())
             assertEquals(false, store.getExplicitIncognitoKeyboardEnabled())
             assertFalse(store.observeIncognitoKeyboardEnabled().first())
 
             // Simulate erasure clearing metadata table.
             dao.deleteByKey(WholeAppFlagSecurePreferencesStore.KEY_INCOGNITO_KEYBOARD_ENABLED)
-            assertFalse(store.isIncognitoKeyboardEnabled())
             assertNull(store.getExplicitIncognitoKeyboardEnabled())
             assertFalse(store.observeIncognitoKeyboardEnabled().first())
         }
@@ -136,7 +132,7 @@ class IncognitoKeyboardSettingsTest {
                 viewModel.onToggleIncognitoKeyboard(true)
                 advanceUntilIdle()
                 assertTrue(viewModel.uiState.value.incognitoKeyboardEnabled)
-                assertTrue(store.isIncognitoKeyboardEnabled())
+                assertTrue(store.observeIncognitoKeyboardEnabled().first())
                 assertEquals(
                     context.getString(R.string.settings_status_incognito_keyboard_enabled),
                     viewModel.uiState.value.snackbarEvent
@@ -146,7 +142,7 @@ class IncognitoKeyboardSettingsTest {
                 viewModel.onToggleIncognitoKeyboard(false)
                 advanceUntilIdle()
                 assertFalse(viewModel.uiState.value.incognitoKeyboardEnabled)
-                assertFalse(store.isIncognitoKeyboardEnabled())
+                assertFalse(store.observeIncognitoKeyboardEnabled().first())
                 assertEquals(
                     context.getString(R.string.settings_status_incognito_keyboard_disabled),
                     viewModel.uiState.value.snackbarEvent
