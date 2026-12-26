@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
+import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
@@ -460,6 +461,7 @@ class LiveConversationViewModel(
             onToggleMuteChat = { muted -> setChatMuted(muted) },
             onSelectTimedMuteDuration = { option, customUntil -> muteChatWithDuration(option, customUntil) },
             onSelectNotificationMode = { mode -> setChatNotificationMode(mode) },
+            onSelectVibrationPattern = { pattern -> setChatVibrationPattern(pattern) },
             onSnoozeChat = { preset -> snoozeChat(preset) },
             onClearChatSnooze = { clearChatSnooze() },
             onScheduleRemindMe = { message, request -> scheduleRemindMe(message, request) },
@@ -1078,6 +1080,7 @@ class LiveConversationViewModel(
             pendingScheduledMessages = emptyList(),
             isChatMuted = false,
             chatNotificationMode = ChatNotificationMode.DEFAULT,
+            chatVibrationPattern = ConversationVibrationPattern.DEFAULT,
             firstUnreadMessageId = null,
             unreadMessageCount = 0,
             threadId = -1L,
@@ -7445,6 +7448,63 @@ class LiveConversationViewModel(
         }
     }
 
+    fun setChatVibrationPattern(
+        pattern: ConversationVibrationPattern,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val currentMode = _uiState.value.chatNotificationMode
+        val currentlyMuted = _uiState.value.isChatMuted
+        _uiState.update { current ->
+            current.copy(
+                chatVibrationPattern = pattern,
+                actionFeedbackMessage =
+                    resolveText(R.string.inbox_feedback_vibration_updated, "Vibration pattern updated"),
+            )
+        }
+        val threadIdOpt = boundThreadId.takeIf { it > 0L }
+        val sender = boundSenderAddress.orEmpty()
+        val canonicalKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
+                ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        viewModelScope.launch(ioDispatcher) {
+            val prefDao = conversationNotificationPreferenceDao ?: return@launch
+            val existing =
+                PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                    dao = prefDao,
+                    threadId = threadIdOpt,
+                    sender = sender,
+                )
+            val effectiveMuted = existing?.isMuted ?: currentlyMuted
+            val storedPattern = pattern.takeIf { it != ConversationVibrationPattern.DEFAULT }?.name
+            val basePref =
+                (existing ?: ConversationNotificationPreferenceEntity(threadKey = canonicalKey)).copy(
+                    alertLevel =
+                        existing?.alertLevel
+                            ?: if (effectiveMuted) ConversationAlertLevel.MUTED.name else currentMode.toAlertLevel().name,
+                    isMuted = effectiveMuted,
+                    vibrationPattern = storedPattern,
+                    updatedAtEpochMillis = nowMillis,
+                )
+            val hasNonChannelOverrides =
+                basePref.copy(customChannelId = null).hasCustomChannelOverrides()
+            val resolvedChannelId =
+                appContext?.let { ctx ->
+                    if (hasNonChannelOverrides || effectiveMuted) {
+                        PerThreadNotificationChannelManager.ensurePerThreadChannel(ctx, basePref)
+                    } else {
+                        existing
+                            ?.customChannelId
+                            ?.takeIf { PerThreadNotificationChannelManager.isPerThreadChannelId(it) }
+                            ?.let { staleId ->
+                                PerThreadNotificationChannelManager.deleteChannelById(ctx, staleId)
+                            }
+                        null
+                    }
+                } ?: if (hasNonChannelOverrides || effectiveMuted) basePref.customChannelId else null
+            prefDao.upsert(basePref.copy(customChannelId = resolvedChannelId))
+        }
+    }
+
     fun snoozeChat(
         preset: ChatSnoozePreset,
         nowMillis: Long = System.currentTimeMillis(),
@@ -7805,6 +7865,7 @@ class LiveConversationViewModel(
                 snoozedUntilEpochMillis = restored.snoozedUntilEpochMillis,
                 isChatMuted = restored.isMuted,
                 chatNotificationMode = restored.notificationMode,
+                chatVibrationPattern = restored.vibrationPattern,
                 chatThemeColor = restored.themeColor,
                 conversationSignatureOverride =
                     if (hasUserChangedConversationSignatureOverride) {
@@ -8060,6 +8121,7 @@ class LiveConversationViewModel(
             snoozedUntilEpochMillis = activeSnoozeUntil,
             isMuted = activeSnoozeUntil != null || (effectivePref?.isEffectivelyMutedAt(nowMillis) == true) || triageMuted,
             notificationMode = mode,
+            vibrationPattern = effectivePref?.resolvedVibrationPattern() ?: ConversationVibrationPattern.DEFAULT,
             themeColor = themeColor,
             wallpaper = wallpaper,
             autoDeleteWindow = autoDeleteWindow,
@@ -8091,6 +8153,7 @@ class LiveConversationViewModel(
         val snoozedUntilEpochMillis: Long?,
         val isMuted: Boolean,
         val notificationMode: ChatNotificationMode,
+        val vibrationPattern: ConversationVibrationPattern = ConversationVibrationPattern.DEFAULT,
         val themeColor: ChatThemeColor,
         val wallpaper: ChatWallpaperConfig = ChatWallpaperConfig.DEFAULT,
         val autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,

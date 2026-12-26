@@ -509,6 +509,7 @@ internal class StreamingDeviceBackupDataSource(
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
                         normalizedAddressKey = normalizedAddressKey,
                         mutedUntilEpochMillis = entity.mutedUntilEpochMillis,
+                        vibrationPattern = entity.vibrationPattern,
                     ),
                 )
             }
