@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.HiddenMessageInventoryProjection
 import com.mysmsapp.privatesms.core.database.HiddenMessageSummaryCounts
+import com.mysmsapp.privatesms.core.database.MessageIdTimestampProjection
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.MmsHideSnapshotBatchItem
@@ -578,7 +579,7 @@ class VaultTrashStateMachine(
             )
         }
 
-        val matchingMessages =
+        val matchingProjections =
             selectedHiddenKeys
                 .asSequence()
                 .filter {
@@ -586,7 +587,7 @@ class VaultTrashStateMachine(
                         it.storageState == MessageStorageState.TRASH_OWNED
                 }.groupBy(keySelector = { it.storageState }, valueTransform = { it.threadId })
                 .flatMap { (storageState, threadIds) ->
-                    dao.getMessagesByStateAndThreadIds(
+                    dao.getMessageIdTimestampsByStateAndThreadIds(
                         state = storageState,
                         threadIds = threadIds,
                     )
@@ -595,7 +596,11 @@ class VaultTrashStateMachine(
         var restoredMessages = 0
         var restoredAttachments = 0
         val restoredThreads = mutableSetOf<Long>()
-        val orderedIds = matchingMessages.sortedBy { it.timestampMillis }.map { it.messageMetaId }.distinct()
+        val orderedIds =
+            matchingProjections
+                .sortedWith(compareBy<MessageIdTimestampProjection>({ it.timestampMillis }, { it.messageMetaId }))
+                .map { it.messageMetaId }
+                .distinct()
         for (chunk in orderedIds.chunked(LOCK_BATCH_SIZE)) {
             val restoredMetas = restoreOffboardingChunk(chunk)
             for (restoredMeta in restoredMetas) {
