@@ -110,7 +110,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                         if (releaseStoreFilePath != null) {
                             val expandedPath =
                                 if (releaseStoreFilePath.startsWith("~/")) {
-                                    System.getProperty("user.home") + releaseStoreFilePath.removePrefix("~")
+                                    providers.systemProperty("user.home").get() + releaseStoreFilePath.removePrefix("~")
                                 } else {
                                     releaseStoreFilePath
                                 }
