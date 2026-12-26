@@ -219,6 +219,12 @@ internal object RestoreStatusFormatter {
                 "thread customization",
                 "thread customizations",
             ),
+            RestoredPluralSpec(
+                counts.trai1909ReportsRestored,
+                R.plurals.backup_restore_org_trai_1909_reports,
+                "1909 report",
+                "1909 reports",
+            ),
         )
 
     fun extendedPassbookAndOfferSpecs(counts: RestoredOrganizationCounts): List<RestoredPluralSpec> =

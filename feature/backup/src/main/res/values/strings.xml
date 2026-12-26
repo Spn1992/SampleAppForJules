@@ -384,6 +384,10 @@
         <item quantity="one">%1$d thread customization</item>
         <item quantity="other">%1$d thread customizations</item>
     </plurals>
+    <plurals name="backup_restore_org_trai_1909_reports">
+        <item quantity="one">%1$d 1909 report</item>
+        <item quantity="other">%1$d 1909 reports</item>
+    </plurals>
     <plurals name="backup_restore_org_refund_links">
         <item quantity="one">%1$d refund link</item>
         <item quantity="other">%1$d refund links</item>

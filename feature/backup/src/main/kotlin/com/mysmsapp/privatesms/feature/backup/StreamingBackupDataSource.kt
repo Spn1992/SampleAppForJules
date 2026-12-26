@@ -157,6 +157,8 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun trustedSenders(): Flow<TrustedSenderBackupRecord> = emptyFlow()
 
+    fun trai1909Reports(): Flow<Trai1909ReportBackupRecord> = emptyFlow()
+
     fun passbookMonthlyBudgets(): Flow<PassbookMonthlyBudgetBackupRecord> = emptyFlow()
 
     fun passbookManualCashExpenses(): Flow<PassbookManualCashExpenseBackupRecord> = emptyFlow()

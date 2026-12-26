@@ -282,6 +282,12 @@ sealed interface NdjsonArchiveRecord {
     data class ThreadAutoDeleteTimer(
         val record: ThreadAutoDeleteTimerBackupRecord,
     ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("trai_1909_report")
+    data class Trai1909Report(
+        val record: Trai1909ReportBackupRecord,
+    ) : NdjsonArchiveRecord
 }
 
 data class ExtractedManifestBlobs(

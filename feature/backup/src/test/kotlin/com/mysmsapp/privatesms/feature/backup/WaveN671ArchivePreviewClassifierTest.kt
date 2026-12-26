@@ -184,8 +184,8 @@ class WaveN671ArchivePreviewClassifierTest {
                     val restorePreview = previewOutcome.preview
                     val viewerPreview = indexed.preview
 
-                    // 5 rule types: Rule, BlockRule, KeywordSortingRule, CustomFolder, TrustedSender
-                    assertEquals(5, restorePreview.rulesCount)
+                    // 6 rule types: Rule, BlockRule, KeywordSortingRule, CustomFolder, TrustedSender, Trai1909Report
+                    assertEquals(6, restorePreview.rulesCount)
                     // 1 reminder type: Reminder
                     assertEquals(1, restorePreview.remindersCount)
                     // 15 finance types (Finance + 14 Passbook*) + 2 Passbook header keys
@@ -620,6 +620,7 @@ private fun allSubtypeFixturesWithExpectedBuckets(
         sampleThreadCustomization() to RestoreDatasetBucket.SETTINGS,
         sampleConversationNotificationPreference() to RestoreDatasetBucket.SETTINGS,
         sampleThreadAutoDeleteTimer() to RestoreDatasetBucket.SETTINGS,
+        sampleTrai1909Report() to RestoreDatasetBucket.RULES,
     )
 
 private fun sampleHeader(settings: Map<String, String> = emptyMap()): NdjsonArchiveRecord.Header =
@@ -704,6 +705,20 @@ private fun sampleThreadCustomization(): NdjsonArchiveRecord.ThreadCustomization
             chatThemeColor = "OCEAN",
             updatedAtEpochMillis = 1_000L,
             normalizedAddressKey = "+15551110001",
+        ),
+    )
+
+private fun sampleTrai1909Report(): NdjsonArchiveRecord.Trai1909Report =
+    NdjsonArchiveRecord.Trai1909Report(
+        Trai1909ReportBackupRecord(
+            reportId = "report-1",
+            senderAddress = "AD-SPAMMR",
+            normalizedSender = "ADSPAMMR",
+            complaintExcerpt = "Win cash now",
+            dispatchedPayload = "Win cash now, AD-SPAMMR, 12/04/26",
+            status = "QUEUED",
+            createdAtEpochMillis = 1_000L,
+            updatedAtEpochMillis = 1_000L,
         ),
     )
 
