@@ -152,6 +152,52 @@ class AdaptiveWrappingRowTest {
         assertKeyValueWrappedWithinContainer("320.dp/2.0f")
     }
 
+    @Test
+    fun adaptiveHeaderRow_keepsTrailingEndAlignedWhenReflowFitsSingleLine() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 1.0f)) {
+                MySmsTheme {
+                    // Simulates a 390dp screen with 20dp horizontal sheet padding (350dp < 360dp).
+                    Box(modifier = Modifier.width(350.dp).testTag("padded_sheet_container")) {
+                        AdaptiveHeaderRow(
+                            titleContent = { titleModifier ->
+                                Text(
+                                    text = "Why is this here?",
+                                    modifier = titleModifier.testTag("padded_sheet_title"),
+                                )
+                            },
+                            trailingContent = {
+                                TextButton(
+                                    onClick = {},
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("padded_sheet_close"),
+                                ) {
+                                    Text("X")
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val container = composeRule.onNodeWithTag("padded_sheet_container").fetchSemanticsNode().boundsInRoot
+        val title = composeRule.onNodeWithTag("padded_sheet_title").fetchSemanticsNode().boundsInRoot
+        val close = composeRule.onNodeWithTag("padded_sheet_close").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected close button to stay aligned to container end (close=$close, container=$container)",
+            kotlin.math.abs(close.right - container.right) <= 2f,
+        )
+        assertTrue(
+            "Expected close button to remain to the right of short title (title=$title, close=$close)",
+            close.left > title.right,
+        )
+    }
+
     private fun assertHeaderWrappedWithinContainer(label: String) {
         val container = composeRule.onNodeWithTag("header_container").fetchSemanticsNode().boundsInRoot
         val title = composeRule.onNodeWithTag("header_title").fetchSemanticsNode().boundsInRoot
