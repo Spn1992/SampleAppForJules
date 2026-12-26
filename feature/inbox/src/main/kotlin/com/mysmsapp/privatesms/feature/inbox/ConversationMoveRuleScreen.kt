@@ -21,7 +21,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -191,6 +190,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
@@ -8704,14 +8704,9 @@ fun MoveMessageBottomSheetContent(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Horizontal Destination Chips
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectableGroup()
-                    .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // Destination Chips
+        PrivateSmsChipFlowRow(
+            selectableGroup = true,
         ) {
             for (dest in destinations) {
                 val isSelected = dest == selectedDestination

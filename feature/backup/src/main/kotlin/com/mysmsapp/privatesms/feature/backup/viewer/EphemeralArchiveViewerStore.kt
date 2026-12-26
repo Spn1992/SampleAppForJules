@@ -5,6 +5,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteException
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.transaction
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
@@ -69,8 +70,7 @@ class EphemeralArchiveViewerStore private constructor(
         if (rows.isEmpty()) return
         withOpenWriteLock {
             val db = helper.writableDatabase
-            db.beginTransaction()
-            try {
+            db.transaction {
                 val messageStmt = db.compileStatement(INSERT_MESSAGE_SQL)
                 val ftsStmt = if (ftsEnabled) db.compileStatement(INSERT_FTS_SQL) else null
                 try {
@@ -79,11 +79,8 @@ class EphemeralArchiveViewerStore private constructor(
                     messageStmt.close()
                     ftsStmt?.close()
                 }
-                db.setTransactionSuccessful()
-                summariesDirty = true
-            } finally {
-                db.endTransaction()
             }
+            summariesDirty = true
         }
     }
 
@@ -121,8 +118,7 @@ class EphemeralArchiveViewerStore private constructor(
         if (conversationKeys.isEmpty()) return
         withOpenWriteLock {
             val db = helper.writableDatabase
-            db.beginTransaction()
-            try {
+            db.transaction {
                 val stmt = db.compileStatement(MARK_CONV_VAULT_SQL)
                 try {
                     for (key in conversationKeys) {
@@ -133,11 +129,8 @@ class EphemeralArchiveViewerStore private constructor(
                 } finally {
                     stmt.close()
                 }
-                db.setTransactionSuccessful()
-                summariesDirty = true
-            } finally {
-                db.endTransaction()
             }
+            summariesDirty = true
         }
     }
 
@@ -552,15 +545,11 @@ class EphemeralArchiveViewerStore private constructor(
         }
 
     private fun rebuildSummariesLocked(db: SupportSQLiteDatabase) {
-        db.beginTransaction()
-        try {
+        db.transaction {
             db.execSQL(DELETE_CONVERSATION_SUMMARIES_SQL)
             db.execSQL(POPULATE_LOCKED_CONVERSATION_SUMMARIES_SQL)
             db.execSQL(POPULATE_UNLOCKED_CONVERSATION_SUMMARIES_SQL)
             db.execSQL(REPLACE_ARCHIVE_STATS_SQL)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 

@@ -231,6 +231,7 @@ class RecycleBinRetentionWindowUiTest {
 
     @Test
     fun settingsVaultCard_rendersTitleWithoutHardcodedThirtyDayLabel() {
+        var vaultRecoveryClicks = 0
         composeRule.setContent {
             MySmsTheme {
                 SettingsScreen(
@@ -251,16 +252,28 @@ class RecycleBinRetentionWindowUiTest {
                     onRetryRolePromptClick = {},
                     onToggleOemGuide = {},
                     onSelectOemSkin = {},
-                    onOpenVaultAndRecycleBinClick = {},
+                    onOpenVaultAndRecycleBinClick = { vaultRecoveryClicks++ },
                 )
             }
         }
 
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY)
         composeRule.scrollToSettingsTag("settings_open_vault_recycle_bin_button").assertIsDisplayed()
         composeRule.onNodeWithText("Private Vault & Recycle Bin").assertIsDisplayed()
         composeRule.onNodeWithText("Private Vault & 30-Day Recycle Bin").assertDoesNotExist()
         composeRule.onNodeWithText("7-day Recycle Bin", substring = true).assertIsDisplayed()
+
+        // Auto-Delete & Cleanup cross-links to Recycle Bin recovery with live retention days
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE)
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_DELETE).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_AUTO_DELETE_RECYCLE_BIN_LINK)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, vaultRecoveryClicks)
     }
 
     private class NoOpTelephonyProviderGateway : TelephonyProviderGateway {

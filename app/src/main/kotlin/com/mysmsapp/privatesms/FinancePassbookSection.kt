@@ -332,6 +332,15 @@ internal fun FinancePassbookSection(
         )
     }
 
+    val loadHistoricalBudgetSpend =
+        remember(passbookViewModel, passbookState) {
+            { passbookViewModel.historicalBudgetSpendByYearMonth(passbookState) }
+        }
+    val loadRolloverHistory =
+        remember(passbookViewModel, passbookState) {
+            { passbookViewModel.rolloverHistoryForEditorPreview(passbookState) }
+        }
+
     Box(modifier = Modifier.fillMaxSize()) {
         PassbookScreen(
             state = passbookState,
@@ -396,8 +405,8 @@ internal fun FinancePassbookSection(
             onClearCashWalletOpeningBalance = passbookViewModel::clearCashWalletOpeningBalance,
             onDismissBudgetAlert = passbookViewModel::dismissBudgetAlert,
             onSaveBudgetWithRollover = passbookViewModel::setBudgetForCategoryKey,
-            loadHistoricalBudgetSpend = { passbookViewModel.historicalBudgetSpendByYearMonth(passbookState) },
-            loadRolloverHistory = { passbookViewModel.rolloverHistoryForEditorPreview(passbookState) },
+            loadHistoricalBudgetSpend = loadHistoricalBudgetSpend,
+            loadRolloverHistory = loadRolloverHistory,
             onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,
             selectedTab = passbookState.selectedTab,
             onSelectTab = passbookViewModel::selectTab,

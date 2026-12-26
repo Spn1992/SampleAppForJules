@@ -2149,6 +2149,7 @@ fun PassbookScreen(
                     },
                 prefillAmountPaise = sourceTx?.amountPaise,
                 hideBalances = hideBalances,
+                referenceTimeMillis = effectiveState.referenceTimeMillis,
                 onDismiss = {
                     showIouEditor = false
                     editingIouEntry = null

@@ -21,6 +21,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -175,26 +176,11 @@ class ComposeLoopFindingsFixTest {
     }
 
     @Test
-    fun decodeCustomQuickRepliesOrDefault_parsesValidJsonAndFallsBackOnAbsentEmptyOrInvalid() {
-        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault(null))
-        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault(""))
-        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("   "))
-        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("[]"))
-        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("""["  ", ""]"""))
-        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("not-valid-json"))
-        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("{}"))
-        assertEquals(
-            listOf("In a meeting", "Call you back soon"),
-            decodeCustomQuickRepliesOrDefault("""["  In a meeting  ", "", "Call you back soon"]"""),
-        )
-    }
-
-    @Test
     fun composeViewModel_readsCustomQuickRepliesFromAppMetadataDaoAndFallsBackGracefully() {
         val quickRepliesFlow =
             MutableStateFlow<AppMetadataEntity?>(
                 AppMetadataEntity(
-                    metadataKey = KEY_CUSTOM_QUICK_REPLIES,
+                    metadataKey = CustomQuickRepliesStore.KEY_CUSTOM_QUICK_REPLIES,
                     metadataValue = """["Be right there","Running 5 mins late"]""",
                     createdAtEpochMillis = 1L,
                     updatedAtEpochMillis = 1L,
@@ -203,10 +189,10 @@ class ComposeLoopFindingsFixTest {
         val fakeDao =
             object : AppMetadataDao {
                 override fun observeByKey(key: String): Flow<AppMetadataEntity?> =
-                    if (key == KEY_CUSTOM_QUICK_REPLIES) quickRepliesFlow else flowOf(null)
+                    if (key == CustomQuickRepliesStore.KEY_CUSTOM_QUICK_REPLIES) quickRepliesFlow else flowOf(null)
 
                 override suspend fun getByKey(key: String): AppMetadataEntity? =
-                    if (key == KEY_CUSTOM_QUICK_REPLIES) quickRepliesFlow.value else null
+                    if (key == CustomQuickRepliesStore.KEY_CUSTOM_QUICK_REPLIES) quickRepliesFlow.value else null
 
                 override suspend fun upsert(entity: AppMetadataEntity) = Unit
 
@@ -222,7 +208,7 @@ class ComposeLoopFindingsFixTest {
 
         quickRepliesFlow.value =
             AppMetadataEntity(
-                metadataKey = KEY_CUSTOM_QUICK_REPLIES,
+                metadataKey = CustomQuickRepliesStore.KEY_CUSTOM_QUICK_REPLIES,
                 metadataValue = "[]",
                 createdAtEpochMillis = 1L,
                 updatedAtEpochMillis = 2L,
@@ -231,7 +217,7 @@ class ComposeLoopFindingsFixTest {
 
         quickRepliesFlow.value =
             AppMetadataEntity(
-                metadataKey = KEY_CUSTOM_QUICK_REPLIES,
+                metadataKey = CustomQuickRepliesStore.KEY_CUSTOM_QUICK_REPLIES,
                 metadataValue = "{invalid",
                 createdAtEpochMillis = 1L,
                 updatedAtEpochMillis = 3L,
@@ -240,7 +226,7 @@ class ComposeLoopFindingsFixTest {
 
         quickRepliesFlow.value =
             AppMetadataEntity(
-                metadataKey = KEY_CUSTOM_QUICK_REPLIES,
+                metadataKey = CustomQuickRepliesStore.KEY_CUSTOM_QUICK_REPLIES,
                 metadataValue = """["Custom reply 1"]""",
                 createdAtEpochMillis = 1L,
                 updatedAtEpochMillis = 4L,

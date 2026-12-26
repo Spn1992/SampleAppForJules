@@ -36,6 +36,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -992,5 +995,207 @@ class WaveN646PassbookIouSettlementFlowTest {
         assertFalse("Owed total must not hardcode INR ($owedText)", owedText.contains("₹"))
         assertTrue("You owe total should format as USD ($owesText)", owesText.contains("$45.00"))
         assertFalse("You owe total must not hardcode INR ($owesText)", owesText.contains("₹"))
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h1180dp-xxhdpi")
+    fun `PassbookIouEditorDialog picks due date via calendar picker as start-of-day and supports one-tap clear`() {
+        val originalLocale = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+        try {
+            val systemZone = ZoneId.systemDefault()
+            val refDate = LocalDate.of(2026, 11, 18)
+            val referenceMillis =
+                refDate
+                    .atTime(15, 30)
+                    .atZone(systemZone)
+                    .toInstant()
+                    .toEpochMilli()
+            val expectedStartOfDayMillis = refDate.atStartOfDay(systemZone).toInstant().toEpochMilli()
+            var savedDueDateMillis: Long? = -1L
+
+            composeRule.setContent {
+                MySmsTheme {
+                    PassbookIouEditorDialog(
+                        existingEntry = null,
+                        hideBalances = false,
+                        referenceTimeMillis = referenceMillis,
+                        onDismiss = {},
+                        onSave = { _, _, _, dueDateMillis, _ ->
+                            savedDueDateMillis = dueDateMillis
+                        },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_DIALOG).assertIsDisplayed()
+            val dateButton = composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_DUE_DATE_PICKER_BUTTON)
+            dateButton.performScrollTo().assertIsDisplayed()
+            val buttonBounds = dateButton.fetchSemanticsNode().touchBoundsInRoot
+            val heightDp = with(composeRule.density) { buttonBounds.height.toDp() }
+            assertTrue("Due date picker button height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
+            composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_DUE_DATE_CLEAR_BUTTON).assertDoesNotExist()
+
+            // Open Material3 DatePickerDialog and confirm default reference date
+            dateButton.performClick()
+            composeRule.waitForIdle()
+            composeRule
+                .onNodeWithTag(PassbookIouTestTags.EDITOR_DUE_DATE_PICKER_CONFIRM)
+                .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+
+            // Formatted date and Clear button are now visible
+            composeRule.onNodeWithText("18 Nov 2026", useUnmergedTree = true).assertIsDisplayed()
+            val clearBtn = composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_DUE_DATE_CLEAR_BUTTON)
+            clearBtn.performScrollTo().assertIsDisplayed()
+            val clearHeightDp =
+                with(composeRule.density) {
+                    clearBtn
+                        .fetchSemanticsNode()
+                        .touchBoundsInRoot.height
+                        .toDp()
+                }
+            assertTrue("Due date clear button height ($clearHeightDp) must be >= 48.dp", clearHeightDp >= 48.dp)
+
+            // Save with selected date -> converts to start-of-day in local timezone
+            composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_COUNTERPARTY_INPUT).performScrollTo().performTextInput("Asha")
+            composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_AMOUNT_INPUT).performScrollTo().performTextInput("500")
+            composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_SAVE_BUTTON).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            assertEquals(expectedStartOfDayMillis, savedDueDateMillis)
+
+            // Clear due date in one tap and save -> null dueDateEpochMillis
+            clearBtn.performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_DUE_DATE_CLEAR_BUTTON).assertDoesNotExist()
+            composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_SAVE_BUTTON).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            assertNull(savedDueDateMillis)
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun `PassbookIouEditorDialog dismisses cleanly when unmodified and guards unsaved edits with discard dialog`() {
+        val existing =
+            PassbookIouEntry(
+                iouId = "iou-guard-1",
+                counterpartyName = "Rohan",
+                normalizedCounterpartyKey = "rohan",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 120_000L,
+                note = "Lunch",
+            )
+        var dismissCount = 0
+        var saveCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookIouEditorDialog(
+                    existingEntry = existing,
+                    hideBalances = true,
+                    onDismiss = { dismissCount++ },
+                    onSave = { _, _, _, _, _ -> saveCount++ },
+                )
+            }
+        }
+
+        // Toggling reveal under hideBalances without editing stays clean
+        composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_AMOUNT_REVEAL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissCount)
+
+        // Modifying note marks dirty -> Cancel opens PassbookDiscardChangesDialog
+        composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_NOTE_INPUT).performScrollTo().performTextInput(" updated")
+        composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        assertEquals(1, dismissCount)
+
+        // Keep editing closes discard dialog and preserves edits
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissCount)
+
+        // Discard closes sheet without saving
+        composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, dismissCount)
+        assertEquals(0, saveCount)
+    }
+
+    @Test
+    fun `PassbookIouSettlementSheet treats prefilled remaining balance as clean and guards edits with discard dialog`() {
+        val openEntry =
+            PassbookIouEntry(
+                iouId = "iou-settle-guard-1",
+                counterpartyName = "Priya",
+                normalizedCounterpartyKey = "priya",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 100_000L,
+            )
+        val entrySummary = PassbookIouCalculator.evaluateEntry(openEntry, emptyList())
+        var dismissCount = 0
+        var recordCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookIouSettlementSheet(
+                    entrySummary = entrySummary,
+                    candidateTransactions = emptyList(),
+                    hideBalances = false,
+                    onDismiss = { dismissCount++ },
+                    onRecordSettlement = { _, _, _, _ -> recordCount++ },
+                    onDeleteSettlement = {},
+                )
+            }
+        }
+
+        // Prefilled remaining balance ("1000") is clean -> Cancel dismisses immediately
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissCount)
+
+        // Modifying amount marks dirty -> Cancel opens PassbookDiscardChangesDialog
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT).performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT).performTextInput("400")
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        assertEquals(1, dismissCount)
+
+        // Keep editing returns to sheet without dismissing
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissCount)
+
+        // Discard closes sheet without recording settlement
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, dismissCount)
+        assertEquals(0, recordCount)
+
+        // Switching mode to Link transaction also marks dirty
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_FILL_REMAINING_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_MODE_TX).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(3, dismissCount)
+        assertEquals(0, recordCount)
     }
 }

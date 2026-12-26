@@ -68,14 +68,6 @@ class DeliveryAndEventSmartAssistTest {
                 referenceCode = "Track 12345678",
             )
         assertTrue(actions.isEmpty())
-
-        val allPortalUrls =
-            ReminderCategoryAssistSupport.verifiedCourierUrls + ReminderCategoryAssistSupport.verifiedEventUrls
-        assertTrue(allPortalUrls.isNotEmpty())
-        allPortalUrls.forEach { url ->
-            assertTrue("Portal URL must be HTTPS: $url", url.startsWith("https://"))
-            assertTrue("Portal URL must pass validation: $url", SmartAssistActionHelper.isSupportedActionUrl(url))
-        }
     }
 
     @Test

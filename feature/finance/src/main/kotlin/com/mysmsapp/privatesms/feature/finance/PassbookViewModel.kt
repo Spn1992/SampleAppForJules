@@ -319,6 +319,28 @@ class PassbookDerivedCache {
         val budgetSummary: PassbookBudgetSummary,
     )
 
+    private data class HistoricalBudgetSpendKey(
+        val summary: MonthlyPassbookSummary,
+        val periodScope: PassbookPeriodScope,
+        val selectedAccountId: String?,
+        val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        val manualCategories: Map<String, PassbookExpenseCategory>,
+        val manualCashExpenses: List<ManualCashExpense>,
+        val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        val customCategories: List<PassbookCustomCategory>,
+        val transactionAnnotations: Map<String, TransactionAnnotation>,
+        val refundLinks: List<RefundLink>,
+        val financialMonthStartDay: Int,
+        val selectedYearMonth: YearMonth?,
+        val hiddenAccountIds: Set<String>,
+        val loadedLedgerWindowBounds: Pair<Long, Long>?,
+    )
+
+    private data class HistoricalBudgetSpendResult(
+        val key: HistoricalBudgetSpendKey,
+        val history: RolloverHistoryResult,
+    )
+
     internal data class SpendAnalyticsKey(
         val summary: MonthlyPassbookSummary,
         val periodScope: PassbookPeriodScope,
@@ -418,6 +440,7 @@ class PassbookDerivedCache {
     internal val categoryCacheRebuildCount = AtomicInteger(0)
     internal val filteredResultComputeCount = AtomicInteger(0)
     internal val budgetSummaryComputeCount = AtomicInteger(0)
+    internal val historicalBudgetSpendComputeCount = AtomicInteger(0)
     internal val categoryTotalsComputeCount = AtomicInteger(0)
     internal val topMerchantSpendsComputeCount = AtomicInteger(0)
     internal val tagSpendBreakdownComputeCount = AtomicInteger(0)
@@ -474,6 +497,9 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedBudgetSummary: BudgetSummaryResult? = null
+
+    @Volatile
+    private var cachedHistoricalBudgetSpend: HistoricalBudgetSpendResult? = null
 
     @Volatile
     private var cachedTopMerchantSpends: TopMerchantSpendsResult? = null
@@ -1276,20 +1302,14 @@ class PassbookDerivedCache {
                 if (lookbackMonths.isEmpty()) {
                     RolloverHistoryResult.EMPTY
                 } else {
-                    BudgetRolloverHistoryResolver.resolveHistoricalSpend(
-                        RolloverHistoryResolutionInput(
-                            lookbackMonths = lookbackMonths,
-                            transactions = state.summary.settledActivity,
-                            manualCashExpenses = state.manualCashExpenses,
-                            hiddenAccountIds = state.hiddenAccountIds,
-                            categoryKeyOverrides = effectiveKeyOverrides,
-                            merchantCategoryRules = state.merchantCategoryRules,
-                            customCategories = state.customCategories,
-                            transactionAnnotations = state.transactionAnnotations,
-                            refundLinks = state.refundLinks,
-                            financialMonthStartDay = normalizedStartDay,
-                            loadedWindowBounds = state.loadedLedgerWindowBounds,
-                        ),
+                    sliceRolloverHistory(
+                        fullHistory =
+                            resolveCachedFullRolloverHistory(
+                                state = state,
+                                activeYm = activeYm,
+                                normalizedStartDay = normalizedStartDay,
+                            ),
+                        lookbackMonths = lookbackMonths,
                     )
                 }
             }
@@ -1317,6 +1337,75 @@ class PassbookDerivedCache {
         return computed
     }
 
+    private fun resolveCachedFullRolloverHistory(
+        state: PassbookUiState,
+        activeYm: YearMonth,
+        normalizedStartDay: Int,
+    ): RolloverHistoryResult {
+        val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
+        val key =
+            HistoricalBudgetSpendKey(
+                summary = state.summary,
+                periodScope = state.periodScope,
+                selectedAccountId = state.selectedAccountId,
+                categoryKeyOverrides = effectiveKeyOverrides,
+                manualCategories = state.manualCashCategories,
+                manualCashExpenses = state.manualCashExpenses,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
+                transactionAnnotations = state.transactionAnnotations,
+                refundLinks = state.refundLinks,
+                financialMonthStartDay = normalizedStartDay,
+                selectedYearMonth = activeYm,
+                hiddenAccountIds = state.hiddenAccountIds,
+                loadedLedgerWindowBounds = state.loadedLedgerWindowBounds,
+            )
+        cachedHistoricalBudgetSpend?.takeIf { it.key == key }?.let { return it.history }
+        historicalBudgetSpendComputeCount.incrementAndGet()
+        val lookbackMonths =
+            BudgetRolloverHistoryResolver.resolveLookbackYearMonths(
+                activeYearMonth = activeYm,
+                requirement = RolloverWindowRequirement.FullLookback,
+            )
+        val computed =
+            BudgetRolloverHistoryResolver.resolveHistoricalSpend(
+                RolloverHistoryResolutionInput(
+                    lookbackMonths = lookbackMonths,
+                    transactions = state.summary.settledActivity,
+                    manualCashExpenses = state.manualCashExpenses,
+                    hiddenAccountIds = state.hiddenAccountIds,
+                    categoryKeyOverrides = effectiveKeyOverrides,
+                    merchantCategoryRules = state.merchantCategoryRules,
+                    customCategories = state.customCategories,
+                    transactionAnnotations = state.transactionAnnotations,
+                    refundLinks = state.refundLinks,
+                    financialMonthStartDay = normalizedStartDay,
+                    loadedWindowBounds = state.loadedLedgerWindowBounds,
+                ),
+            )
+        cachedHistoricalBudgetSpend = HistoricalBudgetSpendResult(key = key, history = computed)
+        return computed
+    }
+
+    private fun sliceRolloverHistory(
+        fullHistory: RolloverHistoryResult,
+        lookbackMonths: List<YearMonth>,
+    ): RolloverHistoryResult {
+        val lookbackSet = lookbackMonths.toSet()
+        val slicedLoadedMonths = fullHistory.loadedLookbackMonths.filterTo(LinkedHashSet()) { it in lookbackSet }
+        val slicedSnapshots =
+            buildMap(lookbackMonths.size) {
+                for (ym in lookbackMonths) {
+                    val ymKey = ym.toString()
+                    fullHistory.snapshotsByYearMonth[ymKey]?.let { put(ymKey, it) }
+                }
+            }
+        return RolloverHistoryResult(
+            snapshotsByYearMonth = slicedSnapshots,
+            loadedLookbackMonths = slicedLoadedMonths,
+        )
+    }
+
     fun rolloverHistoryForEditorPreview(state: PassbookUiState): RolloverHistoryResult {
         if (state.periodScope !is PassbookPeriodScope.Month) return RolloverHistoryResult.EMPTY
         val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
@@ -1326,31 +1415,10 @@ class PassbookDerivedCache {
                 persistedAvailableYearMonths = state.persistedAvailableYearMonths,
                 financialMonthStartDay = normalizedStartDay,
             ).selectedYearMonth ?: return RolloverHistoryResult.EMPTY
-        val previewRequirement =
-            BudgetRolloverHistoryResolver.resolveWindowRequirement(
-                budgets = state.budgetConfigs,
-                activeYearMonth = activeYm,
-                includeEditorPreview = true,
-            )
-        val lookbackMonths =
-            BudgetRolloverHistoryResolver.resolveLookbackYearMonths(
-                activeYearMonth = activeYm,
-                requirement = previewRequirement,
-            )
-        return BudgetRolloverHistoryResolver.resolveHistoricalSpend(
-            RolloverHistoryResolutionInput(
-                lookbackMonths = lookbackMonths,
-                transactions = state.summary.settledActivity,
-                manualCashExpenses = state.manualCashExpenses,
-                hiddenAccountIds = state.hiddenAccountIds,
-                categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
-                merchantCategoryRules = state.merchantCategoryRules,
-                customCategories = state.customCategories,
-                transactionAnnotations = state.transactionAnnotations,
-                refundLinks = state.refundLinks,
-                financialMonthStartDay = normalizedStartDay,
-                loadedWindowBounds = state.loadedLedgerWindowBounds,
-            ),
+        return resolveCachedFullRolloverHistory(
+            state = state,
+            activeYm = activeYm,
+            normalizedStartDay = normalizedStartDay,
         )
     }
 

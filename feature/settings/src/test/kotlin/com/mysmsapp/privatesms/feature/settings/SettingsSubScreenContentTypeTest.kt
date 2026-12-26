@@ -45,9 +45,10 @@ class SettingsSubScreenContentTypeTest {
 
     private fun dummySummaries(): SettingsHubSummaryTexts =
         SettingsHubSummaryTexts(
-            appearanceInbox = "System",
+            appearanceInbox = "System · 0 rules",
             messagingSim = "Off",
-            notificationsPrivacy = "On",
+            notifications = "On",
+            privacySecurity = "Vault, Spam & Access",
             backupStorage = "24h",
             advanced = "Encrypted",
             aboutSupport = "v2.0",
@@ -86,9 +87,11 @@ class SettingsSubScreenContentTypeTest {
     @Test
     fun appearanceAndMessagingSubScreens_emitNonNullLayoutMatchedContentTypes() {
         val uiState = sampleUiState()
+        val summaries = dummySummaries()
         val scope = RecordingLazyListScope()
         scope.appearanceInboxSubScreenItems(
             uiState = uiState,
+            summaries = summaries,
             showDynamicColorToggle = true,
             onSelectThemePreference = {},
             onSelectChatFontSize = {},
@@ -99,10 +102,11 @@ class SettingsSubScreenContentTypeTest {
             onSelectInboxPreviewLineDensity = {},
             onToggleShowIphoneReactionsAsEmoji = {},
             onToggleUnansweredNudges = {},
+            onOpenSmartSorting = {},
         )
         scope.messagingSimSubScreenItems(
             uiState = uiState,
-            summaries = dummySummaries(),
+            summaries = summaries,
             onRestoreDefaultSmsClick = {},
             onToggleOemGuide = {},
             onSelectOemSkin = {},
@@ -123,16 +127,18 @@ class SettingsSubScreenContentTypeTest {
         )
         assertAllSettingsContentTypes(scope)
         val byKey = scope.slots.associate { it.key to it.contentType }
+        assertEquals(SettingsListContentType.SECTION_HEADER, byKey[SettingsSectionGroup.APPEARANCE.headerKey])
+        assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.BS_DRILLDOWN_SMART_SORTING])
         assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.MSG_DRILLDOWN_SMS_SIGNATURES])
         assertEquals(SettingsListContentType.TOGGLE_SETTING_CARD, byKey[SettingsItemKeys.MSG_DELIVERY_REPORTS])
     }
 
     @Test
-    fun notificationsBackupAdvancedAndAboutSubScreens_emitNonNullLayoutMatchedContentTypes() {
+    fun notificationsPrivacyBackupAdvancedAndAboutSubScreens_emitNonNullLayoutMatchedContentTypes() {
         val uiState = sampleUiState()
         val summaries = dummySummaries()
         val scope = RecordingLazyListScope()
-        scope.notificationsPrivacySubScreenItems(
+        scope.notificationsSubScreenItems(
             uiState = uiState,
             summaries = summaries,
             onOpenAppNotificationSettings = {},
@@ -144,6 +150,9 @@ class SettingsSubScreenContentTypeTest {
             onOpenPerSimNotificationChannels = {},
             onSelectOemSkin = {},
             onOpenBatteryOptimizationSettingsClick = {},
+        )
+        scope.privacySecuritySubScreenItems(
+            uiState = uiState,
             onRequestContactsPermissionClick = {},
             onOpenContactsAppInfoClick = {},
             onDismissRootWarning = {},
@@ -155,16 +164,26 @@ class SettingsSubScreenContentTypeTest {
             onOpenSpamAndBlockedClick = {},
             onOpenAppIconDisguiseClick = {},
         )
-        scope.backupStorageSubScreenItems(summaries, {}, {}, {})
+        scope.backupStorageSubScreenItems(summaries, {}, {})
         scope.advancedMaintenanceSubScreenItems(uiState, {}, {}, {}, {}, {}, {}, {}, {}, {})
         scope.aboutSupportSubScreenItems(uiState, {}, {}, {})
 
         assertAllSettingsContentTypes(scope)
         val byKey = scope.slots.associate { it.key to it.contentType }
+        assertEquals(
+            SettingsListContentType.SECTION_HEADER,
+            byKey[SettingsSectionGroup.ALERTS_CHANNELS.headerKey],
+        )
+        assertEquals(
+            SettingsListContentType.SECTION_HEADER,
+            byKey[SettingsSectionGroup.VAULT_SPAM_ACCESS.headerKey],
+        )
         assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.NP_DRILLDOWN_QUIET_HOURS])
         assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.BS_DRILLDOWN_AUTO_DELETE])
-        assertEquals(SettingsListContentType.NAVIGATION_ACTION_CARD, byKey[SettingsItemKeys.NP_APP_LOCK])
-        assertEquals(SettingsListContentType.NAVIGATION_ACTION_CARD, byKey[SettingsItemKeys.BS_BACKUP_RESTORE])
+        assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.NP_APP_LOCK])
+        assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.NP_VAULT_BIN])
+        assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.NP_SPAM_AND_BLOCKED])
+        assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.BS_BACKUP_RESTORE])
         assertEquals(SettingsListContentType.TOGGLE_SETTING_CARD, byKey[SettingsItemKeys.NP_FLAG_SECURE])
     }
 }

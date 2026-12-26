@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
@@ -39,7 +40,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 import java.util.TimeZone
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -174,10 +177,11 @@ class WaveN644PassbookSavingsGoalsTest {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val db = PrivateSmsDatabase.buildInMemoryForTest(context)
             try {
+                val dao = db.passbookSavingsGoalDao()
                 val dispatcher = UnconfinedTestDispatcher(testScheduler)
                 val store =
                     RoomPassbookSavingsGoalStore(
-                        dao = db.passbookSavingsGoalDao(),
+                        dao = dao,
                         ioDispatcher = dispatcher,
                         clockMillis = { 1_796_000_000_000L },
                     )
@@ -189,17 +193,18 @@ class WaveN644PassbookSavingsGoalsTest {
                         note = "Transfer to 987654321098",
                     )
                 assertNotNull(created)
+                val createdGoalId = created!!.goalId
                 store.awaitPendingWrites()
 
-                val persistedGoal = db.passbookSavingsGoalDao().getGoalById(created!!.goalId)
+                val persistedGoal = dao.getAllGoalsSnapshot().firstOrNull { it.goalId == createdGoalId }
                 assertNotNull(persistedGoal)
                 assertFalse(persistedGoal!!.name.contains("123456789012"))
                 assertFalse(persistedGoal.note.orEmpty().contains("987654321098"))
 
-                val contrib = store.logContribution(created.goalId, 1_000_000L, note = "From 456789012345")
+                val contrib = store.logContribution(createdGoalId, 1_000_000L, note = "From 456789012345")
                 assertNotNull(contrib)
                 store.awaitPendingWrites()
-                val persistedContribs = db.passbookSavingsGoalDao().getContributionsForGoal(created.goalId)
+                val persistedContribs = dao.getAllContributionsSnapshot().filter { it.goalId == createdGoalId }
                 assertEquals(1, persistedContribs.size)
                 assertFalse(
                     persistedContribs
@@ -209,14 +214,14 @@ class WaveN644PassbookSavingsGoalsTest {
                         .contains("456789012345"),
                 )
 
-                assertTrue(store.setGoalArchived(created.goalId, true))
+                assertTrue(store.setGoalArchived(createdGoalId, true))
                 store.awaitPendingWrites()
-                assertTrue(db.passbookSavingsGoalDao().getGoalById(created.goalId)!!.isArchived)
+                assertTrue(dao.getAllGoalsSnapshot().first { it.goalId == createdGoalId }.isArchived)
 
-                assertTrue(store.deleteGoal(created.goalId))
+                assertTrue(store.deleteGoal(createdGoalId))
                 store.awaitPendingWrites()
-                assertNull(db.passbookSavingsGoalDao().getGoalById(created.goalId))
-                assertTrue(db.passbookSavingsGoalDao().getAllContributionsSnapshot().isEmpty())
+                assertNull(dao.getAllGoalsSnapshot().firstOrNull { it.goalId == createdGoalId })
+                assertTrue(dao.getAllContributionsSnapshot().isEmpty())
             } finally {
                 db.close()
             }
@@ -801,5 +806,189 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
 
         assertEquals("c-del-1", deletedId)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h1180dp-xxhdpi")
+    fun `PassbookSavingsGoalEditorDialog supports calendar picker, quick presets, one-tap clear, and end-of-day timestamps`() {
+        val originalLocale = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+        try {
+            val systemZone = ZoneId.systemDefault()
+            val refDate = LocalDate.of(2026, 3, 15)
+            val referenceMillis =
+                refDate
+                    .atTime(10, 0)
+                    .atZone(systemZone)
+                    .toInstant()
+                    .toEpochMilli()
+            val expectedCalendarEndOfDay = localDateToEndOfDayMillis(refDate, systemZone)
+            val expectedThreeMonthsEndOfDay = localDateToEndOfDayMillis(refDate.plusMonths(3), systemZone)
+            var savedTargetDateMillis: Long? = -1L
+
+            composeRule.setContent {
+                MySmsTheme {
+                    PassbookSavingsGoalEditorDialog(
+                        existingGoal = null,
+                        hideBalances = false,
+                        referenceTimeMillis = referenceMillis,
+                        onDismiss = {},
+                        onSave = { _, _, targetDateMillis, _ ->
+                            savedTargetDateMillis = targetDateMillis
+                        },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_DIALOG).assertIsDisplayed()
+            val dateButton = composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_PICKER_BUTTON)
+            dateButton.performScrollTo().assertIsDisplayed()
+            val buttonHeightDp =
+                with(composeRule.density) {
+                    dateButton
+                        .fetchSemanticsNode()
+                        .touchBoundsInRoot.height
+                        .toDp()
+                }
+            assertTrue("Target date picker button height ($buttonHeightDp) must be >= 48.dp", buttonHeightDp >= 48.dp)
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_CLEAR_BUTTON).assertDoesNotExist()
+
+            // Pick date via Material3 DatePickerDialog -> end-of-day conversion
+            dateButton.performClick()
+            composeRule.waitForIdle()
+            composeRule
+                .onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_PICKER_CONFIRM)
+                .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("15 Mar 2026", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_NAME_INPUT).performScrollTo().performTextInput("Laptop")
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_TARGET_INPUT).performScrollTo().performTextInput("80000")
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            assertEquals(expectedCalendarEndOfDay, savedTargetDateMillis)
+
+            // Quick preset chip +3 mo updates target date to end-of-day 3 months ahead
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_PRESET_3M).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("15 Jun 2026", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            assertEquals(expectedThreeMonthsEndOfDay, savedTargetDateMillis)
+
+            // One-tap clear resets target date to null
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_CLEAR_BUTTON).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_DATE_CLEAR_BUTTON).assertDoesNotExist()
+            composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            assertNull(savedTargetDateMillis)
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun `PassbookSavingsGoalEditorDialog dismisses cleanly when unmodified and guards dirty edits with discard dialog`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val existingGoal =
+            PassbookSavingsGoal(
+                goalId = "g-guard-1",
+                name = "Emergency",
+                targetAmountPaise = 1_000_000L,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        var dismissCount = 0
+        var saveCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalEditorDialog(
+                    existingGoal = existingGoal,
+                    hideBalances = true,
+                    referenceTimeMillis = now,
+                    onDismiss = { dismissCount++ },
+                    onSave = { _, _, _, _ -> saveCount++ },
+                )
+            }
+        }
+
+        // Clean cancel (even after reveal toggle) dismisses immediately
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_TARGET_REVEAL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissCount)
+
+        // Dirty edit -> Cancel opens discard confirmation
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_NOTE_INPUT).performScrollTo().performTextInput("Rainy day")
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        assertEquals(1, dismissCount)
+
+        // Keep editing preserves sheet
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissCount)
+
+        // Discard closes sheet without saving
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, dismissCount)
+        assertEquals(0, saveCount)
+    }
+
+    @Test
+    fun `PassbookSavingsGoalContributionSheet dismisses cleanly when unmodified and guards edits with discard dialog`() {
+        val now = epochMillisOf(2026, 1, 1)
+        val goal = PassbookSavingsGoal(goalId = "g-cg", name = "Travel", targetAmountPaise = 500_000L, createdAtEpochMillis = now)
+        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, emptyList(), now, utc)
+        var dismissCount = 0
+        var loggedCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookSavingsGoalContributionSheet(
+                    progress = progress,
+                    hideBalances = false,
+                    onDismiss = { dismissCount++ },
+                    onLogContribution = { _, _, _ -> loggedCount++ },
+                    onDeleteContribution = {},
+                )
+            }
+        }
+
+        // Clean cancel closes immediately
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissCount)
+
+        // Typing a note marks dirty -> prompts discard dialog
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_NOTE_INPUT).performScrollTo().performTextInput("Bonus")
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        assertEquals(1, dismissCount)
+
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissCount)
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, dismissCount)
+        assertEquals(0, loggedCount)
     }
 }

@@ -120,6 +120,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledMmsAttachmentStagingException
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
+import com.mysmsapp.privatesms.feature.compose.QuickReplyTemplatesController
 import com.mysmsapp.privatesms.feature.compose.SharedSchedulePresetValidator
 import com.mysmsapp.privatesms.feature.compose.applyPerSimSignatureOverride
 import com.mysmsapp.privatesms.feature.compose.mergePersistedPerSimSignatures
@@ -140,7 +141,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
@@ -568,6 +568,16 @@ class LiveConversationViewModel(
                         ?: mmsSmsManagerGateway?.let(::AndroidMmsCarrierConfigResolver),
             )
 
+    private val quickReplyTemplatesController =
+        QuickReplyTemplatesController(
+            scope = viewModelScope,
+            ioDispatcher = ioDispatcher,
+            store = effectiveCustomQuickRepliesStore,
+            uiState = _uiState,
+            readTemplates = { it.quickReplyTemplates },
+            withTemplates = { state, templates -> state.copy(quickReplyTemplates = templates) },
+        )
+
     init {
         loadSignatureSettings()
         observeSmsSendDelaySetting()
@@ -634,24 +644,7 @@ class LiveConversationViewModel(
         }
     }
 
-    private fun observeCustomQuickReplies() {
-        val store = effectiveCustomQuickRepliesStore ?: return
-        viewModelScope.launch {
-            store
-                .observeTemplates()
-                .flowOn(ioDispatcher)
-                .catch { emit(QuickReplyDefaults.DEFAULT_TEMPLATES) }
-                .collect { templates ->
-                    _uiState.update { current ->
-                        if (current.quickReplyTemplates == templates) {
-                            current
-                        } else {
-                            current.copy(quickReplyTemplates = templates)
-                        }
-                    }
-                }
-        }
-    }
+    private fun observeCustomQuickReplies() = quickReplyTemplatesController.observe()
 
     private fun resolveMmsErrorMessage(error: MmsUiErrorState): String = appContext?.let { error.resolveMessage(it) } ?: error.userMessage
 
@@ -815,73 +808,21 @@ class LiveConversationViewModel(
         onReplyDraftChanged(QuickReplyDefaults.insertTemplate(currentDraft, template))
     }
 
-    fun onAddQuickReplyTemplate(rawText: String) {
-        viewModelScope.launch {
-            val result =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) { store.addTemplate(rawText) }
-                } ?: CustomQuickRepliesStore.validateAndAdd(_uiState.value.quickReplyTemplates, rawText)
-            if (result.isSuccess) {
-                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
-            }
-        }
-    }
+    fun onAddQuickReplyTemplate(rawText: String) = quickReplyTemplatesController.addTemplate(rawText)
 
     fun onEditQuickReplyTemplate(
         index: Int,
         newText: String,
-    ) {
-        viewModelScope.launch {
-            val result =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) { store.updateTemplate(index = index, rawText = newText) }
-                } ?: CustomQuickRepliesStore.validateAndUpdate(_uiState.value.quickReplyTemplates, index, newText)
-            if (result.isSuccess) {
-                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
-            }
-        }
-    }
+    ) = quickReplyTemplatesController.editTemplate(index = index, newText = newText)
 
-    fun onDeleteQuickReplyTemplate(index: Int) {
-        viewModelScope.launch {
-            val updated =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) { store.deleteTemplate(index) }
-                } ?: _uiState.value.quickReplyTemplates.filterIndexed { i, _ -> i != index }
-            _uiState.update { it.copy(quickReplyTemplates = updated) }
-        }
-    }
+    fun onDeleteQuickReplyTemplate(index: Int) = quickReplyTemplatesController.deleteTemplate(index)
 
     fun onReorderQuickReplyTemplate(
         fromIndex: Int,
         toIndex: Int,
-    ) {
-        viewModelScope.launch {
-            val result =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) {
-                        store.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
-                    }
-                } ?: CustomQuickRepliesStore.validateAndReorder(
-                    _uiState.value.quickReplyTemplates,
-                    fromIndex,
-                    toIndex,
-                )
-            if (result.isSuccess) {
-                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
-            }
-        }
-    }
+    ) = quickReplyTemplatesController.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
 
-    fun onResetQuickReplyTemplatesToDefaults() {
-        viewModelScope.launch {
-            val defaults =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) { store.resetToDefaults() }
-                } ?: QuickReplyDefaults.DEFAULT_TEMPLATES
-            _uiState.update { it.copy(quickReplyTemplates = defaults) }
-        }
-    }
+    fun onResetQuickReplyTemplatesToDefaults() = quickReplyTemplatesController.resetToDefaults()
 
     fun onVoiceTypingTextRecognized(spokenText: String) {
         val currentDraft = currentActiveDraft(_uiState.value)

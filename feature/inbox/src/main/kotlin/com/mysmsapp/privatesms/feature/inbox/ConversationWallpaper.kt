@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.scale
 import com.mysmsapp.privatesms.core.common.ExifOrientationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -542,7 +543,7 @@ object ConversationWallpaperStorage {
         val scale = maxDimensionPx.toFloat() / maxSide.toFloat()
         val targetWidth = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
         val targetHeight = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
-        val scaled = Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
+        val scaled = bitmap.scale(targetWidth, targetHeight)
         if (scaled !== bitmap) {
             bitmap.recycle()
         }

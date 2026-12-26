@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -24,7 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -44,11 +48,19 @@ import com.mysmsapp.privatesms.feature.backup.viewer.EphemeralArchiveViewerStore
 import java.time.ZoneId
 import java.util.Locale
 
+internal fun extractArchiveViewerCopyableText(message: ArchiveViewerMessage): String? =
+    listOfNotNull(
+        message.subject?.trim()?.takeIf { it.isNotEmpty() },
+        message.body.trim().takeIf { it.isNotEmpty() },
+    ).takeIf { it.isNotEmpty() }
+        ?.joinToString(separator = "\n")
+
 @Composable
 internal fun ArchiveViewerMessageBubble(
     message: ArchiveViewerMessage,
     locale: Locale,
     highlightTerms: List<String>,
+    onCopyMessage: ((String) -> Unit)? = null,
 ) {
     val isIncoming = message.isIncoming
     val bubbleColor = if (isIncoming) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer
@@ -61,6 +73,25 @@ internal fun ArchiveViewerMessageBubble(
         }
     val highlightBg = MaterialTheme.colorScheme.tertiaryContainer
     val highlightFg = MaterialTheme.colorScheme.onTertiaryContainer
+    val bubbleShape = RoundedCornerShape(16.dp)
+    val copyableText = remember(message.subject, message.body) { extractArchiveViewerCopyableText(message) }
+    val hapticFeedback = LocalHapticFeedback.current
+    val copyLongClickLabel = stringResource(R.string.backup_viewer_copy_message_action)
+    val copyModifier =
+        if (copyableText != null && onCopyMessage != null) {
+            Modifier
+                .clip(bubbleShape)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClickLabel = copyLongClickLabel,
+                    onLongClick = {
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onCopyMessage(copyableText)
+                    },
+                )
+        } else {
+            Modifier
+        }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -68,10 +99,11 @@ internal fun ArchiveViewerMessageBubble(
     ) {
         Surface(
             color = bubbleColor,
-            shape = RoundedCornerShape(16.dp),
+            shape = bubbleShape,
             modifier =
                 Modifier
                     .widthIn(max = 320.dp)
+                    .then(copyModifier)
                     .semantics(mergeDescendants = true) {}
                     .testTag("archive_viewer_message_${message.id}"),
         ) {

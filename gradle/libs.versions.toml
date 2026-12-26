@@ -24,7 +24,7 @@ hilt = "2.61"
 hiltNavigationCompose = "1.4.0"
 
 room = "2.8.5"
-sqlite = "2.5.1"
+sqlite = "2.7.0"
 sqlcipher = "4.22.0"
 
 tink = "1.24.0"

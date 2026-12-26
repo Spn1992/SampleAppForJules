@@ -96,19 +96,12 @@ data class PassbookIouSettlementLinkEntity(
 )
 
 @Dao
-@Suppress("TooManyFunctions")
 interface PassbookIouDao {
     @Query("SELECT * FROM passbook_iou_entries ORDER BY settlement_status ASC, updated_at_epoch_millis DESC, iou_id ASC")
     fun observeAllEntries(): Flow<List<PassbookIouEntryEntity>>
 
     @Query("SELECT * FROM passbook_iou_entries ORDER BY settlement_status ASC, updated_at_epoch_millis DESC, iou_id ASC")
     suspend fun getAllEntriesSnapshot(): List<PassbookIouEntryEntity>
-
-    @Query("SELECT * FROM passbook_iou_entries WHERE iou_id = :iouId LIMIT 1")
-    suspend fun getEntryById(iouId: String): PassbookIouEntryEntity?
-
-    @Query("SELECT * FROM passbook_iou_entries WHERE source_transaction_id = :sourceTransactionId LIMIT 1")
-    suspend fun getEntryBySourceTransactionId(sourceTransactionId: String): PassbookIouEntryEntity?
 
     @Upsert
     suspend fun upsertEntry(entity: PassbookIouEntryEntity)
@@ -131,13 +124,6 @@ interface PassbookIouDao {
     )
     suspend fun getAllSettlementLinksSnapshot(): List<PassbookIouSettlementLinkEntity>
 
-    @Query(
-        "SELECT * FROM passbook_iou_settlement_links " +
-            "WHERE iou_id = :iouId " +
-            "ORDER BY settled_at_epoch_millis DESC, updated_at_epoch_millis DESC, settlement_id ASC",
-    )
-    suspend fun getSettlementLinksForIou(iouId: String): List<PassbookIouSettlementLinkEntity>
-
     @Upsert
     suspend fun upsertSettlementLink(entity: PassbookIouSettlementLinkEntity)
 
@@ -146,10 +132,4 @@ interface PassbookIouDao {
 
     @Query("DELETE FROM passbook_iou_settlement_links WHERE settlement_id = :settlementId")
     suspend fun deleteSettlementLinkById(settlementId: String)
-
-    @Query("DELETE FROM passbook_iou_settlement_links")
-    suspend fun clearAllSettlementLinks()
-
-    @Query("DELETE FROM passbook_iou_entries")
-    suspend fun clearAllEntries()
 }

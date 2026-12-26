@@ -105,11 +105,10 @@ class SearchShortcutsSavedAndHistoryToggleTest {
     fun store_persistsHistoryToggleAndSavedSearchCriteriaRoundTrip() =
         runTest {
             val store = SearchPreferencesAndSavedSearchStore(db.appMetadataDao())
-            assertTrue(store.isSearchHistoryEnabled())
+            assertTrue(store.observeSearchHistoryEnabled().first())
 
             store.setSearchHistoryEnabled(false, nowMillis = 1_000L)
             val reloadedStore = SearchPreferencesAndSavedSearchStore(db.appMetadataDao())
-            assertFalse(reloadedStore.isSearchHistoryEnabled())
             assertFalse(reloadedStore.observeSearchHistoryEnabled().first())
 
             val richFilters =

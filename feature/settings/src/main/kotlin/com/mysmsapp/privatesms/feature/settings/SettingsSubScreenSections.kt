@@ -2,15 +2,14 @@
 
 package com.mysmsapp.privatesms.feature.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,13 +20,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.OemSkin
 
 internal enum class SettingsListContentType {
+    SECTION_HEADER,
     SEARCH_BAR,
     SEARCH_EMPTY_STATE,
     DRILL_DOWN_CARD,
@@ -36,7 +36,6 @@ internal enum class SettingsListContentType {
     ROOT_WARNING_BANNER,
     CONTACTS_CARD,
     HUB_CATEGORY_CARD,
-    NAVIGATION_ACTION_CARD,
     APPEARANCE_CARD,
     SWIPE_GESTURES_CARD,
     DEFAULT_INBOX_TAB_CARD,
@@ -48,7 +47,6 @@ internal enum class SettingsListContentType {
     NOTIFICATIONS_CARD,
     BATTERY_EXEMPTION_CARD,
     OTP_CLIPBOARD_CARD,
-    SPAM_AND_BLOCKED_CARD,
     DB_ENCRYPTION_CARD,
     DATA_MANAGEMENT_CARD,
     ABOUT_LEGAL_CARD,
@@ -63,9 +61,27 @@ internal fun settingsSubScreenItemKeys(
     callbacks: SettingsCallbackAvailability = SettingsCallbackAvailability(),
 ): List<String> = SettingsItemRegistry.itemKeysFor(subScreen, uiState, callbacks)
 
+private fun LazyListScope.settingsSectionHeaderItem(group: SettingsSectionGroup) {
+    item(
+        key = group.headerKey,
+        contentType = SettingsListContentType.SECTION_HEADER,
+    ) {
+        SectionHeader(
+            title = stringResource(group.titleRes),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.primary,
+            modifier =
+                Modifier
+                    .padding(top = 4.dp)
+                    .testTag(SettingsTestTags.sectionGroupHeader(group.headerKey)),
+        )
+    }
+}
+
 @Suppress("LongParameterList")
 internal fun LazyListScope.appearanceInboxSubScreenItems(
     uiState: SettingsUiState,
+    summaries: SettingsHubSummaryTexts,
     showDynamicColorToggle: Boolean,
     onSelectThemePreference: (ThemePreference) -> Unit,
     onSelectChatFontSize: (ChatFontSizeOption) -> Unit,
@@ -77,7 +93,9 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
     onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit,
     onToggleUnansweredNudges: (Boolean) -> Unit,
+    onOpenSmartSorting: () -> Unit,
 ) {
+    settingsSectionHeaderItem(SettingsSectionGroup.APPEARANCE)
     item(
         key = SettingsItemKeys.MSG_APPEARANCE,
         contentType = SettingsListContentType.APPEARANCE_CARD,
@@ -92,6 +110,32 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
             onToggleDynamicColor = onToggleDynamicColor,
         )
     }
+    settingsSectionHeaderItem(SettingsSectionGroup.INBOX_ORGANIZATION)
+    appearanceInboxOrganizationItems(
+        uiState = uiState,
+        summaries = summaries,
+        onSelectLeftSwipeOption = onSelectLeftSwipeOption,
+        onSelectRightSwipeOption = onSelectRightSwipeOption,
+        onSelectDefaultInboxTab = onSelectDefaultInboxTab,
+        onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
+        onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
+        onToggleUnansweredNudges = onToggleUnansweredNudges,
+        onOpenSmartSorting = onOpenSmartSorting,
+    )
+}
+
+@Suppress("LongParameterList")
+private fun LazyListScope.appearanceInboxOrganizationItems(
+    uiState: SettingsUiState,
+    summaries: SettingsHubSummaryTexts,
+    onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit,
+    onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit,
+    onSelectDefaultInboxTab: (InboxFilterTab) -> Unit,
+    onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit,
+    onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit,
+    onToggleUnansweredNudges: (Boolean) -> Unit,
+    onOpenSmartSorting: () -> Unit,
+) {
     item(
         key = SettingsItemKeys.MSG_SWIPE_GESTURES,
         contentType = SettingsListContentType.SWIPE_GESTURES_CARD,
@@ -127,6 +171,17 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
             onToggleUnansweredNudges = onToggleUnansweredNudges,
         )
     }
+    item(
+        key = SettingsItemKeys.BS_DRILLDOWN_SMART_SORTING,
+        contentType = SettingsListContentType.DRILL_DOWN_CARD,
+    ) {
+        SettingsSubScreenDrillDownCard(
+            title = stringResource(R.string.settings_smart_sorting_title),
+            summary = summaries.smartSorting,
+            testTag = SettingsTestTags.SETTINGS_DRILLDOWN_SMART_SORTING,
+            onClick = onOpenSmartSorting,
+        )
+    }
 }
 
 @Suppress("LongParameterList")
@@ -151,6 +206,7 @@ internal fun LazyListScope.messagingSimSubScreenItems(
     onOpenQuickReplies: () -> Unit,
     onOpenAutoReply: () -> Unit,
 ) {
+    settingsSectionHeaderItem(SettingsSectionGroup.DEFAULT_SMS)
     item(
         key = SettingsItemKeys.MSG_DEFAULT_SMS,
         contentType = SettingsListContentType.DEFAULT_SMS_ROLE_CARD,
@@ -174,41 +230,39 @@ internal fun LazyListScope.messagingSimSubScreenItems(
             )
         }
     }
-    messagingDeliveryAndShortcutsItems(
+    messagingDeliveryEncodingItems(
         uiState = uiState,
-        summaries = summaries,
         onToggleSmsDeliveryReports = onToggleSmsDeliveryReports,
         onToggleSimpleCharacters = onToggleSimpleCharacters,
         onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
         onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
         onSelectSmsSendDelay = onSelectSmsSendDelay,
+    )
+    messagingSimAndMmsItems(
+        uiState = uiState,
         onToggleAskSimEveryTime = onToggleAskSimEveryTime,
         onToggleAutoDownloadMms = onToggleAutoDownloadMms,
         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
         onToggleGroupMmsDefault = onToggleGroupMmsDefault,
+    )
+    messagingDrilldownShortcutItems(
+        summaries = summaries,
         onOpenSmsSignatures = onOpenSmsSignatures,
         onOpenQuickReplies = onOpenQuickReplies,
         onOpenAutoReply = onOpenAutoReply,
     )
 }
 
-@Suppress("LongParameterList", "LongMethod")
-private fun LazyListScope.messagingDeliveryAndShortcutsItems(
+@Suppress("LongParameterList")
+private fun LazyListScope.messagingDeliveryEncodingItems(
     uiState: SettingsUiState,
-    summaries: SettingsHubSummaryTexts,
     onToggleSmsDeliveryReports: (Boolean) -> Unit,
     onToggleSimpleCharacters: (Boolean) -> Unit,
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit,
     onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit,
     onSelectSmsSendDelay: (SmsSendDelayOption) -> Unit,
-    onToggleAskSimEveryTime: (Boolean) -> Unit = {},
-    onToggleAutoDownloadMms: (Boolean) -> Unit,
-    onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit,
-    onToggleGroupMmsDefault: (Boolean) -> Unit,
-    onOpenSmsSignatures: () -> Unit,
-    onOpenQuickReplies: () -> Unit,
-    onOpenAutoReply: () -> Unit,
 ) {
+    settingsSectionHeaderItem(SettingsSectionGroup.DELIVERY_ENCODING)
     item(
         key = SettingsItemKeys.MSG_DELIVERY_REPORTS,
         contentType = SettingsListContentType.TOGGLE_SETTING_CARD,
@@ -247,6 +301,16 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
             onSelectDelay = onSelectSmsSendDelay,
         )
     }
+}
+
+private fun LazyListScope.messagingSimAndMmsItems(
+    uiState: SettingsUiState,
+    onToggleAskSimEveryTime: (Boolean) -> Unit,
+    onToggleAutoDownloadMms: (Boolean) -> Unit,
+    onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit,
+    onToggleGroupMmsDefault: (Boolean) -> Unit,
+) {
+    settingsSectionHeaderItem(SettingsSectionGroup.SIM_MMS)
     item(
         key = SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME,
         contentType = SettingsListContentType.TOGGLE_SETTING_CARD,
@@ -269,12 +333,6 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
             onToggleGroupMmsDefault = onToggleGroupMmsDefault,
         )
     }
-    messagingDrilldownShortcutItems(
-        summaries = summaries,
-        onOpenSmsSignatures = onOpenSmsSignatures,
-        onOpenQuickReplies = onOpenQuickReplies,
-        onOpenAutoReply = onOpenAutoReply,
-    )
 }
 
 private fun LazyListScope.messagingDrilldownShortcutItems(
@@ -283,6 +341,7 @@ private fun LazyListScope.messagingDrilldownShortcutItems(
     onOpenQuickReplies: () -> Unit,
     onOpenAutoReply: () -> Unit,
 ) {
+    settingsSectionHeaderItem(SettingsSectionGroup.COMPOSE_REPLIES)
     item(
         key = SettingsItemKeys.MSG_DRILLDOWN_SMS_SIGNATURES,
         contentType = SettingsListContentType.DRILL_DOWN_CARD,
@@ -319,7 +378,7 @@ private fun LazyListScope.messagingDrilldownShortcutItems(
 }
 
 @Suppress("LongParameterList")
-internal fun LazyListScope.notificationsPrivacySubScreenItems(
+internal fun LazyListScope.notificationsSubScreenItems(
     uiState: SettingsUiState,
     summaries: SettingsHubSummaryTexts,
     onOpenAppNotificationSettings: () -> Unit,
@@ -331,17 +390,8 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
     onOpenPerSimNotificationChannels: () -> Unit,
     onSelectOemSkin: (OemSkin) -> Unit,
     onOpenBatteryOptimizationSettingsClick: () -> Unit,
-    onRequestContactsPermissionClick: () -> Unit,
-    onOpenContactsAppInfoClick: () -> Unit,
-    onDismissRootWarning: () -> Unit,
-    onToggleWholeAppFlagSecure: (Boolean) -> Unit,
-    onToggleIncognitoKeyboard: (Boolean) -> Unit = {},
-    onSelectOtpClipboardAutoClearSeconds: (Int) -> Unit,
-    onOpenAppLockClick: (() -> Unit)?,
-    onOpenVaultAndRecycleBinClick: (() -> Unit)?,
-    onOpenSpamAndBlockedClick: (() -> Unit)?,
-    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
 ) {
+    settingsSectionHeaderItem(SettingsSectionGroup.ALERTS_CHANNELS)
     item(
         key = SettingsItemKeys.NP_NOTIFICATIONS,
         contentType = SettingsListContentType.NOTIFICATIONS_CARD,
@@ -355,49 +405,13 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
             onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
         )
     }
-    notificationsDrilldownShortcutItems(
+    notificationsAlertsDrilldownItems(
         summaries = summaries,
-        onOpenRepeatUnreadAlerts = onOpenRepeatUnreadAlerts,
         onOpenNotificationActionButtons = onOpenNotificationActionButtons,
         onOpenQuietHours = onOpenQuietHours,
         onOpenPerSimNotificationChannels = onOpenPerSimNotificationChannels,
     )
-    item(
-        key = SettingsItemKeys.NP_BATTERY_EXEMPTION,
-        contentType = SettingsListContentType.BATTERY_EXEMPTION_CARD,
-    ) {
-        SettingsBatteryExemptionCard(
-            status = uiState.batteryOptimizationStatus,
-            selectedOemSkin = uiState.selectedOemSkin,
-            onSelectOemSkin = onSelectOemSkin,
-            onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
-        )
-    }
-    notificationsPrivacyOptionalNoticeItems(
-        uiState = uiState,
-        onRequestContactsPermissionClick = onRequestContactsPermissionClick,
-        onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
-        onDismissRootWarning = onDismissRootWarning,
-    )
-    notificationsPrivacySecurityItems(
-        uiState = uiState,
-        onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
-        onToggleIncognitoKeyboard = onToggleIncognitoKeyboard,
-        onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
-        onOpenAppLockClick = onOpenAppLockClick,
-        onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
-        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
-        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
-    )
-}
-
-private fun LazyListScope.notificationsDrilldownShortcutItems(
-    summaries: SettingsHubSummaryTexts,
-    onOpenRepeatUnreadAlerts: () -> Unit,
-    onOpenNotificationActionButtons: () -> Unit,
-    onOpenQuietHours: () -> Unit,
-    onOpenPerSimNotificationChannels: () -> Unit,
-) {
+    settingsSectionHeaderItem(SettingsSectionGroup.DELIVERY_RELIABILITY)
     item(
         key = SettingsItemKeys.NP_DRILLDOWN_REPEAT_UNREAD_ALERTS,
         contentType = SettingsListContentType.DRILL_DOWN_CARD,
@@ -409,6 +423,25 @@ private fun LazyListScope.notificationsDrilldownShortcutItems(
             onClick = onOpenRepeatUnreadAlerts,
         )
     }
+    item(
+        key = SettingsItemKeys.NP_BATTERY_EXEMPTION,
+        contentType = SettingsListContentType.BATTERY_EXEMPTION_CARD,
+    ) {
+        SettingsBatteryExemptionCard(
+            status = uiState.batteryOptimizationStatus,
+            selectedOemSkin = uiState.selectedOemSkin,
+            onSelectOemSkin = onSelectOemSkin,
+            onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
+        )
+    }
+}
+
+private fun LazyListScope.notificationsAlertsDrilldownItems(
+    summaries: SettingsHubSummaryTexts,
+    onOpenNotificationActionButtons: () -> Unit,
+    onOpenQuietHours: () -> Unit,
+    onOpenPerSimNotificationChannels: () -> Unit,
+) {
     item(
         key = SettingsItemKeys.NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS,
         contentType = SettingsListContentType.DRILL_DOWN_CARD,
@@ -444,48 +477,113 @@ private fun LazyListScope.notificationsDrilldownShortcutItems(
     }
 }
 
-private fun LazyListScope.notificationsPrivacyOptionalNoticeItems(
+@Suppress("LongParameterList")
+internal fun LazyListScope.privacySecuritySubScreenItems(
     uiState: SettingsUiState,
     onRequestContactsPermissionClick: () -> Unit,
     onOpenContactsAppInfoClick: () -> Unit,
     onDismissRootWarning: () -> Unit,
-) {
-    if (!uiState.isContactsGranted) {
-        item(
-            key = SettingsItemKeys.NP_CONTACTS,
-            contentType = SettingsListContentType.CONTACTS_CARD,
-        ) {
-            SettingsContactsCard(
-                hasRequestedContactsPermission = uiState.hasRequestedContactsPermission,
-                onRequestContactsPermissionClick = onRequestContactsPermissionClick,
-                onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
-            )
-        }
-    }
-    if (uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed) {
-        item(
-            key = SettingsItemKeys.NP_ROOT_WARNING,
-            contentType = SettingsListContentType.ROOT_WARNING_BANNER,
-        ) {
-            SettingsRootTamperWarningBanner(
-                indicators = uiState.rootTamperStatus.indicators,
-                onDismiss = onDismissRootWarning,
-            )
-        }
-    }
-}
-
-@Suppress("LongParameterList")
-private fun LazyListScope.notificationsPrivacySecurityItems(
-    uiState: SettingsUiState,
     onToggleWholeAppFlagSecure: (Boolean) -> Unit,
     onToggleIncognitoKeyboard: (Boolean) -> Unit = {},
     onSelectOtpClipboardAutoClearSeconds: (Int) -> Unit,
     onOpenAppLockClick: (() -> Unit)?,
-    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
     onOpenVaultAndRecycleBinClick: (() -> Unit)?,
     onOpenSpamAndBlockedClick: (() -> Unit)?,
+    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
 ) {
+    privacyDirectActionItems(
+        recycleBinRetentionDays = uiState.retentionPreferences.recycleBin.days,
+        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+        onOpenAppLockClick = onOpenAppLockClick,
+        onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
+    )
+    privacyDeviceHardeningItems(
+        uiState = uiState,
+        onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
+        onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
+        onToggleIncognitoKeyboard = onToggleIncognitoKeyboard,
+    )
+    privacyOptionalNoticeItems(
+        uiState = uiState,
+        onDismissRootWarning = onDismissRootWarning,
+        onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+        onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+    )
+}
+
+private fun LazyListScope.drillDownActionItem(
+    key: String,
+    @StringRes titleRes: Int,
+    @StringRes summaryRes: Int,
+    testTag: String,
+    onClick: (() -> Unit)?,
+) {
+    if (onClick == null) return
+    item(key = key, contentType = SettingsListContentType.DRILL_DOWN_CARD) {
+        SettingsSubScreenDrillDownCard(
+            title = stringResource(titleRes),
+            summary = stringResource(summaryRes),
+            testTag = testTag,
+            onClick = onClick,
+        )
+    }
+}
+
+private fun LazyListScope.privacyDirectActionItems(
+    recycleBinRetentionDays: Int,
+    onOpenVaultAndRecycleBinClick: (() -> Unit)?,
+    onOpenSpamAndBlockedClick: (() -> Unit)?,
+    onOpenAppLockClick: (() -> Unit)?,
+    onOpenAppIconDisguiseClick: (() -> Unit)?,
+) {
+    val hasAnyDirectAction =
+        onOpenVaultAndRecycleBinClick != null ||
+            onOpenSpamAndBlockedClick != null ||
+            onOpenAppLockClick != null ||
+            onOpenAppIconDisguiseClick != null
+    if (!hasAnyDirectAction) return
+    settingsSectionHeaderItem(SettingsSectionGroup.VAULT_SPAM_ACCESS)
+    if (onOpenVaultAndRecycleBinClick != null) {
+        item(key = SettingsItemKeys.NP_VAULT_BIN, contentType = SettingsListContentType.DRILL_DOWN_CARD) {
+            SettingsSubScreenDrillDownCard(
+                title = stringResource(R.string.settings_vault_bin_card_title),
+                summary = stringResource(R.string.settings_vault_bin_card_subtitle, recycleBinRetentionDays),
+                testTag = "settings_open_vault_recycle_bin_button",
+                onClick = onOpenVaultAndRecycleBinClick,
+            )
+        }
+    }
+    drillDownActionItem(
+        key = SettingsItemKeys.NP_SPAM_AND_BLOCKED,
+        titleRes = R.string.settings_spam_and_blocked_title,
+        summaryRes = R.string.settings_spam_and_blocked_subtitle,
+        testTag = SettingsTestTags.SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON,
+        onClick = onOpenSpamAndBlockedClick,
+    )
+    drillDownActionItem(
+        key = SettingsItemKeys.NP_APP_LOCK,
+        titleRes = R.string.settings_app_lock_title,
+        summaryRes = R.string.settings_app_lock_subtitle,
+        testTag = SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON,
+        onClick = onOpenAppLockClick,
+    )
+    drillDownActionItem(
+        key = SettingsItemKeys.NP_APP_ICON_DISGUISE,
+        titleRes = R.string.vault_icon_disguise_title,
+        summaryRes = R.string.vault_icon_disguise_subtitle,
+        testTag = SettingsTestTags.SETTINGS_OPEN_APP_ICON_DISGUISE_BUTTON,
+        onClick = onOpenAppIconDisguiseClick,
+    )
+}
+
+private fun LazyListScope.privacyDeviceHardeningItems(
+    uiState: SettingsUiState,
+    onToggleWholeAppFlagSecure: (Boolean) -> Unit,
+    onSelectOtpClipboardAutoClearSeconds: (Int) -> Unit,
+    onToggleIncognitoKeyboard: (Boolean) -> Unit,
+) {
+    settingsSectionHeaderItem(SettingsSectionGroup.DEVICE_HARDENING)
     item(
         key = SettingsItemKeys.NP_FLAG_SECURE,
         contentType = SettingsListContentType.TOGGLE_SETTING_CARD,
@@ -513,75 +611,38 @@ private fun LazyListScope.notificationsPrivacySecurityItems(
             onToggle = onToggleIncognitoKeyboard,
         )
     }
-    notificationsPrivacyDirectActionItems(
-        recycleBinRetentionDays = uiState.retentionPreferences.recycleBin.days,
-        onOpenAppLockClick = onOpenAppLockClick,
-        onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
-        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
-        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
-    )
 }
 
-private fun LazyListScope.notificationsPrivacyDirectActionItems(
-    recycleBinRetentionDays: Int,
-    onOpenAppLockClick: (() -> Unit)?,
-    onOpenAppIconDisguiseClick: (() -> Unit)?,
-    onOpenVaultAndRecycleBinClick: (() -> Unit)?,
-    onOpenSpamAndBlockedClick: (() -> Unit)?,
+private fun LazyListScope.privacyOptionalNoticeItems(
+    uiState: SettingsUiState,
+    onDismissRootWarning: () -> Unit,
+    onRequestContactsPermissionClick: () -> Unit,
+    onOpenContactsAppInfoClick: () -> Unit,
 ) {
-    if (onOpenAppLockClick != null) {
+    val showRootWarning = uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed
+    val showContacts = !uiState.isContactsGranted
+    if (!showRootWarning && !showContacts) return
+    settingsSectionHeaderItem(SettingsSectionGroup.SECURITY_NOTICES)
+    if (showRootWarning) {
         item(
-            key = SettingsItemKeys.NP_APP_LOCK,
-            contentType = SettingsListContentType.NAVIGATION_ACTION_CARD,
+            key = SettingsItemKeys.NP_ROOT_WARNING,
+            contentType = SettingsListContentType.ROOT_WARNING_BANNER,
         ) {
-            SettingsNavigationActionCard(
-                title = stringResource(R.string.settings_app_lock_title),
-                subtitle = stringResource(R.string.settings_app_lock_subtitle),
-                ctaLabel = stringResource(R.string.settings_app_lock_cta),
-                buttonTestTag = SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON,
-                onClick = onOpenAppLockClick,
+            SettingsRootTamperWarningBanner(
+                indicators = uiState.rootTamperStatus.indicators,
+                onDismiss = onDismissRootWarning,
             )
         }
     }
-    if (onOpenAppIconDisguiseClick != null) {
+    if (showContacts) {
         item(
-            key = SettingsItemKeys.NP_APP_ICON_DISGUISE,
-            contentType = SettingsListContentType.NAVIGATION_ACTION_CARD,
+            key = SettingsItemKeys.NP_CONTACTS,
+            contentType = SettingsListContentType.CONTACTS_CARD,
         ) {
-            SettingsNavigationActionCard(
-                title = stringResource(R.string.vault_icon_disguise_title),
-                subtitle = stringResource(R.string.vault_icon_disguise_subtitle),
-                ctaLabel = stringResource(R.string.settings_app_icon_disguise_cta),
-                buttonTestTag = SettingsTestTags.SETTINGS_OPEN_APP_ICON_DISGUISE_BUTTON,
-                onClick = onOpenAppIconDisguiseClick,
-            )
-        }
-    }
-    if (onOpenVaultAndRecycleBinClick != null) {
-        item(
-            key = SettingsItemKeys.NP_VAULT_BIN,
-            contentType = SettingsListContentType.NAVIGATION_ACTION_CARD,
-        ) {
-            SettingsNavigationActionCard(
-                title = stringResource(R.string.settings_vault_bin_card_title),
-                subtitle =
-                    stringResource(
-                        R.string.settings_vault_bin_card_subtitle,
-                        recycleBinRetentionDays,
-                    ),
-                ctaLabel = stringResource(R.string.settings_vault_bin_card_cta),
-                buttonTestTag = "settings_open_vault_recycle_bin_button",
-                onClick = onOpenVaultAndRecycleBinClick,
-            )
-        }
-    }
-    if (onOpenSpamAndBlockedClick != null) {
-        item(
-            key = SettingsItemKeys.NP_SPAM_AND_BLOCKED,
-            contentType = SettingsListContentType.SPAM_AND_BLOCKED_CARD,
-        ) {
-            SettingsSpamAndBlockedCard(
-                onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+            SettingsContactsCard(
+                hasRequestedContactsPermission = uiState.hasRequestedContactsPermission,
+                onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+                onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
             )
         }
     }
@@ -591,18 +652,16 @@ internal fun LazyListScope.backupStorageSubScreenItems(
     summaries: SettingsHubSummaryTexts,
     onOpenBackupClick: (() -> Unit)?,
     onOpenAutoDelete: () -> Unit,
-    onOpenSmartSorting: () -> Unit,
 ) {
     if (onOpenBackupClick != null) {
         item(
             key = SettingsItemKeys.BS_BACKUP_RESTORE,
-            contentType = SettingsListContentType.NAVIGATION_ACTION_CARD,
+            contentType = SettingsListContentType.DRILL_DOWN_CARD,
         ) {
-            SettingsNavigationActionCard(
+            SettingsSubScreenDrillDownCard(
                 title = stringResource(R.string.settings_backup_card_title),
-                subtitle = stringResource(R.string.settings_backup_card_subtitle),
-                ctaLabel = stringResource(R.string.settings_backup_card_cta),
-                buttonTestTag = SettingsTestTags.SETTINGS_OPEN_BACKUP_BUTTON,
+                summary = stringResource(R.string.settings_backup_card_subtitle),
+                testTag = SettingsTestTags.SETTINGS_OPEN_BACKUP_BUTTON,
                 onClick = onOpenBackupClick,
             )
         }
@@ -616,17 +675,6 @@ internal fun LazyListScope.backupStorageSubScreenItems(
             summary = summaries.autoDelete,
             testTag = SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_DELETE,
             onClick = onOpenAutoDelete,
-        )
-    }
-    item(
-        key = SettingsItemKeys.BS_DRILLDOWN_SMART_SORTING,
-        contentType = SettingsListContentType.DRILL_DOWN_CARD,
-    ) {
-        SettingsSubScreenDrillDownCard(
-            title = stringResource(R.string.settings_smart_sorting_title),
-            summary = summaries.smartSorting,
-            testTag = SettingsTestTags.SETTINGS_DRILLDOWN_SMART_SORTING,
-            onClick = onOpenSmartSorting,
         )
     }
 }
@@ -722,48 +770,6 @@ internal fun LazyListScope.aboutSupportSubScreenItems(
             onShareDiagnosticsClick = onShareDiagnosticsClick,
             showShareDiagnosticsButton = false,
         )
-    }
-}
-
-@Composable
-private fun SettingsNavigationActionCard(
-    title: String,
-    subtitle: String,
-    ctaLabel: String,
-    buttonTestTag: String,
-    onClick: () -> Unit,
-) {
-    SettingsCardSurface {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = title,
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            PrivateSmsPrimaryButton(
-                onClick = onClick,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(buttonTestTag),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = ctaLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
     }
 }
 

@@ -17,8 +17,6 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -56,10 +55,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayou
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
 
 object PassbookIouTestTags {
     const val SECTION_CARD = "passbook_iou_section_card"
@@ -79,6 +76,10 @@ object PassbookIouTestTags {
     const val EDITOR_AMOUNT_INPUT = "passbook_iou_editor_amount_input"
     const val EDITOR_AMOUNT_REVEAL_BUTTON = "passbook_iou_editor_amount_reveal_button"
     const val EDITOR_DUE_DATE_INPUT = "passbook_iou_editor_due_date_input"
+    const val EDITOR_DUE_DATE_PICKER_BUTTON = "passbook_iou_editor_due_date_picker_button"
+    const val EDITOR_DUE_DATE_CLEAR_BUTTON = "passbook_iou_editor_due_date_clear_button"
+    const val EDITOR_DUE_DATE_PICKER_CONFIRM = "passbook_iou_editor_due_date_picker_confirm"
+    const val EDITOR_DUE_DATE_PICKER_CANCEL = "passbook_iou_editor_due_date_picker_cancel"
     const val EDITOR_NOTE_INPUT = "passbook_iou_editor_note_input"
     const val EDITOR_ERROR = "passbook_iou_editor_error"
     const val EDITOR_SAVE_BUTTON = "passbook_iou_editor_save_button"
@@ -92,6 +93,7 @@ object PassbookIouTestTags {
     const val SETTLEMENT_NOTE_INPUT = "passbook_iou_settlement_note_input"
     const val SETTLEMENT_ERROR = "passbook_iou_settlement_error"
     const val SETTLEMENT_SUBMIT_BUTTON = "passbook_iou_settlement_submit_button"
+    const val SETTLEMENT_CANCEL_BUTTON = "passbook_iou_settlement_cancel_button"
     const val SETTLEMENT_SETTLED_NOTICE = "passbook_iou_settlement_settled_notice"
     const val DETAIL_MARK_IOU_BUTTON = "passbook_detail_mark_iou_button"
     const val DETAIL_IOU_SUMMARY = "passbook_detail_iou_summary"
@@ -111,7 +113,6 @@ object PassbookIouTestTags {
     fun repaymentCandidateRow(transactionId: String): String = "passbook_iou_repayment_tx_$transactionId"
 }
 
-private val IOU_ISO_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 private val IOU_DISPLAY_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 private const val MAX_REPAYMENT_CANDIDATES = 12
 
@@ -609,6 +610,7 @@ internal fun PassbookIouCounterpartySheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookIouEditorDialog(
@@ -620,44 +622,75 @@ internal fun PassbookIouEditorDialog(
     onDismiss: () -> Unit,
     onSave: (String, PassbookIouDirection, Long, Long?, String?) -> Unit,
     onDelete: ((String) -> Unit)? = null,
+    referenceTimeMillis: Long = System.currentTimeMillis(),
 ) {
+    val systemZone = ZoneId.systemDefault()
+    val locale = LocalLocale.current.platformLocale
+    val initialCounterparty = existingEntry?.counterpartyName ?: prefillCounterpartyName
     var counterpartyInput by remember(existingEntry?.iouId, prefillCounterpartyName) {
-        mutableStateOf(existingEntry?.counterpartyName ?: prefillCounterpartyName)
+        mutableStateOf(initialCounterparty)
     }
+    val initialDirection = existingEntry?.direction ?: prefillDirection
     var direction by remember(existingEntry?.iouId, prefillDirection) {
-        mutableStateOf(existingEntry?.direction ?: prefillDirection)
+        mutableStateOf(initialDirection)
     }
     val initialAmountPaise = existingEntry?.principalAmountPaise ?: prefillAmountPaise
     val amountState =
-        remember(existingEntry?.iouId, prefillAmountPaise, hideBalances) {
-            PassbookPrivacyAmountState(
-                savedPaise = initialAmountPaise,
-                hideBalances = hideBalances && initialAmountPaise != null,
-            )
-        }
-    var dueDateInput by remember(existingEntry?.iouId) {
-        mutableStateOf(
-            existingEntry?.dueDateEpochMillis?.let { millis ->
-                Instant
-                    .ofEpochMilli(millis)
-                    .atZone(ZoneId.systemDefault())
-                    .toLocalDate()
-                    .format(IOU_ISO_DATE_FORMATTER)
-            } ?: "",
+        rememberPassbookPrivacyAmountState(
+            savedPaise = initialAmountPaise,
+            hideBalances = hideBalances,
+            existingEntry?.iouId,
+            prefillAmountPaise,
         )
+    val initialDueDateMillis = existingEntry?.dueDateEpochMillis
+    var selectedDueDateMillis by remember(existingEntry?.iouId) {
+        mutableStateOf(initialDueDateMillis)
     }
-    var noteInput by remember(existingEntry?.iouId) { mutableStateOf(existingEntry?.note.orEmpty()) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val initialNote = existingEntry?.note.orEmpty()
+    var noteInput by remember(existingEntry?.iouId) { mutableStateOf(initialNote) }
+    var errorMessage by remember(existingEntry?.iouId) { mutableStateOf<String?>(null) }
+    var showDatePicker by remember(existingEntry?.iouId) { mutableStateOf(false) }
+    var showDeleteConfirm by remember(existingEntry?.iouId) { mutableStateOf(false) }
+    var showDiscardConfirm by remember(existingEntry?.iouId) { mutableStateOf(false) }
+
+    val hasUnsavedChanges =
+        counterpartyInput.trim() != initialCounterparty.trim() ||
+            direction != initialDirection ||
+            amountState.isDirty ||
+            selectedDueDateMillis != initialDueDateMillis ||
+            noteInput.trim() != initialNote.trim()
+
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     val errorCounterparty = stringResource(R.string.passbook_iou_editor_error_counterparty)
     val errorAmount = stringResource(R.string.passbook_iou_editor_error_amount)
-    val errorDate = stringResource(R.string.passbook_iou_editor_error_date)
+    val dueDateButtonCd =
+        selectedDueDateMillis?.let { millis ->
+            val formatted = PassbookDateFormatters.formatCashDate(millis, locale = locale, zoneId = systemZone)
+            stringResource(R.string.passbook_iou_editor_due_date_button_cd, formatted)
+        } ?: stringResource(R.string.passbook_iou_editor_due_date_unset_cd)
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag(PassbookIouTestTags.EDITOR_DIALOG),
-        title = {
+    MySmsModalBottomSheet(
+        onDismissRequest = requestDismiss,
+        testTag = PassbookIouTestTags.EDITOR_DIALOG,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(
                 text =
                     stringResource(
@@ -667,158 +700,155 @@ internal fun PassbookIouEditorDialog(
                             R.string.passbook_iou_editor_edit_title
                         },
                     ),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
             )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 4.dp,
             ) {
-                PrivateSmsSingleSelectChipGroup(
-                    layout = SingleSelectChipLayout.FlowWrap,
-                    horizontalSpacing = 8.dp,
-                    verticalSpacing = 4.dp,
+                RadioChip(
+                    selected = direction == PassbookIouDirection.LENT,
+                    onClick = { direction = PassbookIouDirection.LENT },
+                    label = { Text(stringResource(R.string.passbook_iou_direction_lent)) },
+                    modifier = Modifier.testTag(PassbookIouTestTags.EDITOR_DIRECTION_LENT),
+                )
+                RadioChip(
+                    selected = direction == PassbookIouDirection.BORROWED,
+                    onClick = { direction = PassbookIouDirection.BORROWED },
+                    label = { Text(stringResource(R.string.passbook_iou_direction_borrowed)) },
+                    modifier = Modifier.testTag(PassbookIouTestTags.EDITOR_DIRECTION_BORROWED),
+                )
+            }
+
+            PrivateSmsLabeledTextField(
+                value = counterpartyInput,
+                onValueChange = {
+                    counterpartyInput = it
+                    errorMessage = null
+                },
+                label = stringResource(R.string.passbook_iou_editor_counterparty_label),
+                placeholder = stringResource(R.string.passbook_iou_editor_counterparty_placeholder),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.EDITOR_COUNTERPARTY_INPUT),
+            )
+
+            PassbookPrivacyAmountField(
+                state = amountState,
+                label = stringResource(R.string.passbook_iou_editor_amount_label),
+                placeholder = stringResource(R.string.passbook_iou_editor_amount_placeholder),
+                privacyHint = stringResource(R.string.passbook_iou_editor_amount_privacy_hint),
+                revealContentDescription = stringResource(R.string.passbook_iou_editor_amount_reveal_cd),
+                hideContentDescription = stringResource(R.string.passbook_iou_editor_amount_hide_cd),
+                onUserValueChange = { errorMessage = null },
+                inputTestTag = PassbookIouTestTags.EDITOR_AMOUNT_INPUT,
+                revealButtonTestTag = PassbookIouTestTags.EDITOR_AMOUNT_REVEAL_BUTTON,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            PassbookDateSelectorField(
+                label = stringResource(R.string.passbook_iou_editor_due_date_label),
+                selectedEpochMillis = selectedDueDateMillis,
+                unsetPlaceholder = stringResource(R.string.passbook_iou_editor_due_date_unset),
+                buttonContentDescription = dueDateButtonCd,
+                onOpenDatePicker = { showDatePicker = true },
+                pickerButtonTestTag = PassbookIouTestTags.EDITOR_DUE_DATE_PICKER_BUTTON,
+                valueTextTestTag = PassbookIouTestTags.EDITOR_DUE_DATE_INPUT,
+                zoneId = systemZone,
+                clearContentDescription = stringResource(R.string.passbook_iou_editor_due_date_clear_cd),
+                clearButtonTestTag = PassbookIouTestTags.EDITOR_DUE_DATE_CLEAR_BUTTON,
+                onClearDate = {
+                    selectedDueDateMillis = null
+                    errorMessage = null
+                },
+            )
+
+            PrivateSmsLabeledTextField(
+                value = noteInput,
+                onValueChange = { noteInput = it },
+                label = stringResource(R.string.passbook_iou_editor_note_label),
+                placeholder = stringResource(R.string.passbook_iou_editor_note_placeholder),
+                singleLine = false,
+                modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.EDITOR_NOTE_INPUT),
+            )
+
+            if (errorMessage != null) {
+                Text(
+                    text = errorMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag(PassbookIouTestTags.EDITOR_ERROR),
+                )
+            }
+
+            if (existingEntry != null && onDelete != null) {
+                PrivateSmsOutlinedButton(
+                    onClick = { showDeleteConfirm = true },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookIouTestTags.EDITOR_DELETE_BUTTON),
                 ) {
-                    RadioChip(
-                        selected = direction == PassbookIouDirection.LENT,
-                        onClick = { direction = PassbookIouDirection.LENT },
-                        label = { Text(stringResource(R.string.passbook_iou_direction_lent)) },
-                        modifier = Modifier.testTag(PassbookIouTestTags.EDITOR_DIRECTION_LENT),
-                    )
-                    RadioChip(
-                        selected = direction == PassbookIouDirection.BORROWED,
-                        onClick = { direction = PassbookIouDirection.BORROWED },
-                        label = { Text(stringResource(R.string.passbook_iou_direction_borrowed)) },
-                        modifier = Modifier.testTag(PassbookIouTestTags.EDITOR_DIRECTION_BORROWED),
-                    )
-                }
-
-                PrivateSmsLabeledTextField(
-                    value = counterpartyInput,
-                    onValueChange = {
-                        counterpartyInput = it
-                        errorMessage = null
-                    },
-                    label = stringResource(R.string.passbook_iou_editor_counterparty_label),
-                    placeholder = stringResource(R.string.passbook_iou_editor_counterparty_placeholder),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.EDITOR_COUNTERPARTY_INPUT),
-                )
-
-                PassbookPrivacyAmountField(
-                    state = amountState,
-                    label = stringResource(R.string.passbook_iou_editor_amount_label),
-                    placeholder = stringResource(R.string.passbook_iou_editor_amount_placeholder),
-                    privacyHint = stringResource(R.string.passbook_iou_editor_amount_privacy_hint),
-                    revealContentDescription = stringResource(R.string.passbook_iou_editor_amount_reveal_cd),
-                    hideContentDescription = stringResource(R.string.passbook_iou_editor_amount_hide_cd),
-                    onUserValueChange = { errorMessage = null },
-                    inputTestTag = PassbookIouTestTags.EDITOR_AMOUNT_INPUT,
-                    revealButtonTestTag = PassbookIouTestTags.EDITOR_AMOUNT_REVEAL_BUTTON,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                PrivateSmsLabeledTextField(
-                    value = dueDateInput,
-                    onValueChange = {
-                        dueDateInput = it
-                        errorMessage = null
-                    },
-                    label = stringResource(R.string.passbook_iou_editor_due_date_label),
-                    placeholder = stringResource(R.string.passbook_iou_editor_due_date_placeholder),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.EDITOR_DUE_DATE_INPUT),
-                )
-
-                PrivateSmsLabeledTextField(
-                    value = noteInput,
-                    onValueChange = { noteInput = it },
-                    label = stringResource(R.string.passbook_iou_editor_note_label),
-                    placeholder = stringResource(R.string.passbook_iou_editor_note_placeholder),
-                    singleLine = false,
-                    modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.EDITOR_NOTE_INPUT),
-                )
-
-                if (errorMessage != null) {
                     Text(
-                        text = errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = stringResource(R.string.passbook_iou_delete_cta),
                         color = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag(PassbookIouTestTags.EDITOR_ERROR),
                     )
-                }
-
-                if (existingEntry != null && onDelete != null) {
-                    TextButton(
-                        onClick = { showDeleteConfirm = true },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookIouTestTags.EDITOR_DELETE_BUTTON),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.passbook_iou_delete_cta),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
+
+            PassbookSheetActionFooter(
+                primaryLabel = stringResource(R.string.passbook_iou_save_cta),
+                onDismiss = requestDismiss,
+                onPrimaryClick = {
                     val sanitizedCounterparty = PassbookIouCalculator.sanitizeCounterpartyName(counterpartyInput)
                     if (sanitizedCounterparty.isEmpty()) {
                         errorMessage = errorCounterparty
-                        return@Button
+                        return@PassbookSheetActionFooter
                     }
                     val parsedAmountPaise = amountState.resolveRequiredPaise()
                     if (parsedAmountPaise == null || parsedAmountPaise <= 0L) {
                         errorMessage = errorAmount
-                        return@Button
+                        return@PassbookSheetActionFooter
                     }
-                    val trimmedDate = dueDateInput.trim()
-                    val dueDateMillis =
-                        if (trimmedDate.isEmpty()) {
-                            null
-                        } else {
-                            try {
-                                LocalDate
-                                    .parse(trimmedDate, IOU_ISO_DATE_FORMATTER)
-                                    .atStartOfDay(ZoneId.systemDefault())
-                                    .toInstant()
-                                    .toEpochMilli()
-                            } catch (_: DateTimeParseException) {
-                                errorMessage = errorDate
-                                return@Button
-                            }
-                        }
                     onSave(
                         sanitizedCounterparty,
                         direction,
                         parsedAmountPaise,
-                        dueDateMillis,
+                        selectedDueDateMillis,
                         noteInput.trim().takeIf { it.isNotEmpty() },
                     )
                     onDismiss()
                 },
-                modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.EDITOR_SAVE_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_iou_save_cta))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp).testTag(PassbookIouTestTags.EDITOR_CANCEL_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_iou_cancel_cta))
-            }
-        },
-    )
+                cancelButtonTestTag = PassbookIouTestTags.EDITOR_CANCEL_BUTTON,
+                primaryButtonTestTag = PassbookIouTestTags.EDITOR_SAVE_BUTTON,
+                cancelLabel = stringResource(R.string.passbook_iou_cancel_cta),
+            )
+        }
+    }
+
+    if (showDatePicker) {
+        PassbookDatePickerModal(
+            initialEpochMillis = selectedDueDateMillis ?: referenceTimeMillis,
+            confirmButtonTestTag = PassbookIouTestTags.EDITOR_DUE_DATE_PICKER_CONFIRM,
+            cancelButtonTestTag = PassbookIouTestTags.EDITOR_DUE_DATE_PICKER_CANCEL,
+            mapSelectedUtcMillis = { utcMillis ->
+                fromUtcDatePickerStartOfDayMillis(utcMillis = utcMillis, zoneId = systemZone)
+            },
+            onDismiss = { showDatePicker = false },
+            onConfirmEpochMillis = { pickedMillis ->
+                selectedDueDateMillis = pickedMillis
+                errorMessage = null
+                showDatePicker = false
+            },
+            zoneId = systemZone,
+        )
+    }
 
     if (showDeleteConfirm && existingEntry != null && onDelete != null) {
         DestructiveActionConfirmDialog(
@@ -832,6 +862,16 @@ internal fun PassbookIouEditorDialog(
                 onDismiss()
             },
             onDismiss = { showDeleteConfirm = false },
+        )
+    }
+
+    if (showDiscardConfirm) {
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { showDiscardConfirm = false },
+            onDiscard = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
         )
     }
 }
@@ -853,18 +893,38 @@ internal fun PassbookIouSettlementSheet(
             entrySummary.effectiveStatus == PassbookIouStatus.SETTLED
     var linkTransactionMode by remember(entry.iouId) { mutableStateOf(false) }
     var selectedTxId by remember(entry.iouId) { mutableStateOf<String?>(null) }
-    var amountInput by remember(entry.iouId, entrySummary.remainingPaise) {
-        mutableStateOf(
+    val initialAmountInput =
+        remember(entry.iouId, entrySummary.remainingPaise, hideBalances) {
             if (!hideBalances && entrySummary.remainingPaise > 0L) {
                 PassbookBudgetCalculator.formatPaiseForInput(entrySummary.remainingPaise)
             } else {
                 ""
-            },
-        )
+            }
+        }
+    var amountInput by remember(entry.iouId, entrySummary.remainingPaise, hideBalances) {
+        mutableStateOf(initialAmountInput)
     }
     var noteInput by remember(entry.iouId) { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember(entry.iouId) { mutableStateOf<String?>(null) }
     var pendingDeleteSettlement by remember(entry.iouId) { mutableStateOf<PassbookIouSettlementLink?>(null) }
+    var showDiscardConfirm by remember(entry.iouId) { mutableStateOf(false) }
+
+    val hasUnsavedChanges =
+        !isSettled &&
+            (
+                linkTransactionMode ||
+                    selectedTxId != null ||
+                    amountInput.trim() != initialAmountInput.trim() ||
+                    noteInput.trim().isNotEmpty()
+            )
+
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     val repaymentCandidates =
         remember(candidateTransactions, entry.iouId, entry.sourceTransactionId, entry.direction) {
@@ -909,8 +969,9 @@ internal fun PassbookIouSettlementSheet(
         )
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         testTag = PassbookIouTestTags.SETTLEMENT_SHEET,
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             modifier =
@@ -1120,20 +1181,22 @@ internal fun PassbookIouSettlementSheet(
                     )
                 }
 
-                Button(
-                    onClick = {
+                PassbookSheetActionFooter(
+                    primaryLabel = stringResource(R.string.passbook_iou_settlement_record_cta),
+                    onDismiss = requestDismiss,
+                    onPrimaryClick = {
                         val parsedPaise = PassbookBudgetCalculator.parseRupeeInputToPaise(amountInput)
                         if (parsedPaise == null || parsedPaise <= 0L) {
                             errorMessage = errorInvalidAmount
-                            return@Button
+                            return@PassbookSheetActionFooter
                         }
                         if (parsedPaise > entrySummary.remainingPaise) {
                             errorMessage = errorExceedsRemaining
-                            return@Button
+                            return@PassbookSheetActionFooter
                         }
                         if (linkTransactionMode && selectedTxId.isNullOrBlank()) {
                             errorMessage = errorTxRequired
-                            return@Button
+                            return@PassbookSheetActionFooter
                         }
                         onRecordSettlement(
                             entry.iouId,
@@ -1143,14 +1206,10 @@ internal fun PassbookIouSettlementSheet(
                         )
                         onDismiss()
                     },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookIouTestTags.SETTLEMENT_SUBMIT_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_iou_settlement_record_cta))
-                }
+                    cancelButtonTestTag = PassbookIouTestTags.SETTLEMENT_CANCEL_BUTTON,
+                    primaryButtonTestTag = PassbookIouTestTags.SETTLEMENT_SUBMIT_BUTTON,
+                    cancelLabel = stringResource(R.string.passbook_iou_cancel_cta),
+                )
             }
 
             HorizontalDivider()
@@ -1250,6 +1309,16 @@ internal fun PassbookIouSettlementSheet(
                 onDeleteSettlement(targetSettlement.settlementId)
             },
             onDismiss = { pendingDeleteSettlement = null },
+        )
+    }
+
+    if (showDiscardConfirm) {
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { showDiscardConfirm = false },
+            onDiscard = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
         )
     }
 }

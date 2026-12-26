@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -64,6 +65,7 @@ class BackupArchiveViewerSemanticsTest {
             )
 
         renderViewer(
+            composeRule = composeRule,
             state = state,
             onOpenConversation = { key, _ -> openedKey = key },
         )
@@ -107,6 +109,7 @@ class BackupArchiveViewerSemanticsTest {
             )
 
         renderViewer(
+            composeRule = composeRule,
             state = state,
             onOpenConversation = { key, query -> opened = key to query },
         )
@@ -139,6 +142,7 @@ class BackupArchiveViewerSemanticsTest {
             )
 
         renderViewer(
+            composeRule = composeRule,
             state = state,
             onRequestUnlockVault = { unlockClicked = true },
         )
@@ -180,6 +184,7 @@ class BackupArchiveViewerSemanticsTest {
     fun emptyStates_exposePoliteLiveRegionAcrossConversationsSearchAndThread() {
         // 1. Empty conversations state
         renderViewer(
+            composeRule = composeRule,
             state =
                 BackupArchiveViewerUiState(
                     archiveDisplayName = "backup-2026.psmsbak",
@@ -195,6 +200,7 @@ class BackupArchiveViewerSemanticsTest {
     @Test
     fun emptySearchResultsState_exposesPoliteLiveRegion() {
         renderViewer(
+            composeRule = composeRule,
             state =
                 BackupArchiveViewerUiState(
                     archiveDisplayName = "backup-2026.psmsbak",
@@ -212,6 +218,7 @@ class BackupArchiveViewerSemanticsTest {
     @Test
     fun emptyThreadState_exposesPoliteLiveRegion() {
         renderViewer(
+            composeRule = composeRule,
             state =
                 BackupArchiveViewerUiState(
                     archiveDisplayName = "backup-2026.psmsbak",
@@ -230,6 +237,7 @@ class BackupArchiveViewerSemanticsTest {
     @Test
     fun indexingStateTitle_exposesHeadingSemantics() {
         renderViewer(
+            composeRule = composeRule,
             state =
                 BackupArchiveViewerUiState(
                     archiveDisplayName = "messages-2026.psmsbak",
@@ -254,7 +262,7 @@ class BackupArchiveViewerSemanticsTest {
                 threadMessages = listOf(sampleMmsVaultMessage()),
             )
 
-        renderViewer(state = state)
+        renderViewer(composeRule = composeRule, state = state)
 
         val bubbleNode =
             composeRule
@@ -281,56 +289,92 @@ class BackupArchiveViewerSemanticsTest {
         assertTrue("Expected SIM label in merged bubble text: $mergedTexts", mergedTexts.contains("SIM 1 · Work"))
         assertTrue("Expected MMS badge in merged bubble text: $mergedTexts", mergedTexts.contains("MMS"))
         assertTrue("Expected Vault badge in merged bubble text: $mergedTexts", mergedTexts.contains("Vault"))
+        assertEquals(
+            "Copy message",
+            bubbleNode.config.getOrNull(SemanticsActions.OnLongClick)?.label,
+        )
+    }
+
+    @Test
+    fun attachmentOnlyMessageBubble_doesNotExposeCopyLongClickSemantics() {
+        val attachmentOnlyMessage =
+            sampleMmsVaultMessage().copy(
+                id = 88L,
+                subject = "   ",
+                body = "",
+            )
+        val state =
+            BackupArchiveViewerUiState(
+                archiveDisplayName = "backup-2026.psmsbak",
+                selectedConversationKey = "+15551234567",
+                selectedConversationLabel = "Alice Smith",
+                threadTotalMessageCount = 1,
+                threadMessages = listOf(attachmentOnlyMessage),
+            )
+
+        renderViewer(composeRule = composeRule, state = state)
+
+        val bubbleNode =
+            composeRule
+                .onNodeWithTag("archive_viewer_message_88")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+
         assertNull(
-            "Message bubble should not expose nested click semantics",
+            "Attachment-only bubble with blank subject/body must not expose long-click copy semantics",
+            bubbleNode.config.getOrNull(SemanticsActions.OnLongClick),
+        )
+        assertNull(
+            "Attachment-only bubble with blank subject/body must not expose click semantics",
             bubbleNode.config.getOrNull(SemanticsActions.OnClick),
         )
     }
+}
 
-    private fun sampleMmsVaultMessage() =
-        ArchiveViewerMessage(
-            id = 77L,
-            conversationKey = "+15551234567",
-            senderLabel = "Alice Smith",
-            senderAddress = "+15551234567",
-            timestampEpochMs = 1_700_000_000_000L,
-            isIncoming = true,
-            protocol = ArchiveMessageProtocol.MMS,
-            subject = "Trip receipt",
-            body = "Attached is the hotel invoice.",
-            simSlot = 1,
-            simLabel = "SIM 1 · Work",
-            storageScope = ArchiveMessageScope.VAULT,
-            attachments =
-                listOf(
-                    ArchiveAttachmentMetadata(
-                        contentType = "image/jpeg",
-                        fileName = "receipt.jpg",
-                        byteSize = 24_576L,
-                    ),
+private fun sampleMmsVaultMessage() =
+    ArchiveViewerMessage(
+        id = 77L,
+        conversationKey = "+15551234567",
+        senderLabel = "Alice Smith",
+        senderAddress = "+15551234567",
+        timestampEpochMs = 1_700_000_000_000L,
+        isIncoming = true,
+        protocol = ArchiveMessageProtocol.MMS,
+        subject = "Trip receipt",
+        body = "Attached is the hotel invoice.",
+        simSlot = 1,
+        simLabel = "SIM 1 · Work",
+        storageScope = ArchiveMessageScope.VAULT,
+        attachments =
+            listOf(
+                ArchiveAttachmentMetadata(
+                    contentType = "image/jpeg",
+                    fileName = "receipt.jpg",
+                    byteSize = 24_576L,
                 ),
-        )
+            ),
+    )
 
-    private fun renderViewer(
-        state: BackupArchiveViewerUiState,
-        onOpenConversation: (conversationKey: String, highlightQuery: String?) -> Unit = { _, _ -> },
-        onRequestUnlockVault: () -> Unit = {},
-    ) {
-        composeRule.setContent {
-            MySmsTheme {
-                BackupArchiveViewerScreen(
-                    state = state,
-                    onSearchQueryChange = {},
-                    onLoadMoreConversations = {},
-                    onLoadMoreSearchHits = {},
-                    onOpenConversation = onOpenConversation,
-                    onBackToConversations = {},
-                    onLoadMoreMessages = {},
-                    onRestoreConversation = {},
-                    onRequestUnlockVault = onRequestUnlockVault,
-                )
-            }
+private fun renderViewer(
+    composeRule: ComposeContentTestRule,
+    state: BackupArchiveViewerUiState,
+    onOpenConversation: (conversationKey: String, highlightQuery: String?) -> Unit = { _, _ -> },
+    onRequestUnlockVault: () -> Unit = {},
+) {
+    composeRule.setContent {
+        MySmsTheme {
+            BackupArchiveViewerScreen(
+                state = state,
+                onSearchQueryChange = {},
+                onLoadMoreConversations = {},
+                onLoadMoreSearchHits = {},
+                onOpenConversation = onOpenConversation,
+                onBackToConversations = {},
+                onLoadMoreMessages = {},
+                onRestoreConversation = {},
+                onRequestUnlockVault = onRequestUnlockVault,
+            )
         }
-        composeRule.waitForIdle()
     }
+    composeRule.waitForIdle()
 }

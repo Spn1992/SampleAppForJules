@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Collections
@@ -270,7 +271,7 @@ internal fun downscaleBitmapPreservingAspectRatio(
     val scale = minOf(safeMax.toFloat() / width.toFloat(), safeMax.toFloat() / height.toFloat())
     val targetWidth = max(1, (width * scale).roundToInt())
     val targetHeight = max(1, (height * scale).roundToInt())
-    val scaled = Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
+    val scaled = source.scale(targetWidth, targetHeight)
     if (scaled !== source) {
         source.recycle()
     }

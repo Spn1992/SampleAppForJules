@@ -108,6 +108,9 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis DESC")
     suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity>
 
+    @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis ASC, message_meta_id ASC")
+    suspend fun getMessagesByStateAsc(state: MessageStorageState): List<MessageMetaEntity>
+
     @Query("SELECT message_meta_id FROM message_meta WHERE storage_state = :state ORDER BY message_meta_id ASC")
     suspend fun getMessageIdsByState(state: MessageStorageState): List<Long>
 
@@ -1025,6 +1028,9 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Query(SEARCH_PROVIDER_BACKED_MESSAGES_SQL)
     suspend fun searchProviderBackedMessages(ftsQuery: String): List<MessageMetaEntity>
 
+    @Query(SEARCH_PROVIDER_BACKED_MESSAGES_ASC_SQL)
+    suspend fun searchProviderBackedMessagesAsc(ftsQuery: String): List<MessageMetaEntity>
+
     // --- Atomic SQLCipher State Machine Transactions ---
 
     @Query("DELETE FROM pinned_messages WHERE message_id IN (:messageIds)")
@@ -1581,6 +1587,15 @@ internal const val SEARCH_PROVIDER_BACKED_MESSAGES_SQL =
     WHERE message_search_fts MATCH :ftsQuery
       AND m.storage_state = 'PROVIDER_BACKED'
     ORDER BY m.timestamp_millis DESC
+    """
+
+internal const val SEARCH_PROVIDER_BACKED_MESSAGES_ASC_SQL =
+    """
+    SELECT m.* FROM message_search_fts AS fts
+    CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
+    WHERE message_search_fts MATCH :ftsQuery
+      AND m.storage_state = 'PROVIDER_BACKED'
+    ORDER BY m.timestamp_millis ASC, m.message_meta_id ASC
     """
 
 private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500

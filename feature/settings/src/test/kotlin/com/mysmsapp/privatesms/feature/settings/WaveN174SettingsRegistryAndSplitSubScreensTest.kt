@@ -59,10 +59,11 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
 
     private fun dummySummaries(): SettingsHubSummaryTexts =
         SettingsHubSummaryTexts(
-            appearanceInbox = "System • Medium • Default tab: All",
+            appearanceInbox = "System • Medium • Default tab: All • 0 rules",
             messagingSim = "Delivery reports Off • Ask SIM Off • 3 shortcuts",
-            notificationsPrivacy = "Notifications On • Screen block Off",
-            backupStorage = "OTP cleanup: 24h • 0 rules",
+            notifications = "Alerts On • Quiet hours: Off",
+            privacySecurity = "Screen block Off • Incognito Off",
+            backupStorage = "OTP cleanup: 24h • Recycle Bin: 30 days",
             advanced = "Database encryption, key rotation, and storage maintenance",
             aboutSupport = "Version 2.0.0 • Privacy policy, FAQ & diagnostics",
             smsSignatures = "Off",
@@ -84,9 +85,10 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         val scope = RecordingLazyListScope()
         val summaries = dummySummaries()
         when (subScreen) {
-            SettingsSubScreen.APPEARANCE_INBOX -> scope.emitAppearanceInbox(uiState)
+            SettingsSubScreen.APPEARANCE_INBOX -> scope.emitAppearanceInbox(uiState, summaries)
             SettingsSubScreen.MESSAGING_SIM -> scope.emitMessagingSim(uiState, summaries)
-            SettingsSubScreen.NOTIFICATIONS_PRIVACY -> scope.emitNotificationsPrivacy(uiState, summaries, callbacks)
+            SettingsSubScreen.NOTIFICATIONS -> scope.emitNotifications(uiState, summaries)
+            SettingsSubScreen.PRIVACY_SECURITY -> scope.emitPrivacySecurity(uiState, callbacks)
             SettingsSubScreen.BACKUP_STORAGE -> scope.emitBackupStorage(summaries, callbacks)
             SettingsSubScreen.ADVANCED_MAINTENANCE -> scope.emitAdvancedMaintenance(uiState)
             SettingsSubScreen.ABOUT_SUPPORT -> scope.emitAboutSupport(uiState)
@@ -95,9 +97,13 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         return scope.emittedKeys
     }
 
-    private fun RecordingLazyListScope.emitAppearanceInbox(uiState: SettingsUiState) {
+    private fun RecordingLazyListScope.emitAppearanceInbox(
+        uiState: SettingsUiState,
+        summaries: SettingsHubSummaryTexts,
+    ) {
         appearanceInboxSubScreenItems(
             uiState = uiState,
+            summaries = summaries,
             showDynamicColorToggle = true,
             onSelectThemePreference = {},
             onSelectChatFontSize = {},
@@ -108,6 +114,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
             onSelectInboxPreviewLineDensity = {},
             onToggleShowIphoneReactionsAsEmoji = {},
             onToggleUnansweredNudges = {},
+            onOpenSmartSorting = {},
         )
     }
 
@@ -138,12 +145,11 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         )
     }
 
-    private fun RecordingLazyListScope.emitNotificationsPrivacy(
+    private fun RecordingLazyListScope.emitNotifications(
         uiState: SettingsUiState,
         summaries: SettingsHubSummaryTexts,
-        callbacks: SettingsCallbackAvailability,
     ) {
-        notificationsPrivacySubScreenItems(
+        notificationsSubScreenItems(
             uiState = uiState,
             summaries = summaries,
             onOpenAppNotificationSettings = {},
@@ -155,6 +161,15 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
             onOpenPerSimNotificationChannels = {},
             onSelectOemSkin = {},
             onOpenBatteryOptimizationSettingsClick = {},
+        )
+    }
+
+    private fun RecordingLazyListScope.emitPrivacySecurity(
+        uiState: SettingsUiState,
+        callbacks: SettingsCallbackAvailability,
+    ) {
+        privacySecuritySubScreenItems(
+            uiState = uiState,
             onRequestContactsPermissionClick = {},
             onOpenContactsAppInfoClick = {},
             onDismissRootWarning = {},
@@ -175,7 +190,6 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
             summaries = summaries,
             onOpenBackupClick = if (callbacks.hasBackup) ({}) else null,
             onOpenAutoDelete = {},
-            onOpenSmartSorting = {},
         )
     }
 
@@ -254,7 +268,8 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
             listOf(
                 SettingsSubScreen.APPEARANCE_INBOX,
                 SettingsSubScreen.MESSAGING_SIM,
-                SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                SettingsSubScreen.NOTIFICATIONS,
+                SettingsSubScreen.PRIVACY_SECURITY,
                 SettingsSubScreen.BACKUP_STORAGE,
                 SettingsSubScreen.ADVANCED_MAINTENANCE,
                 SettingsSubScreen.ABOUT_SUPPORT,
@@ -283,7 +298,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         assertEquals(entries.size, entries.map { it.itemKey }.distinct().size)
         assertEquals(entries.size, entries.map { it.searchKey }.distinct().size)
         assertEquals(
-            4,
+            5,
             entries.count { it.hostSubScreen == SettingsSubScreen.APPEARANCE_INBOX },
         )
 
@@ -402,12 +417,12 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
                 (SettingsItemKeys.NP_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS to SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS),
             "sim tone" to
                 (SettingsItemKeys.NP_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS to SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS),
-            "blocklist" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
-            "quarantine" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
-            "export" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
-            "import" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
-            "keyword" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
-            "regex" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.NOTIFICATIONS_PRIVACY),
+            "blocklist" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.PRIVACY_SECURITY),
+            "quarantine" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.PRIVACY_SECURITY),
+            "export" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.PRIVACY_SECURITY),
+            "import" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.PRIVACY_SECURITY),
+            "keyword" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.PRIVACY_SECURITY),
+            "regex" to (SettingsItemKeys.NP_SPAM_AND_BLOCKED to SettingsSubScreen.PRIVACY_SECURITY),
             "ask sim" to (SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME to SettingsSubScreen.MESSAGING_SIM),
             "dual sim" to (SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME to SettingsSubScreen.MESSAGING_SIM),
             "sim prompt" to (SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME to SettingsSubScreen.MESSAGING_SIM),
@@ -479,21 +494,15 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
             }
         }
 
-        // Hub displays Appearance & Inbox and Messaging & SIM as distinct categories with live summaries
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX).assertIsDisplayed()
-        composeRule.onNodeWithText("Appearance & Inbox").assertIsDisplayed()
-        composeRule.onNodeWithText("System • Normal • Default tab: All Messages").assertIsDisplayed()
+        assertSplitHubSummaries()
 
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING).assertIsDisplayed()
-        composeRule.onNodeWithText("Messaging & SIM").assertIsDisplayed()
-        composeRule.onNodeWithText("Delivery reports Off • Ask SIM On • 3 shortcuts").assertIsDisplayed()
-
-        // Appearance & Inbox renders only the 4 appearance/inbox cards
+        // Appearance & Inbox renders appearance/inbox cards + Smart Sorting & Rules
         composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DEFAULT_TAB_CARD).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD).assertIsDisplayed()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_SMART_SORTING).assertIsDisplayed()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_ASK_SIM_EVERY_TIME_CARD).assertDoesNotExist()
 
@@ -506,6 +515,42 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_REPLY).assertIsDisplayed()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD).assertDoesNotExist()
+    }
+
+    private fun assertSplitHubSummaries() {
+        val expectedCards =
+            listOf(
+                Triple(
+                    SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX,
+                    "Appearance & Inbox",
+                    "System • Normal • Default tab: All Messages • 0 rules",
+                ),
+                Triple(
+                    SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING,
+                    "Messaging & SIM",
+                    "Delivery reports Off • Ask SIM On • 3 shortcuts",
+                ),
+                Triple(
+                    SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS,
+                    "Notifications",
+                    "Alerts On • Quiet hours: Off",
+                ),
+                Triple(
+                    SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY,
+                    "Privacy & Security",
+                    "Screen block Off • Incognito Off",
+                ),
+                Triple(
+                    SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE,
+                    "Backup & Storage",
+                    "OTP cleanup: Off • Recycle Bin: 30 days",
+                ),
+            )
+        expectedCards.forEach { (tag, title, summary) ->
+            composeRule.scrollToSettingsTag(tag).assertIsDisplayed()
+            composeRule.onNodeWithText(title).assertIsDisplayed()
+            composeRule.onNodeWithText(summary).assertIsDisplayed()
+        }
     }
 
     @Test
@@ -602,7 +647,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
 
         val keys =
             settingsSubScreenItemKeys(
-                subScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                subScreen = SettingsSubScreen.PRIVACY_SECURITY,
                 uiState = state,
                 callbacks = stealthCallbacks,
             )

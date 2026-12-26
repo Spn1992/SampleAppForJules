@@ -182,7 +182,7 @@ class WaveBSettingsUiAndViewModelTest {
 
                 // 2. Notifications card rendered with 4 category channels and >=48dp touch targets
                 composeRule.navigateBackSettingsSubScreen()
-                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS)
                 composeRule
                     .scrollToSettingsTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD)
                     .assertIsDisplayed()
@@ -232,8 +232,10 @@ class WaveBSettingsUiAndViewModelTest {
                 assertFalse(persistedRetention.keepUnread)
                 assertEquals(1, cleanupTriggers.get())
 
-                // 4. Smart Sorting & Rules sub-screen expands by default and deletes saved rule + custom folder
+                // 4. Smart Sorting & Rules sub-screen under Appearance & Inbox expands by default and deletes saved rule + custom folder
                 composeRule.navigateBackSettingsSubScreen()
+                composeRule.navigateBackSettingsSubScreen()
+                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
                 composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_SMART_SORTING).performClick()
                 composeRule.waitForIdle()
 

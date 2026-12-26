@@ -225,11 +225,18 @@ fun OfflineSearchRoute(
         hasMore = state.hasMore,
         isLoadingMore = state.isLoadingMore,
         onLoadMore = viewModel::loadMoreResults,
+        conversationGroups = state.conversationGroups,
+        expandedThreadIds = state.expandedThreadIds,
+        expandedThreadStates = state.expandedThreadStates,
+        onSetResultGrouping = viewModel::setResultGrouping,
+        onToggleSortOrder = viewModel::toggleSortOrder,
+        onToggleConversationGroupExpanded = viewModel::toggleConversationGroupExpanded,
+        onLoadMoreConversationGroupMatches = viewModel::loadMoreConversationGroupMatches,
         modifier = modifier,
     )
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 @Composable
 fun OfflineSearchTab(
     results: List<MessageMetaRecord>,
@@ -283,6 +290,13 @@ fun OfflineSearchTab(
     availableCustomFolders: List<String> = emptyList(),
     onSetDirectionFilter: ((SearchDirectionFilter) -> Unit)? = null,
     onSetCustomFolderFilter: ((String?) -> Unit)? = null,
+    conversationGroups: List<ConversationSearchGroup> = emptyList(),
+    expandedThreadIds: Set<Long> = emptySet(),
+    expandedThreadStates: Map<Long, ConversationGroupExpansionState> = emptyMap(),
+    onSetResultGrouping: ((SearchResultGrouping) -> Unit)? = null,
+    onToggleSortOrder: (() -> Unit)? = null,
+    onToggleConversationGroupExpanded: ((Long) -> Unit)? = null,
+    onLoadMoreConversationGroupMatches: ((Long) -> Unit)? = null,
 ) {
     val filterCallbacks =
         OfflineSearchFilterCallbacks(
@@ -306,12 +320,18 @@ fun OfflineSearchTab(
             onClearFilters = onClearFilters,
         )
     val showSearchResultsMode = query.isNotBlank() || filters.hasActiveFilters
+    val resultsEmpty =
+        if (filters.resultGrouping == SearchResultGrouping.CONVERSATIONS) {
+            conversationGroups.isEmpty()
+        } else {
+            results.isEmpty()
+        }
     val resultsState =
         resolveOfflineSearchResultsState(
             showSearchResultsMode = showSearchResultsMode,
             isLoading = isLoading,
             errorMessage = errorMessage,
-            resultsEmpty = results.isEmpty(),
+            resultsEmpty = resultsEmpty,
         )
     val matchingSavedSearch = findMatchingSavedSearch(query, filters, savedSearches)
     val isCurrentSearchAlreadySaved = matchingSavedSearch != null
@@ -369,9 +389,21 @@ fun OfflineSearchTab(
                 )
             }
 
+            if (showSearchResultsMode && (onSetResultGrouping != null || onToggleSortOrder != null)) {
+                OfflineSearchResultsControlRow(
+                    resultGrouping = filters.resultGrouping,
+                    sortOrder = filters.sortOrder,
+                    onSetResultGrouping = onSetResultGrouping,
+                    onToggleSortOrder = onToggleSortOrder,
+                )
+            }
+
             OfflineSearchBodyContent(
                 resultsState = resultsState,
                 results = results,
+                conversationGroups = conversationGroups,
+                expandedThreadIds = expandedThreadIds,
+                expandedThreadStates = expandedThreadStates,
                 query = query,
                 categoriesByMetaId = categoriesByMetaId,
                 filters = filters,
@@ -390,6 +422,15 @@ fun OfflineSearchTab(
                 hasMore = hasMore,
                 isLoadingMore = isLoadingMore,
                 onLoadMore = onLoadMore,
+                onToggleConversationGroupExpanded = onToggleConversationGroupExpanded,
+                onLoadMoreConversationGroupMatches = onLoadMoreConversationGroupMatches,
+                onOpenGroupThread = { group ->
+                    if (onOpenConversationThread != null) {
+                        onOpenConversationThread(group.representative.address, group.threadId)
+                    } else {
+                        onOpenConversation(group.representative.address)
+                    }
+                },
                 onResultClick = { item ->
                     dispatchOpenResult(
                         item = item,
@@ -505,6 +546,9 @@ private fun OfflineSearchDialogs(
 private fun OfflineSearchBodyContent(
     resultsState: OfflineSearchResultsState,
     results: List<MessageMetaRecord>,
+    conversationGroups: List<ConversationSearchGroup>,
+    expandedThreadIds: Set<Long>,
+    expandedThreadStates: Map<Long, ConversationGroupExpansionState>,
     query: String,
     categoriesByMetaId: Map<Long, SmsCategory>,
     filters: SearchFilterCriteria,
@@ -523,6 +567,9 @@ private fun OfflineSearchBodyContent(
     hasMore: Boolean,
     isLoadingMore: Boolean,
     onLoadMore: (() -> Unit)?,
+    onToggleConversationGroupExpanded: ((Long) -> Unit)?,
+    onLoadMoreConversationGroupMatches: ((Long) -> Unit)?,
+    onOpenGroupThread: (ConversationSearchGroup) -> Unit,
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -559,17 +606,27 @@ private fun OfflineSearchBodyContent(
                 hasMore = hasMore && onLoadMore != null,
                 isLoadingMore = isLoadingMore,
                 onLoadMore = { onLoadMore?.invoke() },
+                resultGrouping = filters.resultGrouping,
+                sortOrder = filters.sortOrder,
                 modifier = modifier,
             )
         }
         OfflineSearchResultsState.Results ->
             OfflineSearchResultsList(
                 results = results,
+                conversationGroups = conversationGroups,
+                expandedThreadIds = expandedThreadIds,
+                expandedThreadStates = expandedThreadStates,
+                resultGrouping = filters.resultGrouping,
+                sortOrder = filters.sortOrder,
                 query = query,
                 categoriesByMetaId = categoriesByMetaId,
                 hasMore = hasMore,
                 isLoadingMore = isLoadingMore,
                 onLoadMore = onLoadMore,
+                onToggleConversationGroupExpanded = onToggleConversationGroupExpanded,
+                onLoadMoreConversationGroupMatches = onLoadMoreConversationGroupMatches,
+                onOpenGroupThread = onOpenGroupThread,
                 onResultClick = onResultClick,
                 modifier = modifier,
             )
@@ -617,6 +674,8 @@ private fun OfflineSearchEmptyResults(
     hasMore: Boolean = false,
     isLoadingMore: Boolean = false,
     onLoadMore: () -> Unit = {},
+    resultGrouping: SearchResultGrouping = SearchResultGrouping.MESSAGES,
+    sortOrder: SearchSortOrder = SearchSortOrder.NEWEST_FIRST,
     modifier: Modifier = Modifier,
 ) {
     val hasActionButtons = hasActiveFilters || hasMore
@@ -670,6 +729,8 @@ private fun OfflineSearchEmptyResults(
                 OfflineSearchLoadMoreButton(
                     isLoadingMore = isLoadingMore,
                     onLoadMore = onLoadMore,
+                    resultGrouping = resultGrouping,
+                    sortOrder = sortOrder,
                 )
             }
             if (hasActiveFilters) {
@@ -745,26 +806,37 @@ private fun OfflineSearchErrorBanner(
 @Composable
 private fun OfflineSearchResultsList(
     results: List<MessageMetaRecord>,
+    conversationGroups: List<ConversationSearchGroup>,
+    expandedThreadIds: Set<Long>,
+    expandedThreadStates: Map<Long, ConversationGroupExpansionState>,
+    resultGrouping: SearchResultGrouping,
+    sortOrder: SearchSortOrder,
     query: String,
     categoriesByMetaId: Map<Long, SmsCategory>,
     hasMore: Boolean,
     isLoadingMore: Boolean,
     onLoadMore: (() -> Unit)?,
+    onToggleConversationGroupExpanded: ((Long) -> Unit)?,
+    onLoadMoreConversationGroupMatches: ((Long) -> Unit)?,
+    onOpenGroupThread: (ConversationSearchGroup) -> Unit,
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isConversationsMode = resultGrouping == SearchResultGrouping.CONVERSATIONS
+    val summaryCount = if (isConversationsMode) conversationGroups.size else results.size
     val matchSummaryRes =
-        if (hasMore) {
-            R.plurals.offline_search_match_summary_partial
-        } else {
-            R.plurals.offline_search_match_summary
+        when {
+            isConversationsMode && hasMore -> R.plurals.offline_search_conversation_summary_partial
+            isConversationsMode -> R.plurals.offline_search_conversation_summary
+            hasMore -> R.plurals.offline_search_match_summary_partial
+            else -> R.plurals.offline_search_match_summary
         }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = pluralStringResource(matchSummaryRes, results.size, results.size),
+            text = pluralStringResource(matchSummaryRes, summaryCount, summaryCount),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier =
@@ -781,17 +853,45 @@ private fun OfflineSearchResultsList(
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(
-                items = results,
-                key = { it.messageMetaId },
-                contentType = { OfflineSearchResultsContentType.RESULT_CARD },
-            ) { item ->
-                OfflineSearchResultCard(
-                    item = item,
-                    query = query,
-                    category = categoriesByMetaId[item.messageMetaId],
-                    onClick = { onResultClick(item) },
-                )
+            if (isConversationsMode) {
+                items(
+                    items = conversationGroups,
+                    key = { "thread_${it.threadId}" },
+                    contentType = { OfflineSearchResultsContentType.CONVERSATION_GROUP_CARD },
+                ) { group ->
+                    OfflineSearchConversationGroupCard(
+                        group = group,
+                        query = query,
+                        isExpanded = group.threadId in expandedThreadIds,
+                        expansionState = expandedThreadStates[group.threadId],
+                        onToggleExpand = {
+                            if (onToggleConversationGroupExpanded != null) {
+                                onToggleConversationGroupExpanded(group.threadId)
+                            } else {
+                                onOpenGroupThread(group)
+                            }
+                        },
+                        onOpenThread = { onOpenGroupThread(group) },
+                        onResultClick = onResultClick,
+                        onLoadMoreMatches =
+                            onLoadMoreConversationGroupMatches?.let { loadMore ->
+                                { loadMore(group.threadId) }
+                            },
+                    )
+                }
+            } else {
+                items(
+                    items = results,
+                    key = { it.messageMetaId },
+                    contentType = { OfflineSearchResultsContentType.RESULT_CARD },
+                ) { item ->
+                    OfflineSearchResultCard(
+                        item = item,
+                        query = query,
+                        category = categoriesByMetaId[item.messageMetaId],
+                        onClick = { onResultClick(item) },
+                    )
+                }
             }
             if (hasMore && onLoadMore != null) {
                 item(
@@ -805,6 +905,8 @@ private fun OfflineSearchResultsList(
                         OfflineSearchLoadMoreButton(
                             isLoadingMore = isLoadingMore,
                             onLoadMore = onLoadMore,
+                            resultGrouping = resultGrouping,
+                            sortOrder = sortOrder,
                         )
                     }
                 }
@@ -815,6 +917,7 @@ private fun OfflineSearchResultsList(
 
 internal enum class OfflineSearchResultsContentType {
     RESULT_CARD,
+    CONVERSATION_GROUP_CARD,
     LOAD_MORE_FOOTER,
 }
 
@@ -822,10 +925,21 @@ internal enum class OfflineSearchResultsContentType {
 private fun OfflineSearchLoadMoreButton(
     isLoadingMore: Boolean,
     onLoadMore: () -> Unit,
+    resultGrouping: SearchResultGrouping = SearchResultGrouping.MESSAGES,
+    sortOrder: SearchSortOrder = SearchSortOrder.NEWEST_FIRST,
 ) {
+    val (ctaRes, loadingCdRes) =
+        when {
+            resultGrouping == SearchResultGrouping.CONVERSATIONS ->
+                R.string.offline_search_load_more_conversations_cta to R.string.offline_search_loading_more_conversations_cd
+            sortOrder == SearchSortOrder.OLDEST_FIRST ->
+                R.string.offline_search_load_more_newer_cta to R.string.offline_search_loading_more_newer_cd
+            else ->
+                R.string.offline_search_load_more_cta to R.string.offline_search_loading_more_cd
+        }
     if (isLoadingMore) {
         AccessibleProgressIndicator(
-            contentDescription = stringResource(R.string.offline_search_loading_more_cd),
+            contentDescription = stringResource(loadingCdRes),
             variant = AccessibleProgressIndicatorVariant.Circular,
             modifier = Modifier.padding(vertical = 8.dp).testTag("offline_search_load_more_loading"),
         )
@@ -837,7 +951,7 @@ private fun OfflineSearchLoadMoreButton(
                     .heightIn(min = 48.dp)
                     .testTag("offline_search_load_more_button"),
         ) {
-            Text(stringResource(R.string.offline_search_load_more_cta))
+            Text(stringResource(ctaRes))
         }
     }
 }

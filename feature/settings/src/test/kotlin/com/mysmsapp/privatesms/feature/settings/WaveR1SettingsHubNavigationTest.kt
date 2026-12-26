@@ -73,16 +73,17 @@ class WaveR1SettingsHubNavigationTest {
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_CONTACTS_CARD).assertDoesNotExist()
 
-        // All 6 category hub cards are present
+        // All 7 category hub cards are present
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING).assertIsDisplayed()
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY).assertIsDisplayed()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS).assertIsDisplayed()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT).assertIsDisplayed()
 
-        // 2-tap reachability: Hub -> Notifications & Privacy -> App Lock / Vault / Spam & Blocked
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        // 2-tap reachability: Hub -> Privacy & Security -> App Lock / Vault / Spam & Blocked
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY)
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON).performClick()
         composeRule.scrollToSettingsTag("settings_open_vault_recycle_bin_button").performClick()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON).performClick()
@@ -235,7 +236,7 @@ class WaveR1SettingsHubNavigationTest {
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD).assertIsDisplayed()
 
         composeRule.navigateBackSettingsSubScreen()
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS)
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD).assertIsDisplayed()
     }
 
@@ -261,18 +262,18 @@ class WaveR1SettingsHubNavigationTest {
                 subScreen = SettingsSubScreen.MESSAGING_SIM,
                 uiState = stateWithConditionalCards,
             )
-        assertEquals(1, messagingKeys.indexOf(SettingsItemKeys.MSG_RESTRICTED_UNLOCK))
-        assertEquals(6, messagingKeys.indexOf(SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME))
-        assertEquals(7, messagingKeys.indexOf(SettingsItemKeys.MSG_MMS_AUTO_DOWNLOAD))
+        assertEquals(2, messagingKeys.indexOf(SettingsItemKeys.MSG_RESTRICTED_UNLOCK))
+        assertEquals(9, messagingKeys.indexOf(SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME))
+        assertEquals(10, messagingKeys.indexOf(SettingsItemKeys.MSG_MMS_AUTO_DOWNLOAD))
 
-        val notificationsKeys =
+        val privacyKeys =
             settingsSubScreenItemKeys(
-                subScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                subScreen = SettingsSubScreen.PRIVACY_SECURITY,
                 uiState = stateWithConditionalCards,
             )
-        assertEquals(6, notificationsKeys.indexOf("np_contacts"))
-        assertEquals(7, notificationsKeys.indexOf("np_root_warning"))
-        assertEquals(9, notificationsKeys.indexOf("np_otp_clipboard"))
+        assertEquals(2, privacyKeys.indexOf("np_otp_clipboard"))
+        assertEquals(5, privacyKeys.indexOf("np_root_warning"))
+        assertEquals(6, privacyKeys.indexOf("np_contacts"))
 
         composeRule.setContent {
             MySmsTheme {
@@ -307,7 +308,7 @@ class WaveR1SettingsHubNavigationTest {
         setInteractiveNotificationSettingsContent(stateHolder)
 
         // Core Notifications card no longer embeds the four extracted sections inline
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS)
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD).assertIsDisplayed()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_QUIET_HOURS_SECTION).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_SECTION).assertDoesNotExist()
@@ -366,10 +367,10 @@ class WaveR1SettingsHubNavigationTest {
     }
 
     private fun assertNotificationChildSubScreenParents() {
-        assertEquals(SettingsSubScreen.NOTIFICATIONS_PRIVACY, SettingsSubScreen.REPEAT_UNREAD_ALERTS.defaultParent())
-        assertEquals(SettingsSubScreen.NOTIFICATIONS_PRIVACY, SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS.defaultParent())
-        assertEquals(SettingsSubScreen.NOTIFICATIONS_PRIVACY, SettingsSubScreen.QUIET_HOURS.defaultParent())
-        assertEquals(SettingsSubScreen.NOTIFICATIONS_PRIVACY, SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS.defaultParent())
+        assertEquals(SettingsSubScreen.NOTIFICATIONS, SettingsSubScreen.REPEAT_UNREAD_ALERTS.defaultParent())
+        assertEquals(SettingsSubScreen.NOTIFICATIONS, SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS.defaultParent())
+        assertEquals(SettingsSubScreen.NOTIFICATIONS, SettingsSubScreen.QUIET_HOURS.defaultParent())
+        assertEquals(SettingsSubScreen.NOTIFICATIONS, SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS.defaultParent())
     }
 
     private fun initialNotificationDrillDownState(): SettingsUiState =
