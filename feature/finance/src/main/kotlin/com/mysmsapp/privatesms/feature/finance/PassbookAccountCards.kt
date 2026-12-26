@@ -1157,6 +1157,14 @@ internal fun PassbookManageAccountsSheet(
     onSetCashWalletOpeningBalance: (Long, Long) -> Unit = { _, _ -> },
     onClearCashWalletOpeningBalance: () -> Unit = {},
     initialEditCashOpeningBalance: Boolean = false,
+    manualAccounts: List<PassbookManualAccount> = emptyList(),
+    onCreateManualAccount: (String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit =
+        { _, _, _, _, _ -> },
+    onUpdateManualAccount: (String, String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit =
+        { _, _, _, _, _, _ -> },
+    onSetManualAccountHidden: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteManualAccount: (String) -> Unit = {},
+    initialAddManualAccount: Boolean = false,
 ) {
     val allEntries =
         remember(visibleAccounts, hiddenAccounts) {
@@ -1197,6 +1205,19 @@ internal fun PassbookManageAccountsSheet(
     var showClearCashConfirm by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var pendingClearCardConfigAccount by remember { mutableStateOf<FinancialAccountRef?>(null) }
+    var isManualAccountEditorOpen by remember(initialAddManualAccount) {
+        mutableStateOf(initialAddManualAccount)
+    }
+    var manualAccountEditSession by remember { mutableIntStateOf(0) }
+    var manualAccountDraft by remember { mutableStateOf(ManualAccountEditorDraft()) }
+    var pendingDeleteManualAccount by remember { mutableStateOf<PassbookManualAccount?>(null) }
+    val manualSectionBringIntoViewRequester = remember { BringIntoViewRequester() }
+    LaunchedEffect(initialAddManualAccount) {
+        if (initialAddManualAccount) {
+            withFrameNanos {}
+            manualSectionBringIntoViewRequester.bringIntoView()
+        }
+    }
 
     val editingCardAccount = editingCardConfigAccountId?.let { accountsById[it] }
     val totalLimitState =
@@ -1214,6 +1235,15 @@ internal fun PassbookManageAccountsSheet(
             cashConfigEditSession,
             allowZero = true,
         )
+    val manualBalanceState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = manualAccountDraft.savedBalancePaise,
+            hideBalances = hideBalances,
+            isManualAccountEditorOpen,
+            manualAccountDraft.editingAccountId,
+            manualAccountEditSession,
+            allowZero = true,
+        )
 
     val hasUnsavedNicknameEdit =
         editingAccountId?.let { activeId ->
@@ -1228,9 +1258,19 @@ internal fun PassbookManageAccountsSheet(
     val hasUnsavedCashConfigEdit =
         isEditingCashOpeningBalance &&
             (cashOpeningBalanceState.isDirty || cashEffectiveDateDraft != defaultCashEffectiveDateMillis)
+    val hasUnsavedManualAccountEdit =
+        isManualAccountEditorOpen &&
+            (manualAccountDraft.name.isNotBlank() || manualAccountDraft.note.isNotBlank() || manualBalanceState.isDirty)
 
+    val hasUnsavedEdits =
+        listOf(
+            hasUnsavedNicknameEdit,
+            hasUnsavedCardConfigEdit,
+            hasUnsavedCashConfigEdit,
+            hasUnsavedManualAccountEdit,
+        ).any { it }
     val requestDismiss: () -> Unit = {
-        if (hasUnsavedNicknameEdit || hasUnsavedCardConfigEdit || hasUnsavedCashConfigEdit) {
+        if (hasUnsavedEdits) {
             showDiscardConfirm = true
         } else {
             onDismiss()
@@ -1409,7 +1449,7 @@ internal fun PassbookManageAccountsSheet(
                 )
             }
 
-            if (hiddenAccounts.isNotEmpty()) {
+            if (hiddenAccounts.isNotEmpty() || manualAccounts.any { it.isHidden }) {
                 TextButton(
                     onClick = onRestoreAllHiddenAccounts,
                     modifier =
@@ -1421,6 +1461,85 @@ internal fun PassbookManageAccountsSheet(
                     Text(text = stringResource(R.string.passbook_accounts_restore_all))
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            PassbookManualAccountsSection(
+                manualAccounts = manualAccounts,
+                hideBalances = hideBalances,
+                isEditorOpen = isManualAccountEditorOpen,
+                draft = manualAccountDraft,
+                balanceState = manualBalanceState,
+                onOpenCreateEditor = {
+                    editingAccountId = null
+                    editingCardConfigAccountId = null
+                    isEditingCashOpeningBalance = false
+                    manualAccountDraft = ManualAccountEditorDraft()
+                    isManualAccountEditorOpen = true
+                    manualAccountEditSession++
+                },
+                onOpenEditEditor = { account ->
+                    editingAccountId = null
+                    editingCardConfigAccountId = null
+                    isEditingCashOpeningBalance = false
+                    manualAccountDraft =
+                        ManualAccountEditorDraft(
+                            editingAccountId = account.accountId,
+                            side = account.side,
+                            category = account.category,
+                            name = account.name,
+                            note = account.note.orEmpty(),
+                            savedBalancePaise = account.currentBalancePaise,
+                        )
+                    isManualAccountEditorOpen = true
+                    manualAccountEditSession++
+                },
+                onDraftChange = { manualAccountDraft = it },
+                onSaveDraft = {
+                    val trimmedName = manualAccountDraft.name.trim()
+                    val resolvedPaise = manualBalanceState.resolveRequiredPaise()
+                    val nameInvalid = trimmedName.isEmpty()
+                    val balanceInvalid = resolvedPaise == null
+                    if (nameInvalid || balanceInvalid) {
+                        manualAccountDraft =
+                            manualAccountDraft.copy(
+                                nameInvalid = nameInvalid,
+                                balanceInvalid = balanceInvalid,
+                            )
+                    } else {
+                        val editingId = manualAccountDraft.editingAccountId
+                        val noteOrNull = manualAccountDraft.note.trim().takeIf { it.isNotEmpty() }
+                        if (editingId == null) {
+                            onCreateManualAccount(
+                                trimmedName,
+                                manualAccountDraft.side,
+                                manualAccountDraft.category,
+                                resolvedPaise,
+                                noteOrNull,
+                            )
+                        } else {
+                            onUpdateManualAccount(
+                                editingId,
+                                trimmedName,
+                                manualAccountDraft.side,
+                                manualAccountDraft.category,
+                                resolvedPaise,
+                                noteOrNull,
+                            )
+                        }
+                        isManualAccountEditorOpen = false
+                        manualAccountDraft = ManualAccountEditorDraft()
+                        manualAccountEditSession++
+                    }
+                },
+                onCancelEditor = {
+                    isManualAccountEditorOpen = false
+                    manualAccountDraft = ManualAccountEditorDraft()
+                    manualAccountEditSession++
+                },
+                onToggleHidden = onSetManualAccountHidden,
+                onRequestDelete = { pendingDeleteManualAccount = it },
+                modifier = Modifier.bringIntoViewRequester(manualSectionBringIntoViewRequester),
+            )
 
             Button(
                 onClick = requestDismiss,
@@ -1475,6 +1594,18 @@ internal fun PassbookManageAccountsSheet(
             dialogTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_CLEAR_CONFIRM_DIALOG,
             confirmTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_CLEAR_CONFIRM_BUTTON,
             dismissTestTag = PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_CLEAR_DISMISS_BUTTON,
+        )
+    }
+
+    val manualPendingDelete = pendingDeleteManualAccount
+    if (manualPendingDelete != null) {
+        DeleteManualAccountConfirmDialog(
+            account = manualPendingDelete,
+            onDismiss = { pendingDeleteManualAccount = null },
+            onConfirmDelete = {
+                pendingDeleteManualAccount = null
+                onDeleteManualAccount(manualPendingDelete.accountId)
+            },
         )
     }
 
