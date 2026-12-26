@@ -490,4 +490,126 @@ class WaveN705ForwardCashflowForecastTest {
             advanceUntilIdle()
             assertEquals(countAfterUnlock, cache.forwardCashflowSummaryComputeCount.get())
         }
+
+    @Test
+    fun `includes overdue card bills in all horizons and keeps safe-to-spend at or below net liquid position`() {
+        val refTime = istEpoch(2026, 12, 5)
+        val accounts =
+            listOf(
+                account("bank_hdfc", AccountKind.BANK_ACCOUNT, "4321", 1_000_000L),
+                account("card_overdue", AccountKind.CREDIT_CARD, "9012", null),
+                account("card_far", AccountKind.CREDIT_CARD, "3456", null),
+            )
+        val dues =
+            mapOf(
+                "card_overdue" to cardDue("card_overdue", 400_000L, istEpoch(2026, 12, 1), last4 = "9012"),
+                "card_far" to cardDue("card_far", 250_000L, istEpoch(2027, 3, 20), last4 = "3456"),
+            )
+        val mandates = listOf(mandate("m_upcoming", "Airtel", 150_000L, istEpoch(2026, 12, 15)))
+
+        val forecast =
+            PassbookForwardCashflowCalculator.computeForecast(
+                PassbookForwardCashflowInput(
+                    accounts = accounts,
+                    openUpcomingMandates = mandates,
+                    cardBillDueByAccountId = dues,
+                    referenceTimeMillis = refTime,
+                    zoneId = indiaZone,
+                ),
+            )
+
+        for (horizon in PassbookForecastHorizon.entries) {
+            val h = forecast.forecastFor(horizon, includeRecurringIncome = false)
+            assertEquals(2, h.billCount)
+            assertEquals(550_000L, h.totalProjectedBillsPaise)
+            assertEquals(450_000L, h.endingLiquidBalancePaise)
+        }
+        assertEquals(450_000L, forecast.safeToSpend30dPaise)
+
+        val overdueOnlyAccounts = accounts.take(2)
+        val overdueOnlyDues = mapOf("card_overdue" to dues.getValue("card_overdue"))
+        val liquidSummary =
+            computeLiquidPositionSummary(
+                accounts = overdueOnlyAccounts,
+                hiddenAccountIds = emptySet(),
+                cardBillDueByAccountId = overdueOnlyDues,
+                upcoming30dObligationsPaise = forecast.upcoming30dObligationsPaise,
+                upcoming30dObligationCount = forecast.upcoming30dObligationCount,
+            )
+        assertEquals(600_000L, liquidSummary.netLiquidPositionPaise)
+        assertEquals(450_000L, liquidSummary.safeToSpend30dPaise)
+        assertTrue(liquidSummary.safeToSpend30dPaise!! <= liquidSummary.netLiquidPositionPaise!!)
+    }
+
+    @Test
+    fun `includes overdue open mandates while excluding non-open and beyond-90d mandates`() {
+        val refTime = istEpoch(2026, 12, 5)
+        val accounts = listOf(account("bank_hdfc", AccountKind.BANK_ACCOUNT, "4321", 1_000_000L))
+        val mandates =
+            listOf(
+                mandate("m_open_overdue", "Netflix", 120_000L, istEpoch(2026, 12, 2), status = MandateLifecycleStatus.OPEN),
+                mandate("m_superseded", "Spotify", 200_000L, istEpoch(2026, 12, 2), status = MandateLifecycleStatus.SUPERSEDED),
+                mandate("m_expired", "Prime", 300_000L, istEpoch(2026, 12, 1), status = MandateLifecycleStatus.EXPIRED),
+                mandate("m_far", "AnnualPlan", 400_000L, istEpoch(2027, 3, 25), status = MandateLifecycleStatus.OPEN),
+            )
+
+        val forecast =
+            PassbookForwardCashflowCalculator.computeForecast(
+                PassbookForwardCashflowInput(
+                    accounts = accounts,
+                    openUpcomingMandates = mandates,
+                    referenceTimeMillis = refTime,
+                    zoneId = indiaZone,
+                ),
+            )
+
+        for (horizon in PassbookForecastHorizon.entries) {
+            val h = forecast.forecastFor(horizon, includeRecurringIncome = false)
+            assertEquals(1, h.billCount)
+            assertEquals(120_000L, h.totalProjectedBillsPaise)
+        }
+        assertEquals(880_000L, forecast.safeToSpend30dPaise)
+    }
+
+    @Test
+    fun `buckets prior-month overdue bills into current month while preserving dueDate order`() {
+        val refTime = istEpoch(2026, 12, 2)
+        val accounts =
+            listOf(
+                account("bank_hdfc", AccountKind.BANK_ACCOUNT, "4321", 2_000_000L),
+                account("card_hdfc", AccountKind.CREDIT_CARD, "9012", null),
+            )
+        val dues = mapOf("card_hdfc" to cardDue("card_hdfc", 300_000L, istEpoch(2026, 11, 25)))
+        val mandates =
+            listOf(
+                mandate("m_prev_overdue", "Rent", 100_000L, istEpoch(2026, 11, 28)),
+                mandate("m_curr_month", "Broadband", 50_000L, istEpoch(2026, 12, 10)),
+                mandate("m_next_month", "Power", 75_000L, istEpoch(2027, 1, 5)),
+            )
+
+        val forecast =
+            PassbookForwardCashflowCalculator.computeForecast(
+                PassbookForwardCashflowInput(
+                    accounts = accounts,
+                    openUpcomingMandates = mandates,
+                    cardBillDueByAccountId = dues,
+                    referenceTimeMillis = refTime,
+                    zoneId = indiaZone,
+                ),
+            )
+
+        val f60 = forecast.forecastFor(PassbookForecastHorizon.DAYS_60, includeRecurringIncome = false)
+        assertEquals(listOf(YearMonth.of(2026, 12), YearMonth.of(2027, 1)), f60.monthlyPoints.map { it.yearMonth })
+        assertEquals(450_000L, f60.monthlyPoints.first().projectedBillsPaise)
+        assertEquals(3, f60.monthlyPoints.first().billCount)
+        assertEquals(
+            listOf(
+                LocalDate.of(2026, 11, 25),
+                LocalDate.of(2026, 11, 28),
+                LocalDate.of(2026, 12, 10),
+                LocalDate.of(2027, 1, 5),
+            ),
+            f60.bills.map { it.dueDate },
+        )
+    }
 }
