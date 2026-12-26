@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -378,12 +379,53 @@ class TelephonyThreadRepositoryEdgeCasesTest {
 
             assertEquals(sigForward, sigReversed)
         }
+
+    @Test
+    fun `findExistingThreadId resolves known SMS thread and returns null without creating threads for unknown addresses`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo = createRepository(dispatcher, roleHeld = true)
+
+            smsProvider.addRow(
+                id = 1L,
+                threadId = 404L,
+                address = "+919820100088",
+                body = "Existing thread message",
+                dateMs = 1_765_000_000_000L,
+            )
+
+            assertEquals(404L, repo.findExistingThreadId("+919820100088"))
+            assertEquals(404L, repo.findExistingThreadId("  +919820100088  "))
+            assertNull(repo.findExistingThreadId("+919999999999"))
+            assertNull(repo.findExistingThreadId("   "))
+            assertEquals(0, smsProvider.insertCount)
+        }
+
+    @Test
+    fun `findExistingThreadId returns null when ROLE_SMS is not held`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo = createRepository(dispatcher, roleHeld = false)
+
+            smsProvider.addRow(
+                id = 1L,
+                threadId = 405L,
+                address = "+919820100088",
+                body = "Unauthorized read check",
+                dateMs = 1_765_000_000_000L,
+            )
+
+            assertNull(repo.findExistingThreadId("+919820100088"))
+            assertNull(smsProvider.lastSelection)
+        }
 }
 
 class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
     private val rows = mutableListOf<ContentValues>()
     private var nextId = 1000L
     var lastSelection: String? = null
+        private set
+    var insertCount: Int = 0
         private set
 
     fun reverseRows() {
@@ -492,6 +534,7 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
         values: ContentValues?,
     ): Uri? {
         if (values == null) return null
+        insertCount++
         val id = nextId++
         val copy =
             ContentValues(values).apply {

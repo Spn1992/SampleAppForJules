@@ -177,6 +177,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
+internal const val COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS = 300L
 private const val COMPOSE_MAX_MULTI_MEDIA_ITEMS = 10
 private const val COMPOSE_RECENT_CONTACTS_LIMIT = 8
 private const val COMPOSE_RECENT_CONTACTS_PAGE_SIZE = 32
@@ -749,6 +750,7 @@ class ComposeViewModel(
     private val mmsSmsManagerGateway: MmsSmsManagerGateway? = null,
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
+    private val recipientSignatureDebounceMs: Long = COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS,
 ) : ViewModel() {
     internal data class ScheduledMessageCreateArgs(
         val recipientList: List<String>,
@@ -813,6 +815,7 @@ class ComposeViewModel(
         mmsSmsManagerGateway = mmsSmsManagerGateway,
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
         systemCapabilityCoordinator = systemCapabilityCoordinator,
+        recipientSignatureDebounceMs = COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS,
     )
 
     private var contactSearchJob: Job? = null
@@ -1263,26 +1266,49 @@ class ComposeViewModel(
         }
     }
 
+    private data class RecipientSignatureLookupTarget(
+        val recipient: String?,
+        val debounceRequired: Boolean,
+    )
+
+    private fun ComposeUiState.toRecipientSignatureLookupTarget(): RecipientSignatureLookupTarget {
+        if (isEditingScheduledSms) {
+            return RecipientSignatureLookupTarget(recipient = null, debounceRequired = false)
+        }
+        val recipients = parsedRecipients
+        if (recipients.size != 1) {
+            return RecipientSignatureLookupTarget(recipient = null, debounceRequired = false)
+        }
+        val candidate = recipients.single().trim()
+        if (!ComposeRecipientValidator.isValidRecipient(candidate)) {
+            return RecipientSignatureLookupTarget(recipient = null, debounceRequired = false)
+        }
+        val isConfirmedChip =
+            selectedRecipients.size == 1 &&
+                selectedRecipients.single().phoneNumber.trim() == candidate
+        return RecipientSignatureLookupTarget(
+            recipient = candidate,
+            debounceRequired = !isConfirmedChip,
+        )
+    }
+
     private fun observeRecipientSignatureOverride() {
         val dao = appMetadataDao ?: return
         viewModelScope.launch {
             _uiState
-                .map { state ->
-                    if (state.isEditingScheduledSms) {
-                        null
-                    } else {
-                        val recipients = state.parsedRecipients
-                        if (recipients.size == 1) recipients.single() else null
-                    }
-                }.distinctUntilChanged()
-                .collectLatest { singleRecipient ->
+                .map { state -> state.toRecipientSignatureLookupTarget() }
+                .distinctUntilChanged()
+                .collectLatest { target ->
                     val resolved =
-                        if (singleRecipient.isNullOrBlank()) {
+                        if (target.recipient == null) {
                             ConversationSignatureOverride.Inherit
                         } else {
+                            if (target.debounceRequired && recipientSignatureDebounceMs > 0L) {
+                                delay(recipientSignatureDebounceMs)
+                            }
                             withContext(ioDispatcher) {
                                 resolveConversationSignatureOverrideForRecipient(
-                                    recipient = singleRecipient,
+                                    recipient = target.recipient,
                                     dao = dao,
                                 )
                             }
@@ -1310,7 +1336,7 @@ class ComposeViewModel(
         val trimmed = recipient.trim()
         if (trimmed.isEmpty()) return ConversationSignatureOverride.Inherit
         val threadId =
-            runCatching { telephonyThreadRepository?.resolveThreadId(trimmed) }
+            runCatching { telephonyThreadRepository?.findExistingThreadId(trimmed) }
                 .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
                 .getOrNull()
                 ?.takeIf { it > 0L }

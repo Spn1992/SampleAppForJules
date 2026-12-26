@@ -287,6 +287,13 @@ data class ThreadChangeSignature(
 interface TelephonyThreadRepository {
     suspend fun resolveThreadId(address: String): Long?
 
+    /**
+     * Read-only lookup for an existing SMS or MMS thread matching [address].
+     * Implementations must return `null` when no thread exists and must never create a new thread
+     * in `TelephonyProvider`.
+     */
+    suspend fun findExistingThreadId(address: String): Long? = resolveThreadId(address)
+
     suspend fun loadMessagesForThread(
         threadId: Long,
         fallbackAddress: String? = null,
@@ -540,6 +547,15 @@ class AndroidTelephonyThreadRepository(
             runCatching {
                 Telephony.Threads.getOrCreateThreadId(context, trimmed)
             }.getOrNull()?.takeIf { it > 0L }
+        }
+
+    override suspend fun findExistingThreadId(address: String): Long? =
+        withContext(ioDispatcher) {
+            val trimmed = address.trim()
+            if (trimmed.isEmpty() || !accessGuard.canReadHistoricalTelephony()) {
+                return@withContext null
+            }
+            resolveThreadIdByExactQuery(trimmed)?.takeIf { it > 0L }
         }
 
     override suspend fun loadMessagesPageForThread(
