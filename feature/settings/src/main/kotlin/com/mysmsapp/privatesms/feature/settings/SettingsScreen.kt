@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.HorizontalDivider
@@ -215,17 +216,23 @@ object SettingsTestTags {
     const val SETTINGS_DEFAULT_SMS_ROLE_CARD = "settings_default_sms_role_card"
     const val SETTINGS_SECTION_APPEARANCE_INBOX = "settings_section_appearance_inbox"
     const val SETTINGS_SECTION_MESSAGING = "settings_section_messaging"
-    const val SETTINGS_SECTION_NOTIFICATIONS_PRIVACY = "settings_section_notifications_privacy"
+    const val SETTINGS_SECTION_NOTIFICATIONS = "settings_section_notifications"
+    const val SETTINGS_SECTION_PRIVACY_SECURITY = "settings_section_privacy_security"
     const val SETTINGS_SECTION_BACKUP_STORAGE = "settings_section_backup_storage"
     const val SETTINGS_SECTION_ADVANCED = "settings_section_advanced"
     const val SETTINGS_SECTION_ABOUT_SUPPORT = "settings_section_about_support"
     const val SETTINGS_HUB_LIST = "settings_hub_list"
     const val SETTINGS_HUB_CARD_APPEARANCE_INBOX = "settings_hub_card_appearance_inbox"
     const val SETTINGS_HUB_CARD_MESSAGING = "settings_hub_card_messaging"
-    const val SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY = "settings_hub_card_notifications_privacy"
+    const val SETTINGS_HUB_CARD_NOTIFICATIONS = "settings_hub_card_notifications"
+    const val SETTINGS_HUB_CARD_PRIVACY_SECURITY = "settings_hub_card_privacy_security"
     const val SETTINGS_HUB_CARD_BACKUP_STORAGE = "settings_hub_card_backup_storage"
     const val SETTINGS_HUB_CARD_ADVANCED = "settings_hub_card_advanced"
     const val SETTINGS_HUB_CARD_ABOUT_SUPPORT = "settings_hub_card_about_support"
+    const val SETTINGS_AUTO_DELETE_RECYCLE_BIN_LINK = "settings_auto_delete_recycle_bin_link"
+
+    fun sectionGroupHeader(headerKey: String): String = "settings_group_$headerKey"
+
     const val SETTINGS_DRILLDOWN_SMS_SIGNATURES = "settings_drilldown_sms_signatures"
     const val SETTINGS_DRILLDOWN_QUICK_REPLIES = "settings_drilldown_quick_replies"
     const val SETTINGS_DRILLDOWN_AUTO_REPLY = "settings_drilldown_auto_reply"
@@ -1297,18 +1304,37 @@ fun SettingsScreen(
                         }
 
                         item(
-                            key = "hub_card_notifications_privacy",
+                            key = "hub_card_notifications",
                             contentType = SettingsListContentType.HUB_CATEGORY_CARD,
                         ) {
                             SettingsHubCategoryCard(
-                                title = stringResource(R.string.settings_section_notifications_privacy),
-                                summary = summaries.notificationsPrivacy,
+                                title = stringResource(R.string.settings_section_notifications),
+                                summary = summaries.notifications,
                                 icon = Icons.Filled.NotificationsNone,
-                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY,
-                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS_PRIVACY,
+                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS,
+                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS,
                                 onClick = {
                                     navigateToSubScreen(
-                                        target = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                                        target = SettingsSubScreen.NOTIFICATIONS,
+                                        from = SettingsSubScreen.HUB,
+                                    )
+                                },
+                            )
+                        }
+
+                        item(
+                            key = "hub_card_privacy_security",
+                            contentType = SettingsListContentType.HUB_CATEGORY_CARD,
+                        ) {
+                            SettingsHubCategoryCard(
+                                title = stringResource(R.string.settings_section_privacy_security),
+                                summary = summaries.privacySecurity,
+                                icon = Icons.Filled.Shield,
+                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY,
+                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_PRIVACY_SECURITY,
+                                onClick = {
+                                    navigateToSubScreen(
+                                        target = SettingsSubScreen.PRIVACY_SECURITY,
                                         from = SettingsSubScreen.HUB,
                                     )
                                 },
@@ -1389,6 +1415,7 @@ fun SettingsScreen(
                 SettingsSubScreen.APPEARANCE_INBOX -> {
                     appearanceInboxSubScreenItems(
                         uiState = uiState,
+                        summaries = summaries,
                         showDynamicColorToggle = showDynamicColorToggle,
                         onSelectThemePreference = onSelectThemePreference,
                         onSelectChatFontSize = onSelectChatFontSize,
@@ -1399,6 +1426,12 @@ fun SettingsScreen(
                         onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
                         onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
                         onToggleUnansweredNudges = onToggleUnansweredNudges,
+                        onOpenSmartSorting = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.SMART_SORTING_RULES,
+                                from = SettingsSubScreen.APPEARANCE_INBOX,
+                            )
+                        },
                     )
                 }
 
@@ -1441,8 +1474,8 @@ fun SettingsScreen(
                     )
                 }
 
-                SettingsSubScreen.NOTIFICATIONS_PRIVACY -> {
-                    notificationsPrivacySubScreenItems(
+                SettingsSubScreen.NOTIFICATIONS -> {
+                    notificationsSubScreenItems(
                         uiState = uiState,
                         summaries = summaries,
                         onOpenAppNotificationSettings = onOpenAppNotificationSettings,
@@ -1451,29 +1484,35 @@ fun SettingsScreen(
                         onOpenRepeatUnreadAlerts = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.REPEAT_UNREAD_ALERTS,
-                                from = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                                from = SettingsSubScreen.NOTIFICATIONS,
                             )
                         },
                         onOpenNotificationActionButtons = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS,
-                                from = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                                from = SettingsSubScreen.NOTIFICATIONS,
                             )
                         },
                         onOpenQuietHours = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.QUIET_HOURS,
-                                from = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                                from = SettingsSubScreen.NOTIFICATIONS,
                             )
                         },
                         onOpenPerSimNotificationChannels = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS,
-                                from = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                                from = SettingsSubScreen.NOTIFICATIONS,
                             )
                         },
                         onSelectOemSkin = onSelectOemSkin,
                         onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
+                    )
+                }
+
+                SettingsSubScreen.PRIVACY_SECURITY -> {
+                    privacySecuritySubScreenItems(
+                        uiState = uiState,
                         onRequestContactsPermissionClick = onRequestContactsPermissionClick,
                         onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
                         onDismissRootWarning = onDismissRootWarning,
@@ -1494,12 +1533,6 @@ fun SettingsScreen(
                         onOpenAutoDelete = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.AUTO_DELETE_CLEANUP,
-                                from = SettingsSubScreen.BACKUP_STORAGE,
-                            )
-                        },
-                        onOpenSmartSorting = {
-                            navigateToSubScreen(
-                                target = SettingsSubScreen.SMART_SORTING_RULES,
                                 from = SettingsSubScreen.BACKUP_STORAGE,
                             )
                         },
@@ -1612,6 +1645,7 @@ fun SettingsScreen(
                             onRunCleanupNow = onRunRetentionCleanupNow,
                             onToggleKeepUnreadRetention = onToggleKeepUnreadRetention,
                             showTitle = false,
+                            onOpenRecycleBinRecovery = effectiveVaultAndBinClick,
                         )
                     }
                 }

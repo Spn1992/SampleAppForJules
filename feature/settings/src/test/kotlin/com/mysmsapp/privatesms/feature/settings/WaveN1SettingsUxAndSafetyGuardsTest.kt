@@ -81,21 +81,23 @@ class WaveN1SettingsUxAndSafetyGuardsTest {
         // Whole-app screenshot protection card has no duplicate stacked heading
         composeRule.navigateBackSettingsSubScreen()
         composeRule.navigateBackSettingsSubScreen()
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY)
         composeRule.scrollToSettingsTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_CARD).assertIsDisplayed()
         composeRule.onAllNodesWithText("Block screenshots app-wide").assertCountEquals(1)
 
-        // Smart Sorting & Rules sub-screen expands by default with no Manage button or duplicate title
+        // Smart Sorting & Rules sub-screen opens from Appearance & Inbox and expands by default
         composeRule.navigateBackSettingsSubScreen()
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_SMART_SORTING).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SMART_SORTING_MANAGE_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsTestTags.deleteMoveRuleButton("rule-1")).assertIsDisplayed()
         composeRule.onAllNodesWithText("Smart Sorting & Rules").assertCountEquals(1)
 
-        // Auto-Delete & Cleanup sub-screen shows title once in top bar
+        // Auto-Delete & Cleanup sub-screen shows title once in top bar under Backup & Storage
         composeRule.navigateBackSettingsSubScreen()
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE)
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_DELETE).performClick()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("Auto-Delete & Cleanup").assertCountEquals(1)
@@ -131,11 +133,11 @@ class WaveN1SettingsUxAndSafetyGuardsTest {
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING).assertIsDisplayed()
         assertEquals(0, backClicks)
 
-        // Scroll deep into Messaging & Appearance, then go back and enter Notifications & Privacy -> starts at top
+        // Scroll deep into Messaging & SIM, then go back and enter Notifications -> starts at top
         composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_QUICK_REPLIES).assertIsDisplayed()
         composeRule.navigateBackSettingsSubScreen()
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS)
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD).assertIsDisplayed()
     }
 

@@ -158,7 +158,7 @@ class IncognitoKeyboardSettingsTest {
         }
 
     @Test
-    fun `notificationsPrivacySubScreenItems renders incognito keyboard card with switch semantics and toggle`() {
+    fun `privacySecuritySubScreenItems renders incognito keyboard card with switch semantics and toggle`() {
         val toggledValues = mutableListOf<Boolean>()
         val uiState =
             SettingsUiState(
@@ -168,24 +168,13 @@ class IncognitoKeyboardSettingsTest {
 
         composeRule.setContent {
             MySmsTheme {
-                val summaries = SettingsHubSummaries(uiState = uiState)
                 LazyColumn(
                     modifier =
                         androidx.compose.ui.Modifier
                             .testTag("privacy_list"),
                 ) {
-                    notificationsPrivacySubScreenItems(
+                    privacySecuritySubScreenItems(
                         uiState = uiState,
-                        summaries = summaries,
-                        onOpenAppNotificationSettings = {},
-                        onOpenChannelSettings = {},
-                        onToggleHideNotificationPreviews = {},
-                        onOpenRepeatUnreadAlerts = {},
-                        onOpenNotificationActionButtons = {},
-                        onOpenQuietHours = {},
-                        onOpenPerSimNotificationChannels = {},
-                        onSelectOemSkin = {},
-                        onOpenBatteryOptimizationSettingsClick = {},
                         onRequestContactsPermissionClick = {},
                         onOpenContactsAppInfoClick = {},
                         onDismissRootWarning = {},

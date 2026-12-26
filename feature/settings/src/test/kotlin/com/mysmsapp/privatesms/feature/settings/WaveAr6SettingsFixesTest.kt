@@ -218,7 +218,7 @@ class WaveAr6SettingsFixesTest {
             }
         }
 
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_STATUS_ANNOUNCEMENT).assertIsDisplayed()
 
         composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
@@ -240,8 +240,11 @@ class WaveAr6SettingsFixesTest {
         assertEquals(true, simpleCharactersToggled)
 
         composeRule.navigateBackSettingsSubScreen()
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD).assertDoesNotExist()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON).assertDoesNotExist()
+
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS)
         composeRule
             .scrollToSettingsTag(SettingsTestTags.SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH)
             .performClick()

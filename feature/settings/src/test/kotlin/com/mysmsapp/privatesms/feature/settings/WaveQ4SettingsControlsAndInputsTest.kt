@@ -161,11 +161,8 @@ class WaveQ4SettingsControlsAndInputsTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY)
 
-        composeRule
-            .scrollToSettingsTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD)
-            .assertIsDisplayed()
         composeRule
             .scrollToSettingsTag(SettingsTestTags.SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON)
             .assertIsDisplayed()

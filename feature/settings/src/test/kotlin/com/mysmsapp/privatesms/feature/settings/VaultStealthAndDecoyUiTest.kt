@@ -143,12 +143,19 @@ class VaultStealthAndDecoyUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_search_result_vault_and_bin").assertDoesNotExist()
 
-        // Clear search and open Privacy category -> Vault & Recycle Bin card must not exist.
+        // Clear search and open Privacy & Security category -> Vault & Recycle Bin card must not exist.
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextClearance()
         composeRule.waitForIdle()
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_open_vault_recycle_bin_button").assertDoesNotExist()
+
+        // Open Backup & Storage -> Auto-Delete & Cleanup -> Recycle Bin recovery link must also be hidden.
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE)
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_DELETE).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_AUTO_DELETE_RECYCLE_BIN_LINK).assertDoesNotExist()
     }
 
     @Test
