@@ -21,10 +21,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -591,8 +593,12 @@ class WaveN721ExpandedGroupErrorRetryTest {
         assertTrue("Retry button height >= 48dp", retry10Bounds.height >= 48.dp)
         // Top-level search error banner is NOT shown
         composeRule.onNodeWithTag("offline_search_error_state").assertDoesNotExist()
+        composeRule.onNodeWithTag("offline_search_group_retry_10").performClick()
 
         // Group 20: pagination error keeps prior match visible, shows pagination error, hides "Show more matches"
+        composeRule
+            .onNodeWithTag("offline_search_results")
+            .performScrollToNode(hasTestTag("offline_search_group_error_20"))
         composeRule.onNodeWithTag("offline_search_result_201").assertIsDisplayed()
         composeRule.onNodeWithTag("offline_search_group_error_20").assertIsDisplayed()
         composeRule
@@ -607,8 +613,7 @@ class WaveN721ExpandedGroupErrorRetryTest {
         // Capture verification screenshot at 1.0x font scale
         saveViewScreenshot(checkNotNull(hostView), "/tmp/wave_n721_expanded_group_error_1x.png")
 
-        // Tap both Retry buttons and verify independent thread IDs are dispatched
-        composeRule.onNodeWithTag("offline_search_group_retry_10").performClick()
+        // Tap Group 20 Retry button and verify both independent thread IDs were dispatched
         composeRule.onNodeWithTag("offline_search_group_retry_20").performClick()
         assertEquals(listOf(10L, 20L), retriedThreadIds)
     }

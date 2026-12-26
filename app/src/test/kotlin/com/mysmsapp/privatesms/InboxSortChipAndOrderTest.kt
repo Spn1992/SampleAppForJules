@@ -3,8 +3,14 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -130,6 +136,52 @@ class InboxSortChipAndOrderTest {
         // Custom folder: Work sorted Sender A-Z
         composeRule.onNodeWithTag(InboxTestTags.customFolderChip("Work")).performClick()
         assertThreadOrder("t-work-old", "t-work-new")
+    }
+
+    @Test
+    fun sortMenu_exposesSelectableGroupRadioSemanticsWithoutDuplicateText() {
+        composeRule.setContent {
+            MySmsTheme {
+                InboxHomeScreen(
+                    appName = "MySMSApp",
+                    isSmsRoleHeld = true,
+                    sortingState = InboxSortingState.UpToDate(categorizedMessages = 4),
+                    threads = sampleInboxThreads(),
+                    sortMode = InboxSortMode.UNREAD_FIRST,
+                    onOpenSettingsClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(InboxTestTags.SORT_FILTER_CHIP).performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(InboxTestTags.SORT_MENU)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+
+        val expectedLabels =
+            mapOf(
+                InboxSortMode.NEWEST_FIRST to "Newest first",
+                InboxSortMode.OLDEST_FIRST to "Oldest first",
+                InboxSortMode.UNREAD_FIRST to "Unread first",
+                InboxSortMode.SENDER_A_Z to "Sender A-Z",
+            )
+        for ((mode, label) in expectedLabels) {
+            val option = composeRule.onNodeWithTag(InboxTestTags.sortOption(mode))
+            option
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(label)))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Text))
+            if (mode == InboxSortMode.UNREAD_FIRST) {
+                option.assertIsSelected()
+            } else {
+                option.assertIsNotSelected()
+            }
+        }
     }
 
     private fun assertThreadOrder(vararg expectedThreadKeys: String) {
