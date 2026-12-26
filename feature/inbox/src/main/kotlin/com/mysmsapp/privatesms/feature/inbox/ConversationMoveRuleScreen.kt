@@ -495,6 +495,7 @@ data class ConversationMoveUiState(
     val globalSignature: String = "",
     val perSimSignatures: Map<Int, String> = emptyMap(),
     val isSignatureEnabled: Boolean = true,
+    val isSignatureHiddenForSession: Boolean = false,
     val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
     val simpleCharactersEnabled: Boolean = false,
@@ -531,6 +532,7 @@ data class ConversationMoveUiState(
                 perSimSignatures = perSimSignatures,
                 selectedSubscriptionId = selectedSubscriptionId,
                 conversationOverride = conversationSignatureOverride,
+                isSignatureHiddenForSession = isSignatureHiddenForSession,
             )
 
     val selectedCount: Int

@@ -37,12 +37,17 @@ import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
+import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
+@Suppress("LongParameterList")
 internal class ConversationSignatureOverrideController(
     val showSheet: Boolean,
     val effectiveOverride: ConversationSignatureOverride,
+    val isSignatureHiddenForSession: Boolean,
     val effectiveActiveSignature: String?,
+    val resolvedDefaultSignature: String?,
     val openSheet: () -> Unit,
     val dismissSheet: () -> Unit,
     val selectOverride: (ConversationSignatureOverride) -> Unit,
@@ -57,12 +62,21 @@ internal fun rememberConversationSignatureOverrideController(
     val threadKey = state.threadHeader.rawSender
     var showSheet by remember(threadKey) { mutableStateOf(false) }
     var localOverride by remember(threadKey) { mutableStateOf<ConversationSignatureOverride?>(null) }
+    var localHiddenForSession by remember(threadKey, state.isSignatureHiddenForSession) {
+        mutableStateOf<Boolean?>(null)
+    }
     val bridgeHandler = state.actionBridge?.onSelectConversationSignatureOverride
     val effectiveOverride =
         if (bridgeHandler != null) {
             state.conversationSignatureOverride
         } else {
             localOverride ?: state.conversationSignatureOverride
+        }
+    val isSignatureHiddenForSession =
+        if (bridgeHandler != null) {
+            state.isSignatureHiddenForSession
+        } else {
+            localHiddenForSession ?: state.isSignatureHiddenForSession
         }
     val effectiveActiveSignature =
         SmsSignatureResolver.resolveActiveSignature(
@@ -71,11 +85,23 @@ internal fun rememberConversationSignatureOverrideController(
             perSimSignatures = state.perSimSignatures,
             selectedSubscriptionId = state.selectedSubscriptionId,
             conversationOverride = effectiveOverride,
+            isSignatureHiddenForSession = isSignatureHiddenForSession,
+        )
+    val resolvedDefaultSignature =
+        SmsSignatureResolver.resolveActiveSignature(
+            isSignatureEnabled = state.isSignatureEnabled,
+            globalSignature = state.globalSignature,
+            perSimSignatures = state.perSimSignatures,
+            selectedSubscriptionId = state.selectedSubscriptionId,
+            conversationOverride = ConversationSignatureOverride.Inherit,
+            isSignatureHiddenForSession = false,
         )
     return ConversationSignatureOverrideController(
         showSheet = showSheet,
         effectiveOverride = effectiveOverride,
+        isSignatureHiddenForSession = isSignatureHiddenForSession,
         effectiveActiveSignature = effectiveActiveSignature,
+        resolvedDefaultSignature = resolvedDefaultSignature,
         openSheet = { showSheet = true },
         dismissSheet = { showSheet = false },
         selectOverride = { override ->
@@ -84,6 +110,11 @@ internal fun rememberConversationSignatureOverrideController(
                 bridgeHandler(normalized)
             } else {
                 localOverride = normalized
+                if (normalized is ConversationSignatureOverride.Inherit ||
+                    normalized is ConversationSignatureOverride.Custom
+                ) {
+                    localHiddenForSession = false
+                }
                 val feedbackRes =
                     when (normalized) {
                         ConversationSignatureOverride.Inherit -> R.string.inbox_feedback_signature_inherit
@@ -101,6 +132,7 @@ internal fun ConversationSignatureOverrideSheetHost(controller: ConversationSign
     if (controller.showSheet) {
         ConversationSignatureOverrideSheet(
             selectedOverride = controller.effectiveOverride,
+            resolvedDefaultSignature = controller.resolvedDefaultSignature,
             onSelectOverride = controller.selectOverride,
             onDismiss = controller.dismissSheet,
         )
@@ -111,6 +143,12 @@ private enum class SignatureOverrideChoice {
     INHERIT,
     DISABLED,
     CUSTOM,
+}
+
+private enum class PendingSignatureDiscardAction {
+    DISMISS,
+    SELECT_INHERIT,
+    SELECT_DISABLED,
 }
 
 @Composable
@@ -125,11 +163,16 @@ internal fun formatConversationSignatureOverrideLabel(override: ConversationSign
 @Composable
 internal fun ConversationSignatureOverrideSheet(
     selectedOverride: ConversationSignatureOverride,
+    resolvedDefaultSignature: String? = null,
     onSelectOverride: (ConversationSignatureOverride) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
+    val initialCustomText =
+        remember(selectedOverride) {
+            (selectedOverride as? ConversationSignatureOverride.Custom)?.text.orEmpty()
+        }
     var selectedChoice by remember(selectedOverride) {
         mutableStateOf(
             when (selectedOverride) {
@@ -139,13 +182,40 @@ internal fun ConversationSignatureOverrideSheet(
             },
         )
     }
-    var customText by remember(selectedOverride) {
-        mutableStateOf((selectedOverride as? ConversationSignatureOverride.Custom)?.text.orEmpty())
-    }
+    var customText by remember(selectedOverride) { mutableStateOf(initialCustomText) }
     var showBlankError by remember(selectedOverride) { mutableStateOf(false) }
+    var pendingDiscardAction by remember(selectedOverride) {
+        mutableStateOf<PendingSignatureDiscardAction?>(null)
+    }
+    val hasUnsavedCustomText =
+        selectedChoice == SignatureOverrideChoice.CUSTOM &&
+            customText.trim() != initialCustomText.trim()
+    val applyImmediateSelection: (SignatureOverrideChoice, ConversationSignatureOverride) -> Unit = { choice, override ->
+        selectedChoice = choice
+        showBlankError = false
+        onSelectOverride(override)
+        onDismiss()
+    }
+    val requestGuardedAction: (PendingSignatureDiscardAction, () -> Unit) -> Unit = { action, proceed ->
+        if (hasUnsavedCustomText) {
+            pendingDiscardAction = action
+        } else {
+            proceed()
+        }
+    }
+    val requestDismiss: () -> Unit = {
+        requestGuardedAction(PendingSignatureDiscardAction.DISMISS, onDismiss)
+    }
+    val sheetState =
+        rememberDiscardGuardedSheetState(
+            hasUnsavedChanges = hasUnsavedCustomText,
+            onRequestDiscardConfirm = { pendingDiscardAction = PendingSignatureDiscardAction.DISMISS },
+        )
+    val inheritSubtitle = formatInheritDefaultSubtitle(resolvedDefaultSignature)
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
+        sheetState = sheetState,
         testTag = "conversation_signature_sheet",
     ) {
         Column(
@@ -181,14 +251,16 @@ internal fun ConversationSignatureOverrideSheet(
             ) {
                 SignatureOverrideOptionRow(
                     title = stringResource(R.string.inbox_signature_override_option_inherit),
-                    subtitle = stringResource(R.string.inbox_signature_override_option_inherit_subtitle),
+                    subtitle = inheritSubtitle,
                     selected = selectedChoice == SignatureOverrideChoice.INHERIT,
                     testTag = "signature_override_option_inherit",
                     onClick = {
-                        selectedChoice = SignatureOverrideChoice.INHERIT
-                        showBlankError = false
-                        onSelectOverride(ConversationSignatureOverride.Inherit)
-                        onDismiss()
+                        requestGuardedAction(PendingSignatureDiscardAction.SELECT_INHERIT) {
+                            applyImmediateSelection(
+                                SignatureOverrideChoice.INHERIT,
+                                ConversationSignatureOverride.Inherit,
+                            )
+                        }
                     },
                 )
                 SignatureOverrideOptionRow(
@@ -197,10 +269,12 @@ internal fun ConversationSignatureOverrideSheet(
                     selected = selectedChoice == SignatureOverrideChoice.DISABLED,
                     testTag = "signature_override_option_disabled",
                     onClick = {
-                        selectedChoice = SignatureOverrideChoice.DISABLED
-                        showBlankError = false
-                        onSelectOverride(ConversationSignatureOverride.Disabled)
-                        onDismiss()
+                        requestGuardedAction(PendingSignatureDiscardAction.SELECT_DISABLED) {
+                            applyImmediateSelection(
+                                SignatureOverrideChoice.DISABLED,
+                                ConversationSignatureOverride.Disabled,
+                            )
+                        }
                     },
                 )
                 SignatureOverrideOptionRow(
@@ -224,7 +298,7 @@ internal fun ConversationSignatureOverrideSheet(
                             showBlankError = false
                         }
                     },
-                    onCancel = onDismiss,
+                    onCancel = requestDismiss,
                     onSave = {
                         val cleaned = customText.trim()
                         if (cleaned.isEmpty()) {
@@ -238,6 +312,53 @@ internal fun ConversationSignatureOverrideSheet(
             }
         }
     }
+
+    SignatureOverrideDiscardDialogHost(
+        pendingDiscardAction = pendingDiscardAction,
+        hasUnsavedCustomText = hasUnsavedCustomText,
+        onClearPendingAction = { pendingDiscardAction = null },
+        onDismissSheet = onDismiss,
+        onApplySelection = applyImmediateSelection,
+    )
+}
+
+@Composable
+private fun formatInheritDefaultSubtitle(resolvedDefaultSignature: String?): String =
+    resolvedDefaultSignature
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { resolved ->
+            stringResource(R.string.inbox_signature_override_option_inherit_preview, resolved)
+        } ?: stringResource(R.string.inbox_signature_override_option_inherit_none)
+
+@Composable
+private fun SignatureOverrideDiscardDialogHost(
+    pendingDiscardAction: PendingSignatureDiscardAction?,
+    hasUnsavedCustomText: Boolean,
+    onClearPendingAction: () -> Unit,
+    onDismissSheet: () -> Unit,
+    onApplySelection: (SignatureOverrideChoice, ConversationSignatureOverride) -> Unit,
+) {
+    if (pendingDiscardAction == null || !hasUnsavedCustomText) return
+    UnsavedChangesDiscardDialog(
+        onConfirmDiscard = {
+            onClearPendingAction()
+            when (pendingDiscardAction) {
+                PendingSignatureDiscardAction.DISMISS -> onDismissSheet()
+                PendingSignatureDiscardAction.SELECT_INHERIT ->
+                    onApplySelection(
+                        SignatureOverrideChoice.INHERIT,
+                        ConversationSignatureOverride.Inherit,
+                    )
+                PendingSignatureDiscardAction.SELECT_DISABLED ->
+                    onApplySelection(
+                        SignatureOverrideChoice.DISABLED,
+                        ConversationSignatureOverride.Disabled,
+                    )
+            }
+        },
+        onKeepEditing = onClearPendingAction,
+    )
 }
 
 @Composable

@@ -74,13 +74,16 @@ object SmsSignatureResolver {
         return ConversationSignatureOverride.Custom(trimmed)
     }
 
+    @Suppress("LongParameterList")
     fun resolveActiveSignature(
         isSignatureEnabled: Boolean,
         globalSignature: String,
         perSimSignatures: Map<Int, String>,
         selectedSubscriptionId: Int,
         conversationOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
+        isSignatureHiddenForSession: Boolean = false,
     ): String? {
+        if (isSignatureHiddenForSession) return null
         when (conversationOverride) {
             ConversationSignatureOverride.Disabled -> return null
             is ConversationSignatureOverride.Custom -> {

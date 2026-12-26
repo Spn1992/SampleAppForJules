@@ -2,12 +2,21 @@ package com.mysmsapp.privatesms.feature.compose
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -31,7 +40,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -41,6 +52,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ComposeSignatureOverrideTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
     private lateinit var context: Context
     private lateinit var db: PrivateSmsDatabase
     private lateinit var testDispatcher: TestDispatcher
@@ -192,6 +206,91 @@ class ComposeSignatureOverrideTest {
             assertEquals(ConversationSignatureOverride.Inherit, viewModel.uiState.value.conversationSignatureOverride)
         }
 
+    @Test
+    fun composeScreen_hideSuppressesCustomChatOverrideOmitsOnSendAndShowRestoresIt() =
+        runTest(testDispatcher) {
+            seedSignatureOverrides()
+            val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
+            coEvery { threadRepo.findExistingThreadId("+919820100088") } returns 88L
+            coEvery { threadRepo.loadMessagesForThread(any(), any()) } returns emptyList<ThreadSmsRecord>()
+            val custodyHandler = mockk<OutboundSmsCustodyHandler>(relaxed = true)
+
+            val viewModel =
+                buildComposeViewModel(
+                    threadRepository = threadRepo,
+                    custodyHandler = custodyHandler,
+                )
+            advanceUntilIdle()
+
+            viewModel.onRecipientQueryChanged("+919820100088")
+            viewModel.onCommitRecipientQuery()
+            viewModel.onBodyChanged("Hello VIP")
+            runCurrent()
+
+            assertEquals(
+                ConversationSignatureOverride.Custom("-- VIP Client"),
+                viewModel.uiState.value.conversationSignatureOverride,
+            )
+            assertEquals("-- VIP Client", viewModel.uiState.value.activeSignature)
+
+            setComposeScreenContent(viewModel)
+
+            composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_PREVIEW).assertIsDisplayed()
+            composeRule
+                .onNodeWithTag(ComposeTestTags.SIGNATURE_TOGGLE_BUTTON)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .performClick()
+            runCurrent()
+            composeRule.waitForIdle()
+
+            assertTrue(viewModel.uiState.value.isSignatureHiddenForSession)
+            assertTrue(viewModel.uiState.value.isSignatureEnabled)
+            assertNull(viewModel.uiState.value.activeSignature)
+            assertEquals("Hello VIP", viewModel.uiState.value.effectiveBodyWithSignature)
+            composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_PREVIEW).assertDoesNotExist()
+            composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_HIDDEN_ROW).assertIsDisplayed()
+
+            viewModel.onSendClicked()
+            advanceUntilIdle()
+            coVerify {
+                custodyHandler.sendAndPersistSmsSuspend(
+                    recipients = listOf("+919820100088"),
+                    body = "Hello VIP",
+                    subId = 1,
+                    timestampEpochMs = any(),
+                )
+            }
+
+            composeRule
+                .onNodeWithTag(ComposeTestTags.SIGNATURE_SHOW_BUTTON)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .performClick()
+            runCurrent()
+            composeRule.waitForIdle()
+
+            assertFalse(viewModel.uiState.value.isSignatureHiddenForSession)
+            assertEquals("-- VIP Client", viewModel.uiState.value.activeSignature)
+            composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_PREVIEW).assertIsDisplayed()
+        }
+
+    private fun setComposeScreenContent(viewModel: ComposeViewModel) {
+        composeRule.setContent {
+            val uiState by viewModel.uiState.collectAsState()
+            MySmsTheme {
+                ComposeScreen(
+                    uiState = uiState,
+                    onRecipientsChanged = viewModel::onRecipientsChanged,
+                    onBodyChanged = viewModel::onBodyChanged,
+                    onSendClick = viewModel::onSendClicked,
+                    onBackClick = {},
+                    onToggleSignatureEnabled = viewModel::setSignatureEnabled,
+                )
+            }
+        }
+    }
+
     private suspend fun seedSignatureOverrides() {
         val dao = db.appMetadataDao()
         dao.upsert(AppMetadataEntity(SmsSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L, 1_000L))
@@ -215,7 +314,10 @@ class ComposeSignatureOverrideTest {
         )
     }
 
-    private fun buildComposeViewModel(threadRepository: TelephonyThreadRepository): ComposeViewModel {
+    private fun buildComposeViewModel(
+        threadRepository: TelephonyThreadRepository,
+        custodyHandler: OutboundSmsCustodyHandler = mockk<OutboundSmsCustodyHandler>(relaxed = true),
+    ): ComposeViewModel {
         val simProvider =
             object : ActiveSimProvider {
                 override fun hasReadPhoneStatePermission(): Boolean = true
@@ -242,7 +344,7 @@ class ComposeSignatureOverrideTest {
         return ComposeViewModel(
             savedStateHandle = SavedStateHandle(),
             smsRoleController = roleController,
-            outboundSmsCustodyHandler = mockk<OutboundSmsCustodyHandler>(relaxed = true),
+            outboundSmsCustodyHandler = custodyHandler,
             activeSimProvider = simProvider,
             scheduledMessageLedgerDao = db.scheduledMessageLedgerDao(),
             appMetadataDao = db.appMetadataDao(),

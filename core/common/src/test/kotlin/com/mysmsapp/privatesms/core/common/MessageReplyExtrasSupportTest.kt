@@ -116,6 +116,61 @@ class MessageReplyExtrasSupportTest {
     }
 
     @Test
+    fun `resolveActiveSignature suppresses Custom, per-SIM, and global when hidden for session`() {
+        assertNull(
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = true,
+                globalSignature = "-- Global",
+                perSimSignatures = mapOf(1 to "-- Work SIM"),
+                selectedSubscriptionId = 1,
+                conversationOverride = ConversationSignatureOverride.Custom("-- VIP Chat"),
+                isSignatureHiddenForSession = true,
+            ),
+        )
+        assertNull(
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = false,
+                globalSignature = "-- Global",
+                perSimSignatures = mapOf(1 to "-- Work SIM"),
+                selectedSubscriptionId = 1,
+                conversationOverride = ConversationSignatureOverride.Custom("-- VIP Chat"),
+                isSignatureHiddenForSession = true,
+            ),
+        )
+        assertNull(
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = true,
+                globalSignature = "-- Global",
+                perSimSignatures = mapOf(1 to "-- Work SIM"),
+                selectedSubscriptionId = 1,
+                conversationOverride = ConversationSignatureOverride.Inherit,
+                isSignatureHiddenForSession = true,
+            ),
+        )
+        assertNull(
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = true,
+                globalSignature = "-- Global",
+                perSimSignatures = emptyMap(),
+                selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                conversationOverride = ConversationSignatureOverride.Inherit,
+                isSignatureHiddenForSession = true,
+            ),
+        )
+        assertEquals(
+            "-- VIP Chat",
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = false,
+                globalSignature = "-- Global",
+                perSimSignatures = mapOf(1 to "-- Work SIM"),
+                selectedSubscriptionId = 1,
+                conversationOverride = ConversationSignatureOverride.Custom("-- VIP Chat"),
+                isSignatureHiddenForSession = false,
+            ),
+        )
+    }
+
+    @Test
     fun `threadSignatureKey and conversation override serialization round-trip cleanly`() {
         assertEquals("sms_signature_thread:thread:42", SmsSignatureResolver.threadSignatureKey("  thread:42  "))
         assertEquals("sms_signature_thread:sender:56767", SmsSignatureResolver.threadSignatureKey("sender:56767"))
