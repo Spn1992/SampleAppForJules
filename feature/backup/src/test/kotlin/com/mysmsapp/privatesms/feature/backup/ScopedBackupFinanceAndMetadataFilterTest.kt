@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
@@ -182,6 +183,87 @@ class ScopedBackupFinanceAndMetadataFilterTest {
             assertEquals(0, records.count { it is NdjsonArchiveRecord.PassbookMonthlyBudget })
             assertEquals(0, records.count { it is NdjsonArchiveRecord.PassbookRecurringCommitment })
         }
+
+    @Test
+    fun `date-scoped backup exports old recurring budgets with rollover policies while filtering out-of-window month rows`() =
+        runBlocking {
+            val (fixture, expectedDateScopedBudgets) = buildRecurringBudgetFixture()
+            val dateScopedRecords =
+                runBackupAndReadRecords(
+                    fixture = fixture,
+                    selection =
+                        BackupContentSelection(
+                            includeMmsAttachments = true,
+                            includeReminders = true,
+                            includeFinance = true,
+                            dateRangePreset = BackupDateRangePreset.LAST_30_DAYS,
+                        ),
+                )
+            val exportedBudgets =
+                dateScopedRecords
+                    .filterIsInstance<NdjsonArchiveRecord.PassbookMonthlyBudget>()
+                    .map { it.record }
+            assertEquals(expectedDateScopedBudgets, exportedBudgets)
+        }
+
+    @Test
+    fun `thread-scoped backup excludes recurring budgets as well as monthly budgets`() =
+        runBlocking {
+            val (fixture, _) = buildRecurringBudgetFixture()
+            val threadScopedRecords =
+                runBackupAndReadRecords(
+                    fixture = fixture,
+                    selection =
+                        BackupContentSelection(
+                            includeMmsAttachments = true,
+                            includeReminders = true,
+                            includeFinance = true,
+                            dateRangePreset = BackupDateRangePreset.LAST_30_DAYS,
+                            includedThreadIds = setOf(10L),
+                        ),
+                )
+            assertEquals(0, threadScopedRecords.count { it is NdjsonArchiveRecord.PassbookMonthlyBudget })
+        }
+
+    private fun buildRecurringBudgetFixture(): Pair<ScopedBackupDatasetFixture, List<PassbookMonthlyBudgetBackupRecord>> {
+        val recurringOverall =
+            PassbookMonthlyBudgetBackupRecord(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                limitPaise = 2_500_000L,
+                updatedAtEpochMillis = ScopedBackupTestFixtures.OLD_MS,
+                rolloverPolicy = PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_ONLY,
+                rolloverStartYearMonth = ScopedBackupTestFixtures.oldYearMonth,
+            )
+        val recurringCategory =
+            PassbookMonthlyBudgetBackupRecord(
+                scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey("DINING"),
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                limitPaise = 600_000L,
+                updatedAtEpochMillis = ScopedBackupTestFixtures.OLD_MS,
+                rolloverPolicy = PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_AND_DEFICIT,
+                rolloverStartYearMonth = ScopedBackupTestFixtures.oldYearMonth,
+            )
+        val currentMonthBudget =
+            PassbookMonthlyBudgetBackupRecord(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = currentYearMonth,
+                limitPaise = 2_000_000L,
+                updatedAtEpochMillis = ScopedBackupTestFixtures.RECENT_MS,
+            )
+        val oldMonthBudget =
+            PassbookMonthlyBudgetBackupRecord(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = ScopedBackupTestFixtures.oldYearMonth,
+                limitPaise = 1_500_000L,
+                updatedAtEpochMillis = ScopedBackupTestFixtures.OLD_MS,
+            )
+        val fixture =
+            ScopedBackupTestFixtures.buildFullDataset().copy(
+                passbookMonthlyBudgets = listOf(recurringOverall, recurringCategory, currentMonthBudget, oldMonthBudget),
+            )
+        return fixture to listOf(recurringOverall, recurringCategory, currentMonthBudget)
+    }
 
     @Test
     fun `unfiltered full backup preserves complete export of all global Passbook and metadata datasets`() =

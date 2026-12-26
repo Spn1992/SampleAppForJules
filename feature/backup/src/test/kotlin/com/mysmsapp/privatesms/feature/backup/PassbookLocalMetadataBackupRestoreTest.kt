@@ -7,20 +7,32 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
+import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
+import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider
+import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import com.mysmsapp.privatesms.feature.backup.worker.StreamingBackupSourceProvider
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.worker.enrichRefundLinkRecord
 import kotlinx.coroutines.CoroutineDispatcher
@@ -47,6 +59,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import javax.crypto.KeyGenerator
 import javax.inject.Provider
 import kotlin.coroutines.CoroutineContext
 
@@ -1062,6 +1075,129 @@ class PassbookLocalMetadataBackupRestoreTest {
         }
 
     @Test
+    @Suppress("LongMethod")
+    fun budgetAlertNotificationsEnabled_normalizesBooleansGatesByFinanceAndRoundTripsOptOut() =
+        runBlocking {
+            val key = BackupSettingsAllowlist.PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY
+            assertEquals("passbook_budget_alert_notifications_enabled", key)
+            assertTrue(key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS)
+            assertTrue(BackupSettingsAllowlist.isAllowedKey(key))
+
+            assertEquals(mapOf(key to "false"), BackupSettingsAllowlist.filterAllowed(mapOf(key to "false")))
+            assertEquals(mapOf(key to "false"), BackupSettingsAllowlist.filterAllowed(mapOf(key to " FALSE ")))
+            assertEquals(mapOf(key to "true"), BackupSettingsAllowlist.filterAllowed(mapOf(key to " True ")))
+            for (invalid in listOf("", "   ", "yes", "no", "1", "0", "maybe")) {
+                assertTrue(
+                    "Expected '$invalid' to be rejected",
+                    BackupSettingsAllowlist.filterAllowed(mapOf(key to invalid)).isEmpty(),
+                )
+            }
+
+            val now = 1_765_960_000_000L
+            val passphrase = "budget-alert-optout-pass!".toCharArray()
+            sourceDb.appMetadataDao().upsertAll(
+                listOf(
+                    AppMetadataEntity(key, " FALSE ", now, now),
+                    AppMetadataEntity(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY, "true", now, now),
+                ),
+            )
+
+            // Full backup + restore with includeFinance = true preserves the normalized "false" opt-out.
+            val fullArchive =
+                runOrchestratorBackupFromSourceDb(
+                    db = sourceDb,
+                    passphrase = passphrase,
+                    contentSelection = BackupContentSelection(includeFinance = true, includeSettings = true),
+                    now = now,
+                )
+            val fullOutcome =
+                restoreArchiveToTargetDb(
+                    archiveFile = fullArchive,
+                    passphrase = passphrase,
+                    db = targetDb,
+                    contentSelection = RestoreContentSelection(includeFinance = true, includeSettings = true),
+                )
+            assertEquals(2, fullOutcome.organizationCounts.settingsRestored)
+            assertEquals("false", targetDb.appMetadataDao().getByKey(key)?.metadataValue)
+            assertEquals(
+                "true",
+                targetDb.appMetadataDao().getByKey(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY)?.metadataValue,
+            )
+
+            // Export with includeFinance = false omits the budget alert toggle while keeping general settings.
+            val noFinanceArchive =
+                runOrchestratorBackupFromSourceDb(
+                    db = sourceDb,
+                    passphrase = passphrase,
+                    contentSelection = BackupContentSelection(includeFinance = false, includeSettings = true),
+                    now = now + 1_000L,
+                )
+            val noFinanceTargetDb = buildInMemoryDb()
+            try {
+                val noFinanceOutcome =
+                    restoreArchiveToTargetDb(
+                        archiveFile = noFinanceArchive,
+                        passphrase = passphrase,
+                        db = noFinanceTargetDb,
+                        contentSelection = RestoreContentSelection(includeFinance = true, includeSettings = true),
+                    )
+                assertEquals(1, noFinanceOutcome.organizationCounts.settingsRestored)
+                assertNull(noFinanceTargetDb.appMetadataDao().getByKey(key))
+                assertEquals(
+                    "true",
+                    noFinanceTargetDb
+                        .appMetadataDao()
+                        .getByKey(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY)
+                        ?.metadataValue,
+                )
+            } finally {
+                noFinanceTargetDb.close()
+            }
+
+            // Restore with includeFinance = false skips the budget alert toggle even when present in the archive.
+            val skipFinanceRestoreDb = buildInMemoryDb()
+            try {
+                val skipFinanceOutcome =
+                    restoreArchiveToTargetDb(
+                        archiveFile = fullArchive,
+                        passphrase = passphrase,
+                        db = skipFinanceRestoreDb,
+                        contentSelection = RestoreContentSelection(includeFinance = false, includeSettings = true),
+                    )
+                assertEquals(1, skipFinanceOutcome.organizationCounts.settingsRestored)
+                assertNull(skipFinanceRestoreDb.appMetadataDao().getByKey(key))
+            } finally {
+                skipFinanceRestoreDb.close()
+            }
+
+            // Invalid persisted non-boolean value is safely ignored during backup and restore.
+            val invalidSourceDb = buildInMemoryDb()
+            val invalidTargetDb = buildInMemoryDb()
+            try {
+                invalidSourceDb.appMetadataDao().upsert(AppMetadataEntity(key, "not_a_boolean", now, now))
+                val invalidArchive =
+                    runOrchestratorBackupFromSourceDb(
+                        db = invalidSourceDb,
+                        passphrase = passphrase,
+                        contentSelection = BackupContentSelection(includeFinance = true, includeSettings = true),
+                        now = now + 2_000L,
+                    )
+                val invalidOutcome =
+                    restoreArchiveToTargetDb(
+                        archiveFile = invalidArchive,
+                        passphrase = passphrase,
+                        db = invalidTargetDb,
+                        contentSelection = RestoreContentSelection(includeFinance = true, includeSettings = true),
+                    )
+                assertEquals(0, invalidOutcome.organizationCounts.settingsRestored)
+                assertNull(invalidTargetDb.appMetadataDao().getByKey(key))
+            } finally {
+                invalidSourceDb.close()
+                invalidTargetDb.close()
+            }
+        }
+
+    @Test
     fun restorePassbookMetadataBatches_emptyInputs_returnZeroWithoutEnteringIoOrQueryingRoom() =
         runBlocking {
             var dbAccessed = false
@@ -1495,6 +1631,75 @@ class PassbookLocalMetadataBackupRestoreTest {
             }
         }
         return archiveFile
+    }
+
+    private suspend fun runOrchestratorBackupFromSourceDb(
+        db: PrivateSmsDatabase,
+        passphrase: CharArray,
+        contentSelection: BackupContentSelection,
+        now: Long,
+    ): File {
+        val safDir = tempFolder.newFolder("saf_meta_${UUID.randomUUID()}")
+        val treeUri = "content://com.android.externalstorage.documents/tree/primary%3A${safDir.name}"
+        val logger = PrivacySafeLogger()
+        val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val credentialStore =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempFolder.newFolder("creds_${UUID.randomUUID()}"),
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val payloadProvider =
+            object : BackupPayloadProvider, StreamingBackupSourceProvider {
+                override suspend fun collectPayload(nowEpochMs: Long): BackupPayload =
+                    BackupPayload(createdAtEpochMs = nowEpochMs, messages = emptyList())
+
+                override suspend fun openStreamingSource(nowEpochMs: Long): StreamingBackupDataSource =
+                    StreamingDeviceBackupDataSource(
+                        context = application,
+                        database = db,
+                        providerGateway = null,
+                        attachmentCrypto = null,
+                        createdAtEpochMs = nowEpochMs,
+                    )
+            }
+        val configRepo =
+            SharedPrefsBackupConfigRepository(
+                context = application,
+                credentialStore = credentialStore,
+                payloadProvider = payloadProvider,
+            )
+        configRepo.updatePassphraseChars(passphrase.copyOf())
+        configRepo.updateSafFolderConfig(
+            SafFolderConfig(
+                treeUri = treeUri,
+                displayPath = safDir.name,
+                providerType = SafProviderType.LOCAL_STORAGE,
+                hasPersistedReadWritePermission = true,
+            ),
+        )
+        configRepo.updateContentSelection(contentSelection)
+        val safStorage =
+            SafBackupStorage(
+                gateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(treeUri) },
+                logger = logger,
+            )
+        val orchestrator =
+            BackupOrchestrator(
+                configRepository = configRepo,
+                safStorage = safStorage,
+                driveSyncClient = NoOpDriveSyncClient,
+                logger = logger,
+                dispatcherProvider = dispatcherProvider,
+                argon2Config = fastArgon2,
+            )
+        orchestrator.runBackupNow(nowEpochMs = now)
+        val entry = safStorage.listBackups(treeUri).first()
+        val outFile = tempFolder.newFile("orchestrator_meta_${UUID.randomUUID()}.psmsbak")
+        safStorage.openBackupStream(treeUri, entry.uriString).use { input ->
+            outFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        return outFile
     }
 
     private suspend fun restoreArchiveToTargetDb(

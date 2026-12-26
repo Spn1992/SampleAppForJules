@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lock
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -588,6 +592,7 @@ internal fun OfflineSearchConversationGroupCard(
     onOpenThread: () -> Unit,
     onResultClick: (MessageMetaRecord) -> Unit,
     onLoadMoreMatches: (() -> Unit)? = null,
+    onRetryMatches: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val locale = LocalLocale.current.platformLocale
@@ -779,11 +784,13 @@ internal fun OfflineSearchConversationGroupCard(
                 expansionState = expansionState,
                 onResultClick = onResultClick,
                 onLoadMoreMatches = onLoadMoreMatches,
+                onRetryMatches = onRetryMatches,
             )
         }
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun OfflineSearchExpandedGroupMatches(
     threadId: Long,
@@ -791,7 +798,11 @@ private fun OfflineSearchExpandedGroupMatches(
     expansionState: ConversationGroupExpansionState?,
     onResultClick: (MessageMetaRecord) -> Unit,
     onLoadMoreMatches: (() -> Unit)?,
+    onRetryMatches: (() -> Unit)? = null,
 ) {
+    val inlineErrorMessage =
+        expansionState?.errorMessageRes?.let { stringResource(it) }
+            ?: expansionState?.errorMessage
     Column(
         modifier =
             Modifier
@@ -818,7 +829,13 @@ private fun OfflineSearchExpandedGroupMatches(
                 onClick = { onResultClick(matchedMessage) },
             )
         }
-        if (expansionState?.hasMore == true && onLoadMoreMatches != null) {
+        if (inlineErrorMessage != null && expansionState?.isLoading != true) {
+            OfflineSearchExpandedGroupErrorBanner(
+                threadId = threadId,
+                errorMessage = inlineErrorMessage,
+                onRetry = onRetryMatches,
+            )
+        } else if (expansionState?.hasMore == true && onLoadMoreMatches != null) {
             if (expansionState.isLoading) {
                 AccessibleProgressIndicator(
                     contentDescription = stringResource(R.string.offline_search_group_loading_cd),
@@ -841,6 +858,39 @@ private fun OfflineSearchExpandedGroupMatches(
             }
         }
     }
+}
+
+@Composable
+private fun OfflineSearchExpandedGroupErrorBanner(
+    threadId: Long,
+    errorMessage: String,
+    onRetry: (() -> Unit)?,
+) {
+    val stackActions = LocalDensity.current.fontScale >= LARGE_FONT_SCALE_THRESHOLD
+    val retryButton: (@Composable () -> Unit)? =
+        onRetry?.let { retry ->
+            {
+                Button(
+                    onClick = retry,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("offline_search_group_retry_$threadId"),
+                ) {
+                    Text(stringResource(R.string.offline_search_retry_cta))
+                }
+            }
+        }
+    AccessibleStatusBanner(
+        message = errorMessage,
+        severity = AccessibleStatusBannerSeverity.Error,
+        leadingIcon = Icons.Outlined.ErrorOutline,
+        modifier = Modifier.testTag("offline_search_group_error_$threadId"),
+        statusTextTestTag = "offline_search_group_error_text_$threadId",
+        hasInteractiveTrailingContent = !stackActions && retryButton != null,
+        trailingContent = if (stackActions) null else retryButton,
+        actionsContent = if (stackActions && retryButton != null) ({ retryButton() }) else null,
+    )
 }
 
 @Composable

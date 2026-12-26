@@ -352,7 +352,8 @@ private object StatementDataBuilder {
                 .ofEpochMilli(txn.occurredAtEpochMillis.coerceAtLeast(0L))
                 .atZone(zoneId)
                 .format(LEDGER_DATE_FORMATTER)
-        val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName).ifBlank { "Unknown" }
+        val baseMerchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName).ifBlank { "Unknown" }
+        val merchant = if (isImportedCsvTransaction(txn)) "$baseMerchant [Imported]" else baseMerchant
         val categoryLabel =
             formatCategoryForLedger(
                 txn = txn,
