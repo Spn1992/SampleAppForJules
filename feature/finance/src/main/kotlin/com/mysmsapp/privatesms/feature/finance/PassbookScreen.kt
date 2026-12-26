@@ -282,6 +282,10 @@ fun PassbookScreen(
     onDeleteIouEntry: ((String) -> Unit)? = null,
     onRecordIouSettlement: ((String, Long, String?, String?) -> Unit)? = null,
     onDeleteIouSettlement: ((String) -> Unit)? = null,
+    onCreateManualAccount: ((String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit)? = null,
+    onUpdateManualAccount: ((String, String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit)? = null,
+    onSetManualAccountHidden: ((String, Boolean) -> Unit)? = null,
+    onDeleteManualAccount: ((String) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -660,6 +664,7 @@ fun PassbookScreen(
     var pendingDeleteManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var showManageAccountsSheet by remember { mutableStateOf(false) }
     var openManageAccountsInCashEditMode by remember { mutableStateOf(false) }
+    var openManageAccountsInManualAddMode by remember { mutableStateOf(false) }
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var pendingExportFormat by remember { mutableStateOf<PassbookExportFormat?>(null) }
@@ -739,6 +744,48 @@ fun PassbookScreen(
     val effectiveOnDeleteIouEntry: (String) -> Unit =
         onDeleteIouEntry ?: { iouId ->
             PassbookIouStoreRegistry.getOrCreate(context).deleteEntry(iouId)
+        }
+    val effectiveOnCreateManualAccount: (
+        String,
+        PassbookManualAccountSide,
+        PassbookManualAccountCategory,
+        Long,
+        String?,
+    ) -> Unit =
+        onCreateManualAccount ?: { name, side, category, balancePaise, note ->
+            PassbookNetWorthStoreRegistry.getOrCreate(context).createManualAccount(
+                name = name,
+                side = side,
+                category = category,
+                currentBalancePaise = balancePaise,
+                note = note,
+            )
+        }
+    val effectiveOnUpdateManualAccount: (
+        String,
+        String,
+        PassbookManualAccountSide,
+        PassbookManualAccountCategory,
+        Long,
+        String?,
+    ) -> Unit =
+        onUpdateManualAccount ?: { accountId, name, side, category, balancePaise, note ->
+            PassbookNetWorthStoreRegistry.getOrCreate(context).updateManualAccount(
+                accountId = accountId,
+                name = name,
+                side = side,
+                category = category,
+                currentBalancePaise = balancePaise,
+                note = note,
+            )
+        }
+    val effectiveOnSetManualAccountHidden: (String, Boolean) -> Unit =
+        onSetManualAccountHidden ?: { accountId, hidden ->
+            PassbookNetWorthStoreRegistry.getOrCreate(context).setManualAccountHidden(accountId, hidden)
+        }
+    val effectiveOnDeleteManualAccount: (String) -> Unit =
+        onDeleteManualAccount ?: { accountId ->
+            PassbookNetWorthStoreRegistry.getOrCreate(context).deleteManualAccount(accountId)
         }
     val effectiveOnRecordIouSettlement: (String, Long, String?, String?) -> Unit =
         onRecordIouSettlement ?: { iouId, amountPaise, repaymentTransactionId, note ->
@@ -1606,11 +1653,13 @@ fun PassbookScreen(
                                                     accountNicknames = state.accountNicknames,
                                                     onOpenManageAccounts = {
                                                         openManageAccountsInCashEditMode = false
+                                                        openManageAccountsInManualAddMode = false
                                                         showManageAccountsSheet = true
                                                     },
                                                     onOpenCashOpeningBalanceSetup = {
                                                         if (!state.isFinanceLocked) {
                                                             openManageAccountsInCashEditMode = true
+                                                            openManageAccountsInManualAddMode = false
                                                             showManageAccountsSheet = true
                                                         }
                                                     },
@@ -1729,6 +1778,33 @@ fun PassbookScreen(
                                                             counterpartyKey = counterparty.normalizedCounterpartyKey,
                                                         )
                                                 },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
+                                        netWorthSummaryCard = {
+                                            PassbookNetWorthSummaryCard(
+                                                summary = effectiveState.netWorthSummary,
+                                                hideBalances = hideBalances,
+                                                onAddManualAccountClick = {
+                                                    if (!state.isFinanceLocked) {
+                                                        openManageAccountsInCashEditMode = false
+                                                        openManageAccountsInManualAddMode = true
+                                                        showManageAccountsSheet = true
+                                                    }
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
+                                        netWorthTrendCard = {
+                                            PassbookNetWorthTrendCard(
+                                                trend = effectiveState.netWorthTrendSummary,
+                                                hideBalances = hideBalances,
                                                 modifier =
                                                     Modifier
                                                         .padding(horizontal = 16.dp)
@@ -2371,12 +2447,19 @@ fun PassbookScreen(
                 onDismiss = {
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
+                    openManageAccountsInManualAddMode = false
                 },
                 cashWalletOpeningBalance = state.cashWalletOpeningBalance,
                 referenceTimeMillis = effectiveState.referenceTimeMillis,
                 onSetCashWalletOpeningBalance = effectiveOnSetCashWalletOpeningBalance,
                 onClearCashWalletOpeningBalance = effectiveOnClearCashWalletOpeningBalance,
                 initialEditCashOpeningBalance = openManageAccountsInCashEditMode,
+                manualAccounts = state.manualAccounts,
+                onCreateManualAccount = effectiveOnCreateManualAccount,
+                onUpdateManualAccount = effectiveOnUpdateManualAccount,
+                onSetManualAccountHidden = effectiveOnSetManualAccountHidden,
+                onDeleteManualAccount = effectiveOnDeleteManualAccount,
+                initialAddManualAccount = openManageAccountsInManualAddMode,
             )
         }
 

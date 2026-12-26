@@ -500,6 +500,31 @@ internal fun FinancePassbookSection(
             onDeleteIouSettlement = { settlementId ->
                 passbookViewModel.deleteIouSettlement(settlementId = settlementId)
             },
+            onCreateManualAccount = { name, side, category, balancePaise, note ->
+                passbookViewModel.createManualAccount(
+                    name = name,
+                    side = side,
+                    category = category,
+                    currentBalancePaise = balancePaise,
+                    note = note,
+                )
+            },
+            onUpdateManualAccount = { accountId, name, side, category, balancePaise, note ->
+                passbookViewModel.updateManualAccount(
+                    accountId = accountId,
+                    name = name,
+                    side = side,
+                    category = category,
+                    currentBalancePaise = balancePaise,
+                    note = note,
+                )
+            },
+            onSetManualAccountHidden = { accountId, hidden ->
+                passbookViewModel.setManualAccountHidden(accountId = accountId, hidden = hidden)
+            },
+            onDeleteManualAccount = { accountId ->
+                passbookViewModel.deleteManualAccount(accountId = accountId)
+            },
         )
 
         val activeMode = passbookAuthMode

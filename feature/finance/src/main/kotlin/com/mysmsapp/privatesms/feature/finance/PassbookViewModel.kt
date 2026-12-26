@@ -2245,6 +2245,8 @@ data class PassbookUiState(
     val savingsGoalContributions: List<PassbookSavingsGoalContribution> = emptyList(),
     val iouEntries: List<PassbookIouEntry> = emptyList(),
     val iouSettlementLinks: List<PassbookIouSettlementLink> = emptyList(),
+    val manualAccounts: List<PassbookManualAccount> = emptyList(),
+    val netWorthSnapshots: List<PassbookNetWorthSnapshot> = emptyList(),
     internal val precomputedAnalytics: PassbookAnalyticsSnapshot? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
@@ -2278,6 +2280,29 @@ data class PassbookUiState(
             upcoming30dObligationsPaise = upcoming30dPaise,
             upcoming30dObligationCount = upcoming30dCount,
         )
+    }
+
+    val netWorthSummary: PassbookNetWorthSummary by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (isFinanceLocked) {
+            PassbookNetWorthSummary.EMPTY
+        } else {
+            computeNetWorthSummary(
+                liquidPositionSummary = liquidPositionSummary,
+                manualAccounts = manualAccounts,
+            )
+        }
+    }
+
+    val netWorthTrendSummary: PassbookNetWorthTrendSummary by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (isFinanceLocked) {
+            PassbookNetWorthTrendSummary.EMPTY
+        } else {
+            computeNetWorthTrendSummary(
+                snapshots = netWorthSnapshots,
+                currentSummary = netWorthSummary,
+                referenceTimeMillis = referenceTimeMillis,
+            )
+        }
     }
 
     val selectedYearMonth: YearMonth?
@@ -2604,6 +2629,7 @@ class PassbookViewModel(
     private val passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
     private val savingsGoalStore: PassbookSavingsGoalStore = InMemoryPassbookSavingsGoalStore(),
     private val iouStore: PassbookIouStore = InMemoryPassbookIouStore(),
+    private val netWorthStore: PassbookNetWorthStore = InMemoryPassbookNetWorthStore(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -2619,6 +2645,7 @@ class PassbookViewModel(
         passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore,
         savingsGoalStore: PassbookSavingsGoalStore,
         iouStore: PassbookIouStore,
+        netWorthStore: PassbookNetWorthStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -2636,6 +2663,7 @@ class PassbookViewModel(
         passbookPrivacyPreferencesStore = passbookPrivacyPreferencesStore,
         savingsGoalStore = savingsGoalStore,
         iouStore = iouStore,
+        netWorthStore = netWorthStore,
     )
 
     private data class LedgerTimeConfig(
@@ -2783,6 +2811,8 @@ class PassbookViewModel(
                     savingsGoalContributions = savingsGoalStore.contributions.value,
                     iouEntries = iouStore.entries.value,
                     iouSettlementLinks = iouStore.settlementLinks.value,
+                    manualAccounts = netWorthStore.manualAccounts.value,
+                    netWorthSnapshots = netWorthStore.snapshots.value,
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
                     refundLinks = localMetadataStore.refundLinks.value,
@@ -2974,6 +3004,96 @@ class PassbookViewModel(
         }
     }
 
+    private data class NetWorthSnapshotTrigger(
+        val monthKey: String,
+        val liquidAssetsPaise: Long,
+        val manualAssetsPaise: Long,
+        val cardDuesPaise: Long,
+        val manualLiabilitiesPaise: Long,
+    )
+
+    private fun observeNetWorthStore() {
+        viewModelScope.launch {
+            netWorthStore.manualAccounts.collect { accounts ->
+                _uiState.update { current ->
+                    if (current.manualAccounts == accounts) current else current.copy(manualAccounts = accounts)
+                }
+            }
+        }
+        viewModelScope.launch {
+            netWorthStore.snapshots.collect { snapshots ->
+                _uiState.update { current ->
+                    if (current.netWorthSnapshots == snapshots) {
+                        current
+                    } else {
+                        current.copy(netWorthSnapshots = snapshots)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            _uiState
+                .map { state -> buildNetWorthSnapshotTrigger(state) }
+                .distinctUntilChanged()
+                .collect { trigger ->
+                    if (trigger != null) {
+                        netWorthStore.recordMonthlySnapshot(
+                            monthKey = trigger.monthKey,
+                            liquidAssetsPaise = trigger.liquidAssetsPaise,
+                            manualAssetsPaise = trigger.manualAssetsPaise,
+                            cardDuesPaise = trigger.cardDuesPaise,
+                            manualLiabilitiesPaise = trigger.manualLiabilitiesPaise,
+                            capturedAtEpochMillis = _uiState.value.referenceTimeMillis,
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun buildNetWorthSnapshotTrigger(state: PassbookUiState): NetWorthSnapshotTrigger? {
+        if (state.isFinanceLocked) return null
+        val summary = state.netWorthSummary
+        if (!summary.hasAnyData) return null
+        return NetWorthSnapshotTrigger(
+            monthKey = formatNetWorthMonthKey(state.referenceTimeMillis),
+            liquidAssetsPaise = summary.liquidAssetsPaise,
+            manualAssetsPaise = summary.manualAssetsPaise,
+            cardDuesPaise = summary.cardDuesPaise,
+            manualLiabilitiesPaise = summary.manualLiabilitiesPaise,
+        )
+    }
+
+    private fun syncNetWorthStateAndRecordSnapshot() {
+        val latestAccounts = netWorthStore.manualAccounts.value
+        _uiState.update { current ->
+            if (current.manualAccounts == latestAccounts) {
+                current
+            } else {
+                current.copy(manualAccounts = latestAccounts)
+            }
+        }
+        val state = _uiState.value
+        val trigger = buildNetWorthSnapshotTrigger(state)
+        if (trigger != null) {
+            netWorthStore.recordMonthlySnapshot(
+                monthKey = trigger.monthKey,
+                liquidAssetsPaise = trigger.liquidAssetsPaise,
+                manualAssetsPaise = trigger.manualAssetsPaise,
+                cardDuesPaise = trigger.cardDuesPaise,
+                manualLiabilitiesPaise = trigger.manualLiabilitiesPaise,
+                capturedAtEpochMillis = state.referenceTimeMillis,
+            )
+        }
+        val latestSnapshots = netWorthStore.snapshots.value
+        _uiState.update { current ->
+            if (current.netWorthSnapshots == latestSnapshots) {
+                current
+            } else {
+                current.copy(netWorthSnapshots = latestSnapshots)
+            }
+        }
+    }
+
     @Suppress("LongMethod")
     private fun observeAuxiliaryStores() {
         viewModelScope.launch {
@@ -3053,6 +3173,7 @@ class PassbookViewModel(
             }
         }
         observeIouStore()
+        observeNetWorthStore()
         viewModelScope.launch {
             budgetStore.budgetAlertNotificationsEnabled.collect { enabled ->
                 _uiState.update { current ->
@@ -4747,6 +4868,75 @@ class PassbookViewModel(
 
     fun restoreAllHiddenAccounts() {
         localMetadataStore.restoreAllHiddenAccounts()
+        if (!isFinanceCurrentlyLocked() && !_uiState.value.isFinanceLocked) {
+            netWorthStore.restoreAllHiddenManualAccounts()
+            syncNetWorthStateAndRecordSnapshot()
+        }
+    }
+
+    @Suppress("LongParameterList")
+    fun createManualAccount(
+        name: String,
+        side: PassbookManualAccountSide,
+        category: PassbookManualAccountCategory,
+        currentBalancePaise: Long,
+        currencyCode: String = "INR",
+        note: String? = null,
+    ): PassbookManualAccount? {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return null
+        val created =
+            netWorthStore.createManualAccount(
+                name = name,
+                side = side,
+                category = category,
+                currentBalancePaise = currentBalancePaise,
+                currencyCode = currencyCode,
+                note = note,
+            )
+        syncNetWorthStateAndRecordSnapshot()
+        return created
+    }
+
+    @Suppress("LongParameterList")
+    fun updateManualAccount(
+        accountId: String,
+        name: String,
+        side: PassbookManualAccountSide,
+        category: PassbookManualAccountCategory,
+        currentBalancePaise: Long,
+        currencyCode: String = "INR",
+        note: String? = null,
+    ): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val updated =
+            netWorthStore.updateManualAccount(
+                accountId = accountId,
+                name = name,
+                side = side,
+                category = category,
+                currentBalancePaise = currentBalancePaise,
+                currencyCode = currencyCode,
+                note = note,
+            )
+        syncNetWorthStateAndRecordSnapshot()
+        return updated
+    }
+
+    fun setManualAccountHidden(
+        accountId: String,
+        hidden: Boolean,
+    ): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val updated = netWorthStore.setManualAccountHidden(accountId = accountId, hidden = hidden)
+        syncNetWorthStateAndRecordSnapshot()
+        return updated
+    }
+
+    fun deleteManualAccount(accountId: String): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val deleted = netWorthStore.deleteManualAccount(accountId = accountId)
+        syncNetWorthStateAndRecordSnapshot()
+        return deleted
     }
 
     fun setAccountNickname(

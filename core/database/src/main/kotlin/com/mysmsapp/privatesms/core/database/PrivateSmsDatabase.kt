@@ -3164,6 +3164,65 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v56 -> v57: Non-destructive additive migration creating `passbook_manual_accounts` and
+     * `passbook_net_worth_snapshots` tables for offline Passbook net worth tracking while keeping
+     * SMS-derived ledger tables untouched.
+     */
+    val MIGRATION_56_57: Migration =
+        object : Migration(56, 57) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_manual_accounts` (
+                        `account_id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `side` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `current_balance_paise` INTEGER NOT NULL,
+                        `currency_code` TEXT NOT NULL DEFAULT 'INR',
+                        `note` TEXT,
+                        `is_hidden` INTEGER NOT NULL DEFAULT 0,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`account_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_manual_accounts_is_hidden_side_updated_at_epoch_millis` " +
+                        "ON `passbook_manual_accounts` (`is_hidden`, `side`, `updated_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_manual_accounts_updated_at_epoch_millis` " +
+                        "ON `passbook_manual_accounts` (`updated_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_net_worth_snapshots` (
+                        `snapshot_id` TEXT NOT NULL,
+                        `month_key` TEXT NOT NULL,
+                        `liquid_assets_paise` INTEGER NOT NULL,
+                        `manual_assets_paise` INTEGER NOT NULL,
+                        `card_dues_paise` INTEGER NOT NULL,
+                        `manual_liabilities_paise` INTEGER NOT NULL,
+                        `net_worth_paise` INTEGER NOT NULL,
+                        `captured_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`snapshot_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_passbook_net_worth_snapshots_month_key` " +
+                        "ON `passbook_net_worth_snapshots` (`month_key`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_net_worth_snapshots_captured_at_epoch_millis` " +
+                        "ON `passbook_net_worth_snapshots` (`captured_at_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3221,6 +3280,7 @@ object DatabaseMigrations {
             MIGRATION_53_54,
             MIGRATION_54_55,
             MIGRATION_55_56,
+            MIGRATION_56_57,
         )
 }
 
@@ -3263,6 +3323,8 @@ object DatabaseMigrations {
         PassbookSavingsGoalContributionEntity::class,
         PassbookIouEntryEntity::class,
         PassbookIouSettlementLinkEntity::class,
+        PassbookManualAccountEntity::class,
+        PassbookNetWorthSnapshotEntity::class,
         KeywordSortingRuleEntity::class,
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
@@ -3270,7 +3332,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 56,
+    version = 57,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -3331,6 +3393,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun passbookSavingsGoalDao(): PassbookSavingsGoalDao
 
     abstract fun passbookIouDao(): PassbookIouDao
+
+    abstract fun passbookNetWorthDao(): PassbookNetWorthDao
 
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 
@@ -3592,6 +3656,9 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookIouDao(database: PrivateSmsDatabase): PassbookIouDao = database.passbookIouDao()
+
+    @Provides
+    fun providePassbookNetWorthDao(database: PrivateSmsDatabase): PassbookNetWorthDao = database.passbookNetWorthDao()
 
     @Provides
     fun provideKeywordSortingRuleDao(database: PrivateSmsDatabase): KeywordSortingRuleDao = database.keywordSortingRuleDao()

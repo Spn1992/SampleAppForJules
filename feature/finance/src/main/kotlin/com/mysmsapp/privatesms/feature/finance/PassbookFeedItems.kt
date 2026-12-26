@@ -40,6 +40,8 @@ internal class PassbookOverviewTabSlots(
     val spendTrendsCard: @Composable LazyItemScope.() -> Unit,
     val cashflowTrendCard: @Composable LazyItemScope.() -> Unit,
     val iouLedgerCard: @Composable LazyItemScope.() -> Unit,
+    val netWorthSummaryCard: (@Composable LazyItemScope.() -> Unit)? = null,
+    val netWorthTrendCard: (@Composable LazyItemScope.() -> Unit)? = null,
 )
 
 @Suppress("LongParameterList")
@@ -120,11 +122,7 @@ internal fun LazyListScope.passbookOverviewTabItems(
     showAccountAndCardGrid: Boolean,
     slots: PassbookOverviewTabSlots,
 ) {
-    item(
-        key = "net_spend_hero",
-        contentType = PassbookListContentType.NET_SPEND_HERO,
-        content = slots.netSpendHero,
-    )
+    item(key = "net_spend_hero", contentType = PassbookListContentType.NET_SPEND_HERO, content = slots.netSpendHero)
     if (showLiquidPositionSummary) {
         item(
             key = "liquid_position_summary",
@@ -144,31 +142,33 @@ internal fun LazyListScope.passbookOverviewTabItems(
         contentType = PassbookListContentType.CATEGORY_SPEND_BREAKDOWN,
         content = slots.categorySpendBreakdown,
     )
-    item(
-        key = "top_merchants_card",
-        contentType = PassbookListContentType.TOP_MERCHANTS_CARD,
-        content = slots.topMerchantsCard,
-    )
+    item(key = "top_merchants_card", contentType = PassbookListContentType.TOP_MERCHANTS_CARD, content = slots.topMerchantsCard)
     item(
         key = "tag_spend_breakdown",
         contentType = PassbookListContentType.TAG_SPEND_BREAKDOWN,
         content = slots.tagSpendBreakdown,
     )
-    item(
-        key = "spend_trends_card",
-        contentType = PassbookListContentType.SPEND_TRENDS_CARD,
-        content = slots.spendTrendsCard,
-    )
-    item(
-        key = "cashflow_trend_card",
-        contentType = PassbookListContentType.CASHFLOW_TREND_CARD,
-        content = slots.cashflowTrendCard,
-    )
-    item(
-        key = "iou_ledger_card",
-        contentType = PassbookListContentType.IOU_LEDGER_CARD,
-        content = slots.iouLedgerCard,
-    )
+    item(key = "spend_trends_card", contentType = PassbookListContentType.SPEND_TRENDS_CARD, content = slots.spendTrendsCard)
+    item(key = "cashflow_trend_card", contentType = PassbookListContentType.CASHFLOW_TREND_CARD, content = slots.cashflowTrendCard)
+    item(key = "iou_ledger_card", contentType = PassbookListContentType.IOU_LEDGER_CARD, content = slots.iouLedgerCard)
+    passbookOverviewNetWorthItems(slots)
+}
+
+private fun LazyListScope.passbookOverviewNetWorthItems(slots: PassbookOverviewTabSlots) {
+    slots.netWorthSummaryCard?.let { content ->
+        item(
+            key = "net_worth_summary_card",
+            contentType = PassbookListContentType.NET_WORTH_SUMMARY_CARD,
+            content = content,
+        )
+    }
+    slots.netWorthTrendCard?.let { content ->
+        item(
+            key = "net_worth_trend_card",
+            contentType = PassbookListContentType.NET_WORTH_TREND_CARD,
+            content = content,
+        )
+    }
 }
 
 internal fun LazyListScope.passbookBudgetsAndBillsTabItems(
