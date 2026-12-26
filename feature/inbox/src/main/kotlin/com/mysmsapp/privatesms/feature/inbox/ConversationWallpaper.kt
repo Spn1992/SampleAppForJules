@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.util.LruCache
@@ -40,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.ExifOrientationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -547,17 +547,6 @@ object ConversationWallpaperStorage {
 }
 
 private object WallpaperExifHelper {
-    private val TRANSFORMABLE_EXIF_ORIENTATIONS =
-        intArrayOf(
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL,
-            ExifInterface.ORIENTATION_ROTATE_180,
-            ExifInterface.ORIENTATION_FLIP_VERTICAL,
-            ExifInterface.ORIENTATION_TRANSPOSE,
-            ExifInterface.ORIENTATION_ROTATE_90,
-            ExifInterface.ORIENTATION_TRANSVERSE,
-            ExifInterface.ORIENTATION_ROTATE_270,
-        )
-
     fun openUriInputStream(
         context: Context,
         sourceUri: Uri,
@@ -607,16 +596,7 @@ private object WallpaperExifHelper {
     ): Int =
         try {
             openUriInputStream(context, sourceUri)?.use { stream ->
-                val rawOrientation =
-                    ExifInterface(stream).getAttributeInt(
-                        ExifInterface.TAG_ORIENTATION,
-                        ExifInterface.ORIENTATION_NORMAL,
-                    )
-                if (rawOrientation in TRANSFORMABLE_EXIF_ORIENTATIONS) {
-                    rawOrientation
-                } else {
-                    ExifInterface.ORIENTATION_NORMAL
-                }
+                ExifOrientationHelper.readExifOrientation(stream)
             } ?: ExifInterface.ORIENTATION_NORMAL
         } catch (_: IOException) {
             ExifInterface.ORIENTATION_NORMAL
@@ -627,26 +607,7 @@ private object WallpaperExifHelper {
     fun applyExifOrientation(
         bitmap: Bitmap,
         orientation: Int,
-    ): Bitmap {
-        val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.setRotate(90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.setRotate(270f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
-            else -> return bitmap
-        }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-    }
+    ): Bitmap = ExifOrientationHelper.applyExifOrientation(bitmap, orientation)
 
     fun recycleIfReplaced(
         previous: Bitmap,
