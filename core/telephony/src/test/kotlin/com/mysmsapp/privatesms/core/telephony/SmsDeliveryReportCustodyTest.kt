@@ -10,7 +10,9 @@ import android.content.ContentProvider
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -30,12 +32,19 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.PersistedDeliveryTrackerState
+import com.mysmsapp.privatesms.core.telephony.custody.PersistedSendTrackerState
 import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureReason
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusMapper
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +52,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -493,6 +503,136 @@ class SmsDeliveryReportCustodyTest {
             }
         }
 
+    @Test
+    fun `SharedPreferencesOutboundSmsTrackerStore uses apply without commit and batches clearTracker into a single edit`() {
+        val recordingPrefsByName = LinkedHashMap<String, RecordingSharedPreferences>()
+        val recordingContext =
+            object : ContextWrapper(context) {
+                override fun getApplicationContext(): Context = this
+
+                override fun getSharedPreferences(
+                    name: String,
+                    mode: Int,
+                ): SharedPreferences =
+                    recordingPrefsByName.getOrPut(name) {
+                        RecordingSharedPreferences(super.getSharedPreferences(name, mode))
+                    }
+            }
+
+        val store = SharedPreferencesOutboundSmsTrackerStore(recordingContext)
+        val trackerKey = "content://sms/501"
+        val sendState = PersistedSendTrackerState(totalParts = 3, succeededParts = setOf(0))
+        val deliveryState = PersistedDeliveryTrackerState(totalParts = 3, deliveredParts = setOf(0))
+        val failureDetails =
+            SmsSendFailureDetails(
+                reason = SmsSendFailureReason.GENERIC_FAILURE,
+                resultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                carrierErrorCode = 17,
+            )
+
+        store.saveSendTracker(trackerKey, sendState)
+        store.saveDeliveryTracker(trackerKey, deliveryState)
+        store.saveSendFailure(trackerKey, failureDetails)
+
+        assertEquals(sendState, store.loadAllSendTrackers()[trackerKey])
+        assertEquals(deliveryState, store.loadAllDeliveryTrackers()[trackerKey])
+        assertEquals(failureDetails, store.loadSendFailure(trackerKey))
+
+        val trackerPrefs = recordingPrefsByName.getValue(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME)
+        val failurePrefs = recordingPrefsByName.getValue(SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME)
+        assertEquals(0, trackerPrefs.commitCalls)
+        assertEquals(2, trackerPrefs.applyCalls)
+        assertEquals(0, failurePrefs.commitCalls)
+        assertEquals(1, failurePrefs.applyCalls)
+
+        val editsBeforeClear = trackerPrefs.editCalls
+        val appliesBeforeClear = trackerPrefs.applyCalls
+        store.clearTracker(trackerKey)
+
+        assertEquals(
+            "clearTracker must batch send and delivery removal into one edit",
+            editsBeforeClear + 1,
+            trackerPrefs.editCalls,
+        )
+        assertEquals(appliesBeforeClear + 1, trackerPrefs.applyCalls)
+        assertEquals(0, trackerPrefs.commitCalls)
+        assertEquals(
+            setOf("send_$trackerKey", "deliv_$trackerKey"),
+            trackerPrefs.lastRemovedKeys,
+        )
+        assertTrue(store.loadAllSendTrackers().isEmpty())
+        assertTrue(store.loadAllDeliveryTrackers().isEmpty())
+
+        store.saveSendTracker(trackerKey, sendState)
+        store.removeSendTracker(trackerKey)
+        store.saveDeliveryTracker(trackerKey, deliveryState)
+        store.removeDeliveryTracker(trackerKey)
+        store.removeSendFailure(trackerKey)
+        store.clearAll()
+
+        assertEquals("Tracker prefs must never call synchronous commit()", 0, trackerPrefs.commitCalls)
+        assertEquals("Failure prefs must never call synchronous commit()", 0, failurePrefs.commitCalls)
+        assertTrue(trackerPrefs.applyCalls >= 8)
+        assertTrue(failurePrefs.applyCalls >= 3)
+    }
+
+    @Test
+    fun `OutboundSmsCustodyHandler processes concurrent multipart SMS status burst on Dispatchers IO`() =
+        runBlocking {
+            val partCount = 4
+            val messageCount = 8
+            val handler = createOutboundHandler(CapturingSmsTransportGateway(partCount = partCount))
+            val uris =
+                (0 until messageCount).map { idx ->
+                    (
+                        handler.sendAndPersistSmsSuspend(
+                            recipients = listOf("+91987650000$idx"),
+                            body = "Multipart burst message #$idx",
+                            subId = 1,
+                        ) as OutboundSmsResult.Sent
+                    ).messageUris.single()
+                }
+
+            withContext(Dispatchers.IO) {
+                val sendJobs =
+                    uris.flatMapIndexed { idx, uri ->
+                        (0 until partCount).map { partIndex ->
+                            async {
+                                handler.onSendStatusResultSuspend(
+                                    smsUri = uri,
+                                    recipient = "+91987650000$idx",
+                                    partIndex = partIndex,
+                                    totalParts = partCount,
+                                    resultCode = Activity.RESULT_OK,
+                                )
+                            }
+                        }
+                    }
+                val deliveryJobs =
+                    uris.flatMap { uri ->
+                        (0 until partCount).map { partIndex ->
+                            async {
+                                handler.onDeliveryStatusResultSuspend(
+                                    smsUri = uri,
+                                    partIndex = partIndex,
+                                    totalParts = partCount,
+                                    providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE,
+                                )
+                            }
+                        }
+                    }
+                (sendJobs + deliveryJobs).awaitAll()
+            }
+
+            for (uri in uris) {
+                val id = ContentUris.parseId(uri)
+                assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, smsProvider.rows[id]?.type)
+                assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[id]?.status)
+            }
+            val prefs = context.getSharedPreferences(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, Context.MODE_PRIVATE)
+            assertTrue(prefs.all.isEmpty())
+        }
+
     private fun createOutboundHandler(
         transport: SmsTransportGateway,
         deliveryReportsEnabled: Boolean = true,
@@ -565,6 +705,53 @@ class SmsDeliveryReportCustodyTest {
                     override fun createAppInfoSettingsIntent(): Intent = Intent()
                 },
         )
+
+    private class RecordingSharedPreferences(
+        private val delegate: SharedPreferences,
+    ) : SharedPreferences by delegate {
+        var editCalls: Int = 0
+        var applyCalls: Int = 0
+        var commitCalls: Int = 0
+        var lastRemovedKeys: Set<String> = emptySet()
+
+        override fun edit(): SharedPreferences.Editor {
+            editCalls += 1
+            val editorDelegate = delegate.edit()
+            val removedKeys = LinkedHashSet<String>()
+            return object : SharedPreferences.Editor by editorDelegate {
+                override fun remove(key: String?): SharedPreferences.Editor {
+                    if (key != null) removedKeys += key
+                    editorDelegate.remove(key)
+                    return this
+                }
+
+                override fun putString(
+                    key: String?,
+                    value: String?,
+                ): SharedPreferences.Editor {
+                    editorDelegate.putString(key, value)
+                    return this
+                }
+
+                override fun clear(): SharedPreferences.Editor {
+                    editorDelegate.clear()
+                    return this
+                }
+
+                override fun apply() {
+                    applyCalls += 1
+                    lastRemovedKeys = removedKeys.toSet()
+                    editorDelegate.apply()
+                }
+
+                override fun commit(): Boolean {
+                    commitCalls += 1
+                    lastRemovedKeys = removedKeys.toSet()
+                    return editorDelegate.commit()
+                }
+            }
+        }
+    }
 
     private class CapturingSmsTransportGateway(
         private val partCount: Int = 1,
@@ -658,6 +845,7 @@ class SmsDeliveryReportCustodyTest {
         val rows = LinkedHashMap<Long, SmsRow>()
         private var nextId = 1L
 
+        @Synchronized
         fun clear() {
             rows.clear()
             nextId = 1L
@@ -665,6 +853,7 @@ class SmsDeliveryReportCustodyTest {
 
         override fun onCreate(): Boolean = true
 
+        @Synchronized
         override fun insert(
             uri: Uri,
             values: ContentValues?,
@@ -686,6 +875,7 @@ class SmsDeliveryReportCustodyTest {
             return ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id)
         }
 
+        @Synchronized
         override fun update(
             uri: Uri,
             values: ContentValues?,
@@ -705,6 +895,7 @@ class SmsDeliveryReportCustodyTest {
             return 1
         }
 
+        @Synchronized
         override fun query(
             uri: Uri,
             projection: Array<out String>?,
