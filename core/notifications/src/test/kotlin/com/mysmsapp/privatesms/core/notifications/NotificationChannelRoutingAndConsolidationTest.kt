@@ -142,6 +142,7 @@ class NotificationChannelRoutingAndConsolidationTest {
 
         // Clear channels and test Order 2: schedule helper first, then dispatcher
         NotificationChannelsContract.allChannels.forEach { manager.deleteNotificationChannel(it.channelId) }
+        NotificationChannelSupport.resetRegistrationCacheForTesting()
         assertTrue(manager.notificationChannels.isEmpty())
 
         helper.ensureChannelsRegistered()
