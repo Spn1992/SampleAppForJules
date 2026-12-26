@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.theme
 
+import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.filled.Work
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.mysmsapp.privatesms.core.designsystem.R
 import java.util.Locale
 
 @Immutable
@@ -27,14 +29,14 @@ data class CustomFolderStyle(
 @Immutable
 data class CustomFolderIconOption(
     val key: String,
-    val label: String,
+    @StringRes val labelRes: Int,
     val imageVector: ImageVector,
 )
 
 @Immutable
 data class CustomFolderAccentOption(
     val key: String,
-    val label: String,
+    @StringRes val labelRes: Int,
     val lightSelectedContainer: Color,
     val lightSelectedContent: Color,
     val lightIndicator: Color,
@@ -59,25 +61,25 @@ data class CustomFolderAccentOption(
 object CustomFolderPalette {
     val iconOptions: List<CustomFolderIconOption> =
         listOf(
-            CustomFolderIconOption("work", "Work", Icons.Filled.Work),
-            CustomFolderIconOption("home", "Family", Icons.Filled.Home),
-            CustomFolderIconOption("finance", "Finance", Icons.Filled.AccountBalanceWallet),
-            CustomFolderIconOption("receipt", "Receipts", Icons.AutoMirrored.Filled.ReceiptLong),
-            CustomFolderIconOption("shopping", "Shopping", Icons.Filled.ShoppingBag),
-            CustomFolderIconOption("travel", "Travel", Icons.Filled.Flight),
-            CustomFolderIconOption("star", "VIP", Icons.Filled.Star),
-            CustomFolderIconOption("favorite", "Personal", Icons.Filled.Favorite),
-            CustomFolderIconOption("school", "Education", Icons.Filled.School),
-            CustomFolderIconOption("health", "Health", Icons.Filled.LocalHospital),
-            CustomFolderIconOption("folder", "Folder", Icons.Filled.Folder),
-            CustomFolderIconOption("label", "Tag", Icons.AutoMirrored.Filled.Label),
+            CustomFolderIconOption("work", R.string.custom_folder_icon_work, Icons.Filled.Work),
+            CustomFolderIconOption("home", R.string.custom_folder_icon_home, Icons.Filled.Home),
+            CustomFolderIconOption("finance", R.string.custom_folder_icon_finance, Icons.Filled.AccountBalanceWallet),
+            CustomFolderIconOption("receipt", R.string.custom_folder_icon_receipt, Icons.AutoMirrored.Filled.ReceiptLong),
+            CustomFolderIconOption("shopping", R.string.custom_folder_icon_shopping, Icons.Filled.ShoppingBag),
+            CustomFolderIconOption("travel", R.string.custom_folder_icon_travel, Icons.Filled.Flight),
+            CustomFolderIconOption("star", R.string.custom_folder_icon_star, Icons.Filled.Star),
+            CustomFolderIconOption("favorite", R.string.custom_folder_icon_favorite, Icons.Filled.Favorite),
+            CustomFolderIconOption("school", R.string.custom_folder_icon_school, Icons.Filled.School),
+            CustomFolderIconOption("health", R.string.custom_folder_icon_health, Icons.Filled.LocalHospital),
+            CustomFolderIconOption("folder", R.string.custom_folder_icon_folder, Icons.Filled.Folder),
+            CustomFolderIconOption("label", R.string.custom_folder_icon_label, Icons.AutoMirrored.Filled.Label),
         )
 
     val accentOptions: List<CustomFolderAccentOption> =
         listOf(
             CustomFolderAccentOption(
                 key = "teal",
-                label = "Teal",
+                labelRes = R.string.custom_folder_accent_teal,
                 lightSelectedContainer = Color(0xFFCCE8E7),
                 lightSelectedContent = Color(0xFF004D4D),
                 lightIndicator = Color(0xFF005A5A),
@@ -87,7 +89,7 @@ object CustomFolderPalette {
             ),
             CustomFolderAccentOption(
                 key = "blue",
-                label = "Blue",
+                labelRes = R.string.custom_folder_accent_blue,
                 lightSelectedContainer = Color(0xFFD3E3FD),
                 lightSelectedContent = Color(0xFF0B3D91),
                 lightIndicator = Color(0xFF1A56C4),
@@ -97,7 +99,7 @@ object CustomFolderPalette {
             ),
             CustomFolderAccentOption(
                 key = "indigo",
-                label = "Indigo",
+                labelRes = R.string.custom_folder_accent_indigo,
                 lightSelectedContainer = Color(0xFFDFE0FF),
                 lightSelectedContent = Color(0xFF282C8A),
                 lightIndicator = Color(0xFF3F45B5),
@@ -107,7 +109,7 @@ object CustomFolderPalette {
             ),
             CustomFolderAccentOption(
                 key = "purple",
-                label = "Purple",
+                labelRes = R.string.custom_folder_accent_purple,
                 lightSelectedContainer = Color(0xFFF0DBFF),
                 lightSelectedContent = Color(0xFF541B7A),
                 lightIndicator = Color(0xFF6E2C9B),
@@ -117,7 +119,7 @@ object CustomFolderPalette {
             ),
             CustomFolderAccentOption(
                 key = "rose",
-                label = "Rose",
+                labelRes = R.string.custom_folder_accent_rose,
                 lightSelectedContainer = Color(0xFFFFD9E2),
                 lightSelectedContent = Color(0xFF7C1437),
                 lightIndicator = Color(0xFF9E1F47),
@@ -127,7 +129,7 @@ object CustomFolderPalette {
             ),
             CustomFolderAccentOption(
                 key = "amber",
-                label = "Amber",
+                labelRes = R.string.custom_folder_accent_amber,
                 lightSelectedContainer = Color(0xFFFFECB3),
                 lightSelectedContent = Color(0xFF5C3D00),
                 lightIndicator = Color(0xFF7A5200),
@@ -137,7 +139,7 @@ object CustomFolderPalette {
             ),
             CustomFolderAccentOption(
                 key = "green",
-                label = "Green",
+                labelRes = R.string.custom_folder_accent_green,
                 lightSelectedContainer = Color(0xFFCBEED4),
                 lightSelectedContent = Color(0xFF124D25),
                 lightIndicator = Color(0xFF1B6633),
@@ -147,7 +149,7 @@ object CustomFolderPalette {
             ),
             CustomFolderAccentOption(
                 key = "slate",
-                label = "Slate",
+                labelRes = R.string.custom_folder_accent_slate,
                 lightSelectedContainer = Color(0xFFDDE3EA),
                 lightSelectedContent = Color(0xFF263544),
                 lightIndicator = Color(0xFF3B4D5E),

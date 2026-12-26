@@ -174,6 +174,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -5250,10 +5251,23 @@ fun InboxHomeScreen(
         }
     }
 
+    val effectiveCustomFolderOptions =
+        remember(effectiveCustomFolders, customFolderStyles) {
+            effectiveCustomFolders.map { folderName ->
+                val style = CustomFolderPalette.normalizeKey(folderName)?.let { customFolderStyles[it] }
+                CustomFolderPresentation(
+                    displayName = folderName,
+                    iconKey = style?.iconKey,
+                    accentColorKey = style?.accentColorKey,
+                )
+            }
+        }
+
     if (moveToSheetThreads.isNotEmpty()) {
         InboxMoveToBottomSheet(
             targetThreads = moveToSheetThreads,
             customFolders = effectiveCustomFolders,
+            customFolderOptions = effectiveCustomFolderOptions,
             onDismiss = { moveToSheetThreads = emptyList() },
             onConfirmMove = { destination, scope ->
                 val targets = moveToSheetThreads

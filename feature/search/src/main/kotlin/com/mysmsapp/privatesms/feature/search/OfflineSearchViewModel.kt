@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -76,6 +77,7 @@ data class OfflineSearchUiState(
     val isSearchHistoryEnabled: Boolean = true,
     val savedSearches: List<SavedSearchPreset> = emptyList(),
     val availableCustomFolders: List<String> = emptyList(),
+    val availableCustomFolderOptions: List<CustomFolderPresentation> = emptyList(),
     val isDualSimAvailable: Boolean = true,
     val isContactsPermissionGranted: Boolean = false,
     val isContactsPermissionPermanentlyDenied: Boolean = false,
@@ -185,9 +187,20 @@ class OfflineSearchViewModel(
         customFolderDao?.let { folderDao ->
             viewModelScope.launch {
                 folderDao.observeAllFolders().collect { folders ->
+                    val folderOptions =
+                        folders
+                            .filter { it.displayName.isNotBlank() }
+                            .map {
+                                CustomFolderPresentation(
+                                    displayName = it.displayName,
+                                    iconKey = it.iconKey,
+                                    accentColorKey = it.accentColorKey,
+                                )
+                            }
                     _uiState.update { state ->
                         state.copy(
-                            availableCustomFolders = folders.map { it.displayName }.filter { it.isNotBlank() },
+                            availableCustomFolders = folderOptions.map { it.displayName },
+                            availableCustomFolderOptions = folderOptions,
                         )
                     }
                 }

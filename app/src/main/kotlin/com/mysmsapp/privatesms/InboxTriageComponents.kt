@@ -82,8 +82,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderOptionChip
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.resolveCustomFolderPresentations
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
@@ -608,6 +611,7 @@ internal fun InboxMoveToBottomSheet(
     onDismiss: () -> Unit,
     onConfirmMove: (destination: SmsCategory, scope: RuleScope) -> Unit,
     customFolders: List<String> = emptyList(),
+    customFolderOptions: List<CustomFolderPresentation> = emptyList(),
     onConfirmMoveToCustomFolder: ((destination: SmsCategory, scope: RuleScope, customFolderName: String?) -> Unit)? = null,
 ) {
     if (targetThreads.isEmpty()) return
@@ -620,12 +624,11 @@ internal fun InboxMoveToBottomSheet(
             }
         }
     val normalizedCustomFolders =
-        remember(customFolders) {
-            val seen = LinkedHashSet<String>()
-            customFolders.mapNotNull { raw ->
-                val trimmed = raw.trim()
-                if (trimmed.isNotEmpty() && seen.add(trimmed.lowercase())) trimmed else null
-            }
+        remember(customFolderOptions, customFolders) {
+            resolveCustomFolderPresentations(
+                styledFolders = customFolderOptions,
+                fallbackNames = customFolders,
+            )
         }
     var selectedCategory by remember(targetThreads) { mutableStateOf(initialCategory) }
     var selectedCustomFolder by remember(targetThreads) { mutableStateOf<String?>(null) }
@@ -703,18 +706,22 @@ internal fun InboxMoveToBottomSheet(
                         modifier = Modifier.testTag(InboxTestTags.moveToCategoryOption(category)),
                     )
                 }
-                normalizedCustomFolders.forEach { folderName ->
+                normalizedCustomFolders.forEach { folder ->
                     val isSelected =
                         selectedCategory == SmsCategory.CUSTOM_FOLDER &&
-                            selectedCustomFolder.equals(folderName, ignoreCase = true)
-                    MoveToDestinationOptionChip(
-                        label = folderName,
-                        isSelected = isSelected,
+                            selectedCustomFolder.equals(folder.displayName, ignoreCase = true)
+                    CustomFolderOptionChip(
+                        folder = folder,
+                        selected = isSelected,
                         onClick = {
                             selectedCategory = SmsCategory.CUSTOM_FOLDER
-                            selectedCustomFolder = folderName
+                            selectedCustomFolder = folder.displayName
                         },
-                        modifier = Modifier.testTag(InboxTestTags.moveToCustomFolderOption(folderName)),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier =
+                            Modifier
+                                .widthIn(min = 88.dp)
+                                .testTag(InboxTestTags.moveToCustomFolderOption(folder.displayName)),
                     )
                 }
             }

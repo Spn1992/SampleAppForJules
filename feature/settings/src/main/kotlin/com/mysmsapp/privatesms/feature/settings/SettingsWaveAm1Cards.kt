@@ -39,6 +39,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderOptionChip
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -553,11 +555,16 @@ private fun RuleDestinationSelector(
             }
             customFolders.forEach { folder ->
                 val isSelected = selectedCustomFolder.equals(folder.displayName, ignoreCase = true)
-                RuleEditorPill(
-                    label = folder.displayName,
-                    isSelected = isSelected,
+                CustomFolderOptionChip(
+                    folder =
+                        CustomFolderPresentation(
+                            displayName = folder.displayName,
+                            iconKey = folder.iconKey,
+                            accentColorKey = folder.accentColorKey,
+                        ),
+                    selected = isSelected,
                     onClick = { onSelectCustomFolder(folder.displayName) },
-                    testTag = "settings_rule_folder_${folder.folderId}",
+                    modifier = Modifier.testTag("settings_rule_folder_${folder.folderId}"),
                 )
             }
         }
