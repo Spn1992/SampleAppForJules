@@ -89,10 +89,6 @@ internal object ReminderCategoryAssistSupport {
     private val BOOKING_CODE_EXTRACT_REGEX =
         Regex("\\bbooking\\s*(?:id|ref|code)?\\s*[:#-]?\\s*([A-Za-z0-9-]{4,20})\\b", RegexOption.IGNORE_CASE)
 
-    val verifiedCourierUrls: Set<String> = COURIER_PORTALS.mapTo(linkedSetOf()) { it.url }
-
-    val verifiedEventUrls: Set<String> = EVENT_PORTALS.mapTo(linkedSetOf()) { it.url }
-
     fun resolveEffectiveReminderType(reminder: ReminderEntity): ReminderType {
         val storedType = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
         return resolveEffectiveReminderType(storedType, reminder.title, reminder.providerName, reminder.referenceCode)

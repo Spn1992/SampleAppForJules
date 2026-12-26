@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.database.buildMmsDomainEnvelope
+import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -29,6 +30,7 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.model.VaultTrashTransition
+import com.mysmsapp.privatesms.core.security.AttachmentCryptoException
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.security.toHexLower
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -176,6 +179,14 @@ class VaultTrashStateMachine(
     private val perMessageMutexes = HashMap<Long, RefCountedMutex>()
 
     internal fun activePerMessageLockCount(): Int = synchronized(perMessageMutexes) { perMessageMutexes.size }
+
+    /**
+     * Opens a read-only Tink `StreamingAead` decrypting [InputStream] over a vaulted attachment
+     * strictly for in-memory previewing without mutating rows or writing plaintext to disk.
+     */
+    @Throws(AttachmentCryptoException::class)
+    fun openEncryptedAttachmentInputStream(metadata: EncryptedAttachmentMetadata): InputStream =
+        attachmentCrypto.openDecryptingInputStream(metadata)
 
     @Volatile
     internal var onInventoryProjectionBuild: (() -> Unit)? = null
