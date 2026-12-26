@@ -867,6 +867,19 @@ private fun VaultDestinationContent(
                         withContext(Dispatchers.Main.immediate) { content }
                     }
                 },
+                onDecodeVaultImage = { metadata, maxDimensionPx ->
+                    if (!authSessionManager.isUnlocked.value) {
+                        null
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            decodeEncryptedVaultImage(
+                                openDecryptingStream = stateMachine::openEncryptedAttachmentInputStream,
+                                metadata = metadata,
+                                maxDimensionPx = maxDimensionPx,
+                            )
+                        }
+                    }
+                },
                 onUserInteraction = { authSessionManager.onVaultUserInteraction() },
                 isPinConfigured = authUi.isPinConfigured,
                 isDecoyPinConfigured = authUi.isDecoyPinConfigured,

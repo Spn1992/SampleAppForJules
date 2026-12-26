@@ -1,0 +1,676 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w411dp-h891dp-xxhdpi")
+class PrivateVaultReaderCopyAndPhotoPreviewTest {
+    private val tempFolder = TemporaryFolder()
+    private lateinit var db: PrivateSmsDatabase
+
+    private val databaseRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                db =
+                    Room
+                        .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                        .allowMainThreadQueries()
+                        .setQueryExecutor(Runnable::run)
+                        .setTransactionExecutor(Runnable::run)
+                        .build()
+            }
+
+            override fun after() {
+                db.close()
+            }
+        }
+
+    val composeRule = createComposeRule()
+
+    @get:Rule
+    val ruleChain: RuleChain =
+        RuleChain
+            .outerRule(tempFolder)
+            .around(databaseRule)
+            .around(composeRule)
+
+    private val mmsVaultItem =
+        MessageMetaRecord(
+            messageMetaId = 901L,
+            threadId = 42L,
+            address = "+15550009001",
+            protocol = MessageProtocol.MMS,
+            providerMessageId = null,
+            storageState = MessageStorageState.VAULT_OWNED,
+            originBeforeTrash = null,
+            timestampMillis = 1_730_000_000_000L,
+            isRead = true,
+            displayTitle = "Private Contact",
+            previewSummary = "Secret verification code 482910",
+            attachmentCount = 2,
+            mmsPhotoCount = 2,
+            trashedAtMillis = null,
+            purgeEligibleAtMillis = null,
+        )
+
+    @Test
+    @Suppress("LongMethod")
+    fun loadArchivedVaultMessageContent_preservesEncryptedMetadataForBinaryPartsAndNullForTextParts() =
+        runBlocking {
+            val dao = db.vaultTrashDao()
+            val messageMetaId =
+                dao.insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 42L,
+                        address = "+15550009001",
+                        protocol = MessageProtocol.MMS,
+                        providerMessageId = null,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        originBeforeTrash = null,
+                        timestampMillis = 1_730_000_000_000L,
+                        isRead = true,
+                        displayTitle = "Private Contact",
+                        previewSummary = "Fallback preview",
+                        attachmentCount = 3,
+                        mmsPhotoCount = 1,
+                        trashedAtMillis = null,
+                        purgeEligibleAtMillis = null,
+                        createdAtMillis = 1_730_000_000_000L,
+                        updatedAtMillis = 1_730_000_000_000L,
+                    ),
+                )
+            dao.upsertArchivedMmsPdu(
+                ArchivedMmsPduEntity(
+                    messageMetaId = messageMetaId,
+                    originalPduId = 10L,
+                    originalThreadId = 42L,
+                    msgBox = 1,
+                    dateSeconds = 1_730_000_000L,
+                    dateSentSeconds = 0L,
+                    read = true,
+                    seen = true,
+                    messageIdHeader = null,
+                    subject = "Vaulted Docs",
+                    subjectCharset = 106,
+                    contentType = "application/vnd.wap.multipart.related",
+                    contentLocation = null,
+                    expiry = null,
+                    messageClass = null,
+                    pduMessageType = 132,
+                    mmsVersion = 18,
+                    messageSize = 4096L,
+                    priority = 129,
+                    readReport = null,
+                    reportAllowed = null,
+                    responseStatus = null,
+                    status = null,
+                    transactionId = null,
+                    retrieveStatus = null,
+                    retrieveText = null,
+                    retrieveTextCharset = null,
+                    readStatus = null,
+                    contentClass = null,
+                    responseText = null,
+                    deliveryTime = null,
+                    deliveryReport = null,
+                    locked = false,
+                    subId = -1,
+                    textOnly = false,
+                    creator = null,
+                ),
+            )
+            dao.insertArchivedMmsAddrs(
+                listOf(
+                    ArchivedMmsAddrEntity(
+                        messageMetaId = messageMetaId,
+                        seqOrder = 0,
+                        address = "+15550009001",
+                        addrType = 137,
+                        charset = 106,
+                    ),
+                ),
+            )
+            dao.insertArchivedMmsParts(
+                listOf(
+                    // Inline text/plain part -> folded into bodyText, not attachments
+                    ArchivedMmsPartEntity(
+                        messageMetaId = messageMetaId,
+                        seqOrder = 0,
+                        seq = 0,
+                        contentType = "text/plain",
+                        name = null,
+                        charset = 106,
+                        contentDisposition = null,
+                        fileName = null,
+                        contentId = null,
+                        contentLocation = null,
+                        contentTransferEncoding = null,
+                        textContent = "Private note body",
+                        originalPartId = 1L,
+                        encryptedFileRelativePath = null,
+                        plaintextSha256 = null,
+                        ciphertextSha256 = null,
+                        plaintextByteSize = null,
+                        associatedData = null,
+                    ),
+                    // Text part with encrypted columns -> encryptedAttachment must remain null
+                    ArchivedMmsPartEntity(
+                        messageMetaId = messageMetaId,
+                        seqOrder = 1,
+                        seq = 1,
+                        contentType = "text/html",
+                        name = "note.html",
+                        charset = 106,
+                        contentDisposition = null,
+                        fileName = "note.html",
+                        contentId = null,
+                        contentLocation = null,
+                        contentTransferEncoding = null,
+                        textContent = "<p>Note</p>",
+                        originalPartId = 2L,
+                        encryptedFileRelativePath = "vault_attachments/note.tink",
+                        plaintextSha256 = "aaaa",
+                        ciphertextSha256 = "bbbb",
+                        plaintextByteSize = 128L,
+                        associatedData = "aad:text",
+                    ),
+                    // Binary image part -> preserves full EncryptedAttachmentMetadata
+                    ArchivedMmsPartEntity(
+                        messageMetaId = messageMetaId,
+                        seqOrder = 2,
+                        seq = 2,
+                        contentType = "image/png",
+                        name = "passport.png",
+                        charset = null,
+                        contentDisposition = null,
+                        fileName = "passport.png",
+                        contentId = null,
+                        contentLocation = null,
+                        contentTransferEncoding = null,
+                        textContent = null,
+                        originalPartId = 3L,
+                        encryptedFileRelativePath = "vault_attachments/passport.tink",
+                        plaintextSha256 = "1111",
+                        ciphertextSha256 = "2222",
+                        plaintextByteSize = 1024L,
+                        associatedData = "aad:passport",
+                    ),
+                    // Binary PDF part -> preserves full EncryptedAttachmentMetadata
+                    ArchivedMmsPartEntity(
+                        messageMetaId = messageMetaId,
+                        seqOrder = 3,
+                        seq = 3,
+                        contentType = "application/pdf",
+                        name = "statement.pdf",
+                        charset = null,
+                        contentDisposition = null,
+                        fileName = "statement.pdf",
+                        contentId = null,
+                        contentLocation = null,
+                        contentTransferEncoding = null,
+                        textContent = null,
+                        originalPartId = 4L,
+                        encryptedFileRelativePath = "vault_attachments/statement.tink",
+                        plaintextSha256 = "3333",
+                        ciphertextSha256 = "4444",
+                        plaintextByteSize = 2048L,
+                        associatedData = "aad:statement",
+                    ),
+                ),
+            )
+
+            val loaded =
+                loadArchivedVaultMessageContent(
+                    dao = dao,
+                    item = mmsVaultItem.copy(messageMetaId = messageMetaId),
+                )
+
+            assertEquals("Vaulted Docs", loaded.subject)
+            assertEquals("Private note body", loaded.bodyText)
+            assertEquals(3, loaded.attachments.size)
+
+            val htmlAttachment = loaded.attachments[0]
+            assertEquals("text/html", htmlAttachment.mimeType)
+            assertNull(htmlAttachment.encryptedAttachment)
+            assertFalse(htmlAttachment.isPreviewableImage)
+
+            val imageAttachment = loaded.attachments[1]
+            assertEquals("image/png", imageAttachment.mimeType)
+            assertEquals(
+                EncryptedAttachmentMetadata(
+                    relativeFilePath = "vault_attachments/passport.tink",
+                    plaintextSha256 = "1111",
+                    ciphertextSha256 = "2222",
+                    plaintextByteSize = 1024L,
+                    associatedData = "aad:passport",
+                ),
+                imageAttachment.encryptedAttachment,
+            )
+            assertTrue(imageAttachment.isPreviewableImage)
+
+            val pdfAttachment = loaded.attachments[2]
+            assertEquals("application/pdf", pdfAttachment.mimeType)
+            assertNotNull(pdfAttachment.encryptedAttachment)
+            assertEquals("vault_attachments/statement.tink", pdfAttachment.encryptedAttachment?.relativeFilePath)
+            assertFalse(pdfAttachment.isPreviewableImage)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun privateVaultMessageReaderSheet_exposesSelectionContainerAndSensitiveCopyTextAction() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        var interactionCount = 0
+
+        val content =
+            VaultArchivedMessageContent(
+                meta = mmsVaultItem,
+                senderAddress = mmsVaultItem.address,
+                timestampMillis = mmsVaultItem.timestampMillis,
+                subject = "Bank OTP",
+                bodyText = "Use code 482910 to approve transfer",
+                attachments =
+                    listOf(
+                        VaultAttachmentMetadata(
+                            displayName = "receipt.pdf",
+                            mimeType = "application/pdf",
+                            byteSize = 2048L,
+                        ),
+                    ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultMessageReaderSheet(
+                    item = mmsVaultItem,
+                    content = content,
+                    isLoading = false,
+                    onDismiss = {},
+                    onUnvault = {},
+                    onMoveToTrash = {},
+                    onUserInteraction = { interactionCount++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_reader_selection_container").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_reader_subject").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_reader_body").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_reader_attachment_notice_0").assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag("vault_reader_copy_btn")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        val clip = clipboard.primaryClip
+        assertNotNull(clip)
+        assertEquals(
+            "Bank OTP\n\nUse code 482910 to approve transfer",
+            clip?.getItemAt(0)?.text?.toString(),
+        )
+        assertTrue(
+            "Copied vault text must carry EXTRA_IS_SENSITIVE on API 33+",
+            clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true,
+        )
+        assertEquals(1, interactionCount)
+
+        composeRule
+            .onNodeWithTag("vault_reader_copy_feedback")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun decodeEncryptedVaultImage_decryptsInMemoryWithBoundedSamplingAndZeroPlaintextFiles() {
+        val filesRoot = tempFolder.newFolder("vault_crypto_files")
+        val cacheRoot = tempFolder.newFolder("vault_crypto_cache")
+        val crypto = TinkStreamingAttachmentCrypto(filesRoot, EphemeralAesGcmKeyWrapper())
+
+        val pngBytes = createPngBytes(width = 640, height = 480, color = Color.BLUE)
+        val metadata =
+            crypto.encryptAndVerifyAttachment(
+                plaintextSource = ByteArrayInputStream(pngBytes),
+                associatedData = "vault:msg:901:part:0",
+                attachmentFileStem = "photo_large",
+            )
+
+        val filesBefore =
+            filesRoot
+                .walkTopDown()
+                .filter { it.isFile }
+                .map { it.relativeTo(filesRoot).path }
+                .toSet()
+        val cacheBefore = cacheRoot.walkTopDown().filter { it.isFile }.toList()
+
+        val decoded =
+            decodeEncryptedVaultImage(
+                attachmentCrypto = crypto,
+                metadata = metadata,
+                maxDimensionPx = 200,
+            )
+
+        assertNotNull(decoded)
+        assertTrue("Expected downsampled width <= 320, got ${decoded!!.bitmap.width}", decoded.bitmap.width <= 320)
+        assertTrue("Expected downsampled height <= 240, got ${decoded.bitmap.height}", decoded.bitmap.height <= 240)
+        decoded.release()
+        assertTrue(decoded.bitmap.isRecycled)
+
+        val filesAfter =
+            filesRoot
+                .walkTopDown()
+                .filter { it.isFile }
+                .map { it.relativeTo(filesRoot).path }
+                .toSet()
+        val cacheAfter = cacheRoot.walkTopDown().filter { it.isFile }.toList()
+        assertEquals("No plaintext or temporary files may be written to filesDir", filesBefore, filesAfter)
+        assertEquals("No plaintext or temporary files may be written to cacheDir", cacheBefore, cacheAfter)
+        assertEquals(2, computeVaultPowerOfTwoSampleSize(rawWidth = 4000, rawHeight = 3000, maxDimensionPx = 1500))
+        assertEquals(4, computeVaultPowerOfTwoSampleSize(rawWidth = 8000, rawHeight = 6000, maxDimensionPx = 1500))
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun privateVaultManagementScreen_tappingEncryptedImageDecryptsInMemorySupportsZoomPagingAndClearsOnLock() {
+        val filesRoot = tempFolder.newFolder("vault_ui_crypto")
+        val crypto = TinkStreamingAttachmentCrypto(filesRoot, EphemeralAesGcmKeyWrapper())
+
+        val photo1Meta =
+            crypto.encryptAndVerifyAttachment(
+                plaintextSource = ByteArrayInputStream(createPngBytes(120, 90, Color.RED)),
+                associatedData = "vault:msg:901:part:1",
+                attachmentFileStem = "vault_photo_1",
+            )
+        val photo2Meta =
+            crypto.encryptAndVerifyAttachment(
+                plaintextSource = ByteArrayInputStream(createPngBytes(120, 90, Color.GREEN)),
+                associatedData = "vault:msg:901:part:2",
+                attachmentFileStem = "vault_photo_2",
+            )
+        val filesBefore =
+            filesRoot
+                .walkTopDown()
+                .filter { it.isFile }
+                .map { it.relativeTo(filesRoot).path }
+                .toSet()
+
+        val decodedBitmaps = mutableListOf<DecodedVaultBitmap>()
+        var unlocked by mutableStateOf(true)
+        var interactionCount = 0
+
+        val content =
+            VaultArchivedMessageContent(
+                meta = mmsVaultItem,
+                senderAddress = mmsVaultItem.address,
+                timestampMillis = mmsVaultItem.timestampMillis,
+                subject = "Vacation Photos",
+                bodyText = "Two encrypted photos",
+                attachments =
+                    listOf(
+                        VaultAttachmentMetadata(
+                            displayName = "beach.png",
+                            mimeType = "image/png",
+                            byteSize = photo1Meta.plaintextByteSize,
+                            encryptedAttachment = photo1Meta,
+                        ),
+                        VaultAttachmentMetadata(
+                            displayName = "sunset.png",
+                            mimeType = "image/png",
+                            byteSize = photo2Meta.plaintextByteSize,
+                            encryptedAttachment = photo2Meta,
+                        ),
+                    ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = unlocked,
+                    vaultMessages = listOf(mmsVaultItem),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    onLoadReaderContent = { content },
+                    onDecodeVaultImage = { metadata, maxDim ->
+                        decodeEncryptedVaultImage(crypto, metadata, maxDim)?.also { decodedBitmaps.add(it) }
+                    },
+                    onUserInteraction = { interactionCount++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open reader sheet
+        composeRule.onNodeWithTag("vault_item_901").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_reader_sheet").assertIsDisplayed()
+
+        // Verify 48dp minimum touch target on interactive image attachment row and tap to open lightbox
+        val interactionsBeforeOpen = interactionCount
+        composeRule
+            .onNodeWithTag("vault_reader_attachment_0")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_photo_lightbox_image").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+
+        assertTrue("Opening photo preview must reset vault inactivity timer", interactionCount > interactionsBeforeOpen)
+        composeRule.onNodeWithTag("vault_photo_lightbox_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("mms_photo_viewer_save").assertDoesNotExist()
+        composeRule.onNodeWithTag("mms_photo_viewer_share").assertDoesNotExist()
+        composeRule.onNodeWithText("Save", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Share", substring = true, ignoreCase = true).assertDoesNotExist()
+
+        // Verify polite live-region page counter and Next/Prev paging
+        composeRule
+            .onNodeWithTag("vault_photo_lightbox_counter")
+            .assertIsDisplayed()
+            .assertTextEquals("1 / 2")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule.onNodeWithTag("vault_photo_lightbox_prev").assertIsNotEnabled()
+        composeRule.onNodeWithTag("vault_photo_lightbox_next").assertIsEnabled()
+
+        val interactionsBeforePage = interactionCount
+        composeRule.onNodeWithTag("vault_photo_lightbox_next").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("2 / 2")
+        assertTrue("Paging must reset vault inactivity timer", interactionCount > interactionsBeforePage)
+
+        composeRule.onNodeWithTag("vault_photo_lightbox_prev").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("1 / 2")
+
+        // Verify zoom button and double-tap zoom + inactivity reset
+        val interactionsBeforeZoom = interactionCount
+        composeRule.onNodeWithTag("vault_photo_lightbox_zoom_in").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("150%")
+        composeRule.onNodeWithTag("vault_photo_lightbox_pan_left").assertIsDisplayed()
+        assertTrue("Zooming must reset vault inactivity timer", interactionCount > interactionsBeforeZoom)
+
+        composeRule.onNodeWithTag("vault_photo_lightbox_zoom_reset").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("100%")
+
+        composeRule.onNodeWithTag("vault_photo_lightbox_image").performTouchInput { doubleClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("250%")
+
+        // Verify zero plaintext files written during entire preview session
+        val filesAfter =
+            filesRoot
+                .walkTopDown()
+                .filter { it.isFile }
+                .map { it.relativeTo(filesRoot).path }
+                .toSet()
+        assertEquals(filesBefore, filesAfter)
+        assertTrue(decodedBitmaps.isNotEmpty())
+        assertTrue(decodedBitmaps.any { !it.bitmap.isRecycled })
+
+        // Lock vault -> lightbox and reader immediately dismiss, and all decoded bitmaps are released
+        unlocked = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_photo_lightbox_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_reader_sheet").assertDoesNotExist()
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").assertIsDisplayed()
+        assertTrue(
+            "Locking the vault must release all held decoded bitmaps",
+            decodedBitmaps.all { it.bitmap.isRecycled },
+        )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun privateVaultPhotoLightbox_missingOrCorruptedTinkFileShowsAccessibleErrorPlaceholder() {
+        val filesRoot = tempFolder.newFolder("vault_corrupt_crypto")
+        val crypto = TinkStreamingAttachmentCrypto(filesRoot, EphemeralAesGcmKeyWrapper())
+
+        val validMeta =
+            crypto.encryptAndVerifyAttachment(
+                plaintextSource = ByteArrayInputStream(createPngBytes(64, 64, Color.YELLOW)),
+                associatedData = "vault:msg:901:part:corrupt",
+                attachmentFileStem = "corrupted_photo",
+            )
+        // Corrupt the ciphertext bytes on disk
+        File(filesRoot, validMeta.relativeFilePath).writeBytes(byteArrayOf(0x01, 0x02, 0x03, 0x04))
+
+        val missingMeta =
+            EncryptedAttachmentMetadata(
+                relativeFilePath = "vault_attachments/does_not_exist.tink",
+                plaintextSha256 = "0000",
+                ciphertextSha256 = "1111",
+                plaintextByteSize = 512L,
+                associatedData = "vault:msg:901:part:missing",
+            )
+
+        val photos =
+            listOf(
+                VaultAttachmentMetadata(
+                    displayName = "corrupted.png",
+                    mimeType = "image/png",
+                    byteSize = validMeta.plaintextByteSize,
+                    encryptedAttachment = validMeta,
+                ),
+                VaultAttachmentMetadata(
+                    displayName = "missing.png",
+                    mimeType = "image/png",
+                    byteSize = missingMeta.plaintextByteSize,
+                    encryptedAttachment = missingMeta,
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultPhotoLightboxDialog(
+                    photos = photos,
+                    initialIndex = 0,
+                    onDecodeVaultImage = { metadata, maxDim ->
+                        decodeEncryptedVaultImage(crypto, metadata, maxDim)
+                    },
+                    onUserInteraction = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_photo_lightbox_error").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+        composeRule.onNodeWithTag("vault_photo_lightbox_image").assertDoesNotExist()
+
+        // Navigate to missing file -> also shows accessible error placeholder without crashing
+        composeRule.onNodeWithTag("vault_photo_lightbox_next").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("2 / 2")
+                composeRule.onNodeWithTag("vault_photo_lightbox_error").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun createPngBytes(
+        width: Int,
+        height: Int,
+        color: Int,
+    ): ByteArray {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(color)
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bitmap.recycle()
+        return out.toByteArray()
+    }
+}
