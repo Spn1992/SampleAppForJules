@@ -4,6 +4,8 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -35,6 +37,8 @@ class CustomQuickRepliesStore
     constructor(
         private val appMetadataDao: AppMetadataDao,
     ) {
+        private val mutationMutex = Mutex()
+
         fun observeTemplates(): Flow<List<String>> =
             appMetadataDao
                 .observeByKey(KEY_CUSTOM_QUICK_REPLIES)
@@ -48,56 +52,61 @@ class CustomQuickRepliesStore
         suspend fun addTemplate(
             rawText: String,
             nowMillis: Long = System.currentTimeMillis(),
-        ): CustomQuickReplyMutationResult {
-            val current = getTemplates()
-            val result = validateAndAdd(current = current, rawText = rawText)
-            if (result.isSuccess) {
-                persistTemplates(result.templates, nowMillis)
+        ): CustomQuickReplyMutationResult =
+            mutationMutex.withLock {
+                val current = getTemplates()
+                val result = validateAndAdd(current = current, rawText = rawText)
+                if (result.isSuccess) {
+                    persistTemplates(result.templates, nowMillis)
+                }
+                result
             }
-            return result
-        }
 
         suspend fun updateTemplate(
             index: Int,
             rawText: String,
             nowMillis: Long = System.currentTimeMillis(),
-        ): CustomQuickReplyMutationResult {
-            val current = getTemplates()
-            val result = validateAndUpdate(current = current, index = index, rawText = rawText)
-            if (result.isSuccess) {
-                persistTemplates(result.templates, nowMillis)
+        ): CustomQuickReplyMutationResult =
+            mutationMutex.withLock {
+                val current = getTemplates()
+                val result = validateAndUpdate(current = current, index = index, rawText = rawText)
+                if (result.isSuccess) {
+                    persistTemplates(result.templates, nowMillis)
+                }
+                result
             }
-            return result
-        }
 
         suspend fun deleteTemplate(
             index: Int,
             nowMillis: Long = System.currentTimeMillis(),
-        ): List<String> {
-            val current = getTemplates()
-            if (index !in current.indices) return current
-            val updated = current.filterIndexed { i, _ -> i != index }
-            persistTemplates(updated, nowMillis)
-            return updated
-        }
+        ): List<String> =
+            mutationMutex.withLock {
+                val current = getTemplates()
+                if (index !in current.indices) return@withLock current
+                val updated = current.filterIndexed { i, _ -> i != index }
+                persistTemplates(updated, nowMillis)
+                updated
+            }
 
         suspend fun reorderTemplate(
             fromIndex: Int,
             toIndex: Int,
             nowMillis: Long = System.currentTimeMillis(),
-        ): CustomQuickReplyMutationResult {
-            val current = getTemplates()
-            val result = validateAndReorder(current = current, fromIndex = fromIndex, toIndex = toIndex)
-            if (result.isSuccess && fromIndex != toIndex) {
-                persistTemplates(result.templates, nowMillis)
+        ): CustomQuickReplyMutationResult =
+            mutationMutex.withLock {
+                val current = getTemplates()
+                val result = validateAndReorder(current = current, fromIndex = fromIndex, toIndex = toIndex)
+                if (result.isSuccess && fromIndex != toIndex) {
+                    persistTemplates(result.templates, nowMillis)
+                }
+                result
             }
-            return result
-        }
 
-        suspend fun resetToDefaults(): List<String> {
-            appMetadataDao.deleteByKey(KEY_CUSTOM_QUICK_REPLIES)
-            return QuickReplyDefaults.DEFAULT_TEMPLATES
-        }
+        suspend fun resetToDefaults(): List<String> =
+            mutationMutex.withLock {
+                appMetadataDao.deleteByKey(KEY_CUSTOM_QUICK_REPLIES)
+                QuickReplyDefaults.DEFAULT_TEMPLATES
+            }
 
         private suspend fun persistTemplates(
             templates: List<String>,

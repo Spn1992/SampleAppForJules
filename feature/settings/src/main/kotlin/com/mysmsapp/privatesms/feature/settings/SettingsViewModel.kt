@@ -76,11 +76,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -818,9 +820,12 @@ class SettingsViewModel private constructor(
         }
         if (customQuickRepliesStore != null) {
             viewModelScope.launch {
-                customQuickRepliesStore.observeTemplates().collect { templates ->
-                    _uiState.update { it.copy(quickReplyTemplates = templates) }
-                }
+                customQuickRepliesStore
+                    .observeTemplates()
+                    .flowOn(ioDispatcher)
+                    .collect { templates ->
+                        _uiState.update { it.copy(quickReplyTemplates = templates) }
+                    }
             }
         }
         if (inboxPreferencesStore != null) {
@@ -2887,7 +2892,7 @@ class SettingsViewModel private constructor(
     fun onAddQuickReply(rawText: String) {
         applyQuickReplyMutation(successMessageRes = R.string.settings_status_quick_reply_added) {
             if (customQuickRepliesStore != null) {
-                customQuickRepliesStore.addTemplate(rawText)
+                withContext(ioDispatcher) { customQuickRepliesStore.addTemplate(rawText) }
             } else {
                 CustomQuickRepliesStore.validateAndAdd(_uiState.value.quickReplyTemplates, rawText)
             }
@@ -2900,7 +2905,7 @@ class SettingsViewModel private constructor(
     ) {
         applyQuickReplyMutation(successMessageRes = R.string.settings_status_quick_reply_updated) {
             if (customQuickRepliesStore != null) {
-                customQuickRepliesStore.updateTemplate(index = index, rawText = newText)
+                withContext(ioDispatcher) { customQuickRepliesStore.updateTemplate(index = index, rawText = newText) }
             } else {
                 CustomQuickRepliesStore.validateAndUpdate(_uiState.value.quickReplyTemplates, index, newText)
             }
@@ -2945,7 +2950,7 @@ class SettingsViewModel private constructor(
         viewModelScope.launch {
             val updated =
                 if (customQuickRepliesStore != null) {
-                    customQuickRepliesStore.deleteTemplate(index)
+                    withContext(ioDispatcher) { customQuickRepliesStore.deleteTemplate(index) }
                 } else {
                     _uiState.value.quickReplyTemplates.filterIndexed { i, _ -> i != index }
                 }
@@ -2965,7 +2970,9 @@ class SettingsViewModel private constructor(
         viewModelScope.launch {
             val result =
                 if (customQuickRepliesStore != null) {
-                    customQuickRepliesStore.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
+                    withContext(ioDispatcher) {
+                        customQuickRepliesStore.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
+                    }
                 } else {
                     CustomQuickRepliesStore.validateAndReorder(
                         _uiState.value.quickReplyTemplates,
@@ -2982,7 +2989,11 @@ class SettingsViewModel private constructor(
     fun onResetQuickRepliesToDefaults() {
         viewModelScope.launch {
             val defaults =
-                customQuickRepliesStore?.resetToDefaults() ?: QuickReplyDefaults.DEFAULT_TEMPLATES
+                if (customQuickRepliesStore != null) {
+                    withContext(ioDispatcher) { customQuickRepliesStore.resetToDefaults() }
+                } else {
+                    QuickReplyDefaults.DEFAULT_TEMPLATES
+                }
             _uiState.update {
                 it.copy(
                     quickReplyTemplates = defaults,
