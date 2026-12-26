@@ -67,101 +67,61 @@ internal fun CreateCustomFolderDialog(
     onDismiss: () -> Unit,
     onCreate: (String) -> Unit,
     onCreateWithStyle: ((name: String, iconKey: String?, accentColorKey: String?) -> Unit)? = null,
+    isSaving: Boolean = false,
+    errorMessage: String? = null,
+    onClearError: () -> Unit = {},
 ) {
     var input by remember { mutableStateOf("") }
     var selectedIconKey by remember { mutableStateOf<String?>(null) }
     var selectedAccentColorKey by remember { mutableStateOf<String?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
-    var showDiscardConfirm by remember { mutableStateOf(false) }
     val emptyError = stringResource(R.string.settings_smart_sorting_create_folder_empty_error)
     val duplicateError = stringResource(R.string.settings_smart_sorting_create_folder_duplicate_error)
     val hasUnsavedChanges =
         input.isNotEmpty() || selectedIconKey != null || selectedAccentColorKey != null
-    val requestDismiss: () -> Unit = {
-        if (hasUnsavedChanges) {
-            showDiscardConfirm = true
-        } else {
-            onDismiss()
-        }
-    }
 
-    PrivateSmsAlertDialog(
-        onDismissRequest = requestDismiss,
+    CustomFolderEditorDialog(
         title = stringResource(R.string.settings_smart_sorting_create_folder_dialog_title),
-        modifier = Modifier.padding(horizontal = 24.dp),
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        text = {
-            Column(modifier = Modifier.imePadding()) {
-                PrivateSmsLabeledTextField(
-                    value = input,
-                    onValueChange = {
-                        input = it
-                        validationError = null
-                    },
-                    label = stringResource(R.string.settings_smart_sorting_create_folder_input_label),
-                    placeholder = stringResource(R.string.settings_smart_sorting_create_folder_input_placeholder),
-                    errorMessage = validationError,
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(SettingsTestTags.SETTINGS_CREATE_FOLDER_INPUT),
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                CustomFolderAppearancePicker(
-                    selectedIconKey = selectedIconKey,
-                    selectedAccentColorKey = selectedAccentColorKey,
-                    onSelectIconKey = { selectedIconKey = it },
-                    onSelectAccentColorKey = { selectedAccentColorKey = it },
-                )
+        confirmLabel = stringResource(R.string.settings_smart_sorting_create_folder_confirm),
+        inputValue = input,
+        onInputChange = {
+            input = it
+            validationError = null
+            onClearError()
+        },
+        placeholder = stringResource(R.string.settings_smart_sorting_create_folder_input_placeholder),
+        inputTestTag = SettingsTestTags.SETTINGS_CREATE_FOLDER_INPUT,
+        confirmTestTag = SettingsTestTags.SETTINGS_CREATE_FOLDER_CONFIRM_BUTTON,
+        cancelTestTag = SettingsTestTags.SETTINGS_CREATE_FOLDER_CANCEL_BUTTON,
+        discardDialogTestTag = SettingsTestTags.SETTINGS_CREATE_FOLDER_DISCARD_DIALOG,
+        discardConfirmTestTag = SettingsTestTags.SETTINGS_CREATE_FOLDER_DISCARD_CONFIRM_BUTTON,
+        discardKeepTestTag = SettingsTestTags.SETTINGS_CREATE_FOLDER_DISCARD_KEEP_BUTTON,
+        selectedIconKey = selectedIconKey,
+        selectedAccentColorKey = selectedAccentColorKey,
+        onSelectIconKey = {
+            selectedIconKey = it
+            onClearError()
+        },
+        onSelectAccentColorKey = {
+            selectedAccentColorKey = it
+            onClearError()
+        },
+        errorMessage = validationError ?: errorMessage,
+        isSaving = isSaving,
+        hasUnsavedChanges = hasUnsavedChanges,
+        onConfirm = {
+            val trimmed = input.trim()
+            when {
+                trimmed.isEmpty() -> validationError = emptyError
+                customFolders.any { it.displayName.trim().equals(trimmed, ignoreCase = true) } ->
+                    validationError = duplicateError
+                onCreateWithStyle != null ->
+                    onCreateWithStyle(trimmed, selectedIconKey, selectedAccentColorKey)
+                else -> onCreate(trimmed)
             }
         },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val trimmed = input.trim()
-                    when {
-                        trimmed.isEmpty() -> validationError = emptyError
-                        customFolders.any { it.displayName.trim().equals(trimmed, ignoreCase = true) } ->
-                            validationError = duplicateError
-                        onCreateWithStyle != null ->
-                            onCreateWithStyle(trimmed, selectedIconKey, selectedAccentColorKey)
-                        else -> onCreate(trimmed)
-                    }
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsTestTags.SETTINGS_CREATE_FOLDER_CONFIRM_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.settings_smart_sorting_create_folder_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = requestDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsTestTags.SETTINGS_CREATE_FOLDER_CANCEL_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
-            }
-        },
+        onDismiss = onDismiss,
     )
-
-    if (showDiscardConfirm) {
-        RuleEditorDiscardDialog(
-            dialogTestTag = SettingsTestTags.SETTINGS_CREATE_FOLDER_DISCARD_DIALOG,
-            confirmTestTag = SettingsTestTags.SETTINGS_CREATE_FOLDER_DISCARD_CONFIRM_BUTTON,
-            dismissTestTag = SettingsTestTags.SETTINGS_CREATE_FOLDER_DISCARD_KEEP_BUTTON,
-            onConfirmDiscard = {
-                showDiscardConfirm = false
-                onDismiss()
-            },
-            onKeepEditing = { showDiscardConfirm = false },
-        )
-    }
 }
 
 @Composable
@@ -179,6 +139,9 @@ internal fun RenameCustomFolderDialog(
             accentColorKey: String?,
         ) -> Unit
     )? = null,
+    isSaving: Boolean = false,
+    errorMessage: String? = null,
+    onClearError: () -> Unit = {},
 ) {
     val initialIconKey = remember(folder.folderId, folder.iconKey) { CustomFolderPalette.resolveIcon(folder.iconKey)?.key }
     val initialAccentKey =
@@ -189,109 +152,178 @@ internal fun RenameCustomFolderDialog(
     var selectedIconKey by remember(folder.folderId, initialIconKey) { mutableStateOf(initialIconKey) }
     var selectedAccentColorKey by remember(folder.folderId, initialAccentKey) { mutableStateOf(initialAccentKey) }
     var validationError by remember(folder.folderId) { mutableStateOf<String?>(null) }
-    var showDiscardConfirm by remember(folder.folderId) { mutableStateOf(false) }
     val renameEmptyError = stringResource(R.string.settings_smart_sorting_rename_empty_error)
     val duplicateError = stringResource(R.string.settings_smart_sorting_create_folder_duplicate_error)
     val hasUnsavedChanges =
         input != folder.displayName ||
             selectedIconKey != initialIconKey ||
             selectedAccentColorKey != initialAccentKey
+
+    CustomFolderEditorDialog(
+        title = stringResource(R.string.settings_smart_sorting_edit_folder_dialog_title),
+        confirmLabel = stringResource(R.string.settings_smart_sorting_rename_confirm),
+        inputValue = input,
+        onInputChange = {
+            input = it
+            validationError = null
+            onClearError()
+        },
+        placeholder = null,
+        inputTestTag = SettingsTestTags.SETTINGS_RENAME_FOLDER_INPUT,
+        confirmTestTag = SettingsTestTags.SETTINGS_RENAME_FOLDER_CONFIRM_BUTTON,
+        cancelTestTag = SettingsTestTags.SETTINGS_RENAME_FOLDER_CANCEL_BUTTON,
+        discardDialogTestTag = SettingsTestTags.SETTINGS_RENAME_FOLDER_DISCARD_DIALOG,
+        discardConfirmTestTag = SettingsTestTags.SETTINGS_RENAME_FOLDER_DISCARD_CONFIRM_BUTTON,
+        discardKeepTestTag = SettingsTestTags.SETTINGS_RENAME_FOLDER_DISCARD_KEEP_BUTTON,
+        selectedIconKey = selectedIconKey,
+        selectedAccentColorKey = selectedAccentColorKey,
+        onSelectIconKey = {
+            selectedIconKey = it
+            onClearError()
+        },
+        onSelectAccentColorKey = {
+            selectedAccentColorKey = it
+            onClearError()
+        },
+        errorMessage = validationError ?: errorMessage,
+        isSaving = isSaving,
+        hasUnsavedChanges = hasUnsavedChanges,
+        onConfirm = {
+            val trimmed = input.trim()
+            val hasDuplicate =
+                customFolders.any { existing ->
+                    existing.folderId != folder.folderId &&
+                        existing.displayName.trim().equals(trimmed, ignoreCase = true)
+                }
+            val styleChanged =
+                selectedIconKey != initialIconKey || selectedAccentColorKey != initialAccentKey
+            when {
+                trimmed.isEmpty() -> validationError = renameEmptyError
+                hasDuplicate -> validationError = duplicateError
+                onUpdateFolder != null && (trimmed != folder.displayName || styleChanged) ->
+                    onUpdateFolder(
+                        folder.folderId,
+                        folder.displayName,
+                        trimmed,
+                        selectedIconKey,
+                        selectedAccentColorKey,
+                    )
+                trimmed != folder.displayName -> onRename(folder.displayName, trimmed)
+                else -> onDismiss()
+            }
+        },
+        onDismiss = onDismiss,
+        discardStateKey = folder.folderId,
+    )
+}
+
+@Composable
+private fun CustomFolderEditorDialog(
+    title: String,
+    confirmLabel: String,
+    inputValue: String,
+    onInputChange: (String) -> Unit,
+    placeholder: String?,
+    inputTestTag: String,
+    confirmTestTag: String,
+    cancelTestTag: String,
+    discardDialogTestTag: String,
+    discardConfirmTestTag: String,
+    discardKeepTestTag: String,
+    selectedIconKey: String?,
+    selectedAccentColorKey: String?,
+    onSelectIconKey: (String?) -> Unit,
+    onSelectAccentColorKey: (String?) -> Unit,
+    errorMessage: String?,
+    isSaving: Boolean,
+    hasUnsavedChanges: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    discardStateKey: Any? = Unit,
+) {
+    var showDiscardConfirm by remember(discardStateKey) { mutableStateOf(false) }
     val requestDismiss: () -> Unit = {
-        if (hasUnsavedChanges) {
-            showDiscardConfirm = true
-        } else {
-            onDismiss()
+        if (!isSaving) {
+            if (hasUnsavedChanges) {
+                showDiscardConfirm = true
+            } else {
+                onDismiss()
+            }
         }
     }
 
     PrivateSmsAlertDialog(
         onDismissRequest = requestDismiss,
-        title = stringResource(R.string.settings_smart_sorting_rename_dialog_title),
+        title = title,
         modifier = Modifier.padding(horizontal = 24.dp),
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties =
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                dismissOnBackPress = !isSaving,
+                dismissOnClickOutside = !isSaving,
+            ),
         text = {
             Column(modifier = Modifier.imePadding()) {
                 PrivateSmsLabeledTextField(
-                    value = input,
-                    onValueChange = {
-                        input = it
-                        validationError = null
-                    },
-                    label = stringResource(R.string.settings_smart_sorting_rename_dialog_title),
-                    errorMessage = validationError,
+                    value = inputValue,
+                    onValueChange = onInputChange,
+                    label = stringResource(R.string.settings_smart_sorting_create_folder_input_label),
+                    placeholder = placeholder,
+                    errorMessage = errorMessage,
                     singleLine = true,
+                    enabled = !isSaving,
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .testTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_INPUT),
+                            .testTag(inputTestTag),
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 CustomFolderAppearancePicker(
                     selectedIconKey = selectedIconKey,
                     selectedAccentColorKey = selectedAccentColorKey,
-                    onSelectIconKey = { selectedIconKey = it },
-                    onSelectAccentColorKey = { selectedAccentColorKey = it },
+                    onSelectIconKey = { if (!isSaving) onSelectIconKey(it) },
+                    onSelectAccentColorKey = { if (!isSaving) onSelectAccentColorKey(it) },
                 )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    val trimmed = input.trim()
-                    if (trimmed.isEmpty()) {
-                        validationError = renameEmptyError
-                        return@TextButton
-                    }
-                    val hasDuplicate =
-                        customFolders.any { existing ->
-                            existing.folderId != folder.folderId &&
-                                existing.displayName.trim().equals(trimmed, ignoreCase = true)
-                        }
-                    if (hasDuplicate) {
-                        validationError = duplicateError
-                        return@TextButton
-                    }
-                    val styleChanged =
-                        selectedIconKey != initialIconKey || selectedAccentColorKey != initialAccentKey
-                    if (onUpdateFolder != null && (trimmed != folder.displayName || styleChanged)) {
-                        onUpdateFolder(
-                            folder.folderId,
-                            folder.displayName,
-                            trimmed,
-                            selectedIconKey,
-                            selectedAccentColorKey,
-                        )
-                    } else if (trimmed != folder.displayName) {
-                        onRename(folder.displayName, trimmed)
-                    }
-                    onDismiss()
-                },
+                onClick = { if (!isSaving) onConfirm() },
+                enabled = !isSaving,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_CONFIRM_BUTTON),
+                        .testTag(confirmTestTag),
             ) {
-                Text(text = stringResource(R.string.settings_smart_sorting_rename_confirm))
+                Text(
+                    text =
+                        if (isSaving) {
+                            stringResource(R.string.settings_smart_sorting_folder_saving)
+                        } else {
+                            confirmLabel
+                        },
+                )
             }
         },
         dismissButton = {
             TextButton(
                 onClick = requestDismiss,
+                enabled = !isSaving,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_CANCEL_BUTTON),
+                        .testTag(cancelTestTag),
             ) {
                 Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
             }
         },
     )
 
-    if (showDiscardConfirm) {
+    if (showDiscardConfirm && !isSaving) {
         RuleEditorDiscardDialog(
-            dialogTestTag = SettingsTestTags.SETTINGS_RENAME_FOLDER_DISCARD_DIALOG,
-            confirmTestTag = SettingsTestTags.SETTINGS_RENAME_FOLDER_DISCARD_CONFIRM_BUTTON,
-            dismissTestTag = SettingsTestTags.SETTINGS_RENAME_FOLDER_DISCARD_KEEP_BUTTON,
+            dialogTestTag = discardDialogTestTag,
+            confirmTestTag = discardConfirmTestTag,
+            dismissTestTag = discardKeepTestTag,
             onConfirmDiscard = {
                 showDiscardConfirm = false
                 onDismiss()
@@ -708,7 +740,7 @@ private fun CustomFolderRowActions(
             imageVector = Icons.Filled.Edit,
             contentDescription =
                 stringResource(
-                    R.string.settings_smart_sorting_rename_folder_cd,
+                    R.string.settings_smart_sorting_edit_folder_cd,
                     folder.displayName,
                 ),
             tint = MaterialTheme.colorScheme.primary,

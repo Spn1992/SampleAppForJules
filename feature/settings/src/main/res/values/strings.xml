@@ -248,11 +248,13 @@
     <string name="settings_smart_sorting_no_rules">No saved move rules yet.</string>
     <string name="settings_smart_sorting_no_folders">No custom folders yet.</string>
     <string name="settings_smart_sorting_delete_rule_cd">Delete move rule for %1$s</string>
-    <string name="settings_smart_sorting_rename_folder_cd">Rename custom folder %1$s</string>
+    <string name="settings_smart_sorting_edit_folder_cd">Edit custom folder %1$s</string>
     <string name="settings_smart_sorting_delete_folder_cd">Delete custom folder %1$s</string>
-    <string name="settings_smart_sorting_rename_dialog_title">Rename custom folder</string>
+    <string name="settings_smart_sorting_edit_folder_dialog_title">Edit custom folder</string>
     <string name="settings_smart_sorting_rename_confirm">Save</string>
+    <string name="settings_smart_sorting_folder_saving">Saving…</string>
     <string name="settings_smart_sorting_rename_cancel">Cancel</string>
+    <string name="settings_status_folder_save_failed">Couldn\'t save custom folder changes. Please try again.</string>
 
     <string name="settings_delivery_reports_title">SMS &amp; MMS Delivery Reports</string>
     <string name="settings_delivery_reports_subtitle">Request carrier delivery confirmation when sending SMS and MMS messages. Availability depends on your mobile carrier.</string>
