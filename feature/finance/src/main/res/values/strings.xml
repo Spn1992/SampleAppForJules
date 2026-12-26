@@ -789,11 +789,14 @@
     <string name="passbook_savings_goal_status_behind">Behind</string>
     <string name="passbook_savings_goal_status_completed">Completed</string>
     <string name="passbook_savings_goal_status_past_due">Past due</string>
+    <string name="passbook_savings_goal_status_hidden">Status hidden</string>
+    <string name="passbook_savings_goal_progress_hidden">Progress hidden</string>
     <string name="passbook_savings_goal_progress_saved_of_target">%1$s of %2$s</string>
     <string name="passbook_savings_goal_remaining_label">Remaining: %1$s</string>
     <string name="passbook_savings_goal_monthly_pace_label">Need %1$s / mo</string>
     <string name="passbook_savings_goal_target_date_label">Target: %1$s</string>
     <string name="passbook_savings_goal_progress_cd">%1$s, %2$d percent complete, %3$s</string>
+    <string name="passbook_savings_goal_progress_masked_cd">%1$s, progress hidden</string>
     <string name="passbook_savings_goal_contribute_cta">Contribute</string>
     <string name="passbook_savings_goal_edit_cta">Edit</string>
     <string name="passbook_savings_goal_archive_cta">Archive</string>
