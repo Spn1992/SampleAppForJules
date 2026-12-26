@@ -21,6 +21,7 @@ import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
+import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
@@ -3466,21 +3467,42 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (offers.isEmpty()) return 0
         return withRestoreIoContext {
+            val candidates =
+                offers.mapNotNull { record ->
+                    resolveSavedOfferCandidate(record, resolveSmsProviderId)
+                }
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
             val db = databaseProvider.get()
             val offerDao = db.extractedOfferDao()
             val passbookDao = db.passbookDao()
-            val suppressedSourceSmsIds = offerDao.getSuppressedSourceSmsIds().toSet()
-            val existingById = offerDao.getAllOffersSnapshot().associateBy { it.offerId }
+            val suppressedSmsIds =
+                loadSuppressedOfferProviderIds(
+                    offerDao = offerDao,
+                    protocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                    candidates = candidates,
+                )
+            val suppressedMmsIds =
+                loadSuppressedOfferProviderIds(
+                    offerDao = offerDao,
+                    protocol = CanonicalMessageIdCodec.PROTOCOL_MMS,
+                    candidates = candidates,
+                )
+            val unsuppressedCandidates =
+                candidates.filterNot { candidate ->
+                    isSuppressedOfferCandidate(candidate, suppressedSmsIds, suppressedMmsIds)
+                }
+            if (unsuppressedCandidates.isEmpty()) return@withRestoreIoContext 0
+            val existingUpdatedAtById =
+                unsuppressedCandidates
+                    .map { it.resolvedOfferId }
+                    .distinct()
+                    .chunked(OFFER_RESTORE_LOOKUP_CHUNK_SIZE)
+                    .flatMap { chunk -> offerDao.getOfferUpdatedAtByIds(chunk) }
+                    .associate { it.offerId to it.updatedAtEpochMillis }
             val parentMetas = mutableListOf<SmsMessageMetaEntity>()
             val entities = mutableListOf<ExtractedOfferEntity>()
-            for (record in offers) {
-                val mapped =
-                    mapRestorableSavedOffer(
-                        record = record,
-                        existingById = existingById,
-                        suppressedSourceSmsIds = suppressedSourceSmsIds,
-                        resolveSmsProviderId = resolveSmsProviderId,
-                    ) ?: continue
+            for (candidate in unsuppressedCandidates) {
+                val mapped = mapRestorableSavedOffer(candidate, existingUpdatedAtById) ?: continue
                 parentMetas += mapped.first
                 entities += mapped.second
             }
@@ -3490,34 +3512,42 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    private fun isSuppressedOfferSourceSmsId(
-        resolvedSourceSmsId: String,
-        protocol: String?,
-        suppressedSourceSmsIds: Set<String>,
-    ): Boolean {
-        if (suppressedSourceSmsIds.isEmpty()) return false
-        if (resolvedSourceSmsId in suppressedSourceSmsIds) return true
-        val parsed = CanonicalMessageIdCodec.parse(resolvedSourceSmsId) ?: return false
-        val effectiveProtocol =
-            if (parsed.prefix.isEmpty() && protocol?.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true) == true) {
-                CanonicalMessageIdCodec.PROTOCOL_MMS
-            } else {
-                parsed.protocol
-            }
-        val canonicalKey =
-            when (effectiveProtocol) {
-                CanonicalMessageIdCodec.PROTOCOL_MMS -> "mms:${parsed.providerId}"
-                else -> "sms:${parsed.providerId}"
-            }
-        return canonicalKey in suppressedSourceSmsIds
+    private suspend fun loadSuppressedOfferProviderIds(
+        offerDao: ExtractedOfferDao,
+        protocol: String,
+        candidates: List<ResolvedSavedOfferCandidate>,
+    ): Set<Long> {
+        val providerIds =
+            candidates
+                .asSequence()
+                .filter { it.suppressionProtocol == protocol }
+                .mapNotNull { it.suppressionProviderId }
+                .distinct()
+                .toList()
+        if (providerIds.isEmpty()) return emptySet()
+        return providerIds
+            .chunked(OFFER_RESTORE_LOOKUP_CHUNK_SIZE)
+            .flatMap { chunk -> offerDao.getSuppressedProviderIdsForProtocol(protocol, chunk) }
+            .toSet()
     }
 
-    private fun mapRestorableSavedOffer(
+    private fun isSuppressedOfferCandidate(
+        candidate: ResolvedSavedOfferCandidate,
+        suppressedSmsIds: Set<Long>,
+        suppressedMmsIds: Set<Long>,
+    ): Boolean {
+        val providerId = candidate.suppressionProviderId ?: return false
+        return when (candidate.suppressionProtocol) {
+            CanonicalMessageIdCodec.PROTOCOL_MMS -> providerId in suppressedMmsIds
+            CanonicalMessageIdCodec.PROTOCOL_SMS -> providerId in suppressedSmsIds
+            else -> false
+        }
+    }
+
+    private fun resolveSavedOfferCandidate(
         record: SavedOfferBookmarkBackupRecord,
-        existingById: Map<String, ExtractedOfferEntity>,
-        suppressedSourceSmsIds: Set<String>,
         resolveSmsProviderId: (String) -> Long?,
-    ): Pair<SmsMessageMetaEntity, ExtractedOfferEntity>? {
+    ): ResolvedSavedOfferCandidate? {
         val originalOfferId = record.offerId.trim()
         val originalSourceSmsId = record.sourceSmsId.trim()
         if (originalOfferId.isEmpty() || originalSourceSmsId.isEmpty() || !record.isSaved) return null
@@ -3528,22 +3558,45 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 protocol = record.protocol,
                 resolveSmsProviderId = resolveSmsProviderId,
             ) ?: return null
-        if (isSuppressedOfferSourceSmsId(resolvedSourceSmsId, record.protocol, suppressedSourceSmsIds)) {
-            return null
-        }
         val resolvedOfferId =
             if (resolvedSourceSmsId != originalSourceSmsId) {
                 ExtractedOfferEntity.deterministicOfferId(resolvedSourceSmsId, record.couponCode)
             } else {
                 originalOfferId
             }
-        val existing = existingById[resolvedOfferId]
-        if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
-        val parentMeta = buildRestoredParentSmsMeta(resolvedSourceSmsId, record.senderAddress, record.receivedAtEpochMillis)
+        val parsed = CanonicalMessageIdCodec.parse(resolvedSourceSmsId)
+        val suppressionProtocol =
+            if (parsed == null) {
+                null
+            } else if (
+                parsed.prefix.isEmpty() &&
+                record.protocol?.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true) == true
+            ) {
+                CanonicalMessageIdCodec.PROTOCOL_MMS
+            } else {
+                parsed.protocol
+            }
+        return ResolvedSavedOfferCandidate(
+            record = record,
+            resolvedSourceSmsId = resolvedSourceSmsId,
+            resolvedOfferId = resolvedOfferId,
+            suppressionProtocol = suppressionProtocol,
+            suppressionProviderId = parsed?.providerId,
+        )
+    }
+
+    private fun mapRestorableSavedOffer(
+        candidate: ResolvedSavedOfferCandidate,
+        existingUpdatedAtById: Map<String, Long>,
+    ): Pair<SmsMessageMetaEntity, ExtractedOfferEntity>? {
+        val record = candidate.record
+        val existingUpdatedAt = existingUpdatedAtById[candidate.resolvedOfferId]
+        if (existingUpdatedAt != null && existingUpdatedAt > record.updatedAtEpochMillis) return null
+        val parentMeta = buildRestoredParentSmsMeta(candidate.resolvedSourceSmsId, record.senderAddress, record.receivedAtEpochMillis)
         val entity =
             ExtractedOfferEntity(
-                offerId = resolvedOfferId,
-                sourceSmsId = resolvedSourceSmsId,
+                offerId = candidate.resolvedOfferId,
+                sourceSmsId = candidate.resolvedSourceSmsId,
                 senderAddress = record.senderAddress,
                 merchantNormalized = record.merchantNormalized,
                 merchantDisplayName = record.merchantDisplayName,
@@ -3562,6 +3615,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             )
         return parentMeta to entity
     }
+
+    private data class ResolvedSavedOfferCandidate(
+        val record: SavedOfferBookmarkBackupRecord,
+        val resolvedSourceSmsId: String,
+        val resolvedOfferId: String,
+        val suppressionProtocol: String?,
+        val suppressionProviderId: Long?,
+    )
 
     private fun resolveRestoredFinanceIds(
         tx: FinanceTransactionRecord,
@@ -4082,6 +4143,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         private const val RESTORE_RULE_ID = "backup_restore_v1"
         private const val INSERT_BATCH_CHUNK_SIZE = 100
         private const val DB_BATCH_CHUNK_SIZE = 250
+        private const val OFFER_RESTORE_LOOKUP_CHUNK_SIZE = 200
         private const val PINNED_PROVIDER_THREAD_LOOKUP_CHUNK_SIZE = 200
         private const val AUDIT_LOOKUP_CHUNK_SIZE = 500
         private const val THREAD_KEY_PREFIX = "thread:"
