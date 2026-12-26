@@ -50,6 +50,7 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionClipboard
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -1128,7 +1129,7 @@ private object VaultReaderSelectionTestSupport {
             }
 
         val adapter =
-            SensitiveVaultSelectionClipboard(
+            SensitiveSelectionClipboard(
                 baseClipboard = baseClipboard,
                 onCopySelectedText = { interceptedCopies.add(it) },
             )

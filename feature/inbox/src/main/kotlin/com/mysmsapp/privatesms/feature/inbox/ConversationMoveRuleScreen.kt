@@ -49,7 +49,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -207,6 +206,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
@@ -4256,6 +4256,7 @@ private fun SelectMessageTextSheetHost(
         }
     SelectMessageTextBottomSheetContent(
         messageBody = item.sms.body,
+        isSensitive = isSensitive,
         onCopyAllClick = {
             copyTextToClipboard(
                 context = context,
@@ -4275,10 +4276,11 @@ private fun SelectMessageTextSheetHost(
 }
 
 @Composable
-private fun SelectMessageTextBottomSheetContent(
+internal fun SelectMessageTextBottomSheetContent(
     messageBody: String,
     onCopyAllClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isSensitive: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -4312,7 +4314,11 @@ private fun SelectMessageTextBottomSheetContent(
             border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.cardBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            SelectionContainer {
+            SensitiveSelectionContainer(
+                isSensitive = isSensitive,
+                autoClearDelaySeconds = DEFAULT_SENSITIVE_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                modifier = Modifier.testTag("select_text_selection_container"),
+            ) {
                 Text(
                     text = messageBody,
                     style = MaterialTheme.typography.bodyLarge,
@@ -9183,7 +9189,7 @@ private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String =
 
 internal fun extractOtpCodeForBubble(body: String): String? = DeterministicOtpExtractor.extractOtpCode(body)
 
-private const val DEFAULT_SENSITIVE_CLIPBOARD_AUTO_CLEAR_SECONDS = 60
+internal const val DEFAULT_SENSITIVE_CLIPBOARD_AUTO_CLEAR_SECONDS = 60
 
 internal fun copyTextToClipboard(
     context: Context,

@@ -4,19 +4,26 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -37,8 +44,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -219,6 +228,132 @@ class WaveS1InboxImprovementsTest {
         assertFalse(composeRule.activity.isFinishing)
     }
 
+    @Test
+    fun `SelectMessageTextBottomSheetContent selection copy marks OTP text sensitive and schedules auto-clear`() {
+        val clipboard = systemClipboard()
+        clipboard.clearPrimaryClip()
+
+        composeRule.setContent {
+            MySmsTheme {
+                SelectMessageTextBottomSheetContent(
+                    messageBody = "Code482913",
+                    isSensitive = true,
+                    onCopyAllClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("select_text_body").performMouseInput { doubleClick(center) }
+        composeRule.waitForIdle()
+        triggerSelectionCopy(composeRule, "select_text_selection_container")
+
+        val clip = clipboard.primaryClip
+        assertEquals("Code482913", clip?.getItemAt(0)?.text?.toString())
+        assertTrue(
+            "Sensitive Select text selection copy must set EXTRA_IS_SENSITIVE on API 33+",
+            clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true,
+        )
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(59))
+        assertEquals(
+            "Code482913",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse("Sensitive Select text clipboard must auto-clear after 60 seconds", clipboard.hasPrimaryClip())
+    }
+
+    @Test
+    fun `SelectMessageTextBottomSheetContent selection copy preserves standard clipboard for non-sensitive text`() {
+        val clipboard = systemClipboard()
+        clipboard.clearPrimaryClip()
+
+        composeRule.setContent {
+            MySmsTheme {
+                SelectMessageTextBottomSheetContent(
+                    messageBody = "HelloFriend",
+                    isSensitive = false,
+                    onCopyAllClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("select_text_body").performMouseInput { doubleClick(center) }
+        composeRule.waitForIdle()
+        triggerSelectionCopy(composeRule, "select_text_selection_container")
+
+        val clip = clipboard.primaryClip
+        assertEquals("HelloFriend", clip?.getItemAt(0)?.text?.toString())
+        assertFalse(
+            "Non-sensitive Select text selection copy must not set EXTRA_IS_SENSITIVE",
+            clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true,
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60))
+        assertEquals(
+            "HelloFriend",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+    }
+
+    @Test
+    fun `MessageDetailsFormatter sets isSensitive for OTP label or body and MessageDetailsBottomSheetContent protects selection copy`() {
+        val otpByLabel = sampleMessage(id = "otp-label", body = "Secret482913", labels = setOf(MessageLabel.OTP))
+        val otpByBody = sampleMessage(id = "otp-body", body = "Your verification code is 739104.")
+        val regularMsg = sampleMessage(id = "regular", body = "DinnerAtEight")
+
+        val otpLabelDetails = MessageDetailsFormatter.build(otpByLabel)
+        val otpBodyDetails = MessageDetailsFormatter.build(otpByBody)
+        val regularDetails = MessageDetailsFormatter.build(regularMsg)
+        assertTrue(otpLabelDetails.isSensitive)
+        assertTrue(otpBodyDetails.isSensitive)
+        assertFalse(regularDetails.isSensitive)
+
+        val clipboard = systemClipboard()
+        clipboard.clearPrimaryClip()
+        var currentDetails by mutableStateOf(otpLabelDetails)
+
+        composeRule.setContent {
+            MySmsTheme {
+                MessageDetailsBottomSheetContent(details = currentDetails)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("message_details_selectable_body").performMouseInput { doubleClick(center) }
+        composeRule.waitForIdle()
+        triggerSelectionCopy(composeRule, "message_details_selection_container")
+
+        val sensitiveClip = clipboard.primaryClip
+        assertEquals("Secret482913", sensitiveClip?.getItemAt(0)?.text?.toString())
+        assertTrue(
+            "Sensitive Message Details selection copy must set EXTRA_IS_SENSITIVE on API 33+",
+            sensitiveClip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true,
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60))
+        assertFalse("Sensitive Message Details clipboard must auto-clear after 60 seconds", clipboard.hasPrimaryClip())
+
+        currentDetails = regularDetails
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_details_selectable_body").performMouseInput { doubleClick(center) }
+        composeRule.waitForIdle()
+        triggerSelectionCopy(composeRule, "message_details_selection_container")
+
+        val regularClip = clipboard.primaryClip
+        assertEquals("DinnerAtEight", regularClip?.getItemAt(0)?.text?.toString())
+        assertFalse(
+            "Non-sensitive Message Details selection copy must not set EXTRA_IS_SENSITIVE",
+            regularClip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true,
+        )
+    }
+
     private fun sampleMessage(
         id: String,
         body: String,
@@ -260,4 +395,23 @@ class WaveS1InboxImprovementsTest {
             financialTransaction = null,
         )
     }
+}
+
+private fun systemClipboard(): ClipboardManager =
+    ApplicationProvider
+        .getApplicationContext<Context>()
+        .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+@OptIn(ExperimentalTestApi::class)
+private fun triggerSelectionCopy(
+    composeRule: ComposeContentTestRule,
+    containerTag: String,
+) {
+    composeRule.onNodeWithTag(containerTag).performKeyInput {
+        keyDown(Key.CtrlLeft)
+        keyDown(Key.C)
+        keyUp(Key.CtrlLeft)
+        keyUp(Key.C)
+    }
+    composeRule.waitForIdle()
 }
