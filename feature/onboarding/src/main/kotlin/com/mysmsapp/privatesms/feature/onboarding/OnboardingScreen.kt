@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -83,6 +84,10 @@ object OnboardingTestTags {
     const val QUICK_SETUP_HIDE_NOTIFICATIONS_SWITCH = "onboarding_quick_setup_hide_notifications_switch"
     const val QUICK_SETUP_FLAG_SECURE_SWITCH = "onboarding_quick_setup_flag_secure_switch"
     const val QUICK_SETUP_HIDE_PASSBOOK_BALANCES_SWITCH = "onboarding_quick_setup_hide_passbook_balances_switch"
+    const val QUICK_SETUP_SYSTEM_BLOCKLIST_CARD = "onboarding_quick_setup_system_blocklist_card"
+    const val QUICK_SETUP_SYSTEM_BLOCKLIST_IMPORT_BUTTON = "onboarding_quick_setup_system_blocklist_import_button"
+    const val QUICK_SETUP_SYSTEM_BLOCKLIST_SKIP_BUTTON = "onboarding_quick_setup_system_blocklist_skip_button"
+    const val QUICK_SETUP_SYSTEM_BLOCKLIST_IMPORTED_STATUS = "onboarding_quick_setup_system_blocklist_imported_status"
 
     fun quickSetupThemeOption(preference: ThemePreference): String = "onboarding_quick_setup_theme_${preference.name.lowercase()}"
 
@@ -195,6 +200,8 @@ fun OnboardingRoute(
         onToggleHideNotificationPreviews = viewModel::onToggleHideNotificationPreviews,
         onToggleWholeAppFlagSecure = viewModel::onToggleWholeAppFlagSecure,
         onToggleHidePassbookBalances = viewModel::onToggleHidePassbookBalances,
+        onImportSystemBlocklistClick = viewModel::onImportSystemBlocklistClicked,
+        onDismissSystemBlocklistImportClick = viewModel::onDismissSystemBlocklistImportClicked,
         onSkipToInboxClick = viewModel::onSkipToInboxClicked,
         cloudBackupEnabled = cloudBackupEnabled || uiState.cloudBackupEnabled,
         modifier = modifier,
@@ -229,6 +236,8 @@ fun OnboardingScreen(
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
     onToggleWholeAppFlagSecure: (Boolean) -> Unit = {},
     onToggleHidePassbookBalances: (Boolean) -> Unit = {},
+    onImportSystemBlocklistClick: () -> Unit = {},
+    onDismissSystemBlocklistImportClick: () -> Unit = {},
     onSkipToInboxClick: () -> Unit = {},
     cloudBackupEnabled: Boolean = uiState.cloudBackupEnabled,
 ) {
@@ -306,6 +315,8 @@ fun OnboardingScreen(
                         onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
                         onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
                         onToggleHidePassbookBalances = onToggleHidePassbookBalances,
+                        onImportSystemBlocklistClick = onImportSystemBlocklistClick,
+                        onDismissSystemBlocklistImportClick = onDismissSystemBlocklistImportClick,
                     ),
                 modifier = modifier,
             )
@@ -494,6 +505,7 @@ fun OnboardingUiText.asString(): String =
             } else {
                 stringResource(resId, *formatArgs.toTypedArray())
             }
+        is OnboardingUiText.PluralResource -> pluralStringResource(resId, quantity, quantity)
     }
 
 @Composable

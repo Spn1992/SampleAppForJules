@@ -84,4 +84,17 @@
     <string name="onboarding_quick_setup_flag_secure_body">Prevent screenshots, screen recordings, and Recents previews across all screens.</string>
     <string name="onboarding_quick_setup_hide_passbook_balances_title">Hide Passbook balances</string>
     <string name="onboarding_quick_setup_hide_passbook_balances_body">Mask account balances and totals by default when opening Finance Passbook.</string>
+    <string name="onboarding_quick_setup_system_blocklist_title">Import Android blocked numbers</string>
+    <plurals name="onboarding_quick_setup_system_blocklist_body">
+        <item quantity="one">%1$d blocked phone number was found in Android\'s system blocklist. Import it into your local block rules so you keep your existing protection.</item>
+        <item quantity="other">%1$d blocked phone numbers were found in Android\'s system blocklist. Import them into your local block rules so you keep your existing protection.</item>
+    </plurals>
+    <string name="onboarding_quick_setup_system_blocklist_import_cta">Import now</string>
+    <string name="onboarding_quick_setup_system_blocklist_importing">Importing…</string>
+    <string name="onboarding_quick_setup_system_blocklist_skip_cta">Skip</string>
+    <plurals name="onboarding_quick_setup_system_blocklist_imported">
+        <item quantity="one">Imported %1$d blocked number into local block rules.</item>
+        <item quantity="other">Imported %1$d blocked numbers into local block rules.</item>
+    </plurals>
+    <string name="onboarding_quick_setup_system_blocklist_unavailable">Android\'s system blocklist is currently unavailable. You can import later from Blocking settings.</string>
 </resources>
