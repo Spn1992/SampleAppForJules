@@ -17,7 +17,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
@@ -172,7 +171,7 @@ class RemindersFormatterCopyAndContrastTest {
             }
         }
 
-        composeRule.onNodeWithTag("new_reminder_alert_add_custom_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_alert_add_custom_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("new_reminder_alert_custom_add_confirm").assertIsDisplayed()

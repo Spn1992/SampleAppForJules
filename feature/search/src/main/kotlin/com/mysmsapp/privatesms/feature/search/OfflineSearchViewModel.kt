@@ -54,9 +54,22 @@ sealed interface OfflineSearchUiEvent {
     ) : OfflineSearchUiEvent
 }
 
+data class ConversationGroupExpansionState(
+    val messages: List<MessageMetaRecord> = emptyList(),
+    val categoriesByMetaId: Map<Long, SmsCategory> = emptyMap(),
+    val isLoading: Boolean = false,
+    val hasMore: Boolean = false,
+    val errorMessage: String? = null,
+    val nextCursorTimestampMillis: Long? = null,
+    val nextCursorMessageMetaId: Long? = null,
+)
+
 data class OfflineSearchUiState(
     val query: String = "",
     val results: List<MessageMetaRecord> = emptyList(),
+    val conversationGroups: List<ConversationSearchGroup> = emptyList(),
+    val expandedThreadIds: Set<Long> = emptySet(),
+    val expandedThreadStates: Map<Long, ConversationGroupExpansionState> = emptyMap(),
     val categoriesByMetaId: Map<Long, SmsCategory> = emptyMap(),
     val filters: SearchFilterCriteria = SearchFilterCriteria(),
     val recentQueries: List<String> = emptyList(),
@@ -71,7 +84,13 @@ data class OfflineSearchUiState(
     val hasMore: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
-)
+) {
+    val resultGrouping: SearchResultGrouping
+        get() = filters.resultGrouping
+
+    val sortOrder: SearchSortOrder
+        get() = filters.sortOrder
+}
 
 @HiltViewModel
 @Suppress("TooManyFunctions", "LongParameterList", "LargeClass")
@@ -116,9 +135,11 @@ class OfflineSearchViewModel(
 
     private var searchJob: Job? = null
     private var silentRefreshJob: Job? = null
+    private val expansionJobs = mutableMapOf<Long, Job>()
     private var pendingRetryAction: (() -> Unit)? = null
     private var nextCursorTimestampMillis: Long? = null
     private var nextCursorMessageMetaId: Long? = null
+    private var nextCursorThreadId: Long? = null
 
     init {
         viewModelScope.launch {
@@ -365,12 +386,17 @@ class OfflineSearchViewModel(
             _uiState.update { it.copy(query = "", errorMessage = null, errorMessageRes = null) }
             scheduleSearch(debounce = false, recordRecent = false)
         } else {
+            cancelAndClearExpansions()
             nextCursorTimestampMillis = null
             nextCursorMessageMetaId = null
+            nextCursorThreadId = null
             _uiState.update {
                 it.copy(
                     query = "",
                     results = emptyList(),
+                    conversationGroups = emptyList(),
+                    expandedThreadIds = emptySet(),
+                    expandedThreadStates = emptyMap(),
                     categoriesByMetaId = emptyMap(),
                     isLoading = false,
                     isLoadingMore = false,
@@ -677,9 +703,199 @@ class OfflineSearchViewModel(
         scheduleSearch(debounce = true, recordRecent = false)
     }
 
+    fun setResultGrouping(resultGrouping: SearchResultGrouping) {
+        if (_uiState.value.filters.resultGrouping == resultGrouping) return
+        pendingRetryAction = null
+        cancelAndClearExpansions()
+        _uiState.update { current ->
+            current.copy(
+                filters = current.filters.copy(resultGrouping = resultGrouping),
+                expandedThreadIds = emptySet(),
+                expandedThreadStates = emptyMap(),
+            )
+        }
+        if (hasActiveSearchCriteria(_uiState.value)) {
+            scheduleSearch(debounce = false, recordRecent = false)
+        } else {
+            nextCursorTimestampMillis = null
+            nextCursorMessageMetaId = null
+            nextCursorThreadId = null
+        }
+    }
+
+    fun setSortOrder(sortOrder: SearchSortOrder) {
+        if (_uiState.value.filters.sortOrder == sortOrder) return
+        pendingRetryAction = null
+        cancelAndClearExpansions()
+        _uiState.update { current ->
+            current.copy(
+                filters = current.filters.copy(sortOrder = sortOrder),
+                expandedThreadIds = emptySet(),
+                expandedThreadStates = emptyMap(),
+            )
+        }
+        if (hasActiveSearchCriteria(_uiState.value)) {
+            scheduleSearch(debounce = false, recordRecent = false)
+        } else {
+            nextCursorTimestampMillis = null
+            nextCursorMessageMetaId = null
+            nextCursorThreadId = null
+        }
+    }
+
+    fun toggleSortOrder() {
+        val next =
+            if (_uiState.value.filters.sortOrder == SearchSortOrder.NEWEST_FIRST) {
+                SearchSortOrder.OLDEST_FIRST
+            } else {
+                SearchSortOrder.NEWEST_FIRST
+            }
+        setSortOrder(next)
+    }
+
+    fun toggleConversationGroupExpanded(threadId: Long) {
+        val current = _uiState.value
+        if (threadId in current.expandedThreadIds) {
+            expansionJobs.remove(threadId)?.cancel()
+            _uiState.update { state ->
+                state.copy(expandedThreadIds = state.expandedThreadIds - threadId)
+            }
+            return
+        }
+        val existingState = current.expandedThreadStates[threadId]
+        _uiState.update { state ->
+            state.copy(expandedThreadIds = state.expandedThreadIds + threadId)
+        }
+        if (existingState.hasValidCachedMatches()) {
+            return
+        }
+        loadExpandedThreadMatches(threadId = threadId, append = false)
+    }
+
+    private fun ConversationGroupExpansionState?.hasValidCachedMatches(): Boolean =
+        this != null && messages.isNotEmpty() && !isLoading && errorMessage == null
+
+    fun loadMoreConversationGroupMatches(threadId: Long) {
+        val existingState = _uiState.value.expandedThreadStates[threadId] ?: return
+        if (existingState.isLoading || !existingState.hasMore || existingState.nextCursorTimestampMillis == null) return
+        loadExpandedThreadMatches(threadId = threadId, append = true)
+    }
+
+    private fun loadExpandedThreadMatches(
+        threadId: Long,
+        append: Boolean,
+    ) {
+        val snapshot = _uiState.value
+        val trimmed = snapshot.query.trim()
+        val activeFilters = snapshot.filters
+        if (trimmed.isEmpty() && !activeFilters.hasActiveFilters) return
+        val priorState = snapshot.expandedThreadStates[threadId]
+        val cursorTs = if (append) priorState?.nextCursorTimestampMillis else null
+        val cursorMetaId =
+            if (append) {
+                priorState?.nextCursorMessageMetaId ?: defaultCursorIdForSortOrder(activeFilters.sortOrder)
+            } else {
+                defaultCursorIdForSortOrder(activeFilters.sortOrder)
+            }
+        expansionJobs.remove(threadId)?.cancel()
+        markExpandedThreadLoading(threadId)
+        expansionJobs[threadId] =
+            viewModelScope.launch {
+                val outcome =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            repository.searchMatchedMessagesInThread(
+                                threadId = threadId,
+                                rawQuery = trimmed,
+                                filters = activeFilters,
+                                cursorTimestampMillis = cursorTs,
+                                cursorMessageMetaId = cursorMetaId,
+                            )
+                        }
+                    }.onFailure { error -> if (error is CancellationException) throw error }
+                outcome
+                    .onSuccess { found -> applyExpandedThreadSuccess(threadId, trimmed, activeFilters, append, found) }
+                    .onFailure { error ->
+                        if (error is CancellationException) throw error
+                        applyExpandedThreadFailure(threadId)
+                    }
+            }
+    }
+
+    private fun markExpandedThreadLoading(threadId: Long) {
+        _uiState.update { state ->
+            val currentThreadState = state.expandedThreadStates[threadId] ?: ConversationGroupExpansionState()
+            state.copy(
+                expandedThreadStates =
+                    state.expandedThreadStates + (
+                        threadId to currentThreadState.copy(isLoading = true, errorMessage = null)
+                    ),
+            )
+        }
+    }
+
+    private fun applyExpandedThreadSuccess(
+        threadId: Long,
+        trimmed: String,
+        activeFilters: SearchFilterCriteria,
+        append: Boolean,
+        found: SearchQueryResults,
+    ) {
+        val latest = _uiState.value
+        if (latest.query.trim() != trimmed || latest.filters != activeFilters) return
+        val canLoadMore = found.hasMore && found.nextCursorTimestampMillis != null
+        _uiState.update { state ->
+            val existing = state.expandedThreadStates[threadId] ?: ConversationGroupExpansionState()
+            val mergedMessages =
+                if (append) {
+                    val existingIds = existing.messages.mapTo(HashSet(existing.messages.size)) { it.messageMetaId }
+                    existing.messages + found.records.filter { it.messageMetaId !in existingIds }
+                } else {
+                    found.records
+                }
+            val mergedCategories =
+                if (append) {
+                    existing.categoriesByMetaId + found.categoriesByMetaId
+                } else {
+                    found.categoriesByMetaId
+                }
+            val updatedState =
+                ConversationGroupExpansionState(
+                    messages = mergedMessages,
+                    categoriesByMetaId = mergedCategories,
+                    isLoading = false,
+                    hasMore = canLoadMore,
+                    errorMessage = null,
+                    nextCursorTimestampMillis = found.nextCursorTimestampMillis,
+                    nextCursorMessageMetaId = found.nextCursorMessageMetaId,
+                )
+            state.copy(expandedThreadStates = state.expandedThreadStates + (threadId to updatedState))
+        }
+    }
+
+    private fun applyExpandedThreadFailure(threadId: Long) {
+        _uiState.update { state ->
+            val existing = state.expandedThreadStates[threadId] ?: ConversationGroupExpansionState()
+            state.copy(
+                expandedThreadStates =
+                    state.expandedThreadStates + (
+                        threadId to existing.copy(isLoading = false, errorMessage = SEARCH_ERROR_MESSAGE)
+                    ),
+            )
+        }
+    }
+
     fun clearFilters() {
         pendingRetryAction = null
-        _uiState.update { it.copy(filters = SearchFilterCriteria()) }
+        _uiState.update { current ->
+            current.copy(
+                filters =
+                    SearchFilterCriteria(
+                        sortOrder = current.filters.sortOrder,
+                        resultGrouping = current.filters.resultGrouping,
+                    ),
+            )
+        }
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
@@ -697,7 +913,9 @@ class OfflineSearchViewModel(
         val snapshot = _uiState.value
         if (snapshot.isLoading || snapshot.isLoadingMore || !snapshot.hasMore) return
         val cursorTs = nextCursorTimestampMillis ?: return
-        val cursorMetaId = nextCursorMessageMetaId ?: Long.MAX_VALUE
+        val defaultCursorId = defaultCursorIdForSortOrder(snapshot.filters.sortOrder)
+        val cursorMetaId = nextCursorMessageMetaId ?: defaultCursorId
+        val cursorThreadId = nextCursorThreadId ?: defaultCursorId
         val trimmed = snapshot.query.trim()
         if (trimmed.isEmpty() && !snapshot.filters.hasActiveFilters) return
 
@@ -716,28 +934,13 @@ class OfflineSearchViewModel(
                                 filters = activeFilters,
                                 cursorTimestampMillis = cursorTs,
                                 cursorMessageMetaId = cursorMetaId,
+                                cursorThreadId = cursorThreadId,
                             )
                         }
                     }.onFailure { error -> if (error is CancellationException) throw error }
                 outcome
-                    .onSuccess { found ->
-                        pendingRetryAction = null
-                        nextCursorTimestampMillis = found.nextCursorTimestampMillis
-                        nextCursorMessageMetaId = found.nextCursorMessageMetaId
-                        val canLoadMore = found.hasMore && found.nextCursorTimestampMillis != null
-                        _uiState.update { current ->
-                            val existingIds = current.results.mapTo(HashSet(current.results.size)) { it.messageMetaId }
-                            val appended = found.records.filter { it.messageMetaId !in existingIds }
-                            current.copy(
-                                results = current.results + appended,
-                                categoriesByMetaId = current.categoriesByMetaId + found.categoriesByMetaId,
-                                isLoadingMore = false,
-                                hasMore = canLoadMore,
-                                errorMessage = null,
-                                errorMessageRes = null,
-                            )
-                        }
-                    }.onFailure { error ->
+                    .onSuccess { found -> applyLoadMoreSuccess(found) }
+                    .onFailure { error ->
                         if (error is CancellationException) throw error
                         pendingRetryAction = { loadMoreResults() }
                         _uiState.update {
@@ -751,14 +954,40 @@ class OfflineSearchViewModel(
             }
     }
 
+    private fun applyLoadMoreSuccess(found: SearchQueryResults) {
+        pendingRetryAction = null
+        nextCursorTimestampMillis = found.nextCursorTimestampMillis
+        nextCursorMessageMetaId = found.nextCursorMessageMetaId
+        nextCursorThreadId = found.nextCursorThreadId
+        val canLoadMore = found.hasMore && found.nextCursorTimestampMillis != null
+        _uiState.update { current ->
+            val existingIds = current.results.mapTo(HashSet(current.results.size)) { it.messageMetaId }
+            val appended = found.records.filter { it.messageMetaId !in existingIds }
+            val existingThreads =
+                current.conversationGroups.mapTo(HashSet(current.conversationGroups.size)) { it.threadId }
+            val appendedGroups = found.conversationGroups.filter { it.threadId !in existingThreads }
+            current.copy(
+                results = current.results + appended,
+                conversationGroups = current.conversationGroups + appendedGroups,
+                categoriesByMetaId = current.categoriesByMetaId + found.categoriesByMetaId,
+                isLoadingMore = false,
+                hasMore = canLoadMore,
+                errorMessage = null,
+                errorMessageRes = null,
+            )
+        }
+    }
+
     private fun scheduleSearch(
         debounce: Boolean,
         recordRecent: Boolean,
     ) {
         searchJob?.cancel()
         silentRefreshJob?.cancel()
+        cancelAndClearExpansions()
         nextCursorTimestampMillis = null
         nextCursorMessageMetaId = null
+        nextCursorThreadId = null
         val snapshot = _uiState.value
         val trimmed = snapshot.query.trim()
         if (trimmed.isEmpty() && !snapshot.filters.hasActiveFilters) {
@@ -767,7 +996,15 @@ class OfflineSearchViewModel(
         }
 
         _uiState.update {
-            it.copy(isLoading = true, isLoadingMore = false, hasMore = false, errorMessage = null, errorMessageRes = null)
+            it.copy(
+                expandedThreadIds = emptySet(),
+                expandedThreadStates = emptyMap(),
+                isLoading = true,
+                isLoadingMore = false,
+                hasMore = false,
+                errorMessage = null,
+                errorMessageRes = null,
+            )
         }
         searchJob =
             viewModelScope.launch {
@@ -826,11 +1063,18 @@ class OfflineSearchViewModel(
 
         val trimmed = snapshot.query.trim()
         val activeFilters = snapshot.filters
+        val loadedCount =
+            if (activeFilters.resultGrouping == SearchResultGrouping.CONVERSATIONS) {
+                snapshot.conversationGroups.size
+            } else {
+                snapshot.results.size
+            }
         val refreshPageSize =
-            snapshot.results.size.coerceIn(
+            loadedCount.coerceIn(
                 MessageSearchRepository.DEFAULT_SEARCH_PAGE_LIMIT,
                 MAX_SILENT_REFRESH_PAGE_LIMIT,
             )
+        val defaultCursorId = defaultCursorIdForSortOrder(activeFilters.sortOrder)
         val outcome =
             runCatching {
                 withContext(ioDispatcher) {
@@ -839,7 +1083,8 @@ class OfflineSearchViewModel(
                         filters = activeFilters,
                         pageSize = refreshPageSize,
                         cursorTimestampMillis = null,
-                        cursorMessageMetaId = Long.MAX_VALUE,
+                        cursorMessageMetaId = defaultCursorId,
+                        cursorThreadId = defaultCursorId,
                     )
                 }
             }.onFailure { error -> if (error is CancellationException) throw error }
@@ -859,15 +1104,31 @@ class OfflineSearchViewModel(
     private fun hasActiveSearchCriteria(state: OfflineSearchUiState): Boolean =
         state.query.trim().isNotEmpty() || state.filters.hasActiveFilters
 
+    private fun cancelAndClearExpansions() {
+        expansionJobs.values.forEach { it.cancel() }
+        expansionJobs.clear()
+    }
+
+    private fun defaultCursorIdForSortOrder(sortOrder: SearchSortOrder): Long =
+        when (sortOrder) {
+            SearchSortOrder.NEWEST_FIRST -> Long.MAX_VALUE
+            SearchSortOrder.OLDEST_FIRST -> Long.MIN_VALUE
+        }
+
     private fun applyInitialSearchSuccess(found: SearchQueryResults) {
         pendingRetryAction = null
+        cancelAndClearExpansions()
         nextCursorTimestampMillis = found.nextCursorTimestampMillis
         nextCursorMessageMetaId = found.nextCursorMessageMetaId
+        nextCursorThreadId = found.nextCursorThreadId
         val canLoadMore = found.hasMore && found.nextCursorTimestampMillis != null
         val granted = contactsResolver.hasReadContactsPermission()
         _uiState.update {
             it.copy(
                 results = found.records,
+                conversationGroups = found.conversationGroups,
+                expandedThreadIds = emptySet(),
+                expandedThreadStates = emptyMap(),
                 categoriesByMetaId = found.categoriesByMetaId,
                 isContactsPermissionGranted = granted,
                 isContactsPermissionPermanentlyDenied = !granted && it.isContactsPermissionPermanentlyDenied,
@@ -881,11 +1142,16 @@ class OfflineSearchViewModel(
     }
 
     private fun clearSearchResults() {
+        cancelAndClearExpansions()
         nextCursorTimestampMillis = null
         nextCursorMessageMetaId = null
+        nextCursorThreadId = null
         _uiState.update {
             it.copy(
                 results = emptyList(),
+                conversationGroups = emptyList(),
+                expandedThreadIds = emptySet(),
+                expandedThreadStates = emptyMap(),
                 categoriesByMetaId = emptyMap(),
                 isLoading = false,
                 isLoadingMore = false,

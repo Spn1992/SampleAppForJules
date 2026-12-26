@@ -126,6 +126,25 @@
     <string name="offline_search_filter_custom_dates">Custom dates</string>
     <string name="offline_search_load_more_cta">Search older messages</string>
     <string name="offline_search_loading_more_cd">Searching older messages</string>
+    <string name="offline_search_load_more_newer_cta">Search newer messages</string>
+    <string name="offline_search_loading_more_newer_cd">Searching newer messages</string>
+    <string name="offline_search_load_more_conversations_cta">Load more conversations</string>
+    <string name="offline_search_loading_more_conversations_cd">Loading more conversations</string>
+    <string name="offline_search_grouping_messages">Messages</string>
+    <string name="offline_search_grouping_conversations">Conversations</string>
+    <string name="offline_search_sort_newest_first">Newest</string>
+    <string name="offline_search_sort_oldest_first">Oldest</string>
+    <string name="offline_search_sort_order_cd">Sort order: %1$s. Tap to switch sort order.</string>
+    <string name="offline_search_group_open_thread">Open thread</string>
+    <string name="offline_search_group_open_thread_cd">Open conversation with %1$s</string>
+    <string name="offline_search_group_expand_cd">Show matching messages in %1$s</string>
+    <string name="offline_search_group_collapse_cd">Hide matching messages in %1$s</string>
+    <string name="offline_search_group_loading_cd">Loading matching messages</string>
+    <string name="offline_search_group_load_more">Show more matches</string>
+    <plurals name="offline_search_group_match_count">
+        <item quantity="one">%1$d match</item>
+        <item quantity="other">%1$d matches</item>
+    </plurals>
     <plurals name="offline_search_match_summary">
         <item quantity="one">Showing %1$d match across full inbox history</item>
         <item quantity="other">Showing %1$d matches across full inbox history</item>
@@ -133,5 +152,13 @@
     <plurals name="offline_search_match_summary_partial">
         <item quantity="one">Showing %1$d match so far</item>
         <item quantity="other">Showing %1$d matches so far</item>
+    </plurals>
+    <plurals name="offline_search_conversation_summary">
+        <item quantity="one">Showing %1$d conversation across full inbox history</item>
+        <item quantity="other">Showing %1$d conversations across full inbox history</item>
+    </plurals>
+    <plurals name="offline_search_conversation_summary_partial">
+        <item quantity="one">Showing %1$d conversation so far</item>
+        <item quantity="other">Showing %1$d conversations so far</item>
     </plurals>
 </resources>

@@ -28,14 +28,19 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -65,6 +70,7 @@ import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageScope
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerConversation
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerSearchHit
 import com.mysmsapp.privatesms.feature.backup.viewer.EphemeralArchiveViewerStore
+import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.util.Locale
 
@@ -93,6 +99,7 @@ object BackupArchiveViewerTestTags {
     const val THREAD_EMPTY_STATE = "archive_viewer_thread_empty_state"
     const val THREAD_LOADING_FOOTER = "archive_viewer_thread_loading_footer"
     const val MESSAGE_LIST = "archive_viewer_message_list"
+    const val THREAD_SNACKBAR_HOST = "archive_viewer_thread_snackbar_host"
 }
 
 private const val PAGE_PREFETCH_THRESHOLD = 8
@@ -111,6 +118,7 @@ internal fun BackupArchiveViewerScreen(
     onRequestUnlockVault: () -> Unit,
     onRetry: () -> Unit = {},
     onCloseViewer: () -> Unit = {},
+    onCopyMessageText: ((String) -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     // Always enforce FLAG_SECURE on all archive viewer screens so archived messages and OTPs
@@ -136,6 +144,7 @@ internal fun BackupArchiveViewerScreen(
                     state = state,
                     onLoadMoreMessages = onLoadMoreMessages,
                     onRestoreConversation = onRestoreConversation,
+                    onCopyMessageText = onCopyMessageText,
                 )
             else ->
                 ArchiveViewerConversationListContent(
@@ -681,10 +690,36 @@ private fun ArchiveViewerThreadReaderContent(
     state: BackupArchiveViewerUiState,
     onLoadMoreMessages: () -> Unit,
     onRestoreConversation: (String) -> Unit,
+    onCopyMessageText: ((String) -> Boolean)? = null,
 ) {
     val conversationKey = state.selectedConversationKey ?: return
     val locale = LocalLocale.current.platformLocale
     val extendedColors = LocalPrivateSmsExtendedColors.current
+    val context = LocalContext.current
+    val clipboardLabel = stringResource(R.string.backup_viewer_copy_message_clipboard_label)
+    val copiedSnackbarMessage = stringResource(R.string.backup_viewer_message_copied_snackbar)
+    val copyFailedSnackbarMessage = stringResource(R.string.backup_viewer_message_copy_failed_snackbar)
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val copyMessageText: (String) -> Boolean =
+        onCopyMessageText ?: { text ->
+            copySensitiveTextToClipboard(
+                context = context,
+                label = clipboardLabel,
+                text = text,
+            )
+        }
+    val handleCopyMessage: (String) -> Unit = { text ->
+        val copied = copyMessageText(text)
+        val feedbackMessage = if (copied) copiedSnackbarMessage else copyFailedSnackbarMessage
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = feedbackMessage,
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
     val highlightTerms =
         remember(state.threadHighlightQuery) {
             if (state.threadHighlightQuery.isNotBlank()) {
@@ -694,103 +729,114 @@ private fun ArchiveViewerThreadReaderContent(
             }
         }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (state.canRestoreConversation) {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .testTag(BackupArchiveViewerTestTags.THREAD_HEADER),
-            ) {
-                Button(
-                    onClick = { onRestoreConversation(conversationKey) },
-                    shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = extendedColors.primaryAction.container,
-                            contentColor = extendedColors.primaryAction.content,
-                        ),
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (state.canRestoreConversation) {
+                Box(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(BackupArchiveViewerTestTags.RESTORE_CONVERSATION_BTN),
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .testTag(BackupArchiveViewerTestTags.THREAD_HEADER),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Restore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.backup_viewer_restore_conversation_btn),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    Button(
+                        onClick = { onRestoreConversation(conversationKey) },
+                        shape = CircleShape,
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = extendedColors.primaryAction.container,
+                                contentColor = extendedColors.primaryAction.content,
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(BackupArchiveViewerTestTags.RESTORE_CONVERSATION_BTN),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Restore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.backup_viewer_restore_conversation_btn),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
+                HorizontalDivider(color = extendedColors.cardBorder)
             }
-            HorizontalDivider(color = extendedColors.cardBorder)
-        }
 
-        when {
-            state.threadMessages.isEmpty() && state.isLoadingMoreMessages -> {
-                AccessibleStatePlaceholder(
-                    kind = AccessibleStatePlaceholderKind.Loading,
-                    message = stringResource(R.string.backup_viewer_loading_thread),
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .testTag(BackupArchiveViewerTestTags.THREAD_LOADING),
-                )
-            }
-            state.threadMessages.isEmpty() -> {
-                AccessibleListEmptyState(
-                    icon = Icons.Outlined.ChatBubbleOutline,
-                    title = stringResource(R.string.backup_viewer_empty_thread_title),
-                    message = stringResource(R.string.backup_viewer_empty_thread),
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .testTag(BackupArchiveViewerTestTags.THREAD_EMPTY_STATE),
-                )
-            }
-            else -> {
-                LazyColumn(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .testTag(BackupArchiveViewerTestTags.MESSAGE_LIST),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    backupArchiveThreadMessageItems(
-                        threadMessages = state.threadMessages,
-                        isLoadingMore = state.isLoadingMoreMessages,
-                        messageContent = { index, message ->
-                            if (state.hasMoreThreadMessages &&
-                                !state.isLoadingMoreMessages &&
-                                index >= state.threadMessages.size - PAGE_PREFETCH_THRESHOLD
-                            ) {
-                                LaunchedEffect(state.threadMessages.size) {
-                                    onLoadMoreMessages()
-                                }
-                            }
-                            ArchiveViewerMessageBubble(
-                                message = message,
-                                locale = locale,
-                                highlightTerms = highlightTerms,
-                            )
-                        },
-                        loadingFooterContent = {
-                            ArchiveViewerPaginationFooter(
-                                contentDescription = stringResource(R.string.backup_viewer_loading_more_messages_cd),
-                                testTag = BackupArchiveViewerTestTags.THREAD_LOADING_FOOTER,
-                            )
-                        },
+            when {
+                state.threadMessages.isEmpty() && state.isLoadingMoreMessages -> {
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Loading,
+                        message = stringResource(R.string.backup_viewer_loading_thread),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .testTag(BackupArchiveViewerTestTags.THREAD_LOADING),
                     )
+                }
+                state.threadMessages.isEmpty() -> {
+                    AccessibleListEmptyState(
+                        icon = Icons.Outlined.ChatBubbleOutline,
+                        title = stringResource(R.string.backup_viewer_empty_thread_title),
+                        message = stringResource(R.string.backup_viewer_empty_thread),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .testTag(BackupArchiveViewerTestTags.THREAD_EMPTY_STATE),
+                    )
+                }
+                else -> {
+                    LazyColumn(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .testTag(BackupArchiveViewerTestTags.MESSAGE_LIST),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        backupArchiveThreadMessageItems(
+                            threadMessages = state.threadMessages,
+                            isLoadingMore = state.isLoadingMoreMessages,
+                            messageContent = { index, message ->
+                                if (state.hasMoreThreadMessages &&
+                                    !state.isLoadingMoreMessages &&
+                                    index >= state.threadMessages.size - PAGE_PREFETCH_THRESHOLD
+                                ) {
+                                    LaunchedEffect(state.threadMessages.size) {
+                                        onLoadMoreMessages()
+                                    }
+                                }
+                                ArchiveViewerMessageBubble(
+                                    message = message,
+                                    locale = locale,
+                                    highlightTerms = highlightTerms,
+                                    onCopyMessage = handleCopyMessage,
+                                )
+                            },
+                            loadingFooterContent = {
+                                ArchiveViewerPaginationFooter(
+                                    contentDescription = stringResource(R.string.backup_viewer_loading_more_messages_cd),
+                                    testTag = BackupArchiveViewerTestTags.THREAD_LOADING_FOOTER,
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag(BackupArchiveViewerTestTags.THREAD_SNACKBAR_HOST),
+        )
     }
 }
 

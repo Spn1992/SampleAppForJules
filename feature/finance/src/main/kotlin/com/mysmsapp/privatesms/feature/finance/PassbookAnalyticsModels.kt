@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import java.time.YearMonth
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -255,6 +256,113 @@ object PassbookAnalyticsCalculator {
             breakdown = breakdown,
             totalSpendPaise = totalSpendPaise,
         )
+    }
+
+    private class HistoricalMonthAccumulator(
+        var totalSpendPaise: Long = 0L,
+        val totalsByKey: LinkedHashMap<PassbookCategoryKey, Long> = LinkedHashMap(),
+    )
+
+    @Suppress("LongParameterList")
+    internal fun computeHistoricalMonthlySpend(
+        settledActivity: List<FinancialTransaction>,
+        lookbackMonths: List<YearMonth>,
+        selectedAccountId: String?,
+        categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        customCategories: List<PassbookCustomCategory> = emptyList(),
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        includeZeroSpendMonths: Boolean = true,
+    ): Map<String, PassbookMonthlySpendSnapshot> {
+        if (lookbackMonths.isEmpty()) return emptyMap()
+        val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
+        val accumulatorsByMonth = LinkedHashMap<YearMonth, HistoricalMonthAccumulator>(lookbackMonths.size)
+        for (month in lookbackMonths) {
+            accumulatorsByMonth.putIfAbsent(month, HistoricalMonthAccumulator())
+        }
+        val overallBounds = resolveLookbackEpochBounds(lookbackMonths, normalizedStartDay, zoneId)
+        val customCategoriesById =
+            if (customCategories.isEmpty()) emptyMap() else customCategories.associateBy { it.id }
+
+        for (txn in settledActivity) {
+            val effectiveSpend =
+                resolveEffectivePeriodSpend(
+                    txn = txn,
+                    periodBounds = overallBounds,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                )
+            if (effectiveSpend <= 0L) continue
+            val cycleYm =
+                SmsDateFormatter.financialCycleYearMonthOf(
+                    epochMillis = txn.occurredAtEpochMillis,
+                    startDay = normalizedStartDay,
+                    zoneId = zoneId,
+                )
+            val accumulator = accumulatorsByMonth[cycleYm] ?: continue
+            val allocations =
+                resolveCategoryAllocationsPaise(
+                    transaction = txn,
+                    annotation = annotations[txn.id],
+                    fallbackCategory = categorizer(txn),
+                    customCategoriesById = customCategoriesById,
+                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
+                )
+            for (allocation in allocations) {
+                val key = allocation.categoryKey
+                accumulator.totalsByKey[key] = (accumulator.totalsByKey[key] ?: 0L) + allocation.amountPaise
+            }
+            accumulator.totalSpendPaise += effectiveSpend
+        }
+
+        return buildHistoricalSpendSnapshots(accumulatorsByMonth, includeZeroSpendMonths)
+    }
+
+    private fun resolveLookbackEpochBounds(
+        lookbackMonths: List<YearMonth>,
+        normalizedStartDay: Int,
+        zoneId: ZoneId,
+    ): Pair<Long, Long> {
+        var earliestMonth = lookbackMonths[0]
+        var latestMonth = lookbackMonths[0]
+        for (month in lookbackMonths) {
+            if (month.isBefore(earliestMonth)) earliestMonth = month
+            if (month.isAfter(latestMonth)) latestMonth = month
+        }
+        val earliestStart =
+            SmsDateFormatter
+                .financialCycleEpochBounds(
+                    cycleYearMonth = earliestMonth,
+                    startDay = normalizedStartDay,
+                    zoneId = zoneId,
+                ).first
+        val latestEnd =
+            SmsDateFormatter
+                .financialCycleEpochBounds(
+                    cycleYearMonth = latestMonth,
+                    startDay = normalizedStartDay,
+                    zoneId = zoneId,
+                ).second
+        return earliestStart to latestEnd
+    }
+
+    private fun buildHistoricalSpendSnapshots(
+        accumulatorsByMonth: Map<YearMonth, HistoricalMonthAccumulator>,
+        includeZeroSpendMonths: Boolean,
+    ): Map<String, PassbookMonthlySpendSnapshot> {
+        val snapshots = LinkedHashMap<String, PassbookMonthlySpendSnapshot>(accumulatorsByMonth.size)
+        for ((month, accumulator) in accumulatorsByMonth) {
+            if (!includeZeroSpendMonths && accumulator.totalSpendPaise <= 0L) continue
+            snapshots[month.toString()] =
+                PassbookMonthlySpendSnapshot(
+                    netSpendPaise = accumulator.totalSpendPaise,
+                    categoryTotalsByKeyPaise = accumulator.totalsByKey,
+                )
+        }
+        return snapshots
     }
 
     private fun buildCategoryBreakdownItems(

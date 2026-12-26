@@ -210,14 +210,7 @@ object BudgetRolloverHistoryResolver {
                 manualCashExpenses = input.manualCashExpenses,
                 hiddenAccountIds = input.hiddenAccountIds,
             )
-        val txnsByYearMonth =
-            groupTransactionsByLoadedCycle(
-                eligibleTransactions = eligibleTransactions,
-                loadedLookbackMonths = loadedLookbackMonths,
-                financialMonthStartDay = normalizedStartDay,
-                zoneId = input.zoneId,
-            )
-        if (txnsByYearMonth.isEmpty()) {
+        if (eligibleTransactions.isEmpty()) {
             return RolloverHistoryResult(
                 snapshotsByYearMonth = emptyMap(),
                 loadedLookbackMonths = loadedLookbackMonths,
@@ -229,23 +222,20 @@ object BudgetRolloverHistoryResolver {
                 .mapNotNull { exp -> exp.category?.let { exp.id to it } }
                 .toMap()
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(input.refundLinks)
-        val customCategoriesById = input.customCategories.associateBy { it.id }
-        val validCustomIds = customCategoriesById.keys
-
-        val snapshots = LinkedHashMap<String, PassbookMonthlySpendSnapshot>(txnsByYearMonth.size)
-        for ((ymKey, cycleTxns) in txnsByYearMonth) {
-            snapshots[ymKey] =
-                aggregateCycleSnapshot(
-                    cycleTransactions = cycleTxns,
-                    categoryKeyOverrides = input.categoryKeyOverrides,
-                    manualCategories = manualCategories,
-                    merchantCategoryRules = input.merchantCategoryRules,
-                    customCategoriesById = customCategoriesById,
-                    validCustomIds = validCustomIds,
-                    transactionAnnotations = input.transactionAnnotations,
-                    refundTotalsByDebitId = refundTotalsByDebitId,
-                )
-        }
+        val loadedLookbackList = input.lookbackMonths.filter { it in loadedLookbackMonths }
+        val snapshots =
+            PassbookAnalyticsCalculator.computeHistoricalMonthlySpend(
+                settledActivity = eligibleTransactions,
+                lookbackMonths = loadedLookbackList,
+                selectedAccountId = null,
+                categorizer = buildAllAccountsCategorizer(input, manualCategories),
+                annotations = input.transactionAnnotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                customCategories = input.customCategories,
+                financialMonthStartDay = normalizedStartDay,
+                zoneId = input.zoneId,
+                includeZeroSpendMonths = false,
+            )
 
         return RolloverHistoryResult(
             snapshotsByYearMonth = snapshots,
@@ -253,26 +243,26 @@ object BudgetRolloverHistoryResolver {
         )
     }
 
-    private fun groupTransactionsByLoadedCycle(
-        eligibleTransactions: List<FinancialTransaction>,
-        loadedLookbackMonths: Set<YearMonth>,
-        financialMonthStartDay: Int,
-        zoneId: ZoneId,
-    ): Map<String, List<FinancialTransaction>> {
-        if (eligibleTransactions.isEmpty()) return emptyMap()
-        val txnsByYearMonth = LinkedHashMap<String, MutableList<FinancialTransaction>>()
-        for (txn in eligibleTransactions) {
-            val cycleYm =
-                SmsDateFormatter.financialCycleYearMonthOf(
-                    epochMillis = txn.occurredAtEpochMillis,
-                    startDay = financialMonthStartDay,
-                    zoneId = zoneId,
+    private fun buildAllAccountsCategorizer(
+        input: RolloverHistoryResolutionInput,
+        manualCategories: Map<String, PassbookExpenseCategory>,
+    ): (FinancialTransaction) -> PassbookResolvedCategory {
+        val customCategoriesById =
+            if (input.customCategories.isEmpty()) emptyMap() else input.customCategories.associateBy { it.id }
+        val validCustomIds = customCategoriesById.keys
+        return { txn ->
+            val overrideKey =
+                input.categoryKeyOverrides[txn.id]
+                    ?: manualCategories[txn.id]?.let(PassbookCategoryKey::of)
+            val resolvedKey =
+                PassbookExpenseCategorizer.categorizeKey(
+                    txn = txn,
+                    categoryOverrideKey = overrideKey,
+                    merchantRules = input.merchantCategoryRules,
+                    validCustomCategoryIds = validCustomIds,
                 )
-            if (cycleYm in loadedLookbackMonths) {
-                txnsByYearMonth.getOrPut(cycleYm.toString()) { mutableListOf() }.add(txn)
-            }
+            resolvePassbookCategory(resolvedKey, customCategoriesById)
         }
-        return txnsByYearMonth
     }
 
     private fun collectAllAccountsEligibleTransactions(
@@ -298,49 +288,6 @@ object BudgetRolloverHistoryResolver {
                 }
             }
         }
-    }
-
-    @Suppress("LongParameterList")
-    private fun aggregateCycleSnapshot(
-        cycleTransactions: List<FinancialTransaction>,
-        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
-        manualCategories: Map<String, PassbookExpenseCategory>,
-        merchantCategoryRules: Map<String, PassbookCategoryKey>,
-        customCategoriesById: Map<String, PassbookCustomCategory>,
-        validCustomIds: Set<String>,
-        transactionAnnotations: Map<String, TransactionAnnotation>,
-        refundTotalsByDebitId: Map<String, Long>,
-    ): PassbookMonthlySpendSnapshot {
-        var netSpendPaise = 0L
-        val categoryTotalsByKeyPaise = LinkedHashMap<PassbookCategoryKey, Long>()
-        for (txn in cycleTransactions) {
-            val overrideKey = categoryKeyOverrides[txn.id] ?: manualCategories[txn.id]?.let(PassbookCategoryKey::of)
-            val resolvedKey =
-                PassbookExpenseCategorizer.categorizeKey(
-                    txn = txn,
-                    categoryOverrideKey = overrideKey,
-                    merchantRules = merchantCategoryRules,
-                    validCustomCategoryIds = validCustomIds,
-                )
-            val fallbackCategory = resolvePassbookCategory(resolvedKey, customCategoriesById)
-            val allocations =
-                resolveCategoryAllocationsPaise(
-                    transaction = txn,
-                    annotation = transactionAnnotations[txn.id],
-                    fallbackCategory = fallbackCategory,
-                    customCategoriesById = customCategoriesById,
-                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
-                )
-            for (allocation in allocations) {
-                netSpendPaise += allocation.amountPaise
-                categoryTotalsByKeyPaise[allocation.categoryKey] =
-                    (categoryTotalsByKeyPaise[allocation.categoryKey] ?: 0L) + allocation.amountPaise
-            }
-        }
-        return PassbookMonthlySpendSnapshot(
-            netSpendPaise = netSpendPaise,
-            categoryTotalsByKeyPaise = categoryTotalsByKeyPaise,
-        )
     }
 
     private fun mergeExplicitStart(

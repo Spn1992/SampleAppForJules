@@ -81,8 +81,8 @@ class WaveN3RemindersEnhancementsTest {
         composeRule.onNodeWithTag("reminder_edit_$billId").performClick()
         composeRule.onNodeWithTag("new_reminder_preset_CUSTOM").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("reminder_custom_plus_1m").performClick()
-        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
+        composeRule.onNodeWithTag("reminder_custom_plus_1m").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(originalTrigger + 60_000L, savedTrigger)
     }
