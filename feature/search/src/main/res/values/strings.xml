@@ -141,6 +141,8 @@
     <string name="offline_search_group_collapse_cd">Hide matching messages in %1$s</string>
     <string name="offline_search_group_loading_cd">Loading matching messages</string>
     <string name="offline_search_group_load_more">Show more matches</string>
+    <string name="offline_search_group_load_error">Could not load matching messages for this conversation.</string>
+    <string name="offline_search_group_load_more_error">Could not load more matching messages for this conversation.</string>
     <plurals name="offline_search_group_match_count">
         <item quantity="one">%1$d match</item>
         <item quantity="other">%1$d matches</item>
