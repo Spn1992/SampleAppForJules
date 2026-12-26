@@ -142,6 +142,7 @@ internal fun LazyListScope.settledActivityItems(
     categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
     categoryKeyOverrides: Map<String, PassbookCategoryKey> =
         categoryOverrides.mapValues { (_, cat) -> PassbookCategoryKey.of(cat) },
+    manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
     merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     refundDisplayInfoByTxnId: Map<String, TransactionRefundDisplayInfo> = emptyMap(),
@@ -340,6 +341,7 @@ internal fun LazyListScope.settledActivityItems(
                 customCategoriesById = customCategoriesById,
                 categoryOverrides = categoryOverrides,
                 categoryKeyOverrides = categoryKeyOverrides,
+                manualCashCategories = manualCashCategories,
                 merchantCategoryRules = merchantCategoryRules,
                 annotation = transactionAnnotations[txn.id],
                 refundDisplayInfo = refundDisplayInfoByTxnId[txn.id],
@@ -364,6 +366,7 @@ private fun SettledActivityRowSelectionSlot(
     customCategoriesById: Map<String, PassbookCustomCategory>,
     categoryOverrides: Map<String, PassbookExpenseCategory>,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
     merchantCategoryRules: Map<String, PassbookCategoryKey>,
     annotation: TransactionAnnotation?,
     refundDisplayInfo: TransactionRefundDisplayInfo?,
@@ -381,8 +384,18 @@ private fun SettledActivityRowSelectionSlot(
             normalizeMerchantRuleKey(txn.merchantNormalized)
         }
     val explicitKey =
-        remember(txn.id, normalizedMerchantKey, categoryKeyOverrides, merchantCategoryRules) {
-            categoryKeyOverrides[txn.id] ?: merchantCategoryRules[normalizedMerchantKey]
+        remember(
+            txn.id,
+            normalizedMerchantKey,
+            categoryKeyOverrides,
+            categoryOverrides,
+            manualCashCategories,
+            merchantCategoryRules,
+        ) {
+            categoryKeyOverrides[txn.id]
+                ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
+                ?: manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
+                ?: merchantCategoryRules[normalizedMerchantKey]
         }
     val customLabel =
         remember(explicitKey, customCategories) {
@@ -395,8 +408,8 @@ private fun SettledActivityRowSelectionSlot(
             }
         }
     val builtInOverride =
-        remember(txn.id, explicitKey, categoryOverrides) {
-            categoryOverrides[txn.id] ?: explicitKey?.builtInOrNull
+        remember(explicitKey) {
+            explicitKey?.builtInOrNull
         }
     val splitAllocations =
         remember(

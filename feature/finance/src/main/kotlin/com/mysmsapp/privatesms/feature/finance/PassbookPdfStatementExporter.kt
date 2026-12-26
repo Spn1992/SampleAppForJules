@@ -119,6 +119,7 @@ data class PassbookPdfStatementOptions(
     val scope: PassbookCsvExportScope = PassbookCsvExportScope.ACTIVE_FILTERED,
     val categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
     val categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
+    val manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
     val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     val customCategories: List<PassbookCustomCategory> = emptyList(),
     val refundLinks: List<RefundLink> = emptyList(),
@@ -289,7 +290,9 @@ private object StatementDataBuilder {
         customCategoriesById: Map<String, PassbookCustomCategory>,
     ): PassbookResolvedCategory {
         val effectiveOverrideKey =
-            options.categoryKeyOverrides[txn.id] ?: options.categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
+            options.categoryKeyOverrides[txn.id]
+                ?: options.categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
+                ?: options.manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
         val resolvedKey =
             PassbookExpenseCategorizer.categorizeKey(
                 txn = txn,

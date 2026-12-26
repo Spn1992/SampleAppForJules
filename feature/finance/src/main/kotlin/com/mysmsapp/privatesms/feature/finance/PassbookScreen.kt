@@ -1713,6 +1713,7 @@ fun PassbookScreen(
                                 customCategories = state.customCategories,
                                 categoryOverrides = state.categoryOverrides,
                                 categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+                                manualCashCategories = state.manualCashCategories,
                                 merchantCategoryRules = effectiveState.merchantCategoryRules,
                                 transactionAnnotations = effectiveState.transactionAnnotations,
                                 refundDisplayInfoByTxnId = effectiveState.refundDisplayInfoByTxnId,

@@ -32,6 +32,7 @@ object PassbookCsvExporter {
         outputStream: OutputStream,
         categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
         categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
+        manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
         merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
         customCategories: List<PassbookCustomCategory> = emptyList(),
         refundLinks: List<RefundLink> = emptyList(),
@@ -49,6 +50,7 @@ object PassbookCsvExporter {
                         txn = txn,
                         categoryOverrides = categoryOverrides,
                         categoryKeyOverrides = categoryKeyOverrides,
+                        manualCashCategories = manualCashCategories,
                         merchantCategoryRules = merchantCategoryRules,
                         customCategories = customCategories,
                         customCategoriesById = customCategoriesById,
@@ -69,6 +71,7 @@ object PassbookCsvExporter {
         txn: FinancialTransaction,
         categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
         categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
+        manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
         merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
         customCategories: List<PassbookCustomCategory> = emptyList(),
         customCategoriesById: Map<String, PassbookCustomCategory> = customCategories.associateBy { it.id },
@@ -79,7 +82,9 @@ object PassbookCsvExporter {
         val occurredAtUtc = Instant.ofEpochMilli(txn.occurredAtEpochMillis).toString()
         val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName)
         val effectiveOverrideKey =
-            categoryKeyOverrides[txn.id] ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
+            categoryKeyOverrides[txn.id]
+                ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
+                ?: manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
         val resolvedKey =
             PassbookExpenseCategorizer.categorizeKey(
                 txn = txn,
