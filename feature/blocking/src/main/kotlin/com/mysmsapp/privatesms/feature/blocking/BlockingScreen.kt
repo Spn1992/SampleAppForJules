@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.RestoreFromTrash
@@ -192,10 +191,14 @@ fun BlockingRoute(
         onOpenReport1909 = { viewModel.openReport1909Dialog() },
         onOpenReport1909History = viewModel::openReport1909History,
         onDismissReport1909History = viewModel::dismissReport1909History,
+        onRetryReport1909HistoryLoad = viewModel::retryReport1909HistoryLoad,
         onUpdateReport1909HistoryFilter = viewModel::updateReport1909HistoryFilter,
         onClearReport1909HistoryFilter = viewModel::clearReport1909HistoryFilter,
         onReReportOrRetryFromHistory = viewModel::reReportOrRetryFromHistory,
+        onRequestDeleteReport1909HistoryEntry = viewModel::requestDeleteReport1909HistoryEntry,
+        onDismissDeleteReport1909HistoryEntry = viewModel::dismissDeleteReport1909HistoryConfirmation,
         onDeleteReport1909HistoryEntry = viewModel::deleteReport1909HistoryEntry,
+        onDismissReport1909HistoryStatusBanner = viewModel::dismissReport1909HistoryStatusBanner,
         onUpdateReport1909Sender = viewModel::updateReport1909Sender,
         onUpdateReport1909Excerpt = viewModel::updateReport1909Excerpt,
         onDismissReport1909 = viewModel::dismissReport1909Dialog,
@@ -331,10 +334,14 @@ fun BlockingScreen(
     onEditRule: (BlockRuleItem) -> Unit = {},
     onOpenReport1909History: () -> Unit = {},
     onDismissReport1909History: () -> Unit = {},
+    onRetryReport1909HistoryLoad: () -> Unit = {},
     onUpdateReport1909HistoryFilter: (String) -> Unit = {},
     onClearReport1909HistoryFilter: () -> Unit = {},
     onReReportOrRetryFromHistory: (Trai1909ReportItem) -> Unit = {},
+    onRequestDeleteReport1909HistoryEntry: (Trai1909ReportItem) -> Unit = {},
+    onDismissDeleteReport1909HistoryEntry: () -> Unit = {},
     onDeleteReport1909HistoryEntry: (String) -> Unit = {},
+    onDismissReport1909HistoryStatusBanner: () -> Unit = {},
     onBlockQuarantinedSender: (QuarantinedMessageItem) -> Unit = {},
     onBlockSelectedQuarantinedSenders: () -> Unit = {},
 ) {
@@ -407,19 +414,6 @@ fun BlockingScreen(
                                 )
                             }
                             IconButton(
-                                onClick = onOpenReport1909History,
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .testTag("blocking_open_report_1909_history_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.History,
-                                    contentDescription = stringResource(R.string.blocking_report_1909_history_cd),
-                                    tint = colors.onSurface,
-                                )
-                            }
-                            IconButton(
                                 onClick = onOpenReport1909,
                                 modifier =
                                     Modifier
@@ -434,6 +428,7 @@ fun BlockingScreen(
                             }
                             BlocklistTransferOverflowMenu(
                                 transferInProgress = state.isBlocklistTransferInProgress,
+                                onOpenReport1909History = onOpenReport1909History,
                                 onExportBlocklist = onExportBlocklist,
                                 onImportBlocklist = onImportBlocklist,
                             )
@@ -596,7 +591,7 @@ fun BlockingScreen(
 
         BlockingOverlays(
             activeOverlay = state.activeOverlay,
-            report1909History = state.report1909History,
+            report1909HistoryState = state.report1909HistoryState,
             filteredReport1909History = state.filteredReport1909History,
             report1909HistoryFilterQuery = state.report1909HistoryFilterQuery,
             onDraftRuleKindSelected = handleDraftRuleKindSelected,
@@ -625,10 +620,14 @@ fun BlockingScreen(
             onSelectBlocklistImportMode = onSelectBlocklistImportMode,
             onConfirmBlocklistImport = onConfirmBlocklistImport,
             onDismissBlocklistImport = onDismissBlocklistImport,
+            onRetryReport1909HistoryLoad = onRetryReport1909HistoryLoad,
             onUpdateReport1909HistoryFilter = onUpdateReport1909HistoryFilter,
             onClearReport1909HistoryFilter = onClearReport1909HistoryFilter,
             onReReportOrRetryFromHistory = onReReportOrRetryFromHistory,
+            onRequestDeleteReport1909HistoryEntry = onRequestDeleteReport1909HistoryEntry,
+            onDismissDeleteReport1909HistoryEntry = onDismissDeleteReport1909HistoryEntry,
             onDeleteReport1909HistoryEntry = onDeleteReport1909HistoryEntry,
+            onDismissReport1909HistoryStatusBanner = onDismissReport1909HistoryStatusBanner,
             onOpenNewReport1909FromHistory = onOpenReport1909,
             onDismissReport1909History = onDismissReport1909History,
         )
@@ -639,7 +638,7 @@ fun BlockingScreen(
 @Composable
 private fun BlockingOverlays(
     activeOverlay: BlockingOverlayState,
-    report1909History: List<Trai1909ReportItem>,
+    report1909HistoryState: Report1909HistoryContentState,
     filteredReport1909History: List<Trai1909ReportItem>,
     report1909HistoryFilterQuery: String,
     onDraftRuleKindSelected: (BlockingRuleKind) -> Unit,
@@ -668,10 +667,14 @@ private fun BlockingOverlays(
     onSelectBlocklistImportMode: (BlocklistImportMode) -> Unit,
     onConfirmBlocklistImport: () -> Unit,
     onDismissBlocklistImport: () -> Unit,
+    onRetryReport1909HistoryLoad: () -> Unit,
     onUpdateReport1909HistoryFilter: (String) -> Unit,
     onClearReport1909HistoryFilter: () -> Unit,
     onReReportOrRetryFromHistory: (Trai1909ReportItem) -> Unit,
+    onRequestDeleteReport1909HistoryEntry: (Trai1909ReportItem) -> Unit,
+    onDismissDeleteReport1909HistoryEntry: () -> Unit,
     onDeleteReport1909HistoryEntry: (String) -> Unit,
+    onDismissReport1909HistoryStatusBanner: () -> Unit,
     onOpenNewReport1909FromHistory: () -> Unit,
     onDismissReport1909History: () -> Unit,
 ) {
@@ -786,15 +789,20 @@ private fun BlockingOverlays(
             )
         }
 
-        BlockingOverlayState.Report1909History -> {
+        is BlockingOverlayState.Report1909History -> {
             Report1909HistoryOverlay(
-                allReports = report1909History,
+                overlay = activeOverlay,
+                historyState = report1909HistoryState,
                 filteredReports = filteredReport1909History,
                 filterQuery = report1909HistoryFilterQuery,
+                onDismissStatusBanner = onDismissReport1909HistoryStatusBanner,
+                onRetryLoad = onRetryReport1909HistoryLoad,
                 onFilterQueryChanged = onUpdateReport1909HistoryFilter,
                 onClearFilter = onClearReport1909HistoryFilter,
                 onReReportOrRetry = onReReportOrRetryFromHistory,
-                onDeleteEntry = onDeleteReport1909HistoryEntry,
+                onRequestDeleteEntry = onRequestDeleteReport1909HistoryEntry,
+                onConfirmDeleteEntry = onDeleteReport1909HistoryEntry,
+                onDismissDeleteConfirmation = onDismissDeleteReport1909HistoryEntry,
                 onNewReport = onOpenNewReport1909FromHistory,
                 onDismiss = onDismissReport1909History,
             )

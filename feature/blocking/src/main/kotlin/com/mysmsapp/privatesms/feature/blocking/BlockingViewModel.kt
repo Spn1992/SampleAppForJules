@@ -99,6 +99,21 @@ sealed interface QuarantinedContentState {
     ) : QuarantinedContentState
 }
 
+sealed interface Report1909HistoryContentState {
+    data object Loading : Report1909HistoryContentState
+
+    data object Empty : Report1909HistoryContentState
+
+    data class Populated(
+        val reports: List<Trai1909ReportItem>,
+    ) : Report1909HistoryContentState
+
+    data class Error(
+        val message: String,
+        val messageRes: BlockingTextResource? = null,
+    ) : Report1909HistoryContentState
+}
+
 data class Report1909Draft(
     val senderAddress: String,
     val messageExcerpt: String,
@@ -209,7 +224,12 @@ sealed interface BlockingOverlayState {
         val isApplying: Boolean = false,
     ) : BlockingOverlayState
 
-    data object Report1909History : BlockingOverlayState
+    data class Report1909History(
+        val pendingDeleteEntry: Trai1909ReportItem? = null,
+        val statusBannerMessage: String? = null,
+        val statusBannerRes: BlockingTextResource? = null,
+        val statusBannerIsError: Boolean = false,
+    ) : BlockingOverlayState
 }
 
 data class BlockingUiState(
@@ -239,9 +259,12 @@ data class BlockingUiState(
     val statusBannerTransfer: BlocklistTransferBanner? = null,
     val unknownSenderQuarantineMode: UnknownSenderQuarantineMode =
         if (quarantineUnknownSenders) UnknownSenderQuarantineMode.ALL else UnknownSenderQuarantineMode.OFF,
-    val report1909History: List<Trai1909ReportItem> = emptyList(),
+    val report1909HistoryState: Report1909HistoryContentState = Report1909HistoryContentState.Loading,
     val report1909HistoryFilterQuery: String = "",
 ) {
+    val report1909History: List<Trai1909ReportItem>
+        get() = (report1909HistoryState as? Report1909HistoryContentState.Populated)?.reports.orEmpty()
+
     val filteredReport1909History: List<Trai1909ReportItem>
         get() = filterTrai1909Reports(report1909History, report1909HistoryFilterQuery)
 
@@ -315,15 +338,54 @@ class BlockingViewModel(
         startObservingReport1909History()
     }
 
+    fun retryReport1909HistoryLoad() {
+        _uiState.update { it.copy(report1909HistoryState = Report1909HistoryContentState.Loading) }
+        startObservingReport1909History()
+    }
+
     private fun startObservingReport1909History() {
         observeReport1909HistoryJob?.cancel()
         observeReport1909HistoryJob =
             viewModelScope.launch {
                 repository
                     .observeReport1909History()
-                    .catch { /* keep last known 1909 report history */ }
-                    .collect { history ->
-                        _uiState.update { it.copy(report1909History = history) }
+                    .catch {
+                        _uiState.update { current ->
+                            current.copy(
+                                report1909HistoryState =
+                                    Report1909HistoryContentState.Error(
+                                        message = "Could not load your 1909 report history. Tap Retry to try again.",
+                                        messageRes =
+                                            BlockingTextResource.Plain(R.string.blocking_error_load_report_1909_history),
+                                    ),
+                            )
+                        }
+                    }.collect { history ->
+                        _uiState.update { current ->
+                            val nextState =
+                                if (history.isEmpty()) {
+                                    Report1909HistoryContentState.Empty
+                                } else {
+                                    Report1909HistoryContentState.Populated(history)
+                                }
+                            val reconciledOverlay =
+                                when (val overlay = current.activeOverlay) {
+                                    is BlockingOverlayState.Report1909History -> {
+                                        val pendingId = overlay.pendingDeleteEntry?.reportId
+                                        if (pendingId != null && history.none { it.reportId == pendingId }) {
+                                            overlay.copy(pendingDeleteEntry = null)
+                                        } else {
+                                            overlay
+                                        }
+                                    }
+
+                                    else -> overlay
+                                }
+                            current.copy(
+                                report1909HistoryState = nextState,
+                                activeOverlay = reconciledOverlay,
+                            )
+                        }
                     }
             }
     }
@@ -2125,7 +2187,7 @@ class BlockingViewModel(
 
     fun openReport1909History() {
         _uiState.update { current ->
-            current.copy(activeOverlay = BlockingOverlayState.Report1909History)
+            current.copy(activeOverlay = BlockingOverlayState.Report1909History())
         }
     }
 
@@ -2154,7 +2216,47 @@ class BlockingViewModel(
         )
     }
 
+    fun requestDeleteReport1909HistoryEntry(item: Trai1909ReportItem) {
+        _uiState.update { current ->
+            val overlay = current.activeOverlay as? BlockingOverlayState.Report1909History ?: return@update current
+            current.copy(activeOverlay = overlay.copy(pendingDeleteEntry = item))
+        }
+    }
+
+    fun dismissDeleteReport1909HistoryConfirmation() {
+        _uiState.update { current ->
+            val overlay = current.activeOverlay as? BlockingOverlayState.Report1909History ?: return@update current
+            if (overlay.pendingDeleteEntry == null) {
+                current
+            } else {
+                current.copy(activeOverlay = overlay.copy(pendingDeleteEntry = null))
+            }
+        }
+    }
+
+    fun dismissReport1909HistoryStatusBanner() {
+        _uiState.update { current ->
+            val overlay = current.activeOverlay as? BlockingOverlayState.Report1909History ?: return@update current
+            current.copy(
+                activeOverlay =
+                    overlay.copy(
+                        statusBannerMessage = null,
+                        statusBannerRes = null,
+                        statusBannerIsError = false,
+                    ),
+            )
+        }
+    }
+
     fun deleteReport1909HistoryEntry(reportId: String) {
+        _uiState.update { current ->
+            val overlay = current.activeOverlay as? BlockingOverlayState.Report1909History ?: return@update current
+            if (overlay.pendingDeleteEntry?.reportId == reportId) {
+                current.copy(activeOverlay = overlay.copy(pendingDeleteEntry = null))
+            } else {
+                current
+            }
+        }
         viewModelScope.launch {
             val deleted =
                 runCatching {
@@ -2165,18 +2267,27 @@ class BlockingViewModel(
                     if (error is CancellationException) throw error
                     false
                 }
-            _uiState.update {
+            _uiState.update { current ->
+                val overlay = current.activeOverlay as? BlockingOverlayState.Report1909History ?: return@update current
                 if (deleted) {
-                    it.copy(
-                        statusBannerMessage = "1909 report history entry removed.",
-                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_report_1909_history_deleted),
-                        statusBannerIsError = false,
+                    current.copy(
+                        activeOverlay =
+                            overlay.copy(
+                                statusBannerMessage = "1909 report history entry removed.",
+                                statusBannerRes =
+                                    BlockingTextResource.Plain(R.string.blocking_status_report_1909_history_deleted),
+                                statusBannerIsError = false,
+                            ),
                     )
                 } else {
-                    it.copy(
-                        statusBannerMessage = "Could not remove report history entry. Please try again.",
-                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_report_1909_history_delete),
-                        statusBannerIsError = true,
+                    current.copy(
+                        activeOverlay =
+                            overlay.copy(
+                                statusBannerMessage = "Could not remove report history entry. Please try again.",
+                                statusBannerRes =
+                                    BlockingTextResource.Plain(R.string.blocking_error_report_1909_history_delete),
+                                statusBannerIsError = true,
+                            ),
                     )
                 }
             }
