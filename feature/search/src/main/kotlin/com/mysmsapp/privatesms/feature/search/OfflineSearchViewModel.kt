@@ -61,6 +61,8 @@ data class ConversationGroupExpansionState(
     val isLoading: Boolean = false,
     val hasMore: Boolean = false,
     val errorMessage: String? = null,
+    @StringRes val errorMessageRes: Int? = null,
+    val isLoadMoreError: Boolean = false,
     val nextCursorTimestampMillis: Long? = null,
     val nextCursorMessageMetaId: Long? = null,
 )
@@ -786,12 +788,25 @@ class OfflineSearchViewModel(
     }
 
     private fun ConversationGroupExpansionState?.hasValidCachedMatches(): Boolean =
-        this != null && messages.isNotEmpty() && !isLoading && errorMessage == null
+        this != null && messages.isNotEmpty() && !isLoading && errorMessage == null && errorMessageRes == null
 
     fun loadMoreConversationGroupMatches(threadId: Long) {
         val existingState = _uiState.value.expandedThreadStates[threadId] ?: return
         if (existingState.isLoading || !existingState.hasMore || existingState.nextCursorTimestampMillis == null) return
         loadExpandedThreadMatches(threadId = threadId, append = true)
+    }
+
+    fun retryConversationGroupMatches(threadId: Long) {
+        val current = _uiState.value
+        if (threadId !in current.expandedThreadIds) return
+        val existingState = current.expandedThreadStates[threadId]
+        if (existingState?.isLoading == true) return
+        val shouldAppend =
+            existingState != null &&
+                existingState.messages.isNotEmpty() &&
+                (existingState.isLoadMoreError || existingState.hasMore) &&
+                existingState.nextCursorTimestampMillis != null
+        loadExpandedThreadMatches(threadId = threadId, append = shouldAppend)
     }
 
     private fun loadExpandedThreadMatches(
@@ -830,7 +845,7 @@ class OfflineSearchViewModel(
                     .onSuccess { found -> applyExpandedThreadSuccess(threadId, trimmed, activeFilters, append, found) }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
-                        applyExpandedThreadFailure(threadId)
+                        applyExpandedThreadFailure(threadId, trimmed, activeFilters, append)
                     }
             }
     }
@@ -841,7 +856,13 @@ class OfflineSearchViewModel(
             state.copy(
                 expandedThreadStates =
                     state.expandedThreadStates + (
-                        threadId to currentThreadState.copy(isLoading = true, errorMessage = null)
+                        threadId to
+                            currentThreadState.copy(
+                                isLoading = true,
+                                errorMessage = null,
+                                errorMessageRes = null,
+                                isLoadMoreError = false,
+                            )
                     ),
             )
         }
@@ -879,6 +900,8 @@ class OfflineSearchViewModel(
                     isLoading = false,
                     hasMore = canLoadMore,
                     errorMessage = null,
+                    errorMessageRes = null,
+                    isLoadMoreError = false,
                     nextCursorTimestampMillis = found.nextCursorTimestampMillis,
                     nextCursorMessageMetaId = found.nextCursorMessageMetaId,
                 )
@@ -886,13 +909,42 @@ class OfflineSearchViewModel(
         }
     }
 
-    private fun applyExpandedThreadFailure(threadId: Long) {
+    private fun applyExpandedThreadFailure(
+        threadId: Long,
+        trimmed: String,
+        activeFilters: SearchFilterCriteria,
+        append: Boolean,
+    ) {
+        val latest = _uiState.value
+        if (latest.query.trim() != trimmed || latest.filters != activeFilters) return
+        if (threadId !in latest.expandedThreadIds) return
         _uiState.update { state ->
+            if (state.query.trim() != trimmed || state.filters != activeFilters) return@update state
+            if (threadId !in state.expandedThreadIds) return@update state
             val existing = state.expandedThreadStates[threadId] ?: ConversationGroupExpansionState()
+            val isLoadMoreFailure = append && existing.messages.isNotEmpty()
+            val fallbackMessage =
+                if (isLoadMoreFailure) {
+                    GROUP_LOAD_MORE_ERROR_MESSAGE
+                } else {
+                    GROUP_LOAD_ERROR_MESSAGE
+                }
+            val messageRes =
+                if (isLoadMoreFailure) {
+                    R.string.offline_search_group_load_more_error
+                } else {
+                    R.string.offline_search_group_load_error
+                }
             state.copy(
                 expandedThreadStates =
                     state.expandedThreadStates + (
-                        threadId to existing.copy(isLoading = false, errorMessage = SEARCH_ERROR_MESSAGE)
+                        threadId to
+                            existing.copy(
+                                isLoading = false,
+                                errorMessage = fallbackMessage,
+                                errorMessageRes = messageRes,
+                                isLoadMoreError = isLoadMoreFailure,
+                            )
                     ),
             )
         }
@@ -1180,6 +1232,8 @@ class OfflineSearchViewModel(
         const val DEFAULT_INVALIDATION_DEBOUNCE_MILLIS = 150L
         private const val MAX_SILENT_REFRESH_PAGE_LIMIT = 1000
         const val SEARCH_ERROR_MESSAGE = "Could not complete offline search. Tap Retry to try again."
+        const val GROUP_LOAD_ERROR_MESSAGE = "Could not load matching messages for this conversation."
+        const val GROUP_LOAD_MORE_ERROR_MESSAGE = "Could not load more matching messages for this conversation."
         const val DELETE_RECENT_ERROR_MESSAGE = "Could not delete recent search. Tap Retry to try again."
         const val CLEAR_RECENTS_ERROR_MESSAGE = "Could not clear recent searches. Tap Retry to try again."
         const val RESTORE_RECENTS_ERROR_MESSAGE = "Could not restore recent searches. Tap Retry to try again."
