@@ -92,6 +92,11 @@ data class PassbookIouLedgerSummary(
     val netBalancePaise: Long = 0L,
     val counterparties: List<PassbookIouCounterpartyBalance> = emptyList(),
     val entriesBySourceTransactionId: Map<String, PassbookIouEntrySummary> = emptyMap(),
+    /**
+     * Primary display currency code derived from ledger entries (falls back to "INR" when empty).
+     * Mixed-currency aggregation across distinct currencies is not converted; the primary entry currency is displayed.
+     */
+    val currencyCode: String = "INR",
 ) {
     val hasAnyEntries: Boolean
         get() = counterparties.isNotEmpty()
@@ -236,12 +241,18 @@ object PassbookIouCalculator {
                 .filter { it.netBalancePaise < 0L }
                 .sumOf { -it.netBalancePaise }
 
+        val displayCurrencyCode =
+            normalizeCurrencyCode(
+                entrySummaries.firstOrNull()?.entry?.currencyCode,
+            )
+
         return PassbookIouLedgerSummary(
             totalOwedToUserPaise = totalOwedToUserPaise,
             totalUserOwesPaise = totalUserOwesPaise,
             netBalancePaise = totalOwedToUserPaise - totalUserOwesPaise,
             counterparties = counterparties,
             entriesBySourceTransactionId = entriesBySourceTransactionId,
+            currencyCode = displayCurrencyCode,
         )
     }
 
@@ -252,7 +263,7 @@ object PassbookIouCalculator {
                 val displayName =
                     group.maxByOrNull { it.entry.updatedAtEpochMillis }?.entry?.counterpartyName
                         ?: normalizedKey
-                val currencyCode = group.firstOrNull()?.entry?.currencyCode ?: "INR"
+                val currencyCode = normalizeCurrencyCode(group.firstOrNull()?.entry?.currencyCode)
                 val owedToUserPaise =
                     group
                         .filter { it.entry.direction == PassbookIouDirection.LENT }

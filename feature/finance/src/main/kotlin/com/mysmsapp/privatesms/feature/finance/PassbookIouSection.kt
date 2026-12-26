@@ -92,6 +92,7 @@ object PassbookIouTestTags {
     const val SETTLEMENT_NOTE_INPUT = "passbook_iou_settlement_note_input"
     const val SETTLEMENT_ERROR = "passbook_iou_settlement_error"
     const val SETTLEMENT_SUBMIT_BUTTON = "passbook_iou_settlement_submit_button"
+    const val SETTLEMENT_SETTLED_NOTICE = "passbook_iou_settlement_settled_notice"
     const val DETAIL_MARK_IOU_BUTTON = "passbook_detail_mark_iou_button"
     const val DETAIL_IOU_SUMMARY = "passbook_detail_iou_summary"
 
@@ -100,6 +101,8 @@ object PassbookIouTestTags {
     fun entryCard(iouId: String): String = "passbook_iou_entry_$iouId"
 
     fun settleButton(iouId: String): String = "passbook_iou_settle_$iouId"
+
+    fun viewHistoryButton(iouId: String): String = "passbook_iou_view_history_$iouId"
 
     fun editButton(iouId: String): String = "passbook_iou_edit_$iouId"
 
@@ -198,6 +201,7 @@ internal fun PassbookIouLedgerCard(
                 PassbookIouTotalsRow(
                     totalOwedToUserPaise = summary.totalOwedToUserPaise,
                     totalUserOwesPaise = summary.totalUserOwesPaise,
+                    currencyCode = summary.currencyCode,
                     hideBalances = hideBalances,
                 )
 
@@ -263,19 +267,20 @@ internal fun PassbookIouLedgerCard(
 private fun PassbookIouTotalsRow(
     totalOwedToUserPaise: Long,
     totalUserOwesPaise: Long,
+    currencyCode: String,
     hideBalances: Boolean,
 ) {
     val owedDisplay =
         passbookMaskedAmountDisplay(
             paise = totalOwedToUserPaise,
             hideBalances = hideBalances,
-            currencyCode = "INR",
+            currencyCode = currencyCode,
         )
     val owesDisplay =
         passbookMaskedAmountDisplay(
             paise = totalUserOwesPaise,
             hideBalances = hideBalances,
-            currencyCode = "INR",
+            currencyCode = currencyCode,
         )
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -571,15 +576,31 @@ internal fun PassbookIouCounterpartySheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        PrivateSmsOutlinedButton(
-                            onClick = { onOpenSettlement(entrySummary) },
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag(PassbookIouTestTags.settleButton(entry.iouId)),
-                        ) {
-                            Text(stringResource(R.string.passbook_iou_settle_cta))
+                        val isEntrySettled =
+                            entrySummary.effectiveStatus == PassbookIouStatus.SETTLED ||
+                                entrySummary.remainingPaise == 0L
+                        if (isEntrySettled) {
+                            PrivateSmsOutlinedButton(
+                                onClick = { onOpenSettlement(entrySummary) },
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag(PassbookIouTestTags.viewHistoryButton(entry.iouId)),
+                            ) {
+                                Text(stringResource(R.string.passbook_iou_view_history_cta))
+                            }
+                        } else {
+                            PrivateSmsOutlinedButton(
+                                onClick = { onOpenSettlement(entrySummary) },
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag(PassbookIouTestTags.settleButton(entry.iouId)),
+                            ) {
+                                Text(stringResource(R.string.passbook_iou_settle_cta))
+                            }
                         }
                     }
                 }
@@ -827,6 +848,9 @@ internal fun PassbookIouSettlementSheet(
     onDeleteSettlement: (String) -> Unit,
 ) {
     val entry = entrySummary.entry
+    val isSettled =
+        entrySummary.remainingPaise == 0L ||
+            entrySummary.effectiveStatus == PassbookIouStatus.SETTLED
     var linkTransactionMode by remember(entry.iouId) { mutableStateOf(false) }
     var selectedTxId by remember(entry.iouId) { mutableStateOf<String?>(null) }
     var amountInput by remember(entry.iouId, entrySummary.remainingPaise) {
@@ -840,6 +864,7 @@ internal fun PassbookIouSettlementSheet(
     }
     var noteInput by remember(entry.iouId) { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteSettlement by remember(entry.iouId) { mutableStateOf<PassbookIouSettlementLink?>(null) }
 
     val repaymentCandidates =
         remember(candidateTransactions, entry.iouId, entry.sourceTransactionId, entry.direction) {
@@ -867,6 +892,15 @@ internal fun PassbookIouSettlementSheet(
             hideBalances = hideBalances,
             currencyCode = entry.currencyCode,
         )
+    val errorExceedsRemaining =
+        if (hideBalances) {
+            stringResource(R.string.passbook_iou_settlement_error_exceeds_remaining_masked)
+        } else {
+            stringResource(
+                R.string.passbook_iou_settlement_error_exceeds_remaining,
+                remainingDisplay.visualText,
+            )
+        }
     val principalDisplay =
         passbookMaskedAmountDisplay(
             paise = entrySummary.principalPaise,
@@ -889,7 +923,15 @@ internal fun PassbookIouSettlementSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = stringResource(R.string.passbook_iou_settlement_sheet_title, entry.counterpartyName),
+                text =
+                    stringResource(
+                        if (isSettled) {
+                            R.string.passbook_iou_settlement_history_sheet_title
+                        } else {
+                            R.string.passbook_iou_settlement_sheet_title
+                        },
+                        entry.counterpartyName,
+                    ),
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
@@ -911,184 +953,204 @@ internal fun PassbookIouSettlementSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            PrivateSmsSingleSelectChipGroup(
-                layout = SingleSelectChipLayout.FlowWrap,
-                horizontalSpacing = 8.dp,
-                verticalSpacing = 4.dp,
-            ) {
-                RadioChip(
-                    selected = !linkTransactionMode,
-                    onClick = {
-                        linkTransactionMode = false
-                        selectedTxId = null
-                        errorMessage = null
-                    },
-                    label = { Text(stringResource(R.string.passbook_iou_settlement_mode_cash)) },
-                    modifier = Modifier.testTag(PassbookIouTestTags.SETTLEMENT_MODE_CASH),
-                )
-                RadioChip(
-                    selected = linkTransactionMode,
-                    onClick = {
-                        linkTransactionMode = true
-                        errorMessage = null
-                    },
-                    label = { Text(stringResource(R.string.passbook_iou_settlement_mode_tx)) },
-                    modifier = Modifier.testTag(PassbookIouTestTags.SETTLEMENT_MODE_TX),
-                )
-            }
-
-            if (linkTransactionMode) {
-                Text(
-                    text = stringResource(R.string.passbook_iou_settlement_tx_picker_title),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (repaymentCandidates.isEmpty()) {
+            if (isSettled) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(PassbookIouTestTags.SETTLEMENT_SETTLED_NOTICE),
+                ) {
                     Text(
-                        text = stringResource(R.string.passbook_iou_settlement_tx_picker_empty),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = stringResource(R.string.passbook_iou_settlement_settled_notice),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            } else {
+                PrivateSmsSingleSelectChipGroup(
+                    layout = SingleSelectChipLayout.FlowWrap,
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 4.dp,
+                ) {
+                    RadioChip(
+                        selected = !linkTransactionMode,
+                        onClick = {
+                            linkTransactionMode = false
+                            selectedTxId = null
+                            errorMessage = null
+                        },
+                        label = { Text(stringResource(R.string.passbook_iou_settlement_mode_cash)) },
+                        modifier = Modifier.testTag(PassbookIouTestTags.SETTLEMENT_MODE_CASH),
+                    )
+                    RadioChip(
+                        selected = linkTransactionMode,
+                        onClick = {
+                            linkTransactionMode = true
+                            errorMessage = null
+                        },
+                        label = { Text(stringResource(R.string.passbook_iou_settlement_mode_tx)) },
+                        modifier = Modifier.testTag(PassbookIouTestTags.SETTLEMENT_MODE_TX),
+                    )
+                }
+
+                if (linkTransactionMode) {
+                    Text(
+                        text = stringResource(R.string.passbook_iou_settlement_tx_picker_title),
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        repaymentCandidates.forEach { tx ->
-                            val isSelected = selectedTxId == tx.id
-                            val txAmountDisplay =
-                                passbookMaskedAmountDisplay(
-                                    paise = tx.amountPaise,
-                                    hideBalances = hideBalances,
-                                    currencyCode = tx.currencyCode,
-                                )
-                            PrivateSmsInteractiveRowSurface(
-                                onClick = {
-                                    selectedTxId = tx.id
-                                    errorMessage = null
-                                    if (!hideBalances) {
-                                        val suggested =
-                                            if (entrySummary.remainingPaise > 0L) {
-                                                minOf(tx.amountPaise, entrySummary.remainingPaise)
-                                            } else {
-                                                tx.amountPaise
-                                            }
-                                        amountInput = PassbookBudgetCalculator.formatPaiseForInput(suggested)
-                                    }
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                color =
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLow
+                    if (repaymentCandidates.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.passbook_iou_settlement_tx_picker_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            repaymentCandidates.forEach { tx ->
+                                val isSelected = selectedTxId == tx.id
+                                val txAmountDisplay =
+                                    passbookMaskedAmountDisplay(
+                                        paise = tx.amountPaise,
+                                        hideBalances = hideBalances,
+                                        currencyCode = tx.currencyCode,
+                                    )
+                                PrivateSmsInteractiveRowSurface(
+                                    onClick = {
+                                        selectedTxId = tx.id
+                                        errorMessage = null
+                                        if (!hideBalances) {
+                                            val suggested =
+                                                if (entrySummary.remainingPaise > 0L) {
+                                                    minOf(tx.amountPaise, entrySummary.remainingPaise)
+                                                } else {
+                                                    tx.amountPaise
+                                                }
+                                            amountInput = PassbookBudgetCalculator.formatPaiseForInput(suggested)
+                                        }
                                     },
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag(PassbookIouTestTags.repaymentCandidateRow(tx.id)),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    shape = MaterialTheme.shapes.small,
+                                    color =
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLow
+                                        },
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag(PassbookIouTestTags.repaymentCandidateRow(tx.id)),
                                 ) {
-                                    Text(
-                                        text = tx.merchantDisplayName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                    )
-                                    PassbookMaskedText(
-                                        visualText = txAmountDisplay.visualText,
-                                        spokenText = txAmountDisplay.spokenText,
-                                        isMasked = hideBalances,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = tx.merchantDisplayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        )
+                                        PassbookMaskedText(
+                                            visualText = txAmountDisplay.visualText,
+                                            spokenText = txAmountDisplay.spokenText,
+                                            isMasked = hideBalances,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            PrivateSmsLabeledTextField(
-                value = amountInput,
-                onValueChange = {
-                    amountInput = it
-                    errorMessage = null
-                },
-                label = stringResource(R.string.passbook_iou_settlement_amount_label),
-                placeholder = stringResource(R.string.passbook_iou_settlement_amount_placeholder),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT),
-            )
-
-            if (!hideBalances && entrySummary.remainingPaise > 0L) {
-                TextButton(
-                    onClick = {
-                        amountInput = PassbookBudgetCalculator.formatPaiseForInput(entrySummary.remainingPaise)
+                PrivateSmsLabeledTextField(
+                    value = amountInput,
+                    onValueChange = {
+                        amountInput = it
                         errorMessage = null
+                    },
+                    label = stringResource(R.string.passbook_iou_settlement_amount_label),
+                    placeholder = stringResource(R.string.passbook_iou_settlement_amount_placeholder),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT),
+                )
+
+                if (!hideBalances && entrySummary.remainingPaise > 0L) {
+                    TextButton(
+                        onClick = {
+                            amountInput = PassbookBudgetCalculator.formatPaiseForInput(entrySummary.remainingPaise)
+                            errorMessage = null
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookIouTestTags.SETTLEMENT_FILL_REMAINING_BUTTON),
+                    ) {
+                        Text(stringResource(R.string.passbook_iou_settlement_full_cta))
+                    }
+                }
+
+                PrivateSmsLabeledTextField(
+                    value = noteInput,
+                    onValueChange = { noteInput = it },
+                    label = stringResource(R.string.passbook_iou_settlement_note_label),
+                    placeholder = stringResource(R.string.passbook_iou_settlement_note_placeholder),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.SETTLEMENT_NOTE_INPUT),
+                )
+
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag(PassbookIouTestTags.SETTLEMENT_ERROR),
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        val parsedPaise = PassbookBudgetCalculator.parseRupeeInputToPaise(amountInput)
+                        if (parsedPaise == null || parsedPaise <= 0L) {
+                            errorMessage = errorInvalidAmount
+                            return@Button
+                        }
+                        if (parsedPaise > entrySummary.remainingPaise) {
+                            errorMessage = errorExceedsRemaining
+                            return@Button
+                        }
+                        if (linkTransactionMode && selectedTxId.isNullOrBlank()) {
+                            errorMessage = errorTxRequired
+                            return@Button
+                        }
+                        onRecordSettlement(
+                            entry.iouId,
+                            parsedPaise,
+                            if (linkTransactionMode) selectedTxId else null,
+                            noteInput.trim().takeIf { it.isNotEmpty() },
+                        )
+                        onDismiss()
                     },
                     modifier =
                         Modifier
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag(PassbookIouTestTags.SETTLEMENT_FILL_REMAINING_BUTTON),
+                            .testTag(PassbookIouTestTags.SETTLEMENT_SUBMIT_BUTTON),
                 ) {
-                    Text(stringResource(R.string.passbook_iou_settlement_full_cta))
+                    Text(stringResource(R.string.passbook_iou_settlement_record_cta))
                 }
-            }
-
-            PrivateSmsLabeledTextField(
-                value = noteInput,
-                onValueChange = { noteInput = it },
-                label = stringResource(R.string.passbook_iou_settlement_note_label),
-                placeholder = stringResource(R.string.passbook_iou_settlement_note_placeholder),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.SETTLEMENT_NOTE_INPUT),
-            )
-
-            if (errorMessage != null) {
-                Text(
-                    text = errorMessage.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag(PassbookIouTestTags.SETTLEMENT_ERROR),
-                )
-            }
-
-            Button(
-                onClick = {
-                    val parsedPaise = PassbookBudgetCalculator.parseRupeeInputToPaise(amountInput)
-                    if (parsedPaise == null || parsedPaise <= 0L) {
-                        errorMessage = errorInvalidAmount
-                        return@Button
-                    }
-                    if (linkTransactionMode && selectedTxId.isNullOrBlank()) {
-                        errorMessage = errorTxRequired
-                        return@Button
-                    }
-                    onRecordSettlement(
-                        entry.iouId,
-                        parsedPaise,
-                        if (linkTransactionMode) selectedTxId else null,
-                        noteInput.trim().takeIf { it.isNotEmpty() },
-                    )
-                    amountInput = ""
-                    noteInput = ""
-                    selectedTxId = null
-                    errorMessage = null
-                },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookIouTestTags.SETTLEMENT_SUBMIT_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_iou_settlement_record_cta))
             }
 
             HorizontalDivider()
@@ -1138,7 +1200,7 @@ internal fun PassbookIouSettlementSheet(
                             )
                         }
                         IconButton(
-                            onClick = { onDeleteSettlement(link.settlementId) },
+                            onClick = { pendingDeleteSettlement = link },
                             modifier =
                                 Modifier
                                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -1153,6 +1215,42 @@ internal fun PassbookIouSettlementSheet(
                 }
             }
         }
+    }
+
+    val targetSettlement = pendingDeleteSettlement
+    if (targetSettlement != null) {
+        val targetDisplay =
+            passbookMaskedAmountDisplay(
+                paise = targetSettlement.amountPaise,
+                hideBalances = hideBalances,
+                currencyCode = entry.currencyCode,
+            )
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_iou_settlement_delete_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.passbook_iou_settlement_delete_confirm_message,
+                    targetDisplay.visualText,
+                    entry.counterpartyName,
+                ),
+            impactSummaryContentDescription =
+                if (hideBalances) {
+                    stringResource(
+                        R.string.passbook_iou_settlement_delete_confirm_message,
+                        targetDisplay.spokenText,
+                        entry.counterpartyName,
+                    )
+                } else {
+                    null
+                },
+            confirmLabel = stringResource(R.string.passbook_iou_delete_cta),
+            cancelLabel = stringResource(R.string.passbook_iou_cancel_cta),
+            onConfirm = {
+                pendingDeleteSettlement = null
+                onDeleteSettlement(targetSettlement.settlementId)
+            },
+            onDismiss = { pendingDeleteSettlement = null },
+        )
     }
 }
 
