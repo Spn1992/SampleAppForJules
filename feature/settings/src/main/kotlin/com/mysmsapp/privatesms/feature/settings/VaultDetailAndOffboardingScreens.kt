@@ -291,6 +291,7 @@ private fun OffboardingStatusBanner(
     AccessibleStatusBanner(
         message = statusMessage,
         severity = statusSeverity,
+        hasInteractiveTrailingContent = onDismissStatusMessage != null,
         trailingContent =
             onDismissStatusMessage?.let { onDismiss ->
                 {

@@ -101,9 +101,12 @@ private fun colorsFor(severity: AccessibleStatusBannerSeverity): AccessibleStatu
  * Shared accessible status and alert banner enforcing Compose [liveRegion] semantics with
  * merged descendants so TalkBack automatically announces updates without moving focus.
  *
- * When [actionsContent] is provided or [hasInteractiveTrailingContent] is true, [liveRegion] and
+ * When [actionsContent] is provided or [trailingContent] is isolated
+ * ([hasInteractiveTrailingContent] defaults to `trailingContent != null`), [liveRegion] and
  * `mergeDescendants = true` attach only to the status-text body container so interactive controls
  * remain independently focusable outside the live region (WCAG 2.2 SC 4.1.3 & SC 1.3.1).
+ * Callers passing a purely decorative/non-interactive badge in [trailingContent] may explicitly
+ * set `hasInteractiveTrailingContent = false` to merge it with the status announcement.
  */
 @Suppress("LongParameterList")
 @Composable
@@ -123,7 +126,7 @@ fun AccessibleStatusBanner(
     containerColor: Color? = null,
     border: BorderStroke? = null,
     actionsHorizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
-    hasInteractiveTrailingContent: Boolean = false,
+    hasInteractiveTrailingContent: Boolean = trailingContent != null,
 ) {
     val bannerColors = colorsFor(severity)
     val bannerShape =
@@ -132,7 +135,8 @@ fun AccessibleStatusBanner(
         } else {
             MaterialTheme.shapes.medium
         }
-    val hasInteractiveSlots = actionsContent != null || hasInteractiveTrailingContent
+    val isolateTrailingContent = trailingContent != null && hasInteractiveTrailingContent
+    val hasInteractiveSlots = actionsContent != null || isolateTrailingContent
     val fontScale = LocalDensity.current.fontScale
     val resolvedStatusTextModifier = statusTextModifier.withOptionalTestTag(statusTextTestTag)
     val bodyLiveRegionModifier =
@@ -162,7 +166,7 @@ fun AccessibleStatusBanner(
             ) {
                 Column(
                     modifier =
-                        if (hasInteractiveTrailingContent) {
+                        if (isolateTrailingContent) {
                             Modifier.fillMaxWidth()
                         } else {
                             Modifier
@@ -180,7 +184,7 @@ fun AccessibleStatusBanner(
                         trailingContent = trailingContent,
                         stackTrailing = stackTrailing,
                         interactiveTrailingStatusModifier =
-                            bodyLiveRegionModifier.takeIf { hasInteractiveTrailingContent },
+                            bodyLiveRegionModifier.takeIf { isolateTrailingContent },
                     )
 
                     progressContent?.invoke()

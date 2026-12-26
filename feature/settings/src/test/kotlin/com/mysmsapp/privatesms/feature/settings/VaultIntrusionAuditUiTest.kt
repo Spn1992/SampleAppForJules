@@ -132,10 +132,7 @@ class VaultIntrusionAuditUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER)
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        assertPinIntrusionAlertBannerScopedAssertive()
 
         composeRule
             .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD)
@@ -221,5 +218,16 @@ class VaultIntrusionAuditUiTest {
         assertEquals(1, clearClicks)
         composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER).assertDoesNotExist()
+    }
+
+    private fun assertPinIntrusionAlertBannerScopedAssertive() {
+        composeRule
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText("Failed PIN attempts detected", substring = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
     }
 }

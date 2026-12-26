@@ -206,9 +206,13 @@ class OfflineSearchViewModelAndScreenTest {
             }
         }
 
+        composeRule
+            .onNodeWithTag("offline_search_error_state")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         val errorNode =
             composeRule
-                .onNodeWithTag("offline_search_error_state")
+                .onNodeWithText(errorText)
                 .assertIsDisplayed()
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
                 .fetchSemanticsNode()
@@ -219,6 +223,7 @@ class OfflineSearchViewModelAndScreenTest {
         composeRule
             .onNodeWithTag("offline_search_retry_button")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
             .performClick()
         assertEquals(1, retryClicks)
 

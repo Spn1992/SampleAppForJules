@@ -240,21 +240,42 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag("vault_status_banner")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule
-            .onNodeWithTag("vault_hub_auth_feedback_banner")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
-
-        composeRule.onNodeWithTag("vault_status_banner_dismiss").performClick()
-        composeRule.onNodeWithTag("vault_hub_auth_feedback_dismiss").performClick()
+        assertDismissibleBannerLiveRegion(
+            bannerTag = "vault_status_banner",
+            messageText = "Default SMS status: Active",
+            liveRegionMode = LiveRegionMode.Polite,
+            dismissTag = "vault_status_banner_dismiss",
+        )
+        assertDismissibleBannerLiveRegion(
+            bannerTag = "vault_hub_auth_feedback_banner",
+            messageText = "Unlock Private Vault to purge private Recycle Bin items.",
+            liveRegionMode = LiveRegionMode.Assertive,
+            dismissTag = "vault_hub_auth_feedback_dismiss",
+        )
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("vault_status_banner").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_hub_auth_feedback_banner").assertDoesNotExist()
+    }
+
+    private fun assertDismissibleBannerLiveRegion(
+        bannerTag: String,
+        messageText: String,
+        liveRegionMode: LiveRegionMode,
+        dismissTag: String,
+    ) {
+        composeRule
+            .onNodeWithTag(bannerTag)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText(messageText)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, liveRegionMode))
+        composeRule
+            .onNodeWithTag(dismissTag)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            .performClick()
     }
 
     @Test
@@ -410,10 +431,11 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         composeRule
             .onNodeWithTag("vault_status_banner")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         composeRule
             .onNodeWithText("Open Android Settings > Apps > Default apps to change your SMS app.")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
 
         composeRule.onNodeWithTag("vault_status_banner_dismiss").performClick()
         composeRule.waitForIdle()

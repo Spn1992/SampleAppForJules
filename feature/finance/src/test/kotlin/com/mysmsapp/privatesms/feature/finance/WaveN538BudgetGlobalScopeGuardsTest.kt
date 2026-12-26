@@ -476,9 +476,22 @@ class WaveN538BudgetGlobalScopeGuardsTest {
                 .assertIsDisplayed()
             composeRule.onNodeWithText("₹1,800 of ₹2,000 · ₹200 left").assertIsDisplayed()
 
-            val alertBannerCd =
+            val outerAlertNode =
                 composeRule
                     .onNodeWithTag(PassbookBudgetTestTags.alertBanner(PassbookMonthlyBudgetEntity.SCOPE_OVERALL))
+                    .fetchSemanticsNode()
+            assertNull(
+                "Outer budget alert Surface must not carry LiveRegion",
+                outerAlertNode.config.getOrNull(SemanticsProperties.LiveRegion),
+            )
+            assertNull(
+                "Outer budget alert Surface must not carry ContentDescription wrapping dismiss button",
+                outerAlertNode.config.getOrNull(SemanticsProperties.ContentDescription),
+            )
+
+            val alertBannerCd =
+                composeRule
+                    .onNodeWithTag(PassbookBudgetTestTags.alertStatus(PassbookMonthlyBudgetEntity.SCOPE_OVERALL))
                     .fetchSemanticsNode()
                     .config
                     .getOrNull(SemanticsProperties.ContentDescription)
@@ -651,7 +664,7 @@ class WaveN538BudgetGlobalScopeGuardsTest {
 
         val alertCd =
             composeRule
-                .onNodeWithTag(PassbookBudgetTestTags.alertBanner(PassbookMonthlyBudgetEntity.SCOPE_OVERALL))
+                .onNodeWithTag(PassbookBudgetTestTags.alertStatus(PassbookMonthlyBudgetEntity.SCOPE_OVERALL))
                 .fetchSemanticsNode()
                 .config
                 .getOrNull(SemanticsProperties.ContentDescription)

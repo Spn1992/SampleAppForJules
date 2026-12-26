@@ -134,6 +134,7 @@ fun VaultAndRecycleBinScreen(
                     AccessibleStatusBanner(
                         message = statusMessage,
                         severity = statusSeverity,
+                        hasInteractiveTrailingContent = onDismissStatusMessage != null,
                         trailingContent =
                             onDismissStatusMessage?.let { onDismiss ->
                                 {
@@ -151,6 +152,7 @@ fun VaultAndRecycleBinScreen(
                     AccessibleStatusBanner(
                         message = authFeedbackMessage,
                         severity = AccessibleStatusBannerSeverity.Error,
+                        hasInteractiveTrailingContent = onDismissAuthFeedback != null,
                         trailingContent =
                             onDismissAuthFeedback?.let { onDismiss ->
                                 {

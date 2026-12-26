@@ -277,10 +277,11 @@ class PassbookPdfExportUiTest {
         composeRule
             .onNodeWithTag("passbook_csv_export_feedback")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         composeRule
             .onNodeWithText("Exported 12 settled transactions to unencrypted PDF statement (Active filtered view).")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     @Test
@@ -307,7 +308,10 @@ class PassbookPdfExportUiTest {
         composeRule
             .onNodeWithTag("passbook_csv_export_feedback")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText("PDF statement export failed")
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule.onNodeWithText("PDF statement export failed").assertIsDisplayed()
     }
 }

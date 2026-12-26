@@ -1421,7 +1421,6 @@ fun PassbookScreen(
                                             Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 16.dp, vertical = 4.dp)
-                                                .semantics { liveRegion = LiveRegionMode.Polite }
                                                 .testTag("passbook_csv_export_feedback"),
                                     ) {
                                         Row(
@@ -1436,7 +1435,10 @@ fun PassbookScreen(
                                                 text = checkNotNull(effectiveCsvFeedback),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.weight(1f),
+                                                modifier =
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .semantics { liveRegion = LiveRegionMode.Polite },
                                             )
                                             IconButton(
                                                 onClick = {
@@ -2564,15 +2566,22 @@ internal fun FinanceLockActiveBanner(
     onOpenIntrusionLog: (() -> Unit)? = null,
 ) {
     val hasLogTrigger = intrusionAuditCount > 0 && onOpenIntrusionLog != null
+    val bannerModifier =
+        if (hasLogTrigger) {
+            modifier
+                .fillMaxWidth()
+                .testTag("finance_lock_active_banner")
+        } else {
+            modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag("finance_lock_active_banner")
+        }
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .semantics(mergeDescendants = !hasLogTrigger) {
-                    liveRegion = LiveRegionMode.Polite
-                }.testTag("finance_lock_active_banner"),
+        modifier = bannerModifier,
     ) {
         if (hasLogTrigger) {
             val triggerCd =
@@ -2593,7 +2602,9 @@ internal fun FinanceLockActiveBanner(
                 Row(
                     modifier =
                         Modifier
-                            .semantics(mergeDescendants = true) {},
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            }.testTag("finance_lock_active_status"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -3466,7 +3477,7 @@ private fun spendBucketColor(bucketKey: String): Color =
     }
 
 @Composable
-private fun UpcomingAutoPayBanner(
+internal fun UpcomingAutoPayBanner(
     openMandates: List<FinancialTransaction>,
     hideBalances: Boolean,
     onRowClick: (FinancialTransaction) -> Unit,
@@ -3481,7 +3492,6 @@ private fun UpcomingAutoPayBanner(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("upcoming_autopay_banner"),
     ) {
         Column(
@@ -3489,6 +3499,11 @@ private fun UpcomingAutoPayBanner(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
+                modifier =
+                    Modifier
+                        .semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        }.testTag("upcoming_autopay_header"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {

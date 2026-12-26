@@ -3658,6 +3658,7 @@ private fun ConversationStatusBanners(
                 message = feedback,
                 severity = AccessibleStatusBannerSeverity.Info,
                 modifier = Modifier.testTag("conversation_action_feedback_banner"),
+                hasInteractiveTrailingContent = true,
                 trailingContent = {
                     TextButton(
                         onClick = onDismissActionFeedback,
@@ -3674,6 +3675,7 @@ private fun ConversationStatusBanners(
             message = statusText,
             severity = AccessibleStatusBannerSeverity.Error,
             modifier = Modifier.testTag("conversation_mms_status_banner"),
+            hasInteractiveTrailingContent = true,
             trailingContent = {
                 if (canRetryReplySend) {
                     TextButton(
@@ -3707,6 +3709,7 @@ private fun ConversationStatusBanners(
             message = confirmationText,
             severity = AccessibleStatusBannerSeverity.Info,
             modifier = Modifier.testTag("conversation_schedule_confirmation_banner"),
+            hasInteractiveTrailingContent = true,
             trailingContent = {
                 TextButton(
                     onClick = onOpenSchedulerClick,

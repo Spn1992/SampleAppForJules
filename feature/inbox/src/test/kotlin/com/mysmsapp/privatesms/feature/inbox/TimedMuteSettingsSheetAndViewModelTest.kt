@@ -254,11 +254,16 @@ class TimedMuteSettingsSheetAndViewModelTest {
         composeRule
             .onNodeWithTag("chat_notif_mute_expiry_banner")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText("Muted", substring = true)
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
         composeRule
             .onNodeWithTag("chat_notif_unmute_btn")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeRule.waitForIdle()
@@ -356,6 +361,10 @@ class TimedMuteSettingsSheetAndViewModelTest {
 
         composeRule
             .onNodeWithTag("chat_notif_mute_expiry_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_notif_mute_indefinite))
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         assertTrue("Expected Unmute stacked below status text", unmuteBounds.top >= statusBounds.bottom)

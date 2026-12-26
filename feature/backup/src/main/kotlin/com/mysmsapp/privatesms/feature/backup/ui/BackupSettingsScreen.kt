@@ -2398,6 +2398,7 @@ private fun OptionalDriveSyncCard(
                     severity = AccessibleStatusBannerSeverity.Warning,
                     leadingIcon = Icons.Filled.Warning,
                     modifier = Modifier.testTag("drive_oauth_warning_banner"),
+                    hasInteractiveTrailingContent = true,
                     trailingContent = {
                         TextButton(
                             onClick = onReconnectDriveOAuth,

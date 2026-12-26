@@ -315,6 +315,7 @@ internal fun ConversationUndoBanner(
         message = action.summaryMessage,
         severity = AccessibleStatusBannerSeverity.Info,
         modifier = modifier.testTag("conversation_undo_banner"),
+        hasInteractiveTrailingContent = true,
         trailingContent = {
             TextButton(
                 onClick = onUndo,

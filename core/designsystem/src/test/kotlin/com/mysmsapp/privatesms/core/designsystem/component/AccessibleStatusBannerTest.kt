@@ -257,6 +257,78 @@ class AccessibleStatusBannerTest {
     }
 
     @Test
+    fun trailingContentIsolatesLiveRegionByDefaultWithoutExplicitFlag() {
+        var trailingClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                AccessibleStatusBanner(
+                    message = "Sync paused until you reconnect.",
+                    severity = AccessibleStatusBannerSeverity.Warning,
+                    statusTextTestTag = "default_safe_status",
+                    trailingContent = {
+                        Button(
+                            onClick = { trailingClicks += 1 },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("default_safe_trailing_btn"),
+                        ) {
+                            Text("Reconnect")
+                        }
+                    },
+                    modifier = Modifier.testTag("default_safe_banner"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTagHasNoLiveRegion(
+            "default_safe_banner",
+            "Outer Surface must not carry LiveRegion by default when trailingContent is provided",
+        )
+        composeRule
+            .onNodeWithTag("default_safe_status")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assertActionButtonOutsideLiveRegionAndClick("default_safe_trailing_btn")
+        assertEquals(1, trailingClicks)
+    }
+
+    @Test
+    fun pinIntrusionAlertBanner_keepsDismissAndReviewButtonsOutsideLiveRegion() {
+        var dismissClicks = 0
+        var reviewClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                PinIntrusionAlertBanner(
+                    unacknowledgedCount = 2,
+                    onDismiss = { dismissClicks += 1 },
+                    onReviewLog = { reviewClicks += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTagHasNoLiveRegion(
+            PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER,
+            "Outer PinIntrusionAlertBanner Surface must not carry LiveRegion",
+        )
+        composeRule
+            .onNodeWithText("Failed PIN attempts detected", substring = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        assertActionButtonOutsideLiveRegionAndClick(
+            PinIntrusionAuditTestTags.DEFAULT_ALERT_DISMISS_BUTTON,
+            requireMinWidth = true,
+        )
+        assertActionButtonOutsideLiveRegionAndClick(PinIntrusionAuditTestTags.DEFAULT_ALERT_REVIEW_LOG_BUTTON)
+        assertEquals(1, dismissClicks)
+        assertEquals(1, reviewClicks)
+    }
+
+    @Test
     fun retryDismissErrorBanner_enforcesAssertiveSemanticsTouchTargetsCanRetryAndCallbacks() {
         var canRetry by mutableStateOf(true)
         var retryClicks = 0
@@ -398,6 +470,7 @@ class AccessibleStatusBannerTest {
                 AccessibleStatusBanner(
                     message = "Default SMS access is required before sending.",
                     severity = AccessibleStatusBannerSeverity.Warning,
+                    hasInteractiveTrailingContent = false,
                     trailingContent = {
                         Text(
                             text = "Action",
