@@ -11,6 +11,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.ZoneId
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,6 +32,8 @@ class AwayModePreferencesStore constructor(
     private val appMetadataDao: AppMetadataDao,
     private val isUserUnlocked: () -> Boolean = { true },
 ) {
+    private val replyLogMutex = Mutex()
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -83,6 +90,105 @@ class AwayModePreferencesStore constructor(
             nowMillis = nowMillis,
         )
         appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS)
+    }
+
+    suspend fun pauseCurrentScheduledWindowOrDeactivate(
+        nowMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ) {
+        if (!isUserUnlockedSafely()) return
+        val current = loadSettings()
+        if (current.isEnabled) {
+            deactivateAwayMode(nowMillis)
+        }
+        val activeSchedule = current.findMatchingScheduleRule(nowMillis, zoneId)
+        val windowEndsAt = activeSchedule?.currentWindowEndEpochMillis(nowMillis, zoneId)
+        if (windowEndsAt != null && windowEndsAt > nowMillis) {
+            setSchedulePausedUntilEpochMillis(windowEndsAt, nowMillis)
+        }
+    }
+
+    suspend fun setScheduleRules(
+        rules: List<AwayModeScheduleRule>,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        if (!isUserUnlockedSafely()) return
+        val sanitized = sanitizeScheduleRules(rules)
+        if (sanitized.isEmpty()) {
+            appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_SCHEDULE_RULES)
+        } else {
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_SCHEDULE_RULES,
+                value = encodeScheduleRules(sanitized),
+                nowMillis = nowMillis,
+            )
+        }
+    }
+
+    suspend fun upsertScheduleRule(
+        rule: AwayModeScheduleRule,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<AwayModeScheduleRule> {
+        if (!isUserUnlockedSafely()) return emptyList()
+        val sanitizedRule = sanitizeScheduleRule(rule) ?: return loadSettings().scheduleRules
+        val current = loadSettings().scheduleRules
+        val existingIndex = current.indexOfFirst { it.id == sanitizedRule.id }
+        val updated =
+            if (existingIndex >= 0) {
+                current.toMutableList().apply { set(existingIndex, sanitizedRule) }
+            } else if (current.size < AwayModeSettings.MAX_SCHEDULE_RULES) {
+                current + sanitizedRule
+            } else {
+                current
+            }
+        setScheduleRules(updated, nowMillis)
+        if (sanitizedRule.enabled) {
+            setSchedulePausedUntilEpochMillis(null, nowMillis)
+        }
+        return updated
+    }
+
+    suspend fun deleteScheduleRule(
+        ruleId: String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<AwayModeScheduleRule> {
+        if (!isUserUnlockedSafely()) return emptyList()
+        val updated = loadSettings().scheduleRules.filterNot { it.id == ruleId }
+        setScheduleRules(updated, nowMillis)
+        return updated
+    }
+
+    suspend fun setScheduleRuleEnabled(
+        ruleId: String,
+        enabled: Boolean,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<AwayModeScheduleRule> {
+        if (!isUserUnlockedSafely()) return emptyList()
+        val updated =
+            loadSettings().scheduleRules.map { rule ->
+                if (rule.id == ruleId) rule.copy(enabled = enabled) else rule
+            }
+        setScheduleRules(updated, nowMillis)
+        if (enabled) {
+            setSchedulePausedUntilEpochMillis(null, nowMillis)
+        }
+        return updated
+    }
+
+    suspend fun setSchedulePausedUntilEpochMillis(
+        pausedUntilEpochMillis: Long?,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        if (!isUserUnlockedSafely()) return
+        if (pausedUntilEpochMillis == null || pausedUntilEpochMillis <= 0L) {
+            appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS)
+        } else {
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS,
+                value = pausedUntilEpochMillis.toString(),
+                nowMillis = nowMillis,
+            )
+        }
     }
 
     suspend fun setActivePreset(
@@ -269,6 +375,61 @@ class AwayModePreferencesStore constructor(
         )
     }
 
+    fun observeReplyLog(): Flow<List<AwayModeReplyLogEntry>> =
+        appMetadataDao
+            .observeByKeys(listOf(AwayModeMetadataKeys.KEY_REPLY_LOG))
+            .map { rows ->
+                if (!isUserUnlockedSafely()) {
+                    emptyList()
+                } else {
+                    val raw = rows.firstOrNull { it.metadataKey == AwayModeMetadataKeys.KEY_REPLY_LOG }?.metadataValue
+                    decodeReplyLog(raw)
+                }
+            }.catch { throwable ->
+                if (throwable is CancellationException) throw throwable
+                emit(emptyList())
+            }.distinctUntilChanged()
+
+    suspend fun loadReplyLog(): List<AwayModeReplyLogEntry> {
+        if (!isUserUnlockedSafely()) return emptyList()
+        val raw =
+            runCatching {
+                appMetadataDao.getByKey(AwayModeMetadataKeys.KEY_REPLY_LOG)?.metadataValue
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrNull()
+        return decodeReplyLog(raw)
+    }
+
+    suspend fun appendReplyLogEntry(entry: AwayModeReplyLogEntry) {
+        if (!isUserUnlockedSafely() || entry.normalizedSender.isBlank()) return
+        val sanitized =
+            entry.copy(
+                normalizedSender = entry.normalizedSender.trim(),
+                ruleLabel =
+                    entry.ruleLabel
+                        ?.trim()
+                        ?.take(AwayModeSettings.MAX_SCHEDULE_RULE_LABEL_LENGTH)
+                        ?.takeIf { it.isNotEmpty() },
+            )
+        replyLogMutex.withLock {
+            val existing = loadReplyLog()
+            val updated = (listOf(sanitized) + existing).take(AwayModeSettings.MAX_REPLY_LOG_ENTRIES)
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_REPLY_LOG,
+                value = encodeReplyLog(updated),
+                nowMillis = sanitized.sentAtEpochMillis,
+            )
+        }
+    }
+
+    suspend fun clearReplyLog() {
+        if (!isUserUnlockedSafely()) return
+        replyLogMutex.withLock {
+            appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_REPLY_LOG)
+        }
+    }
+
     private fun isUserUnlockedSafely(): Boolean = runCatching { isUserUnlocked() }.getOrDefault(false)
 
     companion object {
@@ -320,6 +481,12 @@ class AwayModePreferencesStore constructor(
                     ?.mapNotNull { token -> token.trim().toIntOrNull()?.takeIf { it > 0 } }
                     ?.toSet()
                     .orEmpty()
+            val scheduleRules = decodeScheduleRules(valuesByKey[AwayModeMetadataKeys.KEY_SCHEDULE_RULES])
+            val schedulePausedUntilEpochMillis =
+                valuesByKey[AwayModeMetadataKeys.KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS]
+                    ?.trim()
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0L }
 
             return AwayModeSettings(
                 isEnabled = isEnabled,
@@ -332,8 +499,142 @@ class AwayModePreferencesStore constructor(
                 carrierCostAcknowledged = carrierCostAcknowledged,
                 expiresAtEpochMillis = expiresAtEpochMillis,
                 disabledSubscriptionIds = disabledSubIds,
+                scheduleRules = scheduleRules,
+                schedulePausedUntilEpochMillis = schedulePausedUntilEpochMillis,
             )
         }
+
+        internal fun sanitizeScheduleRule(rule: AwayModeScheduleRule): AwayModeScheduleRule? {
+            val cleanedId = rule.id.trim()
+            if (cleanedId.isEmpty() || rule.activeDays.isEmpty()) return null
+            return rule.copy(
+                id = cleanedId,
+                label = rule.label.trim().take(AwayModeSettings.MAX_SCHEDULE_RULE_LABEL_LENGTH),
+                startMinutesOfDay = AwayModeScheduleRule.normalizeMinutesOfDay(rule.startMinutesOfDay),
+                endMinutesOfDay = AwayModeScheduleRule.normalizeMinutesOfDay(rule.endMinutesOfDay),
+            )
+        }
+
+        internal fun sanitizeScheduleRules(rules: List<AwayModeScheduleRule>): List<AwayModeScheduleRule> {
+            val seenIds = mutableSetOf<String>()
+            val result = mutableListOf<AwayModeScheduleRule>()
+            for (rule in rules) {
+                val sanitized = sanitizeScheduleRule(rule) ?: continue
+                if (seenIds.add(sanitized.id)) {
+                    result += sanitized
+                    if (result.size >= AwayModeSettings.MAX_SCHEDULE_RULES) break
+                }
+            }
+            return result
+        }
+
+        internal fun encodeScheduleRules(rules: List<AwayModeScheduleRule>): String {
+            val array = JSONArray()
+            sanitizeScheduleRules(rules).forEach { rule ->
+                array.put(
+                    JSONObject().apply {
+                        put(JSON_KEY_ID, rule.id)
+                        put(JSON_KEY_LABEL, rule.label)
+                        put(JSON_KEY_ENABLED, rule.enabled)
+                        put(JSON_KEY_ACTIVE_DAYS, AwayModeScheduleRule.serializeDays(rule.activeDays))
+                        put(JSON_KEY_START_MINUTES, rule.normalizedStartMinutes)
+                        put(JSON_KEY_END_MINUTES, rule.normalizedEndMinutes)
+                        put(JSON_KEY_PRESET, rule.preset.storageKey)
+                    },
+                )
+            }
+            return array.toString()
+        }
+
+        internal fun decodeScheduleRules(raw: String?): List<AwayModeScheduleRule> {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return emptyList()
+            val array = runCatching { JSONArray(trimmed) }.getOrNull() ?: return emptyList()
+            val parsed = mutableListOf<AwayModeScheduleRule>()
+            for (index in 0 until array.length()) {
+                val obj = array.optJSONObject(index) ?: continue
+                val id = obj.optString(JSON_KEY_ID).trim()
+                val activeDays = AwayModeScheduleRule.parseDays(obj.optString(JSON_KEY_ACTIVE_DAYS))
+                if (id.isEmpty() || activeDays.isEmpty()) continue
+                val startMinutes =
+                    obj.optInt(JSON_KEY_START_MINUTES, AwayModeScheduleRule.DEFAULT_START_MINUTES)
+                val endMinutes =
+                    obj.optInt(JSON_KEY_END_MINUTES, AwayModeScheduleRule.DEFAULT_END_MINUTES)
+                parsed +=
+                    AwayModeScheduleRule(
+                        id = id,
+                        label = obj.optString(JSON_KEY_LABEL).trim().take(AwayModeSettings.MAX_SCHEDULE_RULE_LABEL_LENGTH),
+                        enabled = obj.optBoolean(JSON_KEY_ENABLED, true),
+                        activeDays = activeDays,
+                        startMinutesOfDay = AwayModeScheduleRule.normalizeMinutesOfDay(startMinutes),
+                        endMinutesOfDay = AwayModeScheduleRule.normalizeMinutesOfDay(endMinutes),
+                        preset = AwayModePreset.fromStorageKey(obj.optString(JSON_KEY_PRESET)),
+                    )
+            }
+            return sanitizeScheduleRules(parsed)
+        }
+
+        internal fun encodeReplyLog(entries: List<AwayModeReplyLogEntry>): String {
+            val array = JSONArray()
+            entries.take(AwayModeSettings.MAX_REPLY_LOG_ENTRIES).forEach { entry ->
+                array.put(
+                    JSONObject().apply {
+                        put(JSON_KEY_SENT_AT, entry.sentAtEpochMillis)
+                        put(JSON_KEY_SENDER, entry.normalizedSender)
+                        put(JSON_KEY_PRESET, entry.preset.storageKey)
+                        if (!entry.ruleLabel.isNullOrBlank()) {
+                            put(JSON_KEY_RULE_LABEL, entry.ruleLabel)
+                        }
+                        put(JSON_KEY_SUB_ID, entry.subscriptionId)
+                        put(JSON_KEY_OUTCOME, entry.outcome.storageKey)
+                    },
+                )
+            }
+            return array.toString()
+        }
+
+        internal fun decodeReplyLog(raw: String?): List<AwayModeReplyLogEntry> {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return emptyList()
+            val array = runCatching { JSONArray(trimmed) }.getOrNull() ?: return emptyList()
+            val parsed = mutableListOf<AwayModeReplyLogEntry>()
+            for (index in 0 until array.length()) {
+                val obj = array.optJSONObject(index) ?: continue
+                val sentAt = obj.optLong(JSON_KEY_SENT_AT, -1L)
+                val sender = obj.optString(JSON_KEY_SENDER).trim()
+                if (sentAt <= 0L || sender.isEmpty()) continue
+                val ruleLabel =
+                    obj
+                        .optString(JSON_KEY_RULE_LABEL)
+                        .trim()
+                        .take(AwayModeSettings.MAX_SCHEDULE_RULE_LABEL_LENGTH)
+                        .takeIf { it.isNotEmpty() }
+                parsed +=
+                    AwayModeReplyLogEntry(
+                        sentAtEpochMillis = sentAt,
+                        normalizedSender = sender,
+                        preset = AwayModePreset.fromStorageKey(obj.optString(JSON_KEY_PRESET)),
+                        ruleLabel = ruleLabel,
+                        subscriptionId = obj.optInt(JSON_KEY_SUB_ID, SubscriptionManager.INVALID_SUBSCRIPTION_ID),
+                        outcome = AwayModeReplyDeliveryOutcome.fromStorageKey(obj.optString(JSON_KEY_OUTCOME)),
+                    )
+                if (parsed.size >= AwayModeSettings.MAX_REPLY_LOG_ENTRIES) break
+            }
+            return parsed
+        }
+
+        private const val JSON_KEY_ID = "id"
+        private const val JSON_KEY_LABEL = "label"
+        private const val JSON_KEY_ENABLED = "enabled"
+        private const val JSON_KEY_ACTIVE_DAYS = "activeDays"
+        private const val JSON_KEY_START_MINUTES = "startMinutesOfDay"
+        private const val JSON_KEY_END_MINUTES = "endMinutesOfDay"
+        private const val JSON_KEY_PRESET = "preset"
+        private const val JSON_KEY_SENT_AT = "sentAtEpochMillis"
+        private const val JSON_KEY_SENDER = "normalizedSender"
+        private const val JSON_KEY_RULE_LABEL = "ruleLabel"
+        private const val JSON_KEY_SUB_ID = "subscriptionId"
+        private const val JSON_KEY_OUTCOME = "outcome"
 
         fun normalizeExclusionEntry(rawAddress: String): String? {
             val trimmed = rawAddress.trim()

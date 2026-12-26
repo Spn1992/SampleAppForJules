@@ -1150,6 +1150,37 @@
     <string name="settings_status_auto_reply_message_saved">Auto-reply message saved.</string>
     <string name="settings_status_auto_reply_exclusion_added">Added to Do Not Reply list.</string>
     <string name="settings_status_auto_reply_exclusion_removed">Removed from Do Not Reply list.</string>
+    <string name="settings_status_auto_reply_schedule_saved">Recurring schedule saved.</string>
+    <string name="settings_status_auto_reply_schedule_deleted">Recurring schedule deleted.</string>
+    <string name="settings_status_auto_reply_log_cleared">Auto-reply history cleared.</string>
+    <string name="settings_auto_reply_schedules_header">Recurring schedules</string>
+    <string name="settings_auto_reply_schedules_subtitle">Automatically activate Away Mode on selected days and times. Manual Away Mode always takes precedence.</string>
+    <string name="settings_auto_reply_schedules_empty">No recurring schedules yet. Add up to 5 weekly rules.</string>
+    <string name="settings_auto_reply_schedules_add_cta">Add schedule</string>
+    <string name="settings_auto_reply_schedules_limit_reached">Maximum of 5 recurring schedules reached.</string>
+    <string name="settings_auto_reply_schedules_window_format">%1$s – %2$s</string>
+    <string name="settings_auto_reply_schedules_window_overnight_format">%1$s – %2$s (next day)</string>
+    <string name="settings_auto_reply_schedules_days_every_day">Every day</string>
+    <string name="settings_auto_reply_schedules_days_weekdays">Weekdays</string>
+    <string name="settings_auto_reply_schedules_days_weekends">Weekends</string>
+    <string name="settings_auto_reply_schedules_toggle_cd">Toggle schedule %1$s</string>
+    <string name="settings_auto_reply_schedules_edit_cd">Edit schedule %1$s</string>
+    <string name="settings_auto_reply_schedules_delete_cd">Delete schedule %1$s</string>
+    <string name="settings_auto_reply_schedule_editor_add_title">Add recurring schedule</string>
+    <string name="settings_auto_reply_schedule_editor_edit_title">Edit recurring schedule</string>
+    <string name="settings_auto_reply_schedule_editor_label_field">Schedule label (optional)</string>
+    <string name="settings_auto_reply_schedule_editor_label_placeholder">Morning commute</string>
+    <string name="settings_auto_reply_schedule_editor_preset_heading">Preset for this schedule</string>
+    <string name="settings_auto_reply_schedule_editor_overnight_hint">Crosses midnight and ends the next morning.</string>
+    <string name="settings_auto_reply_schedule_editor_save_cta">Save schedule</string>
+    <string name="settings_auto_reply_reply_log_header">Recent auto-replies</string>
+    <string name="settings_auto_reply_reply_log_subtitle">Stored locally in encrypted storage (up to 50 most recent replies).</string>
+    <string name="settings_auto_reply_reply_log_clear_cta">Clear history</string>
+    <string name="settings_auto_reply_reply_log_empty">No automatic replies sent yet.</string>
+    <string name="settings_auto_reply_reply_log_status_sent">Sent</string>
+    <string name="settings_auto_reply_reply_log_status_failed">Failed</string>
+    <string name="settings_auto_reply_reply_log_preset_and_rule_format">%1$s · %2$s</string>
+    <string name="settings_auto_reply_reply_log_sim_fallback_format">SIM %1$d</string>
 
     <!-- Quiet Hours scheduler -->
     <string name="settings_quiet_hours_title">Quiet Hours</string>

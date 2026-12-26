@@ -895,7 +895,9 @@ private fun normalizeAwayModeOrDefaultValue(
                 ?.takeIf { it in validRange }
                 ?.toString()
         }
-        AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS ->
+        AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS,
+        AwayModeMetadataKeys.KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS,
+        ->
             value
                 .trim()
                 .toLongOrNull()
