@@ -30,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -90,6 +91,59 @@ class AdaptiveWrappingRowTest {
         fontScale = 2.0f
         composeRule.waitForIdle()
         assertHeaderWrappedWithinContainer("320.dp/2.0f")
+        composeRule
+            .onNodeWithTag("header_action")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun adaptiveHeaderRow_keepsTrailingEndAlignedWhenReflowFitsSingleLine() {
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(350.dp).testTag("header_container")) {
+                    AdaptiveHeaderRow(
+                        titleContent = { titleModifier ->
+                            Text(
+                                text = "Why is this here?",
+                                modifier = titleModifier.testTag("header_title"),
+                            )
+                        },
+                        trailingContent = {
+                            TextButton(
+                                onClick = {},
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("header_action"),
+                            ) {
+                                Text("Close")
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val container = composeRule.onNodeWithTag("header_container").fetchSemanticsNode().boundsInRoot
+        val title = composeRule.onNodeWithTag("header_title").fetchSemanticsNode().boundsInRoot
+        val action = composeRule.onNodeWithTag("header_action").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected title and trailing action on the same line when reflow fits single line " +
+                "(title=$title, action=$action)",
+            action.left >= title.right - 1f && action.top < title.bottom && title.top < action.bottom,
+        )
+        assertTrue(
+            "Expected trailing action to remain end-aligned in reflow branch " +
+                "(action=$action, container=$container)",
+            abs(container.right - action.right) <= 2f,
+        )
+        assertTrue(
+            "Expected trailing action not to bunch immediately next to short title " +
+                "(title=$title, action=$action)",
+            action.left > title.right + 20f,
+        )
         composeRule
             .onNodeWithTag("header_action")
             .assertIsDisplayed()
