@@ -423,6 +423,7 @@ class LiveConversationViewModel(
     private var accessibilityRecommendedSendDelayMillis: Long? = null
     private var manualSelectedSubscriptionId: Int? = null
     private var hasUserChangedConversationSignatureOverride: Boolean = false
+    private var signatureOverrideSaveGeneration: Long = 0L
     private var persistedThreadSubscriptionId: Int? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
     private var loadedThreadRecords: List<ThreadSmsRecord> = emptyList()
@@ -535,7 +536,6 @@ class LiveConversationViewModel(
     private var initialUnreadMessageCount: Int = 0
     private var deepLinkHighlightedMessageId: String? = null
     private val overriddenPerSimSignatureIds: MutableSet<Int> = ConcurrentHashMap.newKeySet<Int>()
-    private var hasUserToggledSignature: Boolean = false
     private var hasUserToggledSimpleCharacters: Boolean = false
     private var hasUserAdjustedChatFontScale: Boolean = false
 
@@ -701,8 +701,7 @@ class LiveConversationViewModel(
                 }
             _uiState.update { current ->
                 current.copy(
-                    isSignatureEnabled =
-                        if (hasUserToggledSignature) current.isSignatureEnabled else loaded.isEnabled,
+                    isSignatureEnabled = loaded.isEnabled,
                     globalSignature = if (current.globalSignature.isEmpty()) loaded.globalSignature else current.globalSignature,
                     perSimSignatures =
                         mergePersistedPerSimSignatures(
@@ -802,8 +801,7 @@ class LiveConversationViewModel(
     }
 
     fun setSignatureEnabled(enabled: Boolean) {
-        hasUserToggledSignature = true
-        _uiState.update { it.copy(isSignatureEnabled = enabled) }
+        _uiState.update { it.copy(isSignatureHiddenForSession = !enabled) }
     }
 
     fun onInsertQuickReplyTemplate(template: String) {
@@ -1006,6 +1004,7 @@ class LiveConversationViewModel(
         val initialHeaderDisplay = normalized.ifBlank { unknownSenderLabel }
         _uiState.update { current ->
             buildInitialConversationUiState(current, initialHeaderDisplay, normalizedHighlight)
+                .copy(isSignatureHiddenForSession = false)
         }
         cachedThreadArchived = false
     }
@@ -6836,22 +6835,65 @@ class LiveConversationViewModel(
         nowMillis: Long = System.currentTimeMillis(),
     ) {
         val normalizedOverride = SmsSignatureResolver.normalizeConversationOverride(override)
-        hasUserChangedConversationSignatureOverride = true
-        val feedback =
+        val rollbackState =
+            SignatureOverrideRollbackState(
+                previousOverride = _uiState.value.conversationSignatureOverride,
+                previousHasUserChanged = hasUserChangedConversationSignatureOverride,
+                previousHiddenForSession = _uiState.value.isSignatureHiddenForSession,
+            )
+        val nextHiddenForSession =
             when (normalizedOverride) {
-                ConversationSignatureOverride.Inherit ->
-                    resolveText(R.string.inbox_feedback_signature_inherit, "Signature reset to default")
-                ConversationSignatureOverride.Disabled ->
-                    resolveText(R.string.inbox_feedback_signature_disabled, "Signature turned off for this chat")
-                is ConversationSignatureOverride.Custom ->
-                    resolveText(R.string.inbox_feedback_signature_custom, "Custom signature saved for this chat")
+                ConversationSignatureOverride.Inherit,
+                is ConversationSignatureOverride.Custom,
+                -> false
+                ConversationSignatureOverride.Disabled -> rollbackState.previousHiddenForSession
             }
+        val generation = ++signatureOverrideSaveGeneration
+        hasUserChangedConversationSignatureOverride = true
+        val feedback = resolveSignatureOverrideFeedback(normalizedOverride)
+        val dao = appMetadataDao
+        if (dao == null) {
+            _uiState.update { current ->
+                current.copy(
+                    conversationSignatureOverride = normalizedOverride,
+                    isSignatureHiddenForSession = nextHiddenForSession,
+                    actionFeedbackMessage = feedback,
+                )
+            }
+            return
+        }
         _uiState.update { current ->
             current.copy(
                 conversationSignatureOverride = normalizedOverride,
-                actionFeedbackMessage = feedback,
+                isSignatureHiddenForSession = nextHiddenForSession,
+                actionFeedbackMessage = null,
             )
         }
+        persistConversationSignatureOverride(
+            dao = dao,
+            normalizedOverride = normalizedOverride,
+            nowMillis = nowMillis,
+            generation = generation,
+            successFeedback = feedback,
+            rollbackState = rollbackState,
+        )
+    }
+
+    private data class SignatureOverrideRollbackState(
+        val previousOverride: ConversationSignatureOverride,
+        val previousHasUserChanged: Boolean,
+        val previousHiddenForSession: Boolean,
+    )
+
+    @Suppress("LongParameterList")
+    private fun persistConversationSignatureOverride(
+        dao: AppMetadataDao,
+        normalizedOverride: ConversationSignatureOverride,
+        nowMillis: Long,
+        generation: Long,
+        successFeedback: String,
+        rollbackState: SignatureOverrideRollbackState,
+    ) {
         val sender = boundSenderAddress.orEmpty()
         val canonicalKey =
             PerThreadNotificationChannelManager.canonicalThreadKey(
@@ -6870,18 +6912,47 @@ class LiveConversationViewModel(
             } else {
                 emptyList()
             }
+        val errorFeedback =
+            resolveText(
+                R.string.inbox_feedback_signature_save_failed,
+                "Couldn't save signature setting. Try again.",
+            )
         viewModelScope.launch(ioDispatcher) {
-            if (serialized == null) {
-                cleanupKeys.forEach { key -> appMetadataDao?.deleteByKey(key) }
-            } else {
-                appMetadataDao?.upsertValue(
-                    key = metadataKey,
-                    value = serialized,
-                    nowMillis = nowMillis,
-                )
+            runCatching {
+                if (serialized == null) {
+                    cleanupKeys.forEach { key -> dao.deleteByKey(key) }
+                } else {
+                    dao.upsertValue(key = metadataKey, value = serialized, nowMillis = nowMillis)
+                }
+            }.onSuccess {
+                if (generation == signatureOverrideSaveGeneration) {
+                    _uiState.update { current -> current.copy(actionFeedbackMessage = successFeedback) }
+                }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                if (generation == signatureOverrideSaveGeneration) {
+                    hasUserChangedConversationSignatureOverride = rollbackState.previousHasUserChanged
+                    _uiState.update { current ->
+                        current.copy(
+                            conversationSignatureOverride = rollbackState.previousOverride,
+                            isSignatureHiddenForSession = rollbackState.previousHiddenForSession,
+                            actionFeedbackMessage = errorFeedback,
+                        )
+                    }
+                }
             }
         }
     }
+
+    private fun resolveSignatureOverrideFeedback(override: ConversationSignatureOverride): String =
+        when (override) {
+            ConversationSignatureOverride.Inherit ->
+                resolveText(R.string.inbox_feedback_signature_inherit, "Signature reset to default")
+            ConversationSignatureOverride.Disabled ->
+                resolveText(R.string.inbox_feedback_signature_disabled, "Signature turned off for this chat")
+            is ConversationSignatureOverride.Custom ->
+                resolveText(R.string.inbox_feedback_signature_custom, "Custom signature saved for this chat")
+        }
 
     fun setChatThemeColor(
         color: ChatThemeColor,

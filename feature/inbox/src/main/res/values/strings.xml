@@ -264,7 +264,8 @@
     <string name="inbox_signature_override_sheet_title">Conversation signature</string>
     <string name="inbox_signature_override_sheet_subtitle">Override your global or SIM SMS signature for outgoing replies in this chat only.</string>
     <string name="inbox_signature_override_option_inherit">Inherit default</string>
-    <string name="inbox_signature_override_option_inherit_subtitle">Use your global or SIM signature setting</string>
+    <string name="inbox_signature_override_option_inherit_preview">Current default: %1$s</string>
+    <string name="inbox_signature_override_option_inherit_none">No default signature active</string>
     <string name="inbox_signature_override_option_disabled">Off for this chat</string>
     <string name="inbox_signature_override_option_disabled_subtitle">Never append a signature in this conversation</string>
     <string name="inbox_signature_override_option_custom">Custom text</string>
@@ -279,6 +280,7 @@
     <string name="inbox_feedback_signature_inherit">Signature reset to default</string>
     <string name="inbox_feedback_signature_disabled">Signature turned off for this chat</string>
     <string name="inbox_feedback_signature_custom">Custom signature saved for this chat</string>
+    <string name="inbox_feedback_signature_save_failed">Couldn\'t save signature setting. Try again.</string>
     <string name="inbox_auto_delete_sheet_title">Auto-delete timer</string>
     <string name="inbox_auto_delete_sheet_subtitle">Expired read messages move to the %1$d-day Recycle Bin during daily cleanup. Starred, pinned, and protected unread messages are always kept.</string>
     <plurals name="inbox_auto_delete_retroactive_warning_exact">

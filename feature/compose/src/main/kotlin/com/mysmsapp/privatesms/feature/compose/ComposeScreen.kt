@@ -468,6 +468,7 @@ data class ComposeUiState(
     val globalSignature: String = "",
     val perSimSignatures: Map<Int, String> = emptyMap(),
     val isSignatureEnabled: Boolean = true,
+    val isSignatureHiddenForSession: Boolean = false,
     val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
     val voiceTypingHintMessage: String? = null,
@@ -516,6 +517,7 @@ data class ComposeUiState(
                 perSimSignatures = perSimSignatures,
                 selectedSubscriptionId = selectedSubscriptionId,
                 conversationOverride = conversationSignatureOverride,
+                isSignatureHiddenForSession = isSignatureHiddenForSession,
             )
 
     val hasConfiguredSignature: Boolean
@@ -527,6 +529,7 @@ data class ComposeUiState(
                     perSimSignatures = perSimSignatures,
                     selectedSubscriptionId = selectedSubscriptionId,
                     conversationOverride = conversationSignatureOverride,
+                    isSignatureHiddenForSession = false,
                 ) != null
 
     val rawBodyWithSignature: String by lazy {
@@ -884,7 +887,6 @@ class ComposeViewModel(
                         ?: mmsSmsManagerGateway?.let(::AndroidMmsCarrierConfigResolver),
             )
     private val overriddenPerSimSignatureIds: MutableSet<Int> = ConcurrentHashMap.newKeySet<Int>()
-    private var hasUserToggledSignature: Boolean = false
     private var hasUserToggledSimpleCharacters: Boolean = false
     private var hasManualMultiRecipientSendModeOverride: Boolean = false
 
@@ -1254,7 +1256,7 @@ class ComposeViewModel(
             _uiState.update { current ->
                 current.copy(
                     isSignatureEnabled =
-                        if (current.isEditingScheduledSms || hasUserToggledSignature) {
+                        if (current.isEditingScheduledSms) {
                             current.isSignatureEnabled
                         } else {
                             loaded.isEnabled
@@ -1549,8 +1551,7 @@ class ComposeViewModel(
 
     fun setSignatureEnabled(enabled: Boolean) {
         if (_uiState.value.isSendCountdownActive) return
-        hasUserToggledSignature = true
-        _uiState.update { it.copy(isSignatureEnabled = enabled) }
+        _uiState.update { it.copy(isSignatureHiddenForSession = !enabled) }
         recalculateMmsBudget()
     }
 
