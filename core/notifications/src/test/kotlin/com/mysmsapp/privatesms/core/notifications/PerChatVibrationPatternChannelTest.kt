@@ -2,8 +2,11 @@ package com.mysmsapp.privatesms.core.notifications
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.graphics.Color
+import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
@@ -217,6 +220,155 @@ class PerChatVibrationPatternChannelTest {
                 val longChannel = notificationManager.getNotificationChannel(expectedLongChannelId)
                 assertNotNull(longChannel)
                 assertArrayEquals(longArrayOf(0L, 1000L), longChannel!!.vibrationPattern)
+            } finally {
+                dispatcher.unregisterDataErasureListener()
+            }
+        }
+
+    @Test
+    fun `switching from SILENT or MUTED to audible rotates to fresh IMPORTANCE_HIGH channel with sound and vibration`() {
+        val threadKey = "thread:720"
+        val silentPref =
+            ConversationNotificationPreferenceEntity(
+                threadKey = threadKey,
+                alertLevel = ConversationAlertLevel.SILENT.name,
+                vibrationPattern = ConversationVibrationPattern.SHORT.name,
+            )
+        val silentId = PerThreadNotificationChannelManager.ensurePerThreadChannel(context, silentPref)
+        assertTrue(PerThreadNotificationChannelManager.isSilentOrMutedChannelId(silentId))
+        val silentChannel = notificationManager.getNotificationChannel(silentId)
+        assertNotNull(silentChannel)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, silentChannel!!.importance)
+        assertFalse(silentChannel.shouldVibrate())
+
+        val restoredAudiblePref =
+            silentPref.copy(
+                alertLevel = ConversationAlertLevel.HIGH_PRIORITY.name,
+                customChannelId = silentId,
+            )
+        val audibleId = PerThreadNotificationChannelManager.ensurePerThreadChannel(context, restoredAudiblePref)
+        assertNotEquals(silentId, audibleId)
+        assertFalse(PerThreadNotificationChannelManager.isSilentOrMutedChannelId(audibleId))
+        assertNull("Old SILENT channel must be deleted on rotation", notificationManager.getNotificationChannel(silentId))
+
+        val audibleChannel = notificationManager.getNotificationChannel(audibleId)
+        assertNotNull(audibleChannel)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, audibleChannel!!.importance)
+        assertNotNull("Audible channel must retain notification sound", audibleChannel.sound)
+        assertTrue("Audible channel must restore vibration", audibleChannel.shouldVibrate())
+        assertArrayEquals(longArrayOf(0L, 100L, 100L, 100L), audibleChannel.vibrationPattern)
+    }
+
+    @Test
+    fun `rotating vibration pattern copies custom sound, audioAttributes, DND bypass, lights, and bubbles before deleting old channel`() {
+        val threadKey = "thread:721"
+        val initialId =
+            PerThreadNotificationChannelManager.channelIdForThreadKey(
+                threadKey = threadKey,
+                vibrationPattern = ConversationVibrationPattern.DEFAULT,
+            )
+        val customSound = Uri.parse("content://media/internal/audio/media/99")
+        val customAudioAttrs =
+            AudioAttributes
+                .Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        val initialChannel =
+            NotificationChannel(initialId, "Custom chat", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(customSound, customAudioAttrs)
+                setBypassDnd(true)
+                enableLights(true)
+                lightColor = Color.MAGENTA
+                setAllowBubbles(false)
+            }
+        notificationManager.createNotificationChannel(initialChannel)
+
+        val rotatedId =
+            PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                context = context,
+                preference =
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = threadKey,
+                        alertLevel = ConversationAlertLevel.DEFAULT.name,
+                        vibrationPattern = ConversationVibrationPattern.LONG.name,
+                        customChannelId = initialId,
+                    ),
+            )
+        assertNotEquals(initialId, rotatedId)
+        assertNull("Previous channel must be deleted after copying overrides", notificationManager.getNotificationChannel(initialId))
+
+        val rotatedChannel = notificationManager.getNotificationChannel(rotatedId)
+        assertNotNull(rotatedChannel)
+        assertEquals(customSound, rotatedChannel!!.sound)
+        assertEquals(customAudioAttrs, rotatedChannel.audioAttributes)
+        assertTrue(rotatedChannel.canBypassDnd())
+        assertTrue(rotatedChannel.shouldShowLights())
+        assertEquals(Color.MAGENTA, rotatedChannel.lightColor)
+        assertFalse(rotatedChannel.canBubble())
+        assertTrue(rotatedChannel.shouldVibrate())
+        assertArrayEquals(longArrayOf(0L, 1000L), rotatedChannel.vibrationPattern)
+    }
+
+    @Test
+    fun `dispatcher routes restored DEFAULT chat to baseChannelId instead of leftover silent per-thread channel`() =
+        runTest {
+            val threadId = 722L
+            val threadKey = "thread:$threadId"
+            val staleSilentId =
+                PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                    context = context,
+                    preference =
+                        ConversationNotificationPreferenceEntity(
+                            threadKey = threadKey,
+                            alertLevel = ConversationAlertLevel.SILENT.name,
+                        ),
+                )
+            assertNotNull(notificationManager.getNotificationChannel(staleSilentId))
+
+            val prefDao = database.conversationNotificationPreferenceDao()
+            prefDao.upsert(
+                ConversationNotificationPreferenceEntity(
+                    threadKey = threadKey,
+                    alertLevel = ConversationAlertLevel.DEFAULT.name,
+                    isMuted = false,
+                    customChannelId = staleSilentId,
+                    updatedAtEpochMillis = 1_796_400_050_000L,
+                ),
+            )
+            assertFalse(
+                PerThreadNotificationChannelManager.hasEffectiveCustomChannelOverrides(
+                    prefDao.getByThreadKey(threadKey)!!,
+                ),
+            )
+
+            val privacyFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = database.vaultTrashDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    blockRuleDao = database.blockRuleDao(),
+                )
+            val dispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    routingStores = NotificationRoutingStores(conversationNotificationPreferenceDao = prefDao),
+                )
+            try {
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/722"),
+                    sender = "+919820100722",
+                    body = "Back to default audible alerts",
+                    threadId = threadId,
+                    category = SmsCategory.PERSONAL,
+                )
+                val shadowNm = shadowOf(notificationManager)
+                val posted =
+                    shadowNm.allNotifications.firstOrNull {
+                        it.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES &&
+                            it.channelId == NotificationChannelRouter.CHANNEL_PERSONAL
+                    }
+                assertNotNull("Restored DEFAULT chat must route to shared baseChannelId, not stale silent channel", posted)
             } finally {
                 dispatcher.unregisterDataErasureListener()
             }

@@ -74,6 +74,14 @@ class VibrationPatternMigration55To56Test {
                 vibrationPattern = ConversationVibrationPattern.SHORT.name,
             )
         assertFalse(mutedWithShortPref.hasCustomChannelOverrides())
+
+        val staleChannelOnlyPref =
+            ConversationNotificationPreferenceEntity(
+                threadKey = "thread:1",
+                alertLevel = ConversationAlertLevel.DEFAULT.name,
+                customChannelId = "thread_custom_0123456789abcdef_silent",
+            )
+        assertFalse(staleChannelOnlyPref.hasCustomChannelOverrides())
     }
 
     @Test

@@ -395,7 +395,7 @@ class WaveD11BackupStateRoundTripTest {
             assertNotNull(alicePref)
             assertEquals("PRIORITY", alicePref!!.alertLevel)
             assertTrue(alicePref.bypassDnd)
-            assertEquals("chan_alice_priority", alicePref.customChannelId)
+            assertNull(alicePref.customChannelId)
             assertNull(alicePref.mutedUntilEpochMillis)
             assertFalse(alicePref.isEffectivelyMutedAt(backupNowMillis))
 

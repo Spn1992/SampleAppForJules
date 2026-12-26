@@ -7387,14 +7387,48 @@ class LiveConversationViewModel(
                 updatedAtEpochMillis = nowMillis,
             )
         val resolvedChannelId =
-            appContext?.let { ctx ->
-                if (basePref.hasCustomChannelOverrides() || muted) {
-                    PerThreadNotificationChannelManager.ensurePerThreadChannel(ctx, basePref)
-                } else {
-                    basePref.customChannelId
-                }
-            } ?: basePref.customChannelId
+            resolveAndSyncPerThreadChannelId(
+                existing = existing,
+                basePref = basePref,
+                effectiveMuted = muted,
+            )
         prefDao.upsert(basePref.copy(customChannelId = resolvedChannelId))
+    }
+
+    private fun resolveAndSyncPerThreadChannelId(
+        existing: ConversationNotificationPreferenceEntity?,
+        basePref: ConversationNotificationPreferenceEntity,
+        effectiveMuted: Boolean,
+    ): String? {
+        if (effectiveMuted) {
+            return existing?.customChannelId
+        }
+        val hasExplicitOverrides = basePref.hasCustomChannelOverrides()
+        return appContext?.let { ctx ->
+            if (hasExplicitOverrides) {
+                PerThreadNotificationChannelManager.ensurePerThreadChannel(ctx, basePref)
+            } else {
+                existing
+                    ?.customChannelId
+                    ?.takeIf { PerThreadNotificationChannelManager.isPerThreadChannelId(it) }
+                    ?.let { staleId ->
+                        PerThreadNotificationChannelManager.deleteChannelIfUncustomized(ctx, staleId)
+                    }
+                val silentChannelId =
+                    PerThreadNotificationChannelManager.channelIdForThreadKey(
+                        threadKey = basePref.threadKey,
+                        alertLevel = ConversationAlertLevel.SILENT,
+                    )
+                val mutedChannelId =
+                    PerThreadNotificationChannelManager.channelIdForThreadKey(
+                        threadKey = basePref.threadKey,
+                        alertLevel = ConversationAlertLevel.MUTED,
+                    )
+                PerThreadNotificationChannelManager.deleteChannelById(ctx, silentChannelId)
+                PerThreadNotificationChannelManager.deleteChannelById(ctx, mutedChannelId)
+                null
+            }
+        } ?: if (hasExplicitOverrides) basePref.customChannelId else null
     }
 
     fun setChatNotificationMode(
@@ -7436,13 +7470,11 @@ class LiveConversationViewModel(
                         updatedAtEpochMillis = nowMillis,
                     )
                 val resolvedChannelId =
-                    appContext?.let { ctx ->
-                        if (basePref.hasCustomChannelOverrides() || effectiveMuted) {
-                            PerThreadNotificationChannelManager.ensurePerThreadChannel(ctx, basePref)
-                        } else {
-                            basePref.customChannelId
-                        }
-                    } ?: basePref.customChannelId
+                    resolveAndSyncPerThreadChannelId(
+                        existing = existing,
+                        basePref = basePref,
+                        effectiveMuted = effectiveMuted,
+                    )
                 prefDao.upsert(basePref.copy(customChannelId = resolvedChannelId))
             }
         }
@@ -7452,57 +7484,98 @@ class LiveConversationViewModel(
         pattern: ConversationVibrationPattern,
         nowMillis: Long = System.currentTimeMillis(),
     ) {
+        val previousPattern = _uiState.value.chatVibrationPattern
         val currentMode = _uiState.value.chatNotificationMode
         val currentlyMuted = _uiState.value.isChatMuted
-        _uiState.update { current ->
-            current.copy(
-                chatVibrationPattern = pattern,
-                actionFeedbackMessage =
-                    resolveText(R.string.inbox_feedback_vibration_updated, "Vibration pattern updated"),
-            )
+        val prefDao = conversationNotificationPreferenceDao
+        if (prefDao == null) {
+            emitVibrationPatternUpdateFailed(previousPattern)
+            return
         }
+        _uiState.update { current -> current.copy(chatVibrationPattern = pattern) }
         val threadIdOpt = boundThreadId.takeIf { it > 0L }
         val sender = boundSenderAddress.orEmpty()
         val canonicalKey =
             PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
                 ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
         viewModelScope.launch(ioDispatcher) {
-            val prefDao = conversationNotificationPreferenceDao ?: return@launch
-            val existing =
-                PerThreadNotificationChannelManager.resolvePreferenceForConversation(
-                    dao = prefDao,
-                    threadId = threadIdOpt,
-                    sender = sender,
-                )
-            val effectiveMuted = existing?.isMuted ?: currentlyMuted
-            val storedPattern = pattern.takeIf { it != ConversationVibrationPattern.DEFAULT }?.name
-            val basePref =
-                (existing ?: ConversationNotificationPreferenceEntity(threadKey = canonicalKey)).copy(
-                    alertLevel =
-                        existing?.alertLevel
-                            ?: if (effectiveMuted) ConversationAlertLevel.MUTED.name else currentMode.toAlertLevel().name,
-                    isMuted = effectiveMuted,
-                    vibrationPattern = storedPattern,
-                    updatedAtEpochMillis = nowMillis,
-                )
-            val hasNonChannelOverrides =
-                basePref.copy(customChannelId = null).hasCustomChannelOverrides()
-            val resolvedChannelId =
-                appContext?.let { ctx ->
-                    if (hasNonChannelOverrides || effectiveMuted) {
-                        PerThreadNotificationChannelManager.ensurePerThreadChannel(ctx, basePref)
-                    } else {
-                        existing
-                            ?.customChannelId
-                            ?.takeIf { PerThreadNotificationChannelManager.isPerThreadChannelId(it) }
-                            ?.let { staleId ->
-                                PerThreadNotificationChannelManager.deleteChannelById(ctx, staleId)
-                            }
-                        null
+            val persistResult =
+                runCatching {
+                    persistVibrationPatternPreference(
+                        prefDao = prefDao,
+                        threadIdOpt = threadIdOpt,
+                        sender = sender,
+                        canonicalKey = canonicalKey,
+                        pattern = pattern,
+                        currentMode = currentMode,
+                        currentlyMuted = currentlyMuted,
+                        nowMillis = nowMillis,
+                    )
+                }
+            persistResult
+                .onSuccess {
+                    _uiState.update { current ->
+                        current.copy(
+                            chatVibrationPattern = pattern,
+                            actionFeedbackMessage =
+                                resolveText(R.string.inbox_feedback_vibration_updated, "Vibration pattern updated"),
+                        )
                     }
-                } ?: if (hasNonChannelOverrides || effectiveMuted) basePref.customChannelId else null
-            prefDao.upsert(basePref.copy(customChannelId = resolvedChannelId))
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    emitVibrationPatternUpdateFailed(previousPattern)
+                }
         }
+    }
+
+    private fun emitVibrationPatternUpdateFailed(previousPattern: ConversationVibrationPattern) {
+        _uiState.update { current ->
+            current.copy(
+                chatVibrationPattern = previousPattern,
+                actionFeedbackMessage =
+                    resolveText(
+                        R.string.inbox_feedback_vibration_update_failed,
+                        "Could not update vibration pattern",
+                    ),
+            )
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun persistVibrationPatternPreference(
+        prefDao: ConversationNotificationPreferenceDao,
+        threadIdOpt: Long?,
+        sender: String,
+        canonicalKey: String,
+        pattern: ConversationVibrationPattern,
+        currentMode: ChatNotificationMode,
+        currentlyMuted: Boolean,
+        nowMillis: Long,
+    ) {
+        val existing =
+            PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                dao = prefDao,
+                threadId = threadIdOpt,
+                sender = sender,
+            )
+        val effectiveMuted = existing?.isMuted ?: currentlyMuted
+        val storedPattern = pattern.takeIf { it != ConversationVibrationPattern.DEFAULT }?.name
+        val basePref =
+            (existing ?: ConversationNotificationPreferenceEntity(threadKey = canonicalKey)).copy(
+                alertLevel =
+                    existing?.alertLevel
+                        ?: if (effectiveMuted) ConversationAlertLevel.MUTED.name else currentMode.toAlertLevel().name,
+                isMuted = effectiveMuted,
+                vibrationPattern = storedPattern,
+                updatedAtEpochMillis = nowMillis,
+            )
+        val resolvedChannelId =
+            resolveAndSyncPerThreadChannelId(
+                existing = existing,
+                basePref = basePref,
+                effectiveMuted = effectiveMuted,
+            )
+        prefDao.upsert(basePref.copy(customChannelId = resolvedChannelId))
     }
 
     fun snoozeChat(

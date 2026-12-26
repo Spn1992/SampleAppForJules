@@ -146,6 +146,34 @@ class VibrationPatternBackupRoundTripTest {
             )
         }
 
+    @Test
+    fun `restoreConversationNotificationPreferencesBatch clears stale customChannelId while preserving overrides`() =
+        runBlocking {
+            val recordWithStaleChannel =
+                ConversationNotificationPreferenceBackupRecord(
+                    threadKey = "sender:+919820100715",
+                    alertLevel = ConversationAlertLevel.HIGH_PRIORITY.name,
+                    isMuted = false,
+                    bypassDnd = true,
+                    customChannelId = "thread_custom_deadbeef01234567_silent",
+                    updatedAtEpochMillis = 1_796_400_020_000L,
+                    vibrationPattern = ConversationVibrationPattern.SHORT.name,
+                )
+            val store = createRestoreStore(restoreDb)
+            val restoredCount =
+                store.restoreConversationNotificationPreferencesBatch(
+                    preferences = listOf(recordWithStaleChannel),
+                    resolveThreadIdByNormalizedAddress = { null },
+                )
+            assertEquals(1, restoredCount)
+
+            val restored = restoreDb.conversationNotificationPreferenceDao().getByThreadKey("sender:+919820100715")
+            assertNotNull(restored)
+            assertNull(restored?.customChannelId)
+            assertEquals(ConversationAlertLevel.HIGH_PRIORITY.name, restored?.alertLevel)
+            assertEquals(ConversationVibrationPattern.SHORT, restored?.resolvedVibrationPattern())
+        }
+
     private fun createRestoreStore(db: PrivateSmsDatabase): PersistentSmsRestoreStore {
         val dispatcherProvider =
             object : DispatcherProvider {

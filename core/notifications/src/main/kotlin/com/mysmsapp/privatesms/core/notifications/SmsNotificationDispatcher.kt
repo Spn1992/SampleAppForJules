@@ -2029,9 +2029,16 @@ class AndroidSmsNotificationDispatcher private constructor(
                 context = context,
                 threadId = threadId,
                 sender = sender,
+                includeSilentOrMuted = false,
             )
-        if (existingPerThreadId != null) {
-            return existingPerThreadId
+        if (existingPerThreadId != null && !PerThreadNotificationChannelManager.isSilentOrMutedChannelId(existingPerThreadId)) {
+            val existingChannel =
+                context
+                    .getSystemService(NotificationManager::class.java)
+                    ?.let { manager -> runCatching { manager.getNotificationChannel(existingPerThreadId) }.getOrNull() }
+            if (existingChannel != null && PerThreadNotificationChannelManager.isAudibleChannel(existingChannel)) {
+                return existingPerThreadId
+            }
         }
         if (perSimChannelsEnabled && NotificationChannelRouter.isEligibleForPerSimChannelRouting(baseChannelId)) {
             val slotDescriptor = resolveActiveSimSlotForSubId(subId)
