@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -32,6 +33,7 @@ object BackupSettingsAllowlist {
     const val CHAT_WALLPAPER_KEY_PREFIX: String = "chat_wallpaper:"
     const val CHAT_REPEAT_INTERVAL_KEY_PREFIX: String = "chat_repeat_interval_minutes:"
     const val THREAD_SIM_KEY_PREFIX: String = "thread_sim:"
+    const val THREAD_SIGNATURE_KEY_PREFIX: String = SmsSignatureResolver.KEY_THREAD_SIGNATURE_PREFIX
     const val COMPOSE_SAVED_RECIPIENT_LISTS_KEY: String = "compose_saved_recipient_lists_v1"
     const val AUTO_REMIND_BOOKMARKED_OFFERS_KEY: String = "auto_remind_bookmarked_offers"
     const val VAULT_DISCREET_NOTIFICATION_LABEL_KEY: String = "vault_discreet_notification_label"
@@ -264,6 +266,11 @@ object BackupSettingsAllowlist {
             null
         }
     }
+
+    fun normalizeConversationSignatureOverrideValue(value: String): String? =
+        SmsSignatureResolver.serializeConversationOverride(
+            SmsSignatureResolver.parseConversationOverride(value),
+        )
 
     fun filterAllowed(entries: Map<String, String>): Map<String, String> =
         buildMap(entries.size) {
@@ -552,6 +559,22 @@ data class ThreadCustomizationBackupRecord(
     val repeatUnreadIntervalMinutes: Int? = null,
     val chatWallpaper: String? = null,
     val pinnedSubscriptionId: Int? = null,
+    val conversationSignatureOverride: String? = null,
+)
+
+@Serializable
+data class Trai1909ReportBackupRecord(
+    val reportId: String,
+    val senderAddress: String,
+    val normalizedSender: String,
+    val complaintExcerpt: String,
+    val dispatchedPayload: String,
+    val status: String,
+    val failureReason: String? = null,
+    val carrierReferenceId: String? = null,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+    val acknowledgedAtEpochMillis: Long? = null,
 )
 
 @Serializable
@@ -693,6 +716,7 @@ data class RestoredOrganizationCounts(
     val passbookSavingsGoalContributionsRestored: Int = 0,
     val passbookIouEntriesRestored: Int = 0,
     val passbookIouSettlementLinksRestored: Int = 0,
+    val trai1909ReportsRestored: Int = 0,
 ) {
     val totalItems: Int
         get() =
@@ -722,7 +746,8 @@ data class RestoredOrganizationCounts(
                 passbookSavingsGoalsRestored +
                 passbookSavingsGoalContributionsRestored +
                 passbookIouEntriesRestored +
-                passbookIouSettlementLinksRestored
+                passbookIouSettlementLinksRestored +
+                trai1909ReportsRestored
 }
 
 internal data class ParsedCanonicalMessageId(

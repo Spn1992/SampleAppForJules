@@ -67,6 +67,7 @@ class WaveN534RestoreSummaryFormattingTest {
                 R.plurals.backup_restore_org_monthly_budgets,
                 R.plurals.backup_restore_org_saved_offers,
                 R.plurals.backup_restore_org_thread_customizations,
+                R.plurals.backup_restore_org_trai_1909_reports,
                 R.plurals.backup_restore_org_refund_links,
                 R.plurals.backup_restore_org_recurring_commitments,
                 R.plurals.backup_restore_org_smart_reminders,
@@ -182,6 +183,18 @@ class WaveN534RestoreSummaryFormattingTest {
         assertEquals("3 IOU settlements", formatOrganizationCountsDetail(pluralLinks, resources = null))
     }
 
+    @Test
+    fun formatRestoreCompletedStatus_trai1909ReportsRestored_rendersSingularAndPluralLabels() {
+        val summary = buildSummary(messagesInserted = 0, duplicatesSkipped = 0)
+        val singularCounts = RestoredOrganizationCounts(trai1909ReportsRestored = 1)
+        val pluralCounts = RestoredOrganizationCounts(trai1909ReportsRestored = 3)
+
+        assertEquals("Restored 1 item · 1 1909 report", formatRestoreCompletedStatus(summary, singularCounts, resources))
+        assertEquals("Restored 1 item · 1 1909 report", formatRestoreCompletedStatus(summary, singularCounts, resources = null))
+        assertEquals("Restored 3 items · 3 1909 reports", formatRestoreCompletedStatus(summary, pluralCounts, resources))
+        assertEquals("Restored 3 items · 3 1909 reports", formatRestoreCompletedStatus(summary, pluralCounts, resources = null))
+    }
+
     private fun buildSummary(
         messagesInserted: Int = 0,
         duplicatesSkipped: Int = 0,
@@ -247,6 +260,7 @@ class WaveN534RestoreSummaryFormattingTest {
                 "passbookIouSettlementLinksRestored" to { n ->
                     RestoredOrganizationCounts(passbookIouSettlementLinksRestored = n)
                 },
+                "trai1909ReportsRestored" to { n -> RestoredOrganizationCounts(trai1909ReportsRestored = n) },
             )
     }
 }

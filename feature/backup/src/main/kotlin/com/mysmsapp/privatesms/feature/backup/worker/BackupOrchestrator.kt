@@ -575,6 +575,9 @@ class BackupOrchestrator
                                     dataSource.trustedSenders().collect { trustedSender ->
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.TrustedSender(trustedSender))
                                     }
+                                    dataSource.trai1909Reports().collect { report ->
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.Trai1909Report(report))
+                                    }
                                 }
                                 for (starred in starredMessages) {
                                     val parsed = CanonicalMessageIdCodec.parse(starred.messageId)

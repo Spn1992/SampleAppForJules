@@ -45,6 +45,7 @@ object NdjsonArchiveRecordClassifier {
             is NdjsonArchiveRecord.KeywordSortingRule,
             is NdjsonArchiveRecord.CustomFolder,
             is NdjsonArchiveRecord.TrustedSender,
+            is NdjsonArchiveRecord.Trai1909Report,
             -> RestoreDatasetBucket.RULES
 
             is NdjsonArchiveRecord.Reminder -> RestoreDatasetBucket.REMINDERS

@@ -83,6 +83,7 @@ import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.ThreadAutoDeleteTimerBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
+import com.mysmsapp.privatesms.feature.backup.Trai1909ReportBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsPartBackupSource
@@ -582,6 +583,7 @@ internal class StreamingDeviceBackupDataSource(
                         repeatUnreadIntervalMinutes = entry.repeatUnreadIntervalMinutes,
                         chatWallpaper = entry.chatWallpaper,
                         pinnedSubscriptionId = entry.pinnedSubscriptionId,
+                        conversationSignatureOverride = entry.conversationSignatureOverride,
                     ),
                 )
             }
@@ -765,6 +767,28 @@ internal class StreamingDeviceBackupDataSource(
                         note = entity.note,
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun trai1909Reports(): Flow<Trai1909ReportBackupRecord> =
+        flow {
+            for (entity in database.trai1909ReportDao().getAll()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    Trai1909ReportBackupRecord(
+                        reportId = entity.reportId,
+                        senderAddress = entity.senderAddress,
+                        normalizedSender = entity.normalizedSender,
+                        complaintExcerpt = entity.complaintExcerpt,
+                        dispatchedPayload = entity.dispatchedPayload,
+                        status = entity.status,
+                        failureReason = entity.failureReason,
+                        carrierReferenceId = entity.carrierReferenceId,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        acknowledgedAtEpochMillis = entity.acknowledgedAtEpochMillis,
                     ),
                 )
             }
@@ -1265,6 +1289,7 @@ private data class MutableThreadCustomization(
     var chatWallpaper: String? = null,
     var repeatUnreadIntervalMinutes: Int? = null,
     var pinnedSubscriptionId: Int? = null,
+    var conversationSignatureOverride: String? = null,
     var updatedAtEpochMillis: Long = 0L,
 )
 
@@ -1299,6 +1324,14 @@ private suspend fun loadThreadCustomizationsByKey(dao: AppMetadataDao): Map<Stri
             false
         }
     }
+    collectExtendedThreadCustomizations(dao = dao, byThreadKey = byThreadKey)
+    return byThreadKey
+}
+
+private suspend fun collectExtendedThreadCustomizations(
+    dao: AppMetadataDao,
+    byThreadKey: MutableMap<String, MutableThreadCustomization>,
+) {
     collectPrefixedThreadCustomization(
         dao = dao,
         prefix = BackupSettingsAllowlist.CHAT_REPEAT_INTERVAL_KEY_PREFIX,
@@ -1325,7 +1358,19 @@ private suspend fun loadThreadCustomizationsByKey(dao: AppMetadataDao): Map<Stri
             false
         }
     }
-    return byThreadKey
+    collectPrefixedThreadCustomization(
+        dao = dao,
+        prefix = BackupSettingsAllowlist.THREAD_SIGNATURE_KEY_PREFIX,
+        byThreadKey = byThreadKey,
+    ) { entry, value ->
+        val normalized = BackupSettingsAllowlist.normalizeConversationSignatureOverrideValue(value)
+        if (normalized != null) {
+            entry.conversationSignatureOverride = normalized
+            true
+        } else {
+            false
+        }
+    }
 }
 
 @Suppress("TooGenericExceptionCaught")

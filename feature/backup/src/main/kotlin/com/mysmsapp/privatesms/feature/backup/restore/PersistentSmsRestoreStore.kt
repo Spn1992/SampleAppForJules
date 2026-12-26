@@ -47,6 +47,8 @@ import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.Trai1909ReportEntity
+import com.mysmsapp.privatesms.core.database.Trai1909ReportStatus
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -129,6 +131,7 @@ import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadAutoDeleteTimerBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
+import com.mysmsapp.privatesms.feature.backup.Trai1909ReportBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.canonicalMmsThreadAddressKey
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
@@ -1207,6 +1210,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         record.pinnedSubscriptionId
             ?.takeIf { it >= 0 }
             ?.let { addEntry(BackupSettingsAllowlist.THREAD_SIM_KEY_PREFIX, it.toString()) }
+        record.conversationSignatureOverride
+            ?.let(BackupSettingsAllowlist::normalizeConversationSignatureOverrideValue)
+            ?.let { addEntry(BackupSettingsAllowlist.THREAD_SIGNATURE_KEY_PREFIX, it) }
         return destination.size > initialSize
     }
 
@@ -2720,6 +2726,77 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             restored
         }
+    }
+
+    override suspend fun restoreTrai1909ReportsBatch(reports: List<Trai1909ReportBackupRecord>): Int {
+        if (reports.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().trai1909ReportDao()
+            val existingById = dao.getAll().associateByTo(mutableMapOf()) { it.reportId }
+            val pendingById = LinkedHashMap<String, Trai1909ReportEntity>()
+            for (record in reports) {
+                val merged = mergeTrai1909ReportEntity(record = record, existingById = existingById) ?: continue
+                existingById[merged.reportId] = merged
+                pendingById[merged.reportId] = merged
+            }
+            if (pendingById.isNotEmpty()) {
+                for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                    dao.upsertAll(chunk)
+                }
+            }
+            pendingById.size
+        }
+    }
+
+    private fun mergeTrai1909ReportEntity(
+        record: Trai1909ReportBackupRecord,
+        existingById: Map<String, Trai1909ReportEntity>,
+    ): Trai1909ReportEntity? {
+        val reportId = record.reportId.trim()
+        val senderAddress = record.senderAddress.trim()
+        if (reportId.isEmpty() || senderAddress.isEmpty()) return null
+        val normalizedStatus = Trai1909ReportStatus.fromStorageValue(record.status)
+        val existing = existingById[reportId]
+        val existingStatus = existing?.let { Trai1909ReportStatus.fromStorageValue(it.status) }
+        if (existingStatus == Trai1909ReportStatus.ACKNOWLEDGED &&
+            normalizedStatus != Trai1909ReportStatus.ACKNOWLEDGED
+        ) {
+            return null
+        }
+        if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+            return null
+        }
+        val normalizedSender =
+            record.normalizedSender.trim().ifEmpty { addressNormalizer.normalize(senderAddress) }
+        val isAcknowledged = normalizedStatus == Trai1909ReportStatus.ACKNOWLEDGED
+        val carrierReferenceId =
+            record.carrierReferenceId?.trim()?.takeIf { it.isNotEmpty() }
+                ?: existing?.carrierReferenceId?.trim()?.takeIf { it.isNotEmpty() }
+        val failureReason =
+            if (isAcknowledged) {
+                null
+            } else {
+                record.failureReason?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        val acknowledgedAtEpochMillis =
+            if (isAcknowledged) {
+                record.acknowledgedAtEpochMillis ?: existing?.acknowledgedAtEpochMillis
+            } else {
+                null
+            }
+        return Trai1909ReportEntity(
+            reportId = reportId,
+            senderAddress = senderAddress,
+            normalizedSender = normalizedSender,
+            complaintExcerpt = record.complaintExcerpt,
+            dispatchedPayload = record.dispatchedPayload,
+            status = normalizedStatus.name,
+            failureReason = failureReason,
+            carrierReferenceId = carrierReferenceId,
+            createdAtEpochMillis = existing?.createdAtEpochMillis ?: record.createdAtEpochMillis,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+            acknowledgedAtEpochMillis = acknowledgedAtEpochMillis,
+        )
     }
 
     override suspend fun restorePassbookMonthlyBudgetsBatch(budgets: List<PassbookMonthlyBudgetBackupRecord>): Int {

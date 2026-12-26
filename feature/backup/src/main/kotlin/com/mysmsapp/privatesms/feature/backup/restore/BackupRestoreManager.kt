@@ -74,6 +74,7 @@ import com.mysmsapp.privatesms.feature.backup.SuspendRestoreTransactionRunner
 import com.mysmsapp.privatesms.feature.backup.ThreadAutoDeleteTimerBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
+import com.mysmsapp.privatesms.feature.backup.Trai1909ReportBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.evaluateSimRemapping
 import com.mysmsapp.privatesms.feature.backup.export.SmsBackupRestoreXmlImporter
@@ -662,6 +663,8 @@ interface SmsRestoreStore {
     ): Int = 0
 
     suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int = 0
+
+    suspend fun restoreTrai1909ReportsBatch(reports: List<Trai1909ReportBackupRecord>): Int = 0
 
     suspend fun restorePassbookMonthlyBudgetsBatch(budgets: List<PassbookMonthlyBudgetBackupRecord>): Int = 0
 
@@ -1559,6 +1562,7 @@ private fun logStreamingRestoreCompleted(
                 "passbookTransactionOverridesRestored" to orgCounts.passbookTransactionOverridesRestored.toString(),
                 "passbookCategoryOverridesRestored" to orgCounts.passbookCategoryOverridesRestored.toString(),
                 "trustedSendersRestored" to orgCounts.trustedSendersRestored.toString(),
+                "trai1909ReportsRestored" to orgCounts.trai1909ReportsRestored.toString(),
                 "passbookMonthlyBudgetsRestored" to orgCounts.passbookMonthlyBudgetsRestored.toString(),
                 "passbookManualCashExpensesRestored" to orgCounts.passbookManualCashExpensesRestored.toString(),
                 "passbookTransactionAnnotationsRestored" to orgCounts.passbookTransactionAnnotationsRestored.toString(),
@@ -2145,6 +2149,8 @@ private fun bufferSecondaryOrganizationRecord(
             }
         is NdjsonArchiveRecord.TrustedSender ->
             if (contentSelection.includeRules) acc.trustedSenderBuffer.add(record.record)
+        is NdjsonArchiveRecord.Trai1909Report ->
+            if (contentSelection.includeRules) acc.trai1909ReportBuffer.add(record.record)
         else -> Unit
     }
 }
@@ -2515,6 +2521,7 @@ private class StreamingApplyAccumulator(
     val passbookTransactionOverrideBuffer = ArrayList<PassbookTransactionOverrideBackupRecord>()
     val passbookCategoryOverrideBuffer = ArrayList<PassbookCategoryOverrideBackupRecord>()
     val trustedSenderBuffer = ArrayList<TrustedSenderBackupRecord>()
+    val trai1909ReportBuffer = ArrayList<Trai1909ReportBackupRecord>()
     val passbookMonthlyBudgetBuffer = ArrayList<PassbookMonthlyBudgetBackupRecord>()
     val savedOfferBookmarkBuffer = ArrayList<SavedOfferBookmarkBackupRecord>()
     val passbookManualCashExpenseBuffer = ArrayList<PassbookManualCashExpenseBackupRecord>()
@@ -2543,6 +2550,7 @@ private class StreamingApplyAccumulator(
     var passbookTransactionOverridesRestored = 0
     var passbookCategoryOverridesRestored = 0
     var trustedSendersRestored = 0
+    var trai1909ReportsRestored = 0
     var passbookMonthlyBudgetsRestored = 0
     var passbookManualCashExpensesRestored = 0
     var passbookTransactionAnnotationsRestored = 0
@@ -2672,6 +2680,7 @@ private suspend fun flushOrganizationRecords(
         passbookTransactionOverridesRestored = acc.passbookTransactionOverridesRestored,
         passbookCategoryOverridesRestored = acc.passbookCategoryOverridesRestored,
         trustedSendersRestored = acc.trustedSendersRestored,
+        trai1909ReportsRestored = acc.trai1909ReportsRestored,
         passbookMonthlyBudgetsRestored = acc.passbookMonthlyBudgetsRestored,
         passbookManualCashExpensesRestored = acc.passbookManualCashExpensesRestored,
         passbookTransactionAnnotationsRestored = acc.passbookTransactionAnnotationsRestored,
@@ -2939,6 +2948,20 @@ private suspend inline fun <T> flushChunkedOrgBuffer(
     return restored
 }
 
+private suspend fun flushRuleLedgerBuffers(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+) {
+    acc.trustedSendersRestored +=
+        flushChunkedOrgBuffer(acc.trustedSenderBuffer) { chunk ->
+            store.restoreTrustedSendersBatch(chunk)
+        }
+    acc.trai1909ReportsRestored +=
+        flushChunkedOrgBuffer(acc.trai1909ReportBuffer) { chunk ->
+            store.restoreTrai1909ReportsBatch(chunk)
+        }
+}
+
 private suspend fun flushPassbookOverrideBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
@@ -2954,10 +2977,7 @@ private suspend fun flushPassbookOverrideBuffers(
         flushChunkedOrgBuffer(acc.passbookCategoryOverrideBuffer) { chunk ->
             store.restorePassbookCategoryOverridesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
-    acc.trustedSendersRestored +=
-        flushChunkedOrgBuffer(acc.trustedSenderBuffer) { chunk ->
-            store.restoreTrustedSendersBatch(chunk)
-        }
+    flushRuleLedgerBuffers(store, acc)
     acc.passbookMonthlyBudgetsRestored +=
         flushChunkedOrgBuffer(acc.passbookMonthlyBudgetBuffer) { chunk ->
             store.restorePassbookMonthlyBudgetsBatch(chunk)
