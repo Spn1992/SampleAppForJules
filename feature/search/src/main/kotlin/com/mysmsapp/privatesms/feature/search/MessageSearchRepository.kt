@@ -1577,8 +1577,130 @@ class MessageSearchRepository private constructor(
                     cursorThreadId = cursorThreadId,
                     limit = pageSize,
                 )
+            params.amountOnly || params.linksOnly ->
+                fetchBoundedGroupedFilteredWithBodyPage(
+                    boundedDao = boundedDao,
+                    params = params,
+                    isAsc = isAsc,
+                    cursorTimestamp = cursorTimestamp,
+                    cursorThreadId = cursorThreadId,
+                    pageSize = pageSize,
+                )
+            else ->
+                fetchBoundedGroupedFilteredMetadataPage(
+                    boundedDao = boundedDao,
+                    params = params,
+                    isAsc = isAsc,
+                    cursorTimestamp = cursorTimestamp,
+                    cursorThreadId = cursorThreadId,
+                    pageSize = pageSize,
+                )
+        }
+    }
+
+    @Suppress("LongMethod")
+    private suspend fun fetchBoundedGroupedFilteredMetadataPage(
+        boundedDao: BoundedMessageQueryDao,
+        params: BoundedSqlFilterParams,
+        isAsc: Boolean,
+        cursorTimestamp: Long?,
+        cursorThreadId: Long,
+        pageSize: Int,
+    ): List<ProviderBackedConversationSearchRow> {
+        val isOutbound = params.isOutbound
+        return when {
             isOutbound != null && isAsc ->
                 boundedDao.queryProviderBackedOutboundFilteredGroupedPageAsc(
+                    isOutbound = isOutbound,
+                    minTimestampMillis = params.minTimestampMillis,
+                    maxTimestampMillis = params.maxTimestampMillis,
+                    simSlot = params.simSlot,
+                    hasFallbackSubIds = params.hasFallbackSubIds,
+                    fallbackSubIds = params.fallbackSubIds,
+                    attachmentsOnly = params.attachmentsOnly,
+                    imagesOnly = params.imagesOnly,
+                    unreadOnly = params.unreadOnly,
+                    contactFilterPattern = params.contactFilterPattern,
+                    category = params.category,
+                    customFolderName = params.customFolderName,
+                    starredOnly = params.starredOnly,
+                    cursorTimestampMillis = cursorTimestamp,
+                    cursorThreadId = cursorThreadId,
+                    limit = pageSize,
+                )
+            isOutbound != null ->
+                boundedDao.queryProviderBackedOutboundFilteredGroupedPageDesc(
+                    isOutbound = isOutbound,
+                    minTimestampMillis = params.minTimestampMillis,
+                    maxTimestampMillis = params.maxTimestampMillis,
+                    simSlot = params.simSlot,
+                    hasFallbackSubIds = params.hasFallbackSubIds,
+                    fallbackSubIds = params.fallbackSubIds,
+                    attachmentsOnly = params.attachmentsOnly,
+                    imagesOnly = params.imagesOnly,
+                    unreadOnly = params.unreadOnly,
+                    contactFilterPattern = params.contactFilterPattern,
+                    category = params.category,
+                    customFolderName = params.customFolderName,
+                    starredOnly = params.starredOnly,
+                    cursorTimestampMillis = cursorTimestamp,
+                    cursorThreadId = cursorThreadId,
+                    limit = pageSize,
+                )
+            isAsc ->
+                boundedDao.queryProviderBackedFilteredGroupedPageAsc(
+                    minTimestampMillis = params.minTimestampMillis,
+                    maxTimestampMillis = params.maxTimestampMillis,
+                    simSlot = params.simSlot,
+                    hasFallbackSubIds = params.hasFallbackSubIds,
+                    fallbackSubIds = params.fallbackSubIds,
+                    attachmentsOnly = params.attachmentsOnly,
+                    imagesOnly = params.imagesOnly,
+                    unreadOnly = params.unreadOnly,
+                    contactFilterPattern = params.contactFilterPattern,
+                    isOutbound = null,
+                    category = params.category,
+                    customFolderName = params.customFolderName,
+                    starredOnly = params.starredOnly,
+                    cursorTimestampMillis = cursorTimestamp,
+                    cursorThreadId = cursorThreadId,
+                    limit = pageSize,
+                )
+            else ->
+                boundedDao.queryProviderBackedFilteredGroupedPageDesc(
+                    minTimestampMillis = params.minTimestampMillis,
+                    maxTimestampMillis = params.maxTimestampMillis,
+                    simSlot = params.simSlot,
+                    hasFallbackSubIds = params.hasFallbackSubIds,
+                    fallbackSubIds = params.fallbackSubIds,
+                    attachmentsOnly = params.attachmentsOnly,
+                    imagesOnly = params.imagesOnly,
+                    unreadOnly = params.unreadOnly,
+                    contactFilterPattern = params.contactFilterPattern,
+                    isOutbound = null,
+                    category = params.category,
+                    customFolderName = params.customFolderName,
+                    starredOnly = params.starredOnly,
+                    cursorTimestampMillis = cursorTimestamp,
+                    cursorThreadId = cursorThreadId,
+                    limit = pageSize,
+                )
+        }
+    }
+
+    @Suppress("LongMethod")
+    private suspend fun fetchBoundedGroupedFilteredWithBodyPage(
+        boundedDao: BoundedMessageQueryDao,
+        params: BoundedSqlFilterParams,
+        isAsc: Boolean,
+        cursorTimestamp: Long?,
+        cursorThreadId: Long,
+        pageSize: Int,
+    ): List<ProviderBackedConversationSearchRow> {
+        val isOutbound = params.isOutbound
+        return when {
+            isOutbound != null && isAsc ->
+                boundedDao.queryProviderBackedOutboundFilteredWithBodyGroupedPageAsc(
                     isOutbound = isOutbound,
                     minTimestampMillis = params.minTimestampMillis,
                     maxTimestampMillis = params.maxTimestampMillis,
@@ -1599,7 +1721,7 @@ class MessageSearchRepository private constructor(
                     limit = pageSize,
                 )
             isOutbound != null ->
-                boundedDao.queryProviderBackedOutboundFilteredGroupedPageDesc(
+                boundedDao.queryProviderBackedOutboundFilteredWithBodyGroupedPageDesc(
                     isOutbound = isOutbound,
                     minTimestampMillis = params.minTimestampMillis,
                     maxTimestampMillis = params.maxTimestampMillis,
@@ -1620,7 +1742,7 @@ class MessageSearchRepository private constructor(
                     limit = pageSize,
                 )
             isAsc ->
-                boundedDao.queryProviderBackedFilteredGroupedPageAsc(
+                boundedDao.queryProviderBackedFilteredWithBodyGroupedPageAsc(
                     minTimestampMillis = params.minTimestampMillis,
                     maxTimestampMillis = params.maxTimestampMillis,
                     simSlot = params.simSlot,
@@ -1641,7 +1763,7 @@ class MessageSearchRepository private constructor(
                     limit = pageSize,
                 )
             else ->
-                boundedDao.queryProviderBackedFilteredGroupedPageDesc(
+                boundedDao.queryProviderBackedFilteredWithBodyGroupedPageDesc(
                     minTimestampMillis = params.minTimestampMillis,
                     maxTimestampMillis = params.maxTimestampMillis,
                     simSlot = params.simSlot,
