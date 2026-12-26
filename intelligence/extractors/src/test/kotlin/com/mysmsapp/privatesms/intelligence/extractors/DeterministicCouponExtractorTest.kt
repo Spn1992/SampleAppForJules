@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.intelligence.extractors
 
 import org.junit.Assert.assertEquals
@@ -318,5 +320,254 @@ class DeterministicCouponExtractorTest {
                 )
             assertEquals("Mismatch for '$body'", expectedZoned.toInstant().toEpochMilli(), extracted?.expiryEpochMillis)
         }
+    }
+
+    @Test
+    fun `resolves all 22 Indian brands from every header token`() {
+        val brandHeaderCases =
+            listOf(
+                Triple("swiggy", "Swiggy", listOf("SWIGGY", "SWIGY")),
+                Triple("zomato", "Zomato", listOf("ZOMATO", "ZOMTO")),
+                Triple("myntra", "Myntra", listOf("MYNTRA", "MYNTR")),
+                Triple("ajio", "Ajio", listOf("AJIO", "AJIOL")),
+                Triple("bigbasket", "BigBasket", listOf("BIGBSK", "BGBSKT", "BBASKT")),
+                Triple("amazon", "Amazon", listOf("AMAZON", "AMZN")),
+                Triple("flipkart", "Flipkart", listOf("FLPKRT", "FLIPKT")),
+                Triple("blinkit", "Blinkit", listOf("BLINKT", "BLNKIT")),
+                Triple("zepto", "Zepto", listOf("ZEPTO", "ZEPT")),
+                Triple("nykaa", "Nykaa", listOf("NYKAA")),
+                Triple("dominos", "Domino's", listOf("DOMINO", "DOMNOS")),
+                Triple("uber", "Uber", listOf("UBER")),
+                Triple("ola", "Ola", listOf("OLACAB", "OLA")),
+                Triple("makemytrip", "MakeMyTrip", listOf("MMTRIP", "MAKEMY")),
+                Triple("bookmyshow", "BookMyShow", listOf("BMSHOW", "BKMYSH")),
+                Triple("pharmeasy", "PharmEasy", listOf("PHARME", "PHRMES")),
+                Triple("tata_1mg", "Tata 1mg", listOf("TATA1M", "ONE1MG", "1MG")),
+                Triple("lenskart", "Lenskart", listOf("LENSKT", "LNSKRT")),
+                Triple("meesho", "Meesho", listOf("MEESHO")),
+                Triple("paytm", "Paytm", listOf("PAYTM")),
+                Triple("phonepe", "PhonePe", listOf("PHONPE", "PHNEPE")),
+                Triple("cred", "CRED", listOf("CRED")),
+            )
+
+        assertEquals(22, brandHeaderCases.size)
+        for ((expectedNormalized, expectedDisplay, tokens) in brandHeaderCases) {
+            for (token in tokens) {
+                val extracted =
+                    extractor.extract(
+                        CouponExtractionInput(
+                            smsId = "sms:hdr:$expectedNormalized:$token",
+                            sender = "VM-$token-P",
+                            body = "Flat Rs.100 off on your next order. Use code SAVE100.",
+                            timestampEpochMillis = anchorMillis,
+                            zoneId = istZone,
+                        ),
+                    )
+                assertNotNull("Expected coupon for header token $token", extracted)
+                assertEquals("Normalized mismatch for header $token", expectedNormalized, extracted!!.merchantNormalized)
+                assertEquals("Display mismatch for header $token", expectedDisplay, extracted.merchantDisplayName)
+            }
+        }
+    }
+
+    @Test
+    fun `resolves all 22 Indian brands from every body token`() {
+        val brandBodyCases =
+            listOf(
+                Triple("swiggy", "Swiggy", listOf("swiggy")),
+                Triple("zomato", "Zomato", listOf("zomato")),
+                Triple("myntra", "Myntra", listOf("myntra")),
+                Triple("ajio", "Ajio", listOf("ajio")),
+                Triple("bigbasket", "BigBasket", listOf("bigbasket", "big basket")),
+                Triple("amazon", "Amazon", listOf("amazon")),
+                Triple("flipkart", "Flipkart", listOf("flipkart")),
+                Triple("blinkit", "Blinkit", listOf("blinkit")),
+                Triple("zepto", "Zepto", listOf("zepto")),
+                Triple("nykaa", "Nykaa", listOf("nykaa")),
+                Triple("dominos", "Domino's", listOf("domino's", "dominos")),
+                Triple("uber", "Uber", listOf("uber")),
+                Triple("ola", "Ola", listOf("ola cabs", "ola ride")),
+                Triple("makemytrip", "MakeMyTrip", listOf("makemytrip")),
+                Triple("bookmyshow", "BookMyShow", listOf("bookmyshow")),
+                Triple("pharmeasy", "PharmEasy", listOf("pharmeasy")),
+                Triple("tata_1mg", "Tata 1mg", listOf("1mg", "tata 1mg")),
+                Triple("lenskart", "Lenskart", listOf("lenskart")),
+                Triple("meesho", "Meesho", listOf("meesho")),
+                Triple("paytm", "Paytm", listOf("paytm")),
+                Triple("phonepe", "PhonePe", listOf("phonepe")),
+                Triple("cred", "CRED", listOf("cred")),
+            )
+
+        assertEquals(22, brandBodyCases.size)
+        for ((expectedNormalized, expectedDisplay, tokens) in brandBodyCases) {
+            for (token in tokens) {
+                val extracted =
+                    extractor.extract(
+                        CouponExtractionInput(
+                            smsId = "sms:body:$expectedNormalized:$token",
+                            sender = "VM-DEALZZ-P",
+                            body = "Exclusive $token offer! Flat Rs.150 off today. Use code DEAL150.",
+                            timestampEpochMillis = anchorMillis,
+                            zoneId = istZone,
+                        ),
+                    )
+                assertNotNull("Expected coupon for body token $token", extracted)
+                assertEquals("Normalized mismatch for body $token", expectedNormalized, extracted!!.merchantNormalized)
+                assertEquals("Display mismatch for body $token", expectedDisplay, extracted.merchantDisplayName)
+            }
+        }
+    }
+
+    @Test
+    fun `header brand match takes precedence over higher-priority brand in body`() {
+        val extracted =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:precedence",
+                    sender = "VM-CRED-P",
+                    body = "Pay on Swiggy and Zomato using CRED for Flat Rs.200 off! Use code CRED200.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+
+        assertNotNull(extracted)
+        assertEquals("cred", extracted!!.merchantNormalized)
+        assertEquals("CRED", extracted.merchantDisplayName)
+    }
+
+    @Test
+    fun `preserves INDIAN_BRANDS priority order when multiple brands match`() {
+        val bodyTieBreak =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:tie-body",
+                    sender = "VM-OFFERS-P",
+                    body = "Use Paytm or CRED on Ola Cabs and Big Basket or Zomato for 20% off with code MULTI20.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(bodyTieBreak)
+        assertEquals("zomato", bodyTieBreak!!.merchantNormalized)
+        assertEquals("Zomato", bodyTieBreak.merchantDisplayName)
+
+        val headerTieBreak =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:tie-header",
+                    sender = "VM-OLAAJIO-P",
+                    body = "Flat Rs.100 off on your order. Use code SAVE100.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(headerTieBreak)
+        assertEquals("ajio", headerTieBreak!!.merchantNormalized)
+        assertEquals("Ajio", headerTieBreak.merchantDisplayName)
+    }
+
+    @Test
+    fun `handles non-ASCII characters in body and sender without throwing`() {
+        val withRupeeAndUnicode =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:non-ascii-body",
+                    sender = "VM-DEALZZ-P",
+                    body = "🎉 धमाका ऑफर! ₹250 off on Domino's pizza via ₹ cashback! Use code PIZZA250.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(withRupeeAndUnicode)
+        assertEquals("dominos", withRupeeAndUnicode!!.merchantNormalized)
+        assertEquals("Domino's", withRupeeAndUnicode.merchantDisplayName)
+
+        val emptyHeaderWithNonAscii =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:non-ascii-sender",
+                    sender = "₹₹₹",
+                    body = "Flat ₹100 off at Tata 1mg store! Use code MED100.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(emptyHeaderWithNonAscii)
+        assertEquals("tata_1mg", emptyHeaderWithNonAscii!!.merchantNormalized)
+        assertEquals("Tata 1mg", emptyHeaderWithNonAscii.merchantDisplayName)
+    }
+
+    @Test
+    fun `falls back to normalized sender when neither header nor body matches known brand`() {
+        val traiUnknown =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:fallback-trai",
+                    sender = "VM-KFCIND-P",
+                    body = "Crispy weekend deal! Flat Rs.100 off with code KFC100.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(traiUnknown)
+        assertEquals("kfcind", traiUnknown!!.merchantNormalized)
+        assertEquals("Kfcind", traiUnknown.merchantDisplayName)
+
+        val punctuatedUnknown =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:fallback-punct",
+                    sender = "Fresh-Mart_24",
+                    body = "Get 15% off groceries today. Use code FRESH15.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(punctuatedUnknown)
+        assertEquals("fresh_mart_24", punctuatedUnknown!!.merchantNormalized)
+        assertEquals("Fresh Mart 24", punctuatedUnknown.merchantDisplayName)
+
+        val blankUnknown =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:fallback-blank",
+                    sender = "---",
+                    body = "Get Flat Rs.50 off your order. Use code LOCAL50.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(blankUnknown)
+        assertEquals("offer", blankUnknown!!.merchantNormalized)
+        assertEquals("Offer", blankUnknown.merchantDisplayName)
+    }
+
+    @Test
+    fun `extracts 200 unrecognized promotional messages in under 1 ms per message`() {
+        val sample =
+            CouponExtractionInput(
+                smsId = "sms:bench-unknown",
+                sender = "VM-LOCALB-P",
+                body =
+                    "Weekend mega festival sale across fashion, electronics, and dining! " +
+                        "Enjoy Flat ₹300 off on orders above ₹1,499 with code FEST300. Valid till 25/12/2026.",
+                timestampEpochMillis = anchorMillis,
+                zoneId = istZone,
+            )
+        repeat(50) { extractor.extract(sample) }
+
+        val startNanos = System.nanoTime()
+        repeat(200) { idx ->
+            val extracted = extractor.extract(sample.copy(smsId = "sms:bench-unknown:$idx"))
+            assertNotNull(extracted)
+            assertEquals("localb", extracted!!.merchantNormalized)
+        }
+        val elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000.0
+        val perMessageMillis = elapsedMillis / 200.0
+        assertTrue(
+            "Expected < 1.0 ms per unrecognized message, got $perMessageMillis ms",
+            perMessageMillis < 1.0,
+        )
     }
 }

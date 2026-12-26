@@ -141,15 +141,11 @@ class DeterministicCouponExtractor : CouponExtractorBoundary {
         val entityCode = parsedHeader.principalEntityCode.orEmpty()
         val entityUpper = entityCode.uppercase(Locale.ROOT)
 
-        for (brand in INDIAN_BRANDS) {
-            if (brand.headerTokens.any { entityUpper.contains(it) }) {
-                return brand.normalized to brand.displayName
-            }
-        }
-        for (brand in INDIAN_BRANDS) {
-            if (brand.bodyTokens.any { lowerBody.contains(it) }) {
-                return brand.normalized to brand.displayName
-            }
+        val matchedBrand =
+            (HEADER_BRAND_MATCHER.findFirstMatch(entityUpper) ?: BODY_BRAND_MATCHER.findFirstMatch(lowerBody))
+                ?.let(BRAND_BY_NORMALIZED::get)
+        if (matchedBrand != null) {
+            return matchedBrand.normalized to matchedBrand.displayName
         }
 
         val fallbackRaw =
@@ -324,6 +320,27 @@ class DeterministicCouponExtractor : CouponExtractorBoundary {
                 BrandDescriptor("cred", "CRED", listOf("CRED"), listOf("cred")),
             )
 
-        private val KNOWN_MERCHANT_KEYS = INDIAN_BRANDS.map { it.normalized }.toSet()
+        private val BRAND_BY_NORMALIZED: Map<String, BrandDescriptor> =
+            INDIAN_BRANDS.associateBy { it.normalized }
+
+        private val HEADER_BRAND_MATCHER: AsciiAhoCorasickMatcher =
+            AsciiAhoCorasickMatcher
+                .Builder()
+                .apply {
+                    for (brand in INDIAN_BRANDS) {
+                        addPatterns(brand.normalized, *brand.headerTokens.toTypedArray())
+                    }
+                }.build()
+
+        private val BODY_BRAND_MATCHER: AsciiAhoCorasickMatcher =
+            AsciiAhoCorasickMatcher
+                .Builder()
+                .apply {
+                    for (brand in INDIAN_BRANDS) {
+                        addPatterns(brand.normalized, *brand.bodyTokens.toTypedArray())
+                    }
+                }.build()
+
+        private val KNOWN_MERCHANT_KEYS = BRAND_BY_NORMALIZED.keys
     }
 }
