@@ -611,10 +611,24 @@ class MessageSearchRepository private constructor(
         val (minTimestampMillis, maxTimestampMillis) = resolveDateWindow(normalizedFilters, nowMillis)
 
         val boundedDao = boundedQueryDao
+        val customFolderName = normalizedFilters.normalizedCustomFolderName
         return when {
             boundedDao != null && ftsMatchExpression == null && normalizedFilters.starredOnly ->
                 executeBoundedStarredSearch(
                     boundedDao = boundedDao,
+                    filters = normalizedFilters,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    slotBySubId = slotBySubId,
+                    draftThreadIndex = draftThreadIndex,
+                    pageSize = effectivePageSize,
+                    cursorTimestampMillis = cursorTimestampMillis,
+                    cursorMessageMetaId = cursorMessageMetaId,
+                )
+            boundedDao != null && ftsMatchExpression == null && customFolderName != null ->
+                executeBoundedCustomFolderSearch(
+                    boundedDao = boundedDao,
+                    customFolderName = customFolderName,
                     filters = normalizedFilters,
                     minTimestampMillis = minTimestampMillis,
                     maxTimestampMillis = maxTimestampMillis,
@@ -949,26 +963,64 @@ class MessageSearchRepository private constructor(
                     limit = pageSize,
                 )
             } else {
-                boundedDao.queryProviderBackedFilteredPage(
-                    minTimestampMillis = params.minTimestampMillis,
-                    maxTimestampMillis = params.maxTimestampMillis,
-                    simSlot = params.simSlot,
-                    hasFallbackSubIds = params.hasFallbackSubIds,
-                    fallbackSubIds = params.fallbackSubIds,
-                    attachmentsOnly = params.attachmentsOnly,
-                    imagesOnly = params.imagesOnly,
-                    unreadOnly = params.unreadOnly,
-                    contactFilterPattern = params.contactFilterPattern,
-                    isOutbound = params.isOutbound,
-                    category = params.category,
-                    customFolderName = params.customFolderName,
-                    starredOnly = params.starredOnly,
-                    cursorTimestampMillis = cursorTimestamp,
-                    cursorMessageMetaId = cursorMetaId,
-                    limit = pageSize,
+                fetchBoundedFilteredMetadataPage(
+                    boundedDao = boundedDao,
+                    params = params,
+                    cursorTimestamp = cursorTimestamp,
+                    cursorMetaId = cursorMetaId,
+                    pageSize = pageSize,
                 )
             }
         return entities.map { entity -> ProviderBackedSearchRow(meta = entity, searchableBody = null) }
+    }
+
+    private suspend fun fetchBoundedFilteredMetadataPage(
+        boundedDao: BoundedMessageQueryDao,
+        params: BoundedSqlFilterParams,
+        cursorTimestamp: Long?,
+        cursorMetaId: Long,
+        pageSize: Int,
+    ): List<MessageMetaEntity> {
+        val isOutbound = params.isOutbound
+        return if (isOutbound != null) {
+            boundedDao.queryProviderBackedOutboundFilteredPage(
+                isOutbound = isOutbound,
+                minTimestampMillis = params.minTimestampMillis,
+                maxTimestampMillis = params.maxTimestampMillis,
+                simSlot = params.simSlot,
+                hasFallbackSubIds = params.hasFallbackSubIds,
+                fallbackSubIds = params.fallbackSubIds,
+                attachmentsOnly = params.attachmentsOnly,
+                imagesOnly = params.imagesOnly,
+                unreadOnly = params.unreadOnly,
+                contactFilterPattern = params.contactFilterPattern,
+                category = params.category,
+                customFolderName = params.customFolderName,
+                starredOnly = params.starredOnly,
+                cursorTimestampMillis = cursorTimestamp,
+                cursorMessageMetaId = cursorMetaId,
+                limit = pageSize,
+            )
+        } else {
+            boundedDao.queryProviderBackedFilteredPage(
+                minTimestampMillis = params.minTimestampMillis,
+                maxTimestampMillis = params.maxTimestampMillis,
+                simSlot = params.simSlot,
+                hasFallbackSubIds = params.hasFallbackSubIds,
+                fallbackSubIds = params.fallbackSubIds,
+                attachmentsOnly = params.attachmentsOnly,
+                imagesOnly = params.imagesOnly,
+                unreadOnly = params.unreadOnly,
+                contactFilterPattern = params.contactFilterPattern,
+                isOutbound = null,
+                category = params.category,
+                customFolderName = params.customFolderName,
+                starredOnly = params.starredOnly,
+                cursorTimestampMillis = cursorTimestamp,
+                cursorMessageMetaId = cursorMetaId,
+                limit = pageSize,
+            )
+        }
     }
 
     private suspend fun fetchBoundedSearchPageWithBody(
@@ -1002,6 +1054,45 @@ class MessageSearchRepository private constructor(
                 limit = pageSize,
             )
         } else {
+            fetchBoundedFilteredPageWithBody(
+                boundedDao = boundedDao,
+                params = params,
+                cursorTimestamp = cursorTimestamp,
+                cursorMetaId = cursorMetaId,
+                pageSize = pageSize,
+            )
+        }
+
+    private suspend fun fetchBoundedFilteredPageWithBody(
+        boundedDao: BoundedMessageQueryDao,
+        params: BoundedSqlFilterParams,
+        cursorTimestamp: Long?,
+        cursorMetaId: Long,
+        pageSize: Int,
+    ): List<ProviderBackedSearchRow> {
+        val isOutbound = params.isOutbound
+        return if (isOutbound != null) {
+            boundedDao.queryProviderBackedOutboundFilteredWithBodyPage(
+                isOutbound = isOutbound,
+                minTimestampMillis = params.minTimestampMillis,
+                maxTimestampMillis = params.maxTimestampMillis,
+                simSlot = params.simSlot,
+                hasFallbackSubIds = params.hasFallbackSubIds,
+                fallbackSubIds = params.fallbackSubIds,
+                attachmentsOnly = params.attachmentsOnly,
+                imagesOnly = params.imagesOnly,
+                unreadOnly = params.unreadOnly,
+                contactFilterPattern = params.contactFilterPattern,
+                amountOnly = params.amountOnly,
+                linksOnly = params.linksOnly,
+                category = params.category,
+                customFolderName = params.customFolderName,
+                starredOnly = params.starredOnly,
+                cursorTimestampMillis = cursorTimestamp,
+                cursorMessageMetaId = cursorMetaId,
+                limit = pageSize,
+            )
+        } else {
             boundedDao.queryProviderBackedFilteredWithBodyPage(
                 minTimestampMillis = params.minTimestampMillis,
                 maxTimestampMillis = params.maxTimestampMillis,
@@ -1012,7 +1103,7 @@ class MessageSearchRepository private constructor(
                 imagesOnly = params.imagesOnly,
                 unreadOnly = params.unreadOnly,
                 contactFilterPattern = params.contactFilterPattern,
-                isOutbound = params.isOutbound,
+                isOutbound = null,
                 amountOnly = params.amountOnly,
                 linksOnly = params.linksOnly,
                 category = params.category,
@@ -1023,6 +1114,7 @@ class MessageSearchRepository private constructor(
                 limit = pageSize,
             )
         }
+    }
 
     private data class BoundedScanCursorState(
         var cursorTimestamp: Long?,
@@ -1154,6 +1246,88 @@ class MessageSearchRepository private constructor(
         for (address in unseenAddresses) {
             savedStatusCache[address] = resolved[address] == true
         }
+    }
+
+    private suspend fun executeBoundedCustomFolderSearch(
+        boundedDao: BoundedMessageQueryDao,
+        customFolderName: String,
+        filters: SearchFilterCriteria,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
+        slotBySubId: Map<Int, Int>,
+        draftThreadIndex: DraftThreadIndex,
+        pageSize: Int,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+    ): SearchQueryResults {
+        val canonicalIds = loadAuditCanonicalIdsForCustomFolder(boundedDao, customFolderName)
+        if (canonicalIds.isEmpty()) return SearchQueryResults(emptyList())
+        val (smsIds, mmsIds) = parseCanonicalStarredIds(canonicalIds)
+        if (smsIds.isEmpty() && mmsIds.isEmpty()) return SearchQueryResults(emptyList())
+
+        val rows =
+            fetchBoundedStarredRows(boundedDao, smsIds, mmsIds, requiresFullBody(filters))
+                .filter {
+                    isStrictlyOlderThanCursor(
+                        it.meta.timestampMillis,
+                        it.meta.messageMetaId,
+                        cursorTimestampMillis,
+                        cursorMessageMetaId,
+                    )
+                }
+        if (rows.isEmpty()) return SearchQueryResults(emptyList())
+
+        val domainRecords = rows.map { it.meta.toDomainModel() }
+        val categoriesByMetaId = loadCategoriesByMetaId(domainRecords)
+        val customFoldersByMetaId = domainRecords.associate { it.messageMetaId to customFolderName }
+        val savedStatusByAddress =
+            resolveSavedContactStatusIfNeeded(domainRecords.map { it.address }.distinct(), filters.senderTypeFilter)
+
+        val matchedUpToPagePlusOne = ArrayList<MessageMetaRecord>(minOf(rows.size, pageSize + 1))
+        for (index in rows.indices) {
+            val record = domainRecords[index]
+            val candidateBody = rows[index].searchableBody ?: record.previewSummary
+            val matched =
+                matchesAllFilters(
+                    record = record,
+                    candidateBody = candidateBody,
+                    filters = filters,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    categoriesByMetaId = categoriesByMetaId,
+                    customFoldersByMetaId = customFoldersByMetaId,
+                    slotBySubId = slotBySubId,
+                    savedStatusByAddress = savedStatusByAddress,
+                    draftThreadIndex = draftThreadIndex,
+                )
+            if (!matched) continue
+            matchedUpToPagePlusOne += enrichResolvedSimSlot(record, slotBySubId)
+            if (matchedUpToPagePlusOne.size > pageSize) break
+        }
+        return buildPagedResults(matchedUpToPagePlusOne, categoriesByMetaId, pageSize)
+    }
+
+    private suspend fun loadAuditCanonicalIdsForCustomFolder(
+        boundedDao: BoundedMessageQueryDao,
+        customFolderName: String,
+    ): List<String> {
+        val canonicalIds = ArrayList<String>()
+        var afterMessageId = ""
+        while (true) {
+            val page =
+                boundedDao.getAuditMessageIdsByCustomFolderNamePage(
+                    customFolderName = customFolderName,
+                    afterMessageId = afterMessageId,
+                    limit = BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT,
+                )
+            if (page.isEmpty()) break
+            canonicalIds += page
+            if (page.size < BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT) break
+            val lastId = page.last()
+            if (lastId == afterMessageId) break
+            afterMessageId = lastId
+        }
+        return canonicalIds
     }
 
     private suspend fun executeBoundedStarredSearch(
