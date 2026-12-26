@@ -437,6 +437,11 @@ class WaveAp2FinanceTest {
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_ACTION_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.scopeTypeChip(PassbookBudgetScopeType.CATEGORY))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag(PassbookBudgetTestTags.scopeChip(PassbookExpenseCategory.FOOD_AND_DINING))
             .performScrollTo()
             .performClick()

@@ -439,6 +439,11 @@ class WaveU6FinanceGuardsTest {
 
         // Switching scope to a category without a saved budget resets privacy reveal and hint
         composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.scopeTypeChip(PassbookBudgetScopeType.CATEGORY))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
             .onNodeWithTag(PassbookBudgetTestTags.scopeChip(PassbookExpenseCategory.FOOD_AND_DINING))
             .performScrollTo()
             .performClick()
@@ -480,6 +485,11 @@ class WaveU6FinanceGuardsTest {
         composeRule.waitForIdle()
 
         // Browse to a category with a month-only override -> Cancel closes cleanly without discard dialog
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.scopeTypeChip(PassbookBudgetScopeType.CATEGORY))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(PassbookBudgetTestTags.scopeChip(PassbookExpenseCategory.FOOD_AND_DINING))
             .performScrollTo()
@@ -529,14 +539,17 @@ class WaveU6FinanceGuardsTest {
 
         // Dirty amount edit on Overall; tapping active Overall chip is a no-op
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).performScrollTo().performTextReplacement("7500")
-        composeRule.onNodeWithTag(PassbookBudgetTestTags.scopeChip(null)).performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.scopeTypeChip(PassbookBudgetScopeType.OVERALL))
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("7500", substring = true)
 
-        // Tapping another chip opens discard dialog; Keep editing preserves edits
-        val foodChipTag = PassbookBudgetTestTags.scopeChip(PassbookExpenseCategory.FOOD_AND_DINING)
-        composeRule.onNodeWithTag(foodChipTag).performScrollTo().performClick()
+        // Tapping Category type opens discard dialog; Keep editing preserves edits
+        val categoryTypeTag = PassbookBudgetTestTags.scopeTypeChip(PassbookBudgetScopeType.CATEGORY)
+        composeRule.onNodeWithTag(categoryTypeTag).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
@@ -545,8 +558,8 @@ class WaveU6FinanceGuardsTest {
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("7500", substring = true)
         assertEquals(0, dismissedCount)
 
-        // Confirming Discard switches to Food & Dining without dismissing editor; subsequent Cancel exits cleanly
-        composeRule.onNodeWithTag(foodChipTag).performScrollTo().performClick()
+        // Confirming Discard switches to Category (Food & Dining) without dismissing editor; subsequent Cancel exits cleanly
+        composeRule.onNodeWithTag(categoryTypeTag).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
         composeRule.waitForIdle()
