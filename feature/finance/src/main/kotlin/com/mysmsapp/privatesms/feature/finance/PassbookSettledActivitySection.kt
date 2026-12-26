@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -170,6 +171,7 @@ internal fun LazyListScope.settledActivityItems(
     onClearAccountFilter: () -> Unit,
     onClearAllFilters: () -> Unit = onClearAccountFilter,
     onAddManualCashClick: (() -> Unit)? = null,
+    onImportCsvClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     selectedTransactionIdsState: State<Set<String>> = EmptySelectedTransactionIdsState,
@@ -205,6 +207,7 @@ internal fun LazyListScope.settledActivityItems(
             onSelectActivityViewMode = onSelectActivityViewMode,
             onToggleSelectionMode = onToggleSelectionMode,
             onAddManualCashClick = onAddManualCashClick,
+            onImportCsvClick = onImportCsvClick,
             onExportCsvClick = onExportCsvClick,
         )
     }
@@ -794,6 +797,7 @@ private fun SettledActivityHeaderRow(
     onSelectActivityViewMode: ((PassbookActivityViewMode) -> Unit)? = null,
     onToggleSelectionMode: (() -> Unit)? = null,
     onAddManualCashClick: (() -> Unit)? = null,
+    onImportCsvClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
 ) {
     FlowRow(
@@ -868,6 +872,28 @@ private fun SettledActivityHeaderRow(
                     )
                     Text(
                         text = stringResource(R.string.passbook_add_cash_button),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+            }
+            if (onImportCsvClick != null) {
+                val importCd = stringResource(R.string.passbook_import_button_cd)
+                TextButton(
+                    onClick = onImportCsvClick,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = importCd }
+                            .testTag("passbook_import_csv_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.UploadFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_import_button),
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 4.dp),
                     )

@@ -234,6 +234,7 @@ fun OfflineSearchRoute(
         onToggleSortOrder = viewModel::toggleSortOrder,
         onToggleConversationGroupExpanded = viewModel::toggleConversationGroupExpanded,
         onLoadMoreConversationGroupMatches = viewModel::loadMoreConversationGroupMatches,
+        onRetryConversationGroupMatches = viewModel::retryConversationGroupMatches,
         modifier = modifier,
     )
 }
@@ -300,6 +301,7 @@ fun OfflineSearchTab(
     onToggleSortOrder: (() -> Unit)? = null,
     onToggleConversationGroupExpanded: ((Long) -> Unit)? = null,
     onLoadMoreConversationGroupMatches: ((Long) -> Unit)? = null,
+    onRetryConversationGroupMatches: ((Long) -> Unit)? = null,
 ) {
     val filterCallbacks =
         OfflineSearchFilterCallbacks(
@@ -428,6 +430,7 @@ fun OfflineSearchTab(
                 onLoadMore = onLoadMore,
                 onToggleConversationGroupExpanded = onToggleConversationGroupExpanded,
                 onLoadMoreConversationGroupMatches = onLoadMoreConversationGroupMatches,
+                onRetryConversationGroupMatches = onRetryConversationGroupMatches,
                 onOpenGroupThread = { group ->
                     if (onOpenConversationThread != null) {
                         onOpenConversationThread(group.representative.address, group.threadId)
@@ -577,6 +580,7 @@ private fun OfflineSearchBodyContent(
     onLoadMore: (() -> Unit)?,
     onToggleConversationGroupExpanded: ((Long) -> Unit)?,
     onLoadMoreConversationGroupMatches: ((Long) -> Unit)?,
+    onRetryConversationGroupMatches: ((Long) -> Unit)?,
     onOpenGroupThread: (ConversationSearchGroup) -> Unit,
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
@@ -636,6 +640,7 @@ private fun OfflineSearchBodyContent(
                 onLoadMore = onLoadMore,
                 onToggleConversationGroupExpanded = onToggleConversationGroupExpanded,
                 onLoadMoreConversationGroupMatches = onLoadMoreConversationGroupMatches,
+                onRetryConversationGroupMatches = onRetryConversationGroupMatches,
                 onOpenGroupThread = onOpenGroupThread,
                 onResultClick = onResultClick,
                 modifier = modifier,
@@ -828,6 +833,7 @@ private fun OfflineSearchResultsList(
     onLoadMore: (() -> Unit)?,
     onToggleConversationGroupExpanded: ((Long) -> Unit)?,
     onLoadMoreConversationGroupMatches: ((Long) -> Unit)?,
+    onRetryConversationGroupMatches: ((Long) -> Unit)?,
     onOpenGroupThread: (ConversationSearchGroup) -> Unit,
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
@@ -886,6 +892,10 @@ private fun OfflineSearchResultsList(
                         onLoadMoreMatches =
                             onLoadMoreConversationGroupMatches?.let { loadMore ->
                                 { loadMore(group.threadId) }
+                            },
+                        onRetryMatches =
+                            onRetryConversationGroupMatches?.let { retry ->
+                                { retry(group.threadId) }
                             },
                     )
                 }

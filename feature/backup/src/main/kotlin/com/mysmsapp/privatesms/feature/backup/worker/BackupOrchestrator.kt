@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.worker
 
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
@@ -955,10 +956,15 @@ class BackupOrchestrator
                                     }
                                     dataSource.passbookMonthlyBudgets().collect { monthlyBudget ->
                                         if (!scopeFilter.isUnfiltered) {
+                                            val isRecurringBudget =
+                                                monthlyBudget.yearMonth.trim() == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
                                             if (scopeFilter.hasThreadFilter ||
-                                                !scopeFilter.matchesYearMonth(
-                                                    yearMonth = monthlyBudget.yearMonth,
-                                                    fallbackUpdatedAtEpochMs = monthlyBudget.updatedAtEpochMillis,
+                                                (
+                                                    !isRecurringBudget &&
+                                                        !scopeFilter.matchesYearMonth(
+                                                            yearMonth = monthlyBudget.yearMonth,
+                                                            fallbackUpdatedAtEpochMs = monthlyBudget.updatedAtEpochMillis,
+                                                        )
                                                 )
                                             ) {
                                                 return@collect

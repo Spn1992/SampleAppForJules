@@ -115,9 +115,22 @@ data class BatchBlockSendersResult(
     val reEnabledCount: Int,
     val alreadyBlockedCount: Int,
     val skippedInvalidCount: Int,
+    val createdRuleIds: List<String> = emptyList(),
+    val reEnabledRuleIds: List<String> = emptyList(),
 ) {
     val newlyActiveCount: Int
         get() = blockedCount + reEnabledCount
+
+    val canUndo: Boolean
+        get() = createdRuleIds.isNotEmpty() || reEnabledRuleIds.isNotEmpty()
+}
+
+data class RollbackBlockedSendersResult(
+    val deletedRuleCount: Int,
+    val disabledRuleCount: Int,
+) {
+    val revertedCount: Int
+        get() = deletedRuleCount + disabledRuleCount
 }
 
 sealed interface Report1909DispatchResult {
@@ -898,8 +911,8 @@ class BlockingRepository internal constructor(
             blockRuleDao
                 .getRulesByType(BlockingRuleKind.SENDER.storageType)
                 .associateBy { it.normalizedPattern }
-        var blockedCount = 0
-        var reEnabledCount = 0
+        val createdRuleIds = mutableListOf<String>()
+        val reEnabledRuleIds = mutableListOf<String>()
         var alreadyBlockedCount = 0
         for ((normalized, displayPattern) in uniqueSenders) {
             val existing = existingByNormalized[normalized]
@@ -912,13 +925,14 @@ class BlockingRepository internal constructor(
                             updatedAtEpochMillis = nowEpochMillis,
                         ),
                     )
-                    reEnabledCount += 1
+                    reEnabledRuleIds.add(existing.ruleId)
                 }
 
                 else -> {
+                    val ruleId = UUID.randomUUID().toString()
                     blockRuleDao.upsertRule(
                         BlockRuleEntity(
-                            ruleId = UUID.randomUUID().toString(),
+                            ruleId = ruleId,
                             ruleType = BlockingRuleKind.SENDER.storageType,
                             pattern = displayPattern,
                             normalizedPattern = normalized,
@@ -927,15 +941,82 @@ class BlockingRepository internal constructor(
                             isEnabled = true,
                         ),
                     )
-                    blockedCount += 1
+                    createdRuleIds.add(ruleId)
                 }
             }
         }
         return BatchBlockSendersResult(
-            blockedCount = blockedCount,
-            reEnabledCount = reEnabledCount,
+            blockedCount = createdRuleIds.size,
+            reEnabledCount = reEnabledRuleIds.size,
             alreadyBlockedCount = alreadyBlockedCount,
             skippedInvalidCount = skippedInvalidCount,
+            createdRuleIds = createdRuleIds,
+            reEnabledRuleIds = reEnabledRuleIds,
+        )
+    }
+
+    suspend fun rollbackBlockedSenders(
+        createdRuleIds: List<String>,
+        reEnabledRuleIds: List<String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): RollbackBlockedSendersResult {
+        val uniqueCreatedIds = createdRuleIds.distinct()
+        val uniqueReEnabledIds = reEnabledRuleIds.distinct().filterNot { it in uniqueCreatedIds }
+        if (uniqueCreatedIds.isEmpty() && uniqueReEnabledIds.isEmpty()) {
+            return RollbackBlockedSendersResult(deletedRuleCount = 0, disabledRuleCount = 0)
+        }
+        val db = database
+        val result =
+            if (db != null) {
+                db.withTransaction {
+                    rollbackSenderRulesInternal(
+                        createdRuleIds = uniqueCreatedIds,
+                        reEnabledRuleIds = uniqueReEnabledIds,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+            } else {
+                rollbackSenderRulesInternal(
+                    createdRuleIds = uniqueCreatedIds,
+                    reEnabledRuleIds = uniqueReEnabledIds,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
+        if (result.revertedCount > 0) {
+            latestPreviewSnapshot = null
+        }
+        return result
+    }
+
+    private suspend fun rollbackSenderRulesInternal(
+        createdRuleIds: List<String>,
+        reEnabledRuleIds: List<String>,
+        nowEpochMillis: Long,
+    ): RollbackBlockedSendersResult {
+        var deletedCount = 0
+        if (createdRuleIds.isNotEmpty()) {
+            for (ruleId in createdRuleIds) {
+                if (blockRuleDao.getRuleById(ruleId) != null) {
+                    deletedCount += 1
+                }
+            }
+            blockRuleDao.deleteRulesByIds(createdRuleIds)
+        }
+        var disabledCount = 0
+        for (ruleId in reEnabledRuleIds) {
+            val updated =
+                blockRuleDao.updateRuleEnabled(
+                    ruleId = ruleId,
+                    isEnabled = false,
+                    updatedAtEpochMillis = nowEpochMillis,
+                )
+            if (updated > 0) {
+                disabledCount += 1
+            }
+        }
+        return RollbackBlockedSendersResult(
+            deletedRuleCount = deletedCount,
+            disabledRuleCount = disabledCount,
         )
     }
 
