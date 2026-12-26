@@ -125,6 +125,7 @@ data class PassbookAnalyticsSnapshot(
     val spendTrendComparison: PassbookSpendTrendComparison? = null,
     val recurringBillsSummary: PassbookRecurringBillsSummary? = null,
     val cashflowTrendSummary: PassbookCashflowTrendSummary? = null,
+    val forwardCashflowSummary: PassbookForwardCashflowSummary? = null,
     val activityCalendarMonth: PassbookActivityCalendarMonth? = null,
 )
 
@@ -162,6 +163,9 @@ internal data class PassbookAnalyticsInputKey(
     val excludedIncomeSmsIds: Set<String>,
     val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
     val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+    val hiddenAccountIds: Set<String> = emptySet(),
+    val cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
+    val forecastToday: LocalDate? = null,
     val calendarInputKey: PassbookCalendarAnalyticsInputKey? = null,
 )
 
@@ -357,6 +361,24 @@ class PassbookDerivedCache {
         val excludedIncomeSmsIds: Set<String> = emptySet(),
     )
 
+    internal data class ForwardCashflowKey(
+        val summary: MonthlyPassbookSummary,
+        val selectedAccountId: String?,
+        val hiddenAccountIds: Set<String>,
+        val cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+        val today: LocalDate,
+        val excludedIncomeSmsIds: Set<String>,
+        val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        val manualCategories: Map<String, PassbookExpenseCategory>,
+        val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        val customCategories: List<PassbookCustomCategory>,
+        val transactionAnnotations: Map<String, TransactionAnnotation>,
+        val refundLinks: List<RefundLink>,
+        val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
+        val recurringCadenceHistory: List<RecurringCadenceDebitProjection>,
+        val financialMonthStartDay: Int,
+    )
+
     internal data class RecurringBillsKey(
         val categoryKey: CategoryTotalsKey,
         val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
@@ -381,6 +403,11 @@ class PassbookDerivedCache {
     private data class CashflowTrendResult(
         val key: CashflowTrendKey,
         val summary: PassbookCashflowTrendSummary,
+    )
+
+    private data class ForwardCashflowResult(
+        val key: ForwardCashflowKey,
+        val summary: PassbookForwardCashflowSummary,
     )
 
     private data class RecurringBillsResult(
@@ -446,6 +473,7 @@ class PassbookDerivedCache {
     internal val tagSpendBreakdownComputeCount = AtomicInteger(0)
     internal val spendTrendComparisonComputeCount = AtomicInteger(0)
     internal val cashflowTrendSummaryComputeCount = AtomicInteger(0)
+    internal val forwardCashflowSummaryComputeCount = AtomicInteger(0)
     internal val recurringBillsSummaryComputeCount = AtomicInteger(0)
     internal val excludedIncomeSmsIdsComputeCount = AtomicInteger(0)
     internal val refundDisplayInfoComputeCount = AtomicInteger(0)
@@ -512,6 +540,9 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedCashflowTrendSummary: CashflowTrendResult? = null
+
+    @Volatile
+    private var cachedForwardCashflowSummary: ForwardCashflowResult? = null
 
     @Volatile
     private var cachedRecurringBillsSummary: RecurringBillsResult? = null
@@ -1576,6 +1607,110 @@ class PassbookDerivedCache {
         return computed
     }
 
+    private fun buildForwardCashflowKey(state: PassbookUiState): ForwardCashflowKey =
+        ForwardCashflowKey(
+            summary = state.summary,
+            selectedAccountId = state.selectedAccountId,
+            hiddenAccountIds = state.hiddenAccountIds,
+            cardBillDueByAccountId = state.cardBillDueByAccountId,
+            today = PassbookActivityCalendarCalculator.localDateOf(state.referenceTimeMillis),
+            excludedIncomeSmsIds = excludedIncomeSmsIds(state),
+            categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+            manualCategories = state.manualCashCategories,
+            merchantCategoryRules = state.merchantCategoryRules,
+            customCategories = state.customCategories,
+            transactionAnnotations = state.transactionAnnotations,
+            refundLinks = state.refundLinks,
+            recurringCommitmentOverrides = state.recurringCommitmentOverrides,
+            recurringCadenceHistory = state.recurringCadenceHistory,
+            financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
+        )
+
+    internal fun forwardCashflowSummary(state: PassbookUiState): PassbookForwardCashflowSummary {
+        val key = buildForwardCashflowKey(state)
+        cachedForwardCashflowSummary?.takeIf { it.key == key }?.let { return it.summary }
+        forwardCashflowSummaryComputeCount.incrementAndGet()
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
+        val categoryKey = buildCategoryTotalsKey(state, periodBounds = null)
+        val allRecurringSummary =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
+                summary = state.summary,
+                periodBounds = null,
+                selectedAccountId = state.selectedAccountId,
+                categorizer = buildResolvedCategorizer(state, categoryKey),
+                maxItems = Int.MAX_VALUE,
+                annotations = state.transactionAnnotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                financialMonthStartDay = key.financialMonthStartDay,
+                commitmentOverrides = state.recurringCommitmentOverrides,
+                cadenceHistory = state.recurringCadenceHistory,
+            )
+        val computed =
+            PassbookForwardCashflowCalculator.computeForecast(
+                PassbookForwardCashflowInput(
+                    accounts = state.summary.accounts,
+                    hiddenAccountIds = state.hiddenAccountIds,
+                    selectedAccountId = state.selectedAccountId,
+                    openUpcomingMandates = state.summary.openUpcomingMandates,
+                    recurringBills = allRecurringSummary.items,
+                    cardBillDueByAccountId = state.cardBillDueByAccountId,
+                    settledActivity = state.summary.settledActivity,
+                    excludedIncomeSmsIds = key.excludedIncomeSmsIds,
+                    linkedRefundTransactionIds = linkedRefundCreditIds,
+                    referenceTimeMillis = state.referenceTimeMillis,
+                ),
+            )
+        cachedForwardCashflowSummary = ForwardCashflowResult(key = key, summary = computed)
+        return computed
+    }
+
+    internal fun visibleAccounts30dObligations(state: PassbookUiState): Pair<Long, Int> {
+        if (state.selectedAccountId == null) {
+            val horizon = forwardCashflowSummary(state).billsOnly30d
+            return horizon.totalProjectedBillsPaise to horizon.billCount
+        }
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
+        val categoryKey = buildCategoryTotalsKey(state, periodBounds = null)
+        val allRecurringSummary =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
+                summary = state.summary,
+                periodBounds = null,
+                selectedAccountId = null,
+                categorizer = buildResolvedCategorizer(state, categoryKey),
+                maxItems = Int.MAX_VALUE,
+                annotations = state.transactionAnnotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
+                commitmentOverrides = state.recurringCommitmentOverrides,
+                cadenceHistory = state.recurringCadenceHistory,
+            )
+        val horizon =
+            PassbookForwardCashflowCalculator
+                .computeForecast(
+                    PassbookForwardCashflowInput(
+                        accounts = state.summary.accounts,
+                        hiddenAccountIds = state.hiddenAccountIds,
+                        selectedAccountId = null,
+                        openUpcomingMandates = state.summary.openUpcomingMandates,
+                        recurringBills = allRecurringSummary.items,
+                        cardBillDueByAccountId = state.cardBillDueByAccountId,
+                        settledActivity = state.summary.settledActivity,
+                        excludedIncomeSmsIds = excludedIncomeSmsIds(state),
+                        linkedRefundTransactionIds = linkedRefundCreditIds,
+                        referenceTimeMillis = state.referenceTimeMillis,
+                    ),
+                ).billsOnly30d
+        return horizon.totalProjectedBillsPaise to horizon.billCount
+    }
+
+    private fun cachedForwardCashflowSummaryIfValid(state: PassbookUiState): PassbookForwardCashflowSummary? {
+        val cached = cachedForwardCashflowSummary ?: return null
+        val key = buildForwardCashflowKey(state)
+        return cached.takeIf { it.key == key }?.summary
+    }
+
     internal fun recurringBillsSummary(state: PassbookUiState): PassbookRecurringBillsSummary {
         val periodBounds = activePeriodBounds(state)
         val categoryKey = buildCategoryTotalsKey(state, periodBounds)
@@ -1662,6 +1797,7 @@ class PassbookDerivedCache {
             spendTrendComparison = spendKey?.let { key -> cachedSpendTrendComparison?.takeIf { it.key == key }?.comparison },
             recurringBillsSummary = recurringBills,
             cashflowTrendSummary = spendKey?.let { key -> cachedCashflowTrendSummaryIfValid(state, key) },
+            forwardCashflowSummary = cachedForwardCashflowSummaryIfValid(state),
             activityCalendarMonth = activityCalendarMonth,
         )
     }
@@ -1685,6 +1821,8 @@ class PassbookDerivedCache {
                 val spendTrend = spendTrendComparison(state)
                 onBeforeSlice()
                 val cashflowTrend = cashflowTrendSummary(state)
+                onBeforeSlice()
+                val forwardCashflow = forwardCashflowSummary(state)
                 PassbookAnalyticsSnapshot(
                     categorySpendBreakdown = categoryBreakdown,
                     topMerchantSpends = topMerchants,
@@ -1692,6 +1830,7 @@ class PassbookDerivedCache {
                     spendTrendComparison = spendTrend,
                     recurringBillsSummary = cachedRecurringBillsSummaryIfValid(state),
                     cashflowTrendSummary = cashflowTrend,
+                    forwardCashflowSummary = forwardCashflow,
                     activityCalendarMonth = cachedCalendarMonthIfValid(state),
                 )
             }
@@ -2095,10 +2234,21 @@ data class PassbookUiState(
     }
 
     val liquidPositionSummary: PassbookLiquidPositionSummary by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val (upcoming30dPaise, upcoming30dCount) =
+            if (isFinanceLocked) {
+                0L to 0
+            } else if (selectedAccountId == null) {
+                val forecast = precomputedAnalytics?.forwardCashflowSummary ?: derivedCache.forwardCashflowSummary(this)
+                forecast.billsOnly30d.totalProjectedBillsPaise to forecast.billsOnly30d.billCount
+            } else {
+                derivedCache.visibleAccounts30dObligations(this)
+            }
         computeLiquidPositionSummary(
             accounts = summary.accounts,
             hiddenAccountIds = hiddenAccountIds,
             cardBillDueByAccountId = cardBillDueByAccountId,
+            upcoming30dObligationsPaise = upcoming30dPaise,
+            upcoming30dObligationCount = upcoming30dCount,
         )
     }
 
@@ -2280,6 +2430,14 @@ data class PassbookUiState(
     val cashflowTrendSummary: PassbookCashflowTrendSummary
         get() = derivedCache.cashflowTrendSummary(this)
 
+    val forwardCashflowSummary: PassbookForwardCashflowSummary
+        get() =
+            if (isFinanceLocked) {
+                PassbookForwardCashflowSummary.EMPTY
+            } else {
+                derivedCache.forwardCashflowSummary(this)
+            }
+
     val savingsGoalProgresses: List<PassbookSavingsGoalProgress>
         get() =
             if (isFinanceLocked) {
@@ -2314,6 +2472,14 @@ data class PassbookUiState(
             excludedIncomeSmsIds = if (isFinanceLocked) emptySet() else derivedCache.excludedIncomeSmsIds(this),
             recurringCommitmentOverrides = recurringCommitmentOverrides,
             recurringCadenceHistory = recurringCadenceHistory,
+            hiddenAccountIds = hiddenAccountIds,
+            cardBillDueByAccountId = cardBillDueByAccountId,
+            forecastToday =
+                if (!isFinanceLocked && selectedTab == PassbookTab.OVERVIEW) {
+                    PassbookActivityCalendarCalculator.localDateOf(referenceTimeMillis)
+                } else {
+                    null
+                },
             calendarInputKey =
                 if (!isFinanceLocked &&
                     selectedTab == PassbookTab.ACTIVITY &&
