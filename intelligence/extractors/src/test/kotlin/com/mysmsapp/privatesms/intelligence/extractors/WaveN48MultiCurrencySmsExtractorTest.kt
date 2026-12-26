@@ -143,4 +143,137 @@ class WaveN48MultiCurrencySmsExtractorTest {
         assertTrue(summary.settledActivity.any { it.currencyCode == FinancialTransaction.DEFAULT_CURRENCY_CODE })
         assertEquals(2, summary.settledActivity.count { it.currencyCode == "USD" })
     }
+
+    @Test
+    fun `drops non-INR balances while excluding balance range from primary amount`() {
+        val extractor = IndianFinancialSmsExtractor()
+        val sms =
+            PassbookSmsRecord(
+                smsId = "sms-usd-bal-1",
+                senderAddress = "AD-HDFCBK-T",
+                body = "Avl Bal: USD 5,000.00. HDFC Bank A/c XX1234 debited on 15-03-26 at OPENAI for USD 20.00.",
+                timestampEpochMillis = refTime,
+            )
+
+        val txn = extractor.extract(sms)
+        assertNotNull(txn)
+        assertEquals("USD", txn!!.currencyCode)
+        assertEquals(2_000L, txn.amountPaise)
+        assertNull(txn.reportedBalanceAfterPaise)
+
+        val summary = engine.processCorpus(listOf(sms), referenceTimeEpochMillis = refTime + 1_000L)
+        val account = summary.accounts.single()
+        assertNull(account.reportedBalancePaise)
+    }
+
+    @Test
+    fun `drops non-INR available and total credit limits and preserves prior INR card snapshots`() {
+        val inrCardSms =
+            PassbookSmsRecord(
+                smsId = "sms-card-inr-1",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "Rs 1,200.00 spent on HDFC Bank Credit Card XX4821 at SWIGGY on 15-03-26. " +
+                        "Avl Limit: INR 1,40,000.00. Total Credit Limit: INR 2,00,000.00.",
+                timestampEpochMillis = refTime,
+            )
+        val usdCardSms =
+            PassbookSmsRecord(
+                smsId = "sms-card-usd-2",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "USD 25.00 spent on HDFC Bank Credit Card XX4821 at OPENAI on 15-03-26. " +
+                        "Avl Limit: USD 1,500.00. Total Credit Limit: USD 2,500.00.",
+                timestampEpochMillis = refTime + 60_000L,
+            )
+
+        val extractor = IndianFinancialSmsExtractor()
+        val usdTxn = extractor.extract(usdCardSms)
+        assertNotNull(usdTxn)
+        assertEquals("USD", usdTxn!!.currencyCode)
+        assertEquals(2_500L, usdTxn.amountPaise)
+        assertNull(usdTxn.availableLimitAfterPaise)
+        assertNull(usdTxn.totalLimitAfterPaise)
+
+        val summary = engine.processCorpus(listOf(inrCardSms, usdCardSms), referenceTimeEpochMillis = refTime + 120_000L)
+        val cardAccount = summary.accounts.single()
+        assertEquals(14_000_000L, cardAccount.availableCreditLimitPaise)
+        assertEquals(20_000_000L, cardAccount.totalCreditLimitPaise)
+    }
+
+    @Test
+    fun `mixed-currency alert keeps INR limit on txn while ledger preserves prior INR snapshot`() {
+        val inrCardSms =
+            PassbookSmsRecord(
+                smsId = "sms-mixed-inr-1",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "Rs 2,500.00 spent on HDFC Bank Credit Card XX1234 at AMAZON on 15-03-26. " +
+                        "Avl Limit: INR 1,50,000.00. Total Credit Limit: INR 2,00,000.00.",
+                timestampEpochMillis = refTime,
+            )
+        val mixedSms =
+            PassbookSmsRecord(
+                smsId = "sms-mixed-usd-2",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "USD 20.00 spent on HDFC Bank Credit Card XX1234 at OPENAI on 15-03-26. " +
+                        "Avl Limit: INR 1,45,000.00. Total Credit Limit: INR 2,10,000.00.",
+                timestampEpochMillis = refTime + 60_000L,
+            )
+
+        val extractor = IndianFinancialSmsExtractor()
+        val mixedTxn = extractor.extract(mixedSms)
+        assertNotNull(mixedTxn)
+        assertEquals("USD", mixedTxn!!.currencyCode)
+        assertEquals(14_500_000L, mixedTxn.availableLimitAfterPaise)
+        assertEquals(21_000_000L, mixedTxn.totalLimitAfterPaise)
+
+        val summary = engine.processCorpus(listOf(inrCardSms, mixedSms), referenceTimeEpochMillis = refTime + 120_000L)
+        val cardAccount = summary.accounts.single()
+        assertEquals(15_000_000L, cardAccount.availableCreditLimitPaise)
+        assertEquals(20_000_000L, cardAccount.totalCreditLimitPaise)
+    }
+
+    @Test
+    fun `recomputeAccountsFromPersistedRows ignores legacy persisted non-INR balances and limits`() {
+        val extractor = IndianFinancialSmsExtractor()
+        val inrBank =
+            extractor.extract(
+                PassbookSmsRecord(
+                    smsId = "sms-legacy-inr-bank",
+                    senderAddress = "AD-HDFCBK-T",
+                    body = "Rs 500.00 debited from HDFC Bank A/c XX1234 at SWIGGY on 15-03-26. Avl Bal: INR 50,000.00.",
+                    timestampEpochMillis = refTime,
+                ),
+            )!!
+        val legacyUsdBank =
+            inrBank.copy(
+                id = "txn_legacy_usd_bank",
+                sourceSmsId = "sms-legacy-usd-bank",
+                occurredAtEpochMillis = refTime + 60_000L,
+                currencyCode = "USD",
+                amountPaise = 2_000L,
+                reportedBalanceAfterPaise = 99_999L,
+            )
+        val legacyUsdOnlyBank =
+            legacyUsdBank.copy(
+                id = "txn_legacy_usd_only",
+                sourceSmsId = "sms-legacy-usd-only",
+                accountId = "bank_account_icici_9876",
+                institution = "ICICI Bank",
+                last4 = "9876",
+                reportedBalanceAfterPaise = 400_000L,
+            )
+
+        val accountsById =
+            engine
+                .recomputeAccountsFromPersistedRows(
+                    transactions = listOf(inrBank, legacyUsdBank, legacyUsdOnlyBank),
+                    referenceTimeEpochMillis = refTime + 120_000L,
+                ).associateBy { it.accountId }
+
+        assertEquals(5_000_000L, accountsById.getValue(inrBank.accountId).reportedBalancePaise)
+        assertNull(accountsById.getValue(legacyUsdOnlyBank.accountId).reportedBalancePaise)
+    }
 }

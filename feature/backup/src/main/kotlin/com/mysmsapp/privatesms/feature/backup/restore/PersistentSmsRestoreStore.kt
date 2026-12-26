@@ -3696,8 +3696,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             transactions.groupBy { it.accountId }.map { (accountId, txns) ->
                 val ordered = txns.sortedBy { it.occurredAtEpochMillis }
                 val latest = ordered.last()
-                val latestWithBalance = ordered.lastOrNull { it.reportedBalanceAfterPaise != null }
-                val latestWithLimit = ordered.lastOrNull { it.availableLimitAfterPaise != null }
+                val latestWithBalance =
+                    ordered.lastOrNull {
+                        it.reportedBalanceAfterPaise != null &&
+                            it.currencyCode.equals(FinancialTransaction.DEFAULT_CURRENCY_CODE, ignoreCase = true)
+                    }
+                val latestWithLimit =
+                    ordered.lastOrNull {
+                        it.availableLimitAfterPaise != null &&
+                            it.currencyCode.equals(FinancialTransaction.DEFAULT_CURRENCY_CODE, ignoreCase = true)
+                    }
                 val existing = existingAccountsByKey[Triple(latest.institution, latest.last4, latest.accountKind)]
                 val restoredConfig = restoredCardConfigsByAccountId[accountId]
                 val effectiveBillingCycleDay = restoredConfig?.second ?: existing?.billingCycleDay
