@@ -245,6 +245,7 @@ class LiveConversationViewModel(
     private val threadAutoDeleteDao: ThreadAutoDeleteDao? = null,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
+    private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -282,6 +283,7 @@ class LiveConversationViewModel(
         threadAutoDeleteDao: ThreadAutoDeleteDao,
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
         deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
+        customQuickRepliesStore: CustomQuickRepliesStore,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -318,6 +320,7 @@ class LiveConversationViewModel(
         threadAutoDeleteDao = threadAutoDeleteDao,
         systemCapabilityCoordinator = systemCapabilityCoordinator,
         deletionCleanupCoordinator = deletionCleanupCoordinator,
+        customQuickRepliesStore = customQuickRepliesStore,
     )
 
     private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
@@ -337,7 +340,7 @@ class LiveConversationViewModel(
             )
 
     private val effectiveCustomQuickRepliesStore: CustomQuickRepliesStore? =
-        appMetadataDao?.let(::CustomQuickRepliesStore)
+        customQuickRepliesStore ?: appMetadataDao?.let(::CustomQuickRepliesStore)
 
     private var observeJob: Job? = null
     private var smsChangesJob: Job? = null

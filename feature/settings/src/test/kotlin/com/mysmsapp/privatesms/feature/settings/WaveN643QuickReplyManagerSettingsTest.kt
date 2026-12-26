@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -54,6 +56,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -237,18 +242,122 @@ class WaveN643QuickReplyManagerSettingsTest {
         assertEquals(listOf(0 to 1, 2 to 1), reorders)
     }
 
-    private class FakeQuickReplyMetadataDao : AppMetadataDao {
+    @Test
+    fun `SettingsViewModel runs quick reply observation and mutations on ioDispatcher`() =
+        runTest {
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val ioDelegate = StandardTestDispatcher(testScheduler)
+            val trackingIoDispatcher = TrackingDispatcher(ioDelegate)
+            val ioOperations = CopyOnWriteArrayList<String>()
+            val mainOperations = CopyOnWriteArrayList<String>()
+            Dispatchers.setMain(mainDispatcher)
+            try {
+                val dao =
+                    FakeQuickReplyMetadataDao { operation ->
+                        if (trackingIoDispatcher.isExecutingOnIo.get()) {
+                            ioOperations += operation
+                        } else {
+                            mainOperations += operation
+                        }
+                    }
+                val viewModel = createQuickReplySettingsViewModel(dao = dao, ioDispatcher = trackingIoDispatcher)
+                testScheduler.advanceUntilIdle()
+
+                viewModel.onAddQuickReply("Running five minutes late")
+                viewModel.onEditQuickReply(index = 0, newText = "Almost there")
+                viewModel.onReorderQuickReply(fromIndex = 0, toIndex = 1)
+                viewModel.onDeleteQuickReply(index = 0)
+                viewModel.onResetQuickRepliesToDefaults()
+                testScheduler.advanceUntilIdle()
+
+                assertEquals(emptyList<String>(), mainOperations)
+                assertTrue(ioOperations.contains("observeByKey"))
+                assertTrue(ioOperations.contains("getByKey"))
+                assertTrue(ioOperations.contains("upsert"))
+                assertTrue(ioOperations.contains("deleteByKey"))
+                assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, viewModel.uiState.value.quickReplyTemplates)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    private fun createQuickReplySettingsViewModel(
+        dao: AppMetadataDao,
+        ioDispatcher: CoroutineDispatcher,
+    ): SettingsViewModel {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val roleController = FakeQuickReplyRoleController()
+        val onboardingStore = FakeQuickReplyOnboardingStore()
+        val sorter =
+            DefaultBackgroundInboxSorter(
+                onboardingStateStore = onboardingStore,
+                smsRoleController = roleController,
+                accessGuard = TelephonyAccessGuard(onboardingStore, roleController),
+                inboxCounter =
+                    object : TelephonyInboxCounter {
+                        override suspend fun countInboxMessagesReadOnly(): Int = 0
+                    },
+                ioDispatcher = ioDispatcher,
+            )
+        val detector =
+            object : InstallSourceDetector {
+                override fun classifyInstallSource(): InstallSourceClassification =
+                    InstallSourceClassification.fromApi33InstallSource(34, 2)
+
+                override fun detectOemSkin(): OemSkin = OemSkin.PIXEL
+            }
+        return SettingsViewModel(
+            context = context,
+            installSourceDetector = detector,
+            smsRoleController = roleController,
+            backgroundInboxSorter = sorter,
+            customQuickRepliesStore = CustomQuickRepliesStore(dao),
+            ioDispatcher = ioDispatcher,
+        )
+    }
+
+    private class TrackingDispatcher(
+        private val delegate: CoroutineDispatcher,
+    ) : CoroutineDispatcher() {
+        val isExecutingOnIo = AtomicBoolean(false)
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            delegate.dispatch(context) {
+                isExecutingOnIo.set(true)
+                try {
+                    block.run()
+                } finally {
+                    isExecutingOnIo.set(false)
+                }
+            }
+        }
+    }
+
+    private class FakeQuickReplyMetadataDao(
+        private val onOperation: (String) -> Unit = {},
+    ) : AppMetadataDao {
         private val entries = MutableStateFlow<Map<String, AppMetadataEntity>>(emptyMap())
 
-        override fun observeByKey(key: String): Flow<AppMetadataEntity?> = entries.map { it[key] }
+        override fun observeByKey(key: String): Flow<AppMetadataEntity?> =
+            entries
+                .map { it[key] }
+                .onStart { onOperation("observeByKey") }
 
-        override suspend fun getByKey(key: String): AppMetadataEntity? = entries.value[key]
+        override suspend fun getByKey(key: String): AppMetadataEntity? {
+            onOperation("getByKey")
+            return entries.value[key]
+        }
 
         override suspend fun upsert(entity: AppMetadataEntity) {
+            onOperation("upsert")
             entries.value = entries.value + (entity.metadataKey to entity)
         }
 
         override suspend fun deleteByKey(key: String) {
+            onOperation("deleteByKey")
             entries.value = entries.value - key
         }
     }

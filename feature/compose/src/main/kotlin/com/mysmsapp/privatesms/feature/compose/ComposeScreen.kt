@@ -767,6 +767,7 @@ class ComposeViewModel(
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
     private val recipientSignatureDebounceMs: Long = COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS,
+    private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
 ) : ViewModel() {
     internal data class ScheduledMessageCreateArgs(
         val recipientList: List<String>,
@@ -787,7 +788,7 @@ class ComposeViewModel(
     internal var scheduledMessageCreatorOverride: (suspend (ScheduledMessageCreateArgs) -> Boolean)? = null
 
     private val effectiveCustomQuickRepliesStore: CustomQuickRepliesStore? =
-        appMetadataDao?.let(::CustomQuickRepliesStore)
+        customQuickRepliesStore ?: appMetadataDao?.let(::CustomQuickRepliesStore)
 
     @Inject
     @Suppress("LongParameterList")
@@ -810,6 +811,7 @@ class ComposeViewModel(
         mmsSmsManagerGateway: MmsSmsManagerGateway,
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
+        customQuickRepliesStore: CustomQuickRepliesStore,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -832,6 +834,7 @@ class ComposeViewModel(
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
         systemCapabilityCoordinator = systemCapabilityCoordinator,
         recipientSignatureDebounceMs = COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS,
+        customQuickRepliesStore = customQuickRepliesStore,
     )
 
     private var contactSearchJob: Job? = null
