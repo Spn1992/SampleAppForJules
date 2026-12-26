@@ -1892,6 +1892,102 @@ class MessageSearchRepository private constructor(
         }
     }
 
+    @Suppress("LongMethod")
+    private suspend fun fetchBoundedThreadsBatch(
+        boundedDao: BoundedMessageQueryDao,
+        threadIds: List<Long>,
+        ftsMatchExpression: String?,
+        params: BoundedSqlFilterParams,
+        sortOrder: SearchSortOrder,
+        limit: Int,
+    ): List<ProviderBackedSearchRow> {
+        val isAsc = sortOrder == SearchSortOrder.OLDEST_FIRST
+        return when {
+            ftsMatchExpression != null && isAsc ->
+                boundedDao.searchProviderBackedThreadsFtsWithBodyAsc(
+                    threadIds = threadIds,
+                    ftsQuery = ftsMatchExpression,
+                    minTimestampMillis = params.minTimestampMillis,
+                    maxTimestampMillis = params.maxTimestampMillis,
+                    simSlot = params.simSlot,
+                    hasFallbackSubIds = params.hasFallbackSubIds,
+                    fallbackSubIds = params.fallbackSubIds,
+                    attachmentsOnly = params.attachmentsOnly,
+                    imagesOnly = params.imagesOnly,
+                    unreadOnly = params.unreadOnly,
+                    contactFilterPattern = params.contactFilterPattern,
+                    isOutbound = params.isOutbound,
+                    amountOnly = params.amountOnly,
+                    linksOnly = params.linksOnly,
+                    category = params.category,
+                    customFolderName = params.customFolderName,
+                    starredOnly = params.starredOnly,
+                    limit = limit,
+                )
+            ftsMatchExpression != null ->
+                boundedDao.searchProviderBackedThreadsFtsWithBodyDesc(
+                    threadIds = threadIds,
+                    ftsQuery = ftsMatchExpression,
+                    minTimestampMillis = params.minTimestampMillis,
+                    maxTimestampMillis = params.maxTimestampMillis,
+                    simSlot = params.simSlot,
+                    hasFallbackSubIds = params.hasFallbackSubIds,
+                    fallbackSubIds = params.fallbackSubIds,
+                    attachmentsOnly = params.attachmentsOnly,
+                    imagesOnly = params.imagesOnly,
+                    unreadOnly = params.unreadOnly,
+                    contactFilterPattern = params.contactFilterPattern,
+                    isOutbound = params.isOutbound,
+                    amountOnly = params.amountOnly,
+                    linksOnly = params.linksOnly,
+                    category = params.category,
+                    customFolderName = params.customFolderName,
+                    starredOnly = params.starredOnly,
+                    limit = limit,
+                )
+            isAsc ->
+                boundedDao.queryProviderBackedThreadsFilteredWithBodyAsc(
+                    threadIds = threadIds,
+                    minTimestampMillis = params.minTimestampMillis,
+                    maxTimestampMillis = params.maxTimestampMillis,
+                    simSlot = params.simSlot,
+                    hasFallbackSubIds = params.hasFallbackSubIds,
+                    fallbackSubIds = params.fallbackSubIds,
+                    attachmentsOnly = params.attachmentsOnly,
+                    imagesOnly = params.imagesOnly,
+                    unreadOnly = params.unreadOnly,
+                    contactFilterPattern = params.contactFilterPattern,
+                    isOutbound = params.isOutbound,
+                    amountOnly = params.amountOnly,
+                    linksOnly = params.linksOnly,
+                    category = params.category,
+                    customFolderName = params.customFolderName,
+                    starredOnly = params.starredOnly,
+                    limit = limit,
+                )
+            else ->
+                boundedDao.queryProviderBackedThreadsFilteredWithBodyDesc(
+                    threadIds = threadIds,
+                    minTimestampMillis = params.minTimestampMillis,
+                    maxTimestampMillis = params.maxTimestampMillis,
+                    simSlot = params.simSlot,
+                    hasFallbackSubIds = params.hasFallbackSubIds,
+                    fallbackSubIds = params.fallbackSubIds,
+                    attachmentsOnly = params.attachmentsOnly,
+                    imagesOnly = params.imagesOnly,
+                    unreadOnly = params.unreadOnly,
+                    contactFilterPattern = params.contactFilterPattern,
+                    isOutbound = params.isOutbound,
+                    amountOnly = params.amountOnly,
+                    linksOnly = params.linksOnly,
+                    category = params.category,
+                    customFolderName = params.customFolderName,
+                    starredOnly = params.starredOnly,
+                    limit = limit,
+                )
+        }
+    }
+
     private data class BoundedScanCursorState(
         var cursorTimestamp: Long?,
         var cursorMetaId: Long,
@@ -2164,6 +2260,7 @@ class MessageSearchRepository private constructor(
         )
     }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     private suspend fun collectGroupedRows(
         boundedDao: BoundedMessageQueryDao,
         rawPage: List<ProviderBackedConversationSearchRow>,
@@ -2179,31 +2276,64 @@ class MessageSearchRepository private constructor(
         pageSize: Int,
         collected: MutableList<ConversationSearchGroup>,
     ): Int {
+        val batchedRowsByThreadId =
+            if (needsReconciliation) {
+                loadBatchedReconciliationRows(
+                    boundedDao = boundedDao,
+                    rawPage = rawPage,
+                    ftsMatchExpression = ftsMatchExpression,
+                    params = params,
+                    filters = filters,
+                    savedStatusCache = savedStatusCache,
+                    draftThreadIndex = draftThreadIndex,
+                )
+            } else {
+                emptyMap()
+            }
         var lastProcessedIndex = -1
         for (index in rawPage.indices) {
             lastProcessedIndex = index
             val row = rawPage[index]
             if (row.representative.storageState != MessageStorageState.PROVIDER_BACKED) continue
+            val threadId = row.representative.threadId
             val group =
                 if (!needsReconciliation) {
                     ConversationSearchGroup(
-                        threadId = row.representative.threadId,
+                        threadId = threadId,
                         representative = enrichResolvedSimSlot(row.representative.toDomainModel(), slotBySubId),
                         matchCount = row.matchCount,
                     )
+                } else if (isExcludedByDraftOnlyFilter(filters, threadId, draftThreadIndex)) {
+                    null
                 } else {
-                    reconcileGroupedThread(
-                        boundedDao = boundedDao,
-                        threadId = row.representative.threadId,
-                        ftsMatchExpression = ftsMatchExpression,
-                        params = params,
-                        filters = filters,
-                        minTimestampMillis = minTimestampMillis,
-                        maxTimestampMillis = maxTimestampMillis,
-                        slotBySubId = slotBySubId,
-                        savedStatusCache = savedStatusCache,
-                        draftThreadIndex = draftThreadIndex,
-                    )
+                    val batchedRows = batchedRowsByThreadId[threadId]
+                    if (batchedRows != null) {
+                        val accumulator = ReconciledThreadAccumulator()
+                        accumulateMatchedThreadRows(
+                            rows = batchedRows,
+                            filters = filters,
+                            minTimestampMillis = minTimestampMillis,
+                            maxTimestampMillis = maxTimestampMillis,
+                            slotBySubId = slotBySubId,
+                            savedStatusCache = savedStatusCache,
+                            draftThreadIndex = draftThreadIndex,
+                            accumulator = accumulator,
+                        )
+                        accumulator.toGroupOrNull(threadId)
+                    } else {
+                        reconcileGroupedThread(
+                            boundedDao = boundedDao,
+                            threadId = threadId,
+                            ftsMatchExpression = ftsMatchExpression,
+                            params = params,
+                            filters = filters,
+                            minTimestampMillis = minTimestampMillis,
+                            maxTimestampMillis = maxTimestampMillis,
+                            slotBySubId = slotBySubId,
+                            savedStatusCache = savedStatusCache,
+                            draftThreadIndex = draftThreadIndex,
+                        )
+                    }
                 }
             if (group != null) {
                 collected += group
@@ -2211,6 +2341,131 @@ class MessageSearchRepository private constructor(
             }
         }
         return lastProcessedIndex
+    }
+
+    private fun buildBatchedCandidateThreadChunks(
+        rawPage: List<ProviderBackedConversationSearchRow>,
+        filters: SearchFilterCriteria,
+        draftThreadIndex: DraftThreadIndex,
+    ): List<List<Long>> {
+        val chunks = ArrayList<List<Long>>()
+        var currentChunk = ArrayList<Long>()
+        var currentRowBudget = 0
+        val seenThreadIds = HashSet<Long>(rawPage.size)
+
+        for (row in rawPage) {
+            if (row.representative.storageState != MessageStorageState.PROVIDER_BACKED) continue
+            val threadId = row.representative.threadId
+            if (!seenThreadIds.add(threadId)) continue
+            if (isExcludedByDraftOnlyFilter(filters, threadId, draftThreadIndex)) continue
+            if (row.matchCount > BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT) continue
+
+            val estimatedRows = maxOf(1, row.matchCount)
+            if (currentChunk.isNotEmpty() && currentRowBudget + estimatedRows > BATCH_RECONCILIATION_ROW_BUDGET) {
+                chunks += currentChunk
+                currentChunk = ArrayList()
+                currentRowBudget = 0
+            }
+            currentChunk += threadId
+            currentRowBudget += estimatedRows
+        }
+        if (currentChunk.isNotEmpty()) {
+            chunks += currentChunk
+        }
+        return chunks
+    }
+
+    private suspend fun loadBatchedReconciliationRows(
+        boundedDao: BoundedMessageQueryDao,
+        rawPage: List<ProviderBackedConversationSearchRow>,
+        ftsMatchExpression: String?,
+        params: BoundedSqlFilterParams,
+        filters: SearchFilterCriteria,
+        savedStatusCache: MutableMap<String, Boolean>,
+        draftThreadIndex: DraftThreadIndex,
+    ): Map<Long, List<ProviderBackedSearchRow>> {
+        val threadChunks = buildBatchedCandidateThreadChunks(rawPage, filters, draftThreadIndex)
+        if (threadChunks.isEmpty()) return emptyMap()
+
+        val completedRowsByThreadId = HashMap<Long, MutableList<ProviderBackedSearchRow>>()
+        val isAsc = filters.sortOrder == SearchSortOrder.OLDEST_FIRST
+
+        for (chunk in threadChunks) {
+            val batchRows =
+                fetchBoundedThreadsBatch(
+                    boundedDao = boundedDao,
+                    threadIds = chunk,
+                    ftsMatchExpression = ftsMatchExpression,
+                    params = params,
+                    sortOrder = filters.sortOrder,
+                    limit = BATCH_RECONCILIATION_ROW_BUDGET + 1,
+                )
+            populateUnseenSavedContactStatuses(batchRows, filters.senderTypeFilter, savedStatusCache)
+            val truncated = batchRows.size > BATCH_RECONCILIATION_ROW_BUDGET
+            val boundaryThreadId = if (truncated) batchRows.last().meta.threadId else null
+
+            for (threadId in chunk) {
+                val isComplete =
+                    boundaryThreadId == null ||
+                        (isAsc && threadId < boundaryThreadId) ||
+                        (!isAsc && threadId > boundaryThreadId)
+                if (isComplete) {
+                    completedRowsByThreadId[threadId] = ArrayList()
+                }
+            }
+            for (row in batchRows) {
+                completedRowsByThreadId[row.meta.threadId]?.add(row)
+            }
+        }
+        return completedRowsByThreadId
+    }
+
+    private class ReconciledThreadAccumulator(
+        var representative: MessageMetaRecord? = null,
+        var matchCount: Int = 0,
+    ) {
+        fun toGroupOrNull(threadId: Long): ConversationSearchGroup? {
+            val resolvedRepresentative = representative ?: return null
+            return ConversationSearchGroup(
+                threadId = threadId,
+                representative = resolvedRepresentative,
+                matchCount = matchCount,
+            )
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun accumulateMatchedThreadRows(
+        rows: List<ProviderBackedSearchRow>,
+        filters: SearchFilterCriteria,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
+        slotBySubId: Map<Int, Int>,
+        savedStatusCache: Map<String, Boolean>,
+        draftThreadIndex: DraftThreadIndex,
+        accumulator: ReconciledThreadAccumulator,
+    ) {
+        for (row in rows) {
+            if (row.meta.storageState != MessageStorageState.PROVIDER_BACKED) continue
+            val record = row.meta.toDomainModel()
+            val candidateBody = row.searchableBody ?: record.previewSummary
+            val matched =
+                matchesPostFilters(
+                    record = record,
+                    candidateBody = candidateBody,
+                    filters = filters,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    slotBySubId = slotBySubId,
+                    savedStatusByAddress = savedStatusCache,
+                    draftThreadIndex = draftThreadIndex,
+                )
+            if (!matched) continue
+            if (accumulator.representative == null) {
+                accumulator.representative = enrichResolvedSimSlot(record, slotBySubId)
+            }
+            accumulator.matchCount++
+        }
     }
 
     private fun isExcludedByDraftOnlyFilter(
@@ -2240,8 +2495,7 @@ class MessageSearchRepository private constructor(
         }
         var cursorTs: Long? = null
         var cursorMetaId = defaultCursorId(filters.sortOrder)
-        var representative: MessageMetaRecord? = null
-        var matchCount = 0
+        val accumulator = ReconciledThreadAccumulator()
         var scannedPages = 0
 
         while (scannedPages < MAX_THREAD_RECONCILIATION_PAGES) {
@@ -2259,27 +2513,16 @@ class MessageSearchRepository private constructor(
                 )
             if (threadPage.isEmpty()) break
             populateUnseenSavedContactStatuses(threadPage, filters.senderTypeFilter, savedStatusCache)
-            for (row in threadPage) {
-                if (row.meta.storageState != MessageStorageState.PROVIDER_BACKED) continue
-                val record = row.meta.toDomainModel()
-                val candidateBody = row.searchableBody ?: record.previewSummary
-                val matched =
-                    matchesPostFilters(
-                        record = record,
-                        candidateBody = candidateBody,
-                        filters = filters,
-                        minTimestampMillis = minTimestampMillis,
-                        maxTimestampMillis = maxTimestampMillis,
-                        slotBySubId = slotBySubId,
-                        savedStatusByAddress = savedStatusCache,
-                        draftThreadIndex = draftThreadIndex,
-                    )
-                if (!matched) continue
-                if (representative == null) {
-                    representative = enrichResolvedSimSlot(record, slotBySubId)
-                }
-                matchCount++
-            }
+            accumulateMatchedThreadRows(
+                rows = threadPage,
+                filters = filters,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
+                slotBySubId = slotBySubId,
+                savedStatusCache = savedStatusCache,
+                draftThreadIndex = draftThreadIndex,
+                accumulator = accumulator,
+            )
             if (threadPage.size < BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT) break
             val last = threadPage.last().meta
             if (cursorTs == last.timestampMillis && cursorMetaId == last.messageMetaId) break
@@ -2287,12 +2530,7 @@ class MessageSearchRepository private constructor(
             cursorMetaId = last.messageMetaId
         }
 
-        val resolvedRepresentative = representative ?: return null
-        return ConversationSearchGroup(
-            threadId = threadId,
-            representative = resolvedRepresentative,
-            matchCount = matchCount,
-        )
+        return accumulator.toGroupOrNull(threadId)
     }
 
     private fun advanceBoundedGroupedScanCursor(
@@ -3165,6 +3403,7 @@ class MessageSearchRepository private constructor(
         const val DEFAULT_THREAD_DRILLDOWN_PAGE_LIMIT = 50
         const val MAX_SCANNED_PAGES_PER_SEARCH = 10
         private const val MAX_THREAD_RECONCILIATION_PAGES = 20
+        private const val BATCH_RECONCILIATION_ROW_BUDGET = BoundedMessageQueryDao.DEFAULT_THREAD_BATCH_LIMIT
 
         internal fun defaultCursorId(sortOrder: SearchSortOrder): Long =
             when (sortOrder) {

@@ -733,6 +733,288 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<ProviderBackedSearchRow>
 
+    @Query(SEARCH_PROVIDER_BACKED_THREADS_FTS_WITH_BODY_DESC_SQL)
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedThreadsFtsWithBodyChunkDesc(
+        threadIds: List<Long>,
+        ftsQuery: String,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        limit: Int = DEFAULT_THREAD_BATCH_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedThreadsFtsWithBodyDesc(
+        threadIds: List<Long>,
+        ftsQuery: String,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        limit: Int = DEFAULT_THREAD_BATCH_LIMIT,
+    ): List<ProviderBackedSearchRow> =
+        executeChunkedThreadBatchQuery(
+            threadIds = threadIds,
+            fallbackSubIdsSize = fallbackSubIds.size,
+            ascending = false,
+            limit = limit,
+        ) { chunk, chunkLimit ->
+            searchProviderBackedThreadsFtsWithBodyChunkDesc(
+                threadIds = chunk,
+                ftsQuery = ftsQuery,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
+                simSlot = simSlot,
+                hasFallbackSubIds = hasFallbackSubIds,
+                fallbackSubIds = fallbackSubIds,
+                attachmentsOnly = attachmentsOnly,
+                imagesOnly = imagesOnly,
+                unreadOnly = unreadOnly,
+                contactFilterPattern = contactFilterPattern,
+                isOutbound = isOutbound,
+                amountOnly = amountOnly,
+                linksOnly = linksOnly,
+                category = category,
+                customFolderName = customFolderName,
+                starredOnly = starredOnly,
+                limit = chunkLimit,
+            )
+        }
+
+    @Query(SEARCH_PROVIDER_BACKED_THREADS_FTS_WITH_BODY_ASC_SQL)
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedThreadsFtsWithBodyChunkAsc(
+        threadIds: List<Long>,
+        ftsQuery: String,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        limit: Int = DEFAULT_THREAD_BATCH_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedThreadsFtsWithBodyAsc(
+        threadIds: List<Long>,
+        ftsQuery: String,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        limit: Int = DEFAULT_THREAD_BATCH_LIMIT,
+    ): List<ProviderBackedSearchRow> =
+        executeChunkedThreadBatchQuery(
+            threadIds = threadIds,
+            fallbackSubIdsSize = fallbackSubIds.size,
+            ascending = true,
+            limit = limit,
+        ) { chunk, chunkLimit ->
+            searchProviderBackedThreadsFtsWithBodyChunkAsc(
+                threadIds = chunk,
+                ftsQuery = ftsQuery,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
+                simSlot = simSlot,
+                hasFallbackSubIds = hasFallbackSubIds,
+                fallbackSubIds = fallbackSubIds,
+                attachmentsOnly = attachmentsOnly,
+                imagesOnly = imagesOnly,
+                unreadOnly = unreadOnly,
+                contactFilterPattern = contactFilterPattern,
+                isOutbound = isOutbound,
+                amountOnly = amountOnly,
+                linksOnly = linksOnly,
+                category = category,
+                customFolderName = customFolderName,
+                starredOnly = starredOnly,
+                limit = chunkLimit,
+            )
+        }
+
+    @Query(QUERY_PROVIDER_BACKED_THREADS_FILTERED_WITH_BODY_DESC_SQL)
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedThreadsFilteredWithBodyChunkDesc(
+        threadIds: List<Long>,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        limit: Int = DEFAULT_THREAD_BATCH_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedThreadsFilteredWithBodyDesc(
+        threadIds: List<Long>,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        limit: Int = DEFAULT_THREAD_BATCH_LIMIT,
+    ): List<ProviderBackedSearchRow> =
+        executeChunkedThreadBatchQuery(
+            threadIds = threadIds,
+            fallbackSubIdsSize = fallbackSubIds.size,
+            ascending = false,
+            limit = limit,
+        ) { chunk, chunkLimit ->
+            queryProviderBackedThreadsFilteredWithBodyChunkDesc(
+                threadIds = chunk,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
+                simSlot = simSlot,
+                hasFallbackSubIds = hasFallbackSubIds,
+                fallbackSubIds = fallbackSubIds,
+                attachmentsOnly = attachmentsOnly,
+                imagesOnly = imagesOnly,
+                unreadOnly = unreadOnly,
+                contactFilterPattern = contactFilterPattern,
+                isOutbound = isOutbound,
+                amountOnly = amountOnly,
+                linksOnly = linksOnly,
+                category = category,
+                customFolderName = customFolderName,
+                starredOnly = starredOnly,
+                limit = chunkLimit,
+            )
+        }
+
+    @Query(QUERY_PROVIDER_BACKED_THREADS_FILTERED_WITH_BODY_ASC_SQL)
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedThreadsFilteredWithBodyChunkAsc(
+        threadIds: List<Long>,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        limit: Int = DEFAULT_THREAD_BATCH_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedThreadsFilteredWithBodyAsc(
+        threadIds: List<Long>,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        limit: Int = DEFAULT_THREAD_BATCH_LIMIT,
+    ): List<ProviderBackedSearchRow> =
+        executeChunkedThreadBatchQuery(
+            threadIds = threadIds,
+            fallbackSubIdsSize = fallbackSubIds.size,
+            ascending = true,
+            limit = limit,
+        ) { chunk, chunkLimit ->
+            queryProviderBackedThreadsFilteredWithBodyChunkAsc(
+                threadIds = chunk,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
+                simSlot = simSlot,
+                hasFallbackSubIds = hasFallbackSubIds,
+                fallbackSubIds = fallbackSubIds,
+                attachmentsOnly = attachmentsOnly,
+                imagesOnly = imagesOnly,
+                unreadOnly = unreadOnly,
+                contactFilterPattern = contactFilterPattern,
+                isOutbound = isOutbound,
+                amountOnly = amountOnly,
+                linksOnly = linksOnly,
+                category = category,
+                customFolderName = customFolderName,
+                starredOnly = starredOnly,
+                limit = chunkLimit,
+            )
+        }
+
     @Query("SELECT message_id FROM starred_messages ORDER BY starred_at_epoch_millis DESC")
     suspend fun getStarredCanonicalMessageIds(): List<String>
 
@@ -903,8 +1185,38 @@ interface BoundedMessageQueryDao {
 
     companion object {
         const val DEFAULT_PAGE_LIMIT = 200
+        const val DEFAULT_THREAD_BATCH_LIMIT = 1_000
         private const val SQLITE_IN_CHUNK_SIZE = 500
+        private const val SQLITE_MAX_BIND_PARAMS = 999
+        private const val FIXED_THREAD_BATCH_BIND_PARAM_COUNT = 32
         val EMPTY_SUB_ID_SENTINEL: List<Int> = listOf(-1)
+
+        internal fun threadBatchChunkSize(fallbackSubIdsSize: Int): Int =
+            (SQLITE_MAX_BIND_PARAMS - FIXED_THREAD_BATCH_BIND_PARAM_COUNT - fallbackSubIdsSize)
+                .coerceIn(1, SQLITE_IN_CHUNK_SIZE)
+
+        private suspend inline fun executeChunkedThreadBatchQuery(
+            threadIds: List<Long>,
+            fallbackSubIdsSize: Int,
+            ascending: Boolean,
+            limit: Int,
+            queryChunk: suspend (List<Long>, Int) -> List<ProviderBackedSearchRow>,
+        ): List<ProviderBackedSearchRow> {
+            if (threadIds.isEmpty() || limit <= 0) return emptyList()
+            val distinctIds = threadIds.distinct()
+            val maxChunkSize = threadBatchChunkSize(fallbackSubIdsSize)
+            if (distinctIds.size <= maxChunkSize) {
+                return queryChunk(distinctIds, limit)
+            }
+            val orderedIds = if (ascending) distinctIds.sorted() else distinctIds.sortedDescending()
+            val collected = ArrayList<ProviderBackedSearchRow>(minOf(limit, DEFAULT_THREAD_BATCH_LIMIT))
+            for (chunk in orderedIds.chunked(maxChunkSize)) {
+                val remaining = limit - collected.size
+                if (remaining <= 0) break
+                collected += queryChunk(chunk, remaining)
+            }
+            return collected
+        }
 
         fun buildEscapedLikePattern(rawQuery: String): String {
             val sb = StringBuilder(rawQuery.length + 8)
@@ -1480,6 +1792,64 @@ $PROVIDER_BACKED_SEARCH_TAIL_SQL
 $PROVIDER_BACKED_SEARCH_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_ASC_SQL
+        """
+
+        internal const val SEARCH_PROVIDER_BACKED_THREADS_FTS_WITH_BODY_DESC_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_search_fts AS fts
+        CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
+        WHERE message_search_fts MATCH :ftsQuery
+          AND m.storage_state = 'PROVIDER_BACKED'
+          AND m.thread_id IN (:threadIds)
+$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_BODY_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
+        ORDER BY m.thread_id DESC, m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+        """
+
+        internal const val SEARCH_PROVIDER_BACKED_THREADS_FTS_WITH_BODY_ASC_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_search_fts AS fts
+        CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
+        WHERE message_search_fts MATCH :ftsQuery
+          AND m.storage_state = 'PROVIDER_BACKED'
+          AND m.thread_id IN (:threadIds)
+$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_BODY_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
+        ORDER BY m.thread_id ASC, m.timestamp_millis ASC, m.message_meta_id ASC
+        LIMIT :limit
+        """
+
+        internal const val QUERY_PROVIDER_BACKED_THREADS_FILTERED_WITH_BODY_DESC_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.thread_id IN (:threadIds)
+$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_BODY_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
+        ORDER BY m.thread_id DESC, m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+        """
+
+        internal const val QUERY_PROVIDER_BACKED_THREADS_FILTERED_WITH_BODY_ASC_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.thread_id IN (:threadIds)
+$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_BODY_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
+        ORDER BY m.thread_id ASC, m.timestamp_millis ASC, m.message_meta_id ASC
+        LIMIT :limit
         """
 
         internal const val GET_AUDIT_MESSAGE_IDS_BY_WINNING_RULE_IDS_PAGE_SQL =
