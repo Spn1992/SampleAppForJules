@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -331,7 +332,17 @@ class WaveK7AsyncNotificationsAndBubblesTest {
                 assertNotNull("Expected BubbleMetadata on personal conversation notification", bubbleMetadata)
                 assertFalse("Bubble must never auto-expand", bubbleMetadata!!.autoExpandBubble)
                 assertEquals(ConversationBubbleSupport.DEFAULT_BUBBLE_DESIRED_HEIGHT_DP, bubbleMetadata.desiredHeight)
-                val bubbleTargetIntent = shadowOf(bubbleMetadata.intent).savedIntent
+                val shadowBubblePi = shadowOf(bubbleMetadata.intent)
+                assertTrue("Bubble PendingIntent must be an activity intent", shadowBubblePi.isActivity)
+                assertTrue(
+                    "Bubble PendingIntent must be FLAG_MUTABLE",
+                    (shadowBubblePi.flags and PendingIntent.FLAG_MUTABLE) != 0,
+                )
+                assertTrue(
+                    "Bubble PendingIntent must include FLAG_UPDATE_CURRENT",
+                    (shadowBubblePi.flags and PendingIntent.FLAG_UPDATE_CURRENT) != 0,
+                )
+                val bubbleTargetIntent = shadowBubblePi.savedIntent
                 assertEquals(
                     NotificationActionContract.BUBBLE_ACTIVITY_CLASS_NAME,
                     bubbleTargetIntent.component?.className,
