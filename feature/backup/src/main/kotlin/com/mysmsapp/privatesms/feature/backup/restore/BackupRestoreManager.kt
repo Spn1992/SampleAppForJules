@@ -40,6 +40,7 @@ import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
 import com.mysmsapp.privatesms.feature.backup.MmsFingerprintInput
 import com.mysmsapp.privatesms.feature.backup.MmsPartDigest
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
+import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecordClassifier
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
@@ -58,6 +59,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupR
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PinnedMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
+import com.mysmsapp.privatesms.feature.backup.RestoreDatasetBucket
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingReport
 import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
@@ -1932,6 +1934,20 @@ private fun shouldBufferThreadMetadata(
             contentSelection = contentSelection,
         )
 
+private fun shouldBufferThreadPreferenceMetadata(
+    threadKey: String,
+    normalizedAddressKey: String?,
+    timestampEpochMs: Long,
+    contentSelection: RestoreContentSelection,
+): Boolean =
+    (contentSelection.includeSettings || contentSelection.includeSms) &&
+        matchesThreadMetadataAtBufferTime(
+            threadKey = threadKey,
+            normalizedAddressKey = normalizedAddressKey,
+            timestampEpochMs = timestampEpochMs,
+            contentSelection = contentSelection,
+        )
+
 private fun shouldBufferMessageMetadata(
     fingerprint: String?,
     contentSelection: RestoreContentSelection,
@@ -2116,8 +2132,7 @@ private fun bufferSecondaryOrganizationRecord(
     if (bufferSmsMetadataOrganizationRecord(record, acc, contentSelection)) return
     when (record) {
         is NdjsonArchiveRecord.ThreadCustomization ->
-            if ((contentSelection.includeSettings || contentSelection.includeSms) &&
-                matchesThreadMetadataAtBufferTime(
+            if (shouldBufferThreadPreferenceMetadata(
                     threadKey = record.record.threadKey,
                     normalizedAddressKey = record.record.normalizedAddressKey,
                     timestampEpochMs = record.record.updatedAtEpochMillis,
@@ -2141,7 +2156,7 @@ private fun bufferSmsMetadataOrganizationRecord(
 ): Boolean =
     when (record) {
         is NdjsonArchiveRecord.ConversationNotificationPreference -> {
-            if (shouldBufferThreadMetadata(
+            if (shouldBufferThreadPreferenceMetadata(
                     threadKey = record.record.threadKey,
                     normalizedAddressKey = record.record.normalizedAddressKey,
                     timestampEpochMs = record.record.updatedAtEpochMillis,
@@ -2153,7 +2168,7 @@ private fun bufferSmsMetadataOrganizationRecord(
             true
         }
         is NdjsonArchiveRecord.ThreadAutoDeleteTimer -> {
-            if (shouldBufferThreadMetadata(
+            if (shouldBufferThreadPreferenceMetadata(
                     threadKey = record.record.threadKey,
                     normalizedAddressKey = record.record.normalizedAddressKey,
                     timestampEpochMs = record.record.updatedAtEpochMillis,
@@ -2255,9 +2270,9 @@ private class StreamingPass1Counter(
         if (record.simSubscriptions.isNotEmpty()) {
             simSubscriptions = record.simSubscriptions
         }
-        if (record.settings.isNotEmpty()) {
-            totalSettingsInArchive += BackupSettingsAllowlist.filterAllowed(record.settings).size
-        }
+        val headerCounts = NdjsonArchiveRecordClassifier.countHeaderSettings(record.settings)
+        totalFinanceInArchive += headerCounts.financeCount
+        totalSettingsInArchive += headerCounts.settingsCount
     }
 
     suspend fun record(
@@ -2277,27 +2292,19 @@ private class StreamingPass1Counter(
             is NdjsonArchiveRecord.VaultTrashMms -> recordVaultTrashMms(record.record)
             is NdjsonArchiveRecord.VaultedThread ->
                 messageTracker.recordVaultedThread(RestoreConversationKeyNormalizer.vaultedThreadKey(record.record))
-            is NdjsonArchiveRecord.Rule,
-            is NdjsonArchiveRecord.BlockRule,
-            is NdjsonArchiveRecord.KeywordSortingRule,
-            is NdjsonArchiveRecord.CustomFolder,
-            is NdjsonArchiveRecord.TrustedSender,
-            -> totalRulesInArchive++
-            is NdjsonArchiveRecord.Reminder -> totalRemindersInArchive++
-            is NdjsonArchiveRecord.ThreadCustomization -> totalSettingsInArchive++
-            is NdjsonArchiveRecord.Finance,
-            is NdjsonArchiveRecord.PassbookTransactionOverride,
-            is NdjsonArchiveRecord.PassbookCategoryOverride,
-            is NdjsonArchiveRecord.PassbookMonthlyBudget,
-            is NdjsonArchiveRecord.PassbookManualCashExpense,
-            is NdjsonArchiveRecord.PassbookTransactionAnnotation,
-            is NdjsonArchiveRecord.PassbookHiddenAccount,
-            is NdjsonArchiveRecord.PassbookAccountNickname,
-            is NdjsonArchiveRecord.PassbookRefundLink,
-            is NdjsonArchiveRecord.PassbookRecurringCommitment,
-            is NdjsonArchiveRecord.PassbookSmartReminder,
-            -> totalFinanceInArchive++
-            else -> Unit
+            else -> recordClassifiedCount(record)
+        }
+    }
+
+    private fun recordClassifiedCount(record: NdjsonArchiveRecord) {
+        when (NdjsonArchiveRecordClassifier.classify(record)) {
+            RestoreDatasetBucket.RULES -> totalRulesInArchive++
+            RestoreDatasetBucket.REMINDERS -> totalRemindersInArchive++
+            RestoreDatasetBucket.FINANCE -> totalFinanceInArchive++
+            RestoreDatasetBucket.SETTINGS -> totalSettingsInArchive++
+            RestoreDatasetBucket.MESSAGES,
+            RestoreDatasetBucket.NON_COUNTED_METADATA,
+            -> Unit
         }
     }
 

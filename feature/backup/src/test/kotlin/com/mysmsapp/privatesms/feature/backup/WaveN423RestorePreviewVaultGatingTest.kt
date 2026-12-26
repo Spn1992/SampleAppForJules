@@ -366,7 +366,7 @@ class WaveN423RestorePreviewVaultGatingTest {
         buildEncryptedPsmsbk01Archive(
             recoveryKey = recoveryKey,
             simSubscriptions = listOf(simRecord),
-            settings = mapOf("theme" to "dark"),
+            settings = mapOf("theme_preference" to "dark"),
         ) { writeRecord ->
             writeRecord(NdjsonArchiveRecord.Sms(publicSms("+15550007777", "Public viewer message", 1_765_000_040_000L)))
             writeRecord(

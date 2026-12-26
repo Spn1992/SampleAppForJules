@@ -18,7 +18,9 @@ import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
+import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecordClassifier
 import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
+import com.mysmsapp.privatesms.feature.backup.RestoreDatasetBucket
 import com.mysmsapp.privatesms.feature.backup.SimSubscriptionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.readBytesBounded
@@ -274,7 +276,9 @@ class BackupArchiveViewerIndexer(
         when (record) {
             is NdjsonArchiveRecord.Header -> {
                 state.schemaVersion = record.schemaVersion
-                state.settingsCount = record.settings.size
+                val headerCounts = NdjsonArchiveRecordClassifier.countHeaderSettings(record.settings)
+                state.financeCount += headerCounts.financeCount
+                state.settingsCount += headerCounts.settingsCount
                 state.simSubscriptions = record.simSubscriptions
                 state.simLabelsBySlot = buildSimLabelsBySlot(record.simSubscriptions)
             }
@@ -302,16 +306,22 @@ class BackupArchiveViewerIndexer(
                 state.messageTracker.recordVaultedThread(key)
             }
 
-            is NdjsonArchiveRecord.Rule,
-            is NdjsonArchiveRecord.BlockRule,
-            is NdjsonArchiveRecord.KeywordSortingRule,
-            -> state.rulesCount++
+            else -> recordClassifiedCount(record, state)
+        }
+    }
 
-            is NdjsonArchiveRecord.Reminder -> state.remindersCount++
-
-            is NdjsonArchiveRecord.Finance -> state.financeCount++
-
-            else -> Unit
+    private fun recordClassifiedCount(
+        record: NdjsonArchiveRecord,
+        state: NdjsonIndexingState,
+    ) {
+        when (NdjsonArchiveRecordClassifier.classify(record)) {
+            RestoreDatasetBucket.RULES -> state.rulesCount++
+            RestoreDatasetBucket.REMINDERS -> state.remindersCount++
+            RestoreDatasetBucket.FINANCE -> state.financeCount++
+            RestoreDatasetBucket.SETTINGS -> state.settingsCount++
+            RestoreDatasetBucket.MESSAGES,
+            RestoreDatasetBucket.NON_COUNTED_METADATA,
+            -> Unit
         }
     }
 
