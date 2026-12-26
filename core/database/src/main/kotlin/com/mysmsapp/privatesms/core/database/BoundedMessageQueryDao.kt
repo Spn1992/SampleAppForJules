@@ -341,9 +341,6 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<ProviderBackedSearchRow>
 
-    @Query(GET_PROVIDER_BACKED_BY_THREAD_IDS_SQL)
-    suspend fun getProviderBackedByThreadIds(threadIds: List<Long>): List<MessageMetaEntity>
-
     @Query(GET_PROVIDER_BACKED_BY_ADDRESS_SQL)
     suspend fun getProviderBackedByAddress(address: String): List<MessageMetaEntity>
 
@@ -434,14 +431,6 @@ interface BoundedMessageQueryDao {
           AND m.protocol = :protocol
           AND m.provider_message_id IN (:providerIds)
         ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
-        """
-
-        internal const val GET_PROVIDER_BACKED_BY_THREAD_IDS_SQL =
-            """
-        SELECT * FROM message_meta
-        WHERE storage_state = 'PROVIDER_BACKED'
-          AND thread_id IN (:threadIds)
-        ORDER BY +timestamp_millis DESC, message_meta_id DESC
         """
 
         internal const val GET_PROVIDER_BACKED_BY_ADDRESS_SQL =

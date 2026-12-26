@@ -133,9 +133,6 @@ interface ConversationNotificationPreferenceDao {
     @Upsert
     suspend fun upsertAll(entities: List<ConversationNotificationPreferenceEntity>)
 
-    @Query("DELETE FROM conversation_notification_preferences WHERE thread_key = :threadKey")
-    suspend fun deleteByThreadKey(threadKey: String)
-
     @Query("DELETE FROM conversation_notification_preferences")
     suspend fun clearAll()
 

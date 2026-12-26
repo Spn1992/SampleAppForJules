@@ -84,22 +84,6 @@ class WaveN10QueryPlanAndRuleMatcherTest {
                 byProtocolWithBodyPlan.contains("index_message_meta_storage_state_timestamp_millis"),
             )
 
-            val byThreadPlan =
-                explainQueryPlan(
-                    sqliteDb,
-                    BoundedMessageQueryDao.GET_PROVIDER_BACKED_BY_THREAD_IDS_SQL
-                        .replace(":threadIds", "5, 6"),
-                )
-            assertTrue(
-                "Expected {thread_id, storage_state} composite index, got: $byThreadPlan",
-                byThreadPlan.contains("index_message_meta_thread_id_storage_state") ||
-                    byThreadPlan.contains("index_message_meta_storage_state_thread_id"),
-            )
-            assertFalse(
-                "Must not scan index_message_meta_storage_state_timestamp_millis, got: $byThreadPlan",
-                byThreadPlan.contains("index_message_meta_storage_state_timestamp_millis"),
-            )
-
             val byAddressPlan =
                 explainQueryPlan(
                     sqliteDb,
@@ -260,9 +244,6 @@ class WaveN10QueryPlanAndRuleMatcherTest {
                 listOf("UniqueToken gamma", null, "UniqueToken alpha"),
                 byProviderIdsWithBody.map { it.searchableBody },
             )
-
-            val byThreadIds = boundedDao.getProviderBackedByThreadIds(listOf(100L, 200L))
-            assertEquals(listOf(id3, id2, id1), byThreadIds.map { it.messageMetaId })
 
             val byAddress = boundedDao.getProviderBackedByAddress("aD-hDfCbK-t")
             assertEquals(listOf(id3, id2, id1), byAddress.map { it.messageMetaId })
