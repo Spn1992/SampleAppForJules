@@ -2585,7 +2585,26 @@ object DatabaseMigrations {
             }
         }
 
+    private fun hasNocaseSenderAddressColumn(db: SupportSQLiteDatabase): Boolean {
+        db
+            .query(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'inbox_thread_summaries'",
+            ).use { cursor ->
+                if (!cursor.moveToFirst() || cursor.isNull(0)) {
+                    return false
+                }
+                val createTableSql = cursor.getString(0)
+                return Regex(
+                    """`?sender_address`?\s+TEXT\s+NOT\s+NULL\s+COLLATE\s+NOCASE""",
+                    RegexOption.IGNORE_CASE,
+                ).containsMatchIn(createTableSql)
+            }
+    }
+
     private fun rebuildInboxThreadSummariesWithNocaseSender(db: SupportSQLiteDatabase) {
+        if (hasNocaseSenderAddressColumn(db)) {
+            return
+        }
         db.execSQL("DROP TABLE IF EXISTS `inbox_thread_summaries_new`")
         db.execSQL(
             """
