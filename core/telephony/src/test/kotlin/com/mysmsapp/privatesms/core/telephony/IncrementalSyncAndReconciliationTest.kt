@@ -872,10 +872,16 @@ class IncrementalSyncAndReconciliationTest {
                     "Targeted deletion refresh must not rescan from watermark 0; queries=${smsProvider.querySelections}",
                     smsProvider.querySelections.none { it.contains("_id > ?") && it.contains("[0]") },
                 )
+                val threadInQueries =
+                    smsProvider.querySelections.filter { it.contains("${Telephony.Sms.THREAD_ID} IN (") }
+                assertEquals(
+                    "Targeted deletion refresh must issue one batched thread_id IN query; queries=${smsProvider.querySelections}",
+                    1,
+                    threadInQueries.size,
+                )
                 assertTrue(
-                    "Targeted deletion refresh must query only affected thread_ids",
-                    smsProvider.querySelections.any { it.contains("${Telephony.Sms.THREAD_ID} = ?") && it.contains("[1001]") } &&
-                        smsProvider.querySelections.any { it.contains("${Telephony.Sms.THREAD_ID} = ?") && it.contains("[1002]") },
+                    "Targeted deletion refresh must query only affected thread_ids; query=${threadInQueries.single()}",
+                    threadInQueries.single().contains("1001") && threadInQueries.single().contains("1002"),
                 )
                 assertEquals("Must not call replaceAll on targeted deletion", 0, replaceAllCalls)
                 assertTrue("Must delete emptied thread via deleteByThreadKeys", deleteByThreadKeysCalls >= 1)
@@ -1430,6 +1436,9 @@ class PagedSmsContentProvider : ContentProvider() {
         if (selection != null && selection.contains("_id > ?") && !selectionArgs.isNullOrEmpty()) {
             val afterId = selectionArgs[0].toLongOrNull() ?: 0L
             filtered = filtered.filter { it.id > afterId }
+        } else if (selection != null && selection.contains("${Telephony.Sms.THREAD_ID} IN (") && !selectionArgs.isNullOrEmpty()) {
+            val threadIdSet = selectionArgs.mapNotNull { it.toLongOrNull() }.toSet()
+            filtered = filtered.filter { it.threadId in threadIdSet }
         } else if (selection != null && selection.contains("${Telephony.Sms.THREAD_ID} = ?") && !selectionArgs.isNullOrEmpty()) {
             val targetThreadId = selectionArgs[0].toLongOrNull() ?: 0L
             filtered = filtered.filter { it.threadId == targetThreadId }
@@ -1565,6 +1574,9 @@ class BatchedMmsContentProvider : ContentProvider() {
                 if (selection != null && selection.contains("_id > ?") && !selectionArgs.isNullOrEmpty()) {
                     val afterId = selectionArgs[0].toLongOrNull() ?: 0L
                     filtered = filtered.filter { it.id > afterId }
+                } else if (selection != null && selection.contains("${Telephony.Mms.THREAD_ID} IN (") && !selectionArgs.isNullOrEmpty()) {
+                    val threadIdSet = selectionArgs.mapNotNull { it.toLongOrNull() }.toSet()
+                    filtered = filtered.filter { it.threadId in threadIdSet }
                 } else if (selection != null && selection.contains("${Telephony.Mms.THREAD_ID} = ?") && !selectionArgs.isNullOrEmpty()) {
                     val targetThreadId = selectionArgs[0].toLongOrNull() ?: 0L
                     filtered = filtered.filter { it.threadId == targetThreadId }
