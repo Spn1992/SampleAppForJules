@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedBut
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
@@ -113,6 +114,8 @@ internal fun PassbookManualCashEditorSheet(
     customCategories: List<PassbookCustomCategory> = emptyList(),
     initialCategoryKey: PassbookCategoryKey? = existingExpense?.category?.let(PassbookCategoryKey::of),
     onSaveWithCategoryKey: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
+    onSaveRecurringTemplate: ((ManualRecurringTemplate) -> Unit)? = null,
+    allowRepeatToggle: Boolean = existingExpense == null && onSaveRecurringTemplate != null,
 ) {
     val isEditing = existingExpense != null
     val initialEpochMillis = existingExpense?.occurredAtEpochMillis ?: defaultEpochMillis
@@ -156,6 +159,15 @@ internal fun PassbookManualCashEditorSheet(
     }
     var showAmountError by remember(stateKey, hideBalances) { mutableStateOf(false) }
     var showMerchantError by remember(stateKey) { mutableStateOf(false) }
+    var isRepeatEnabled by remember(stateKey, allowRepeatToggle) { mutableStateOf(false) }
+    var selectedCadence by remember(stateKey) { mutableStateOf(PassbookRecurringCadence.MONTHLY) }
+    var selectedPostingMode by remember(stateKey) {
+        mutableStateOf(PassbookManualRecurringPostingMode.CONFIRM_ON_DUE)
+    }
+    var repeatEndDate by remember(stateKey) { mutableStateOf<LocalDate?>(null) }
+    var showRepeatEndDatePicker by remember { mutableStateOf(false) }
+    var remainingCountText by remember(stateKey) { mutableStateOf("") }
+    var showRemainingCountError by remember(stateKey) { mutableStateOf(false) }
 
     val amountDirty = amountState.isDirty
     val hasUnsavedChanges =
@@ -165,7 +177,8 @@ internal fun PassbookManualCashEditorSheet(
             selectedCategoryKey != initialCategoryKey ||
             selectedEpochMillis != initialEpochMillis ||
             noteText.trim() != initialNoteText.trim() ||
-            parseTransactionTags(tagsText) != initialTags
+            parseTransactionTags(tagsText) != initialTags ||
+            isRepeatEnabled
 
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
@@ -264,6 +277,33 @@ internal fun PassbookManualCashEditorSheet(
                 onOpenDatePicker = { showDatePicker = true },
             )
 
+            if (allowRepeatToggle && onSaveRecurringTemplate != null) {
+                PrivateSmsFilterChip(
+                    selected = isRepeatEnabled,
+                    onClick = { isRepeatEnabled = !isRepeatEnabled },
+                    label = { Text(stringResource(R.string.passbook_manual_recurring_repeat_toggle)) },
+                    role = Role.Switch,
+                    modifier = Modifier.testTag(PassbookManualRecurringTestTags.REPEAT_TOGGLE_CHIP),
+                )
+                if (isRepeatEnabled) {
+                    ManualRecurringScheduleFields(
+                        selectedCadence = selectedCadence,
+                        onSelectCadence = { selectedCadence = it },
+                        selectedPostingMode = selectedPostingMode,
+                        onSelectPostingMode = { selectedPostingMode = it },
+                        endDate = repeatEndDate,
+                        onOpenEndDatePicker = { showRepeatEndDatePicker = true },
+                        onClearEndDate = { repeatEndDate = null },
+                        remainingCountText = remainingCountText,
+                        onRemainingCountChange = { next ->
+                            remainingCountText = next
+                            showRemainingCountError = false
+                        },
+                        showRemainingError = showRemainingCountError,
+                    )
+                }
+            }
+
             PrivateSmsLabeledTextField(
                 value = noteText,
                 onValueChange = { noteText = it },
@@ -307,37 +347,65 @@ internal fun PassbookManualCashEditorSheet(
                 onPrimaryClick = {
                     val paise = amountState.resolveRequiredPaise()
                     val trimmedMerchant = merchantText.trim()
+                    val (remainingValid, parsedRemaining) =
+                        if (isRepeatEnabled && allowRepeatToggle) {
+                            parseOptionalRemainingCount(remainingCountText)
+                        } else {
+                            true to null
+                        }
                     showAmountError = paise == null
                     showMerchantError = trimmedMerchant.isEmpty()
-                    if (paise != null && trimmedMerchant.isNotEmpty()) {
-                        val updated =
-                            if (existingExpense != null) {
-                                existingExpense.copy(
+                    showRemainingCountError = !remainingValid
+                    if (paise != null && trimmedMerchant.isNotEmpty() && remainingValid) {
+                        if (isRepeatEnabled && allowRepeatToggle && onSaveRecurringTemplate != null) {
+                            val startDate = PassbookManualRecurringScheduleEngine.localDateOf(selectedEpochMillis)
+                            val template =
+                                ManualRecurringTemplate(
                                     merchantName = trimmedMerchant,
                                     amountPaise = paise,
-                                    category = selectedCategoryKey?.builtInOrNull,
-                                    occurredAtEpochMillis = selectedEpochMillis,
+                                    direction = selectedDirection,
+                                    categoryKey = selectedCategoryKey,
                                     note = noteText.trim(),
                                     tags = parseTransactionTags(tagsText),
-                                    direction = selectedDirection,
+                                    cadence = selectedCadence,
+                                    startDate = startDate,
+                                    endDate = repeatEndDate?.takeIf { !it.isBefore(startDate) },
+                                    remainingCount = parsedRemaining,
+                                    postingMode = selectedPostingMode,
+                                    lifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
                                 )
-                            } else {
-                                ManualCashExpense(
-                                    merchantName = trimmedMerchant,
-                                    amountPaise = paise,
-                                    category = selectedCategoryKey?.builtInOrNull,
-                                    occurredAtEpochMillis = selectedEpochMillis,
-                                    note = noteText.trim(),
-                                    tags = parseTransactionTags(tagsText),
-                                    direction = selectedDirection,
-                                )
-                            }
-                        if (onSaveWithCategoryKey != null) {
-                            onSaveWithCategoryKey(updated, selectedCategoryKey)
+                            onSaveRecurringTemplate(template)
+                            onDismiss()
                         } else {
-                            onSave(updated)
+                            val updated =
+                                if (existingExpense != null) {
+                                    existingExpense.copy(
+                                        merchantName = trimmedMerchant,
+                                        amountPaise = paise,
+                                        category = selectedCategoryKey?.builtInOrNull,
+                                        occurredAtEpochMillis = selectedEpochMillis,
+                                        note = noteText.trim(),
+                                        tags = parseTransactionTags(tagsText),
+                                        direction = selectedDirection,
+                                    )
+                                } else {
+                                    ManualCashExpense(
+                                        merchantName = trimmedMerchant,
+                                        amountPaise = paise,
+                                        category = selectedCategoryKey?.builtInOrNull,
+                                        occurredAtEpochMillis = selectedEpochMillis,
+                                        note = noteText.trim(),
+                                        tags = parseTransactionTags(tagsText),
+                                        direction = selectedDirection,
+                                    )
+                                }
+                            if (onSaveWithCategoryKey != null) {
+                                onSaveWithCategoryKey(updated, selectedCategoryKey)
+                            } else {
+                                onSave(updated)
+                            }
+                            onDismiss()
                         }
-                        onDismiss()
                     }
                 },
                 cancelButtonTestTag = PassbookManualCashTestTags.CANCEL_BUTTON,
@@ -356,6 +424,22 @@ internal fun PassbookManualCashEditorSheet(
             onConfirmEpochMillis = { pickedMillis ->
                 selectedEpochMillis = pickedMillis
                 showDatePicker = false
+            },
+        )
+    }
+
+    if (showRepeatEndDatePicker) {
+        val initialEndMillis =
+            repeatEndDate?.let(PassbookManualRecurringScheduleEngine::dueDateNoonEpochMillis) ?: selectedEpochMillis
+        CashDatePickerModal(
+            initialEpochMillis = initialEndMillis,
+            confirmButtonTestTag = PassbookManualRecurringTestTags.DATE_PICKER_CONFIRM,
+            cancelButtonTestTag = PassbookManualRecurringTestTags.DATE_PICKER_CANCEL,
+            mapSelectedUtcMillis = ::fromUtcCashDatePickerSelectedMillis,
+            onDismiss = { showRepeatEndDatePicker = false },
+            onConfirmEpochMillis = { pickedMillis ->
+                repeatEndDate = PassbookManualRecurringScheduleEngine.localDateOf(pickedMillis)
+                showRepeatEndDatePicker = false
             },
         )
     }

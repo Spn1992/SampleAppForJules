@@ -164,6 +164,8 @@ data class PassbookForwardCashflowInput(
     val linkedRefundTransactionIds: Set<String> = emptySet(),
     val referenceTimeMillis: Long = System.currentTimeMillis(),
     val zoneId: ZoneId = INDIA_ZONE,
+    val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+    val processedOccurrenceKeys: Set<String> = emptySet(),
 ) {
     companion object {
         val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
@@ -192,31 +194,25 @@ object PassbookForwardCashflowCalculator {
             input.selectedAccountId?.let { targetId ->
                 visibleAccounts.firstOrNull { it.accountId == targetId }
             }
-        val startingLiquidBalance =
-            resolveStartingLiquidBalance(
-                visibleAccounts = visibleAccounts,
-                selectedAccountId = input.selectedAccountId,
-            )
-        val incomeBaseline =
-            inferRecurringIncomeBaseline(
-                input = input,
-                today = today,
-            )
+        val startingLiquidBalance = resolveStartingLiquidBalance(visibleAccounts, input.selectedAccountId)
+        val incomeBaseline = inferRecurringIncomeBaseline(input = input, today = today)
+        val maxWindowEnd = today.plusDays(PassbookForecastHorizon.DAYS_90.days.toLong())
+        val allBillsUpTo90d = collectDeduplicatedBills(input, selectedAccount, today, maxWindowEnd)
+        val allManualCreditsUpTo90d =
+            PassbookManualRecurringForecastSupport.collectManualRecurringCredits(input, today, maxWindowEnd)
+        val manualMonthlyCreditPaise =
+            PassbookManualRecurringForecastSupport.computeManualMonthlyCreditEquivalentPaise(input)
 
         val billsOnlyMap = LinkedHashMap<PassbookForecastHorizon, PassbookHorizonForecast>(3)
         val withIncomeMap = LinkedHashMap<PassbookForecastHorizon, PassbookHorizonForecast>(3)
-        val maxWindowEnd = today.plusDays(PassbookForecastHorizon.DAYS_90.days.toLong())
-        val allBillsUpTo90d =
-            collectDeduplicatedBills(
-                input = input,
-                selectedAccount = selectedAccount,
-                today = today,
-                windowEnd = maxWindowEnd,
-            )
-
         for (horizon in PassbookForecastHorizon.entries) {
             val windowEnd = today.plusDays(horizon.days.toLong())
             val horizonBills = allBillsUpTo90d.filter { !it.dueDate.isAfter(windowEnd) }
+            val horizonManualCreditsByMonth =
+                allManualCreditsUpTo90d
+                    .filter { !it.first.isAfter(windowEnd) }
+                    .groupBy { YearMonth.from(it.first) }
+                    .mapValues { (_, entries) -> entries.sumOf { it.second } }
             billsOnlyMap[horizon] =
                 buildHorizonForecast(
                     horizon = horizon,
@@ -224,6 +220,7 @@ object PassbookForwardCashflowCalculator {
                     startingLiquidBalancePaise = startingLiquidBalance,
                     bills = horizonBills,
                     incomeBaseline = incomeBaseline,
+                    manualCreditsByMonth = emptyMap(),
                     today = today,
                     zoneId = input.zoneId,
                 )
@@ -234,6 +231,7 @@ object PassbookForwardCashflowCalculator {
                     startingLiquidBalancePaise = startingLiquidBalance,
                     bills = horizonBills,
                     incomeBaseline = incomeBaseline,
+                    manualCreditsByMonth = horizonManualCreditsByMonth,
                     today = today,
                     zoneId = input.zoneId,
                 )
@@ -241,7 +239,7 @@ object PassbookForwardCashflowCalculator {
 
         return PassbookForwardCashflowSummary(
             startingLiquidBalancePaise = startingLiquidBalance,
-            inferredMonthlyIncomePaise = incomeBaseline.monthlyIncomePaise,
+            inferredMonthlyIncomePaise = incomeBaseline.monthlyIncomePaise + manualMonthlyCreditPaise,
             inferredIncomeMonthCount = incomeBaseline.monthCount,
             billsOnlyByHorizon = billsOnlyMap,
             withIncomeByHorizon = withIncomeMap,
@@ -291,6 +289,11 @@ object PassbookForwardCashflowCalculator {
             input = input,
             scope = scope,
             mandateKeysByDate = mandateKeysByDate,
+            dateRange = today..windowEnd,
+            target = bills,
+        )
+        PassbookManualRecurringForecastSupport.appendManualRecurringDebitBills(
+            input = input,
             dateRange = today..windowEnd,
             target = bills,
         )
@@ -350,6 +353,7 @@ object PassbookForwardCashflowCalculator {
     ) {
         input.recurringBills
             .asSequence()
+            .filter { it.manualTemplateId == null }
             .filter { it.isActiveCommitment && it.projectedNextDebitEpochMillis != null && it.amountPaise > 0L }
             .filter { item -> matchesRecurringAccountScope(item, scope) }
             .forEach { item ->
@@ -479,6 +483,7 @@ object PassbookForwardCashflowCalculator {
         startingLiquidBalancePaise: Long?,
         bills: List<PassbookForecastBillItem>,
         incomeBaseline: InferredIncomeBaseline,
+        manualCreditsByMonth: Map<YearMonth, Long>,
         today: LocalDate,
         zoneId: ZoneId,
     ): PassbookHorizonForecast {
@@ -488,7 +493,8 @@ object PassbookForwardCashflowCalculator {
                 if (bill.dueDate.isBefore(today)) currentMonth else YearMonth.from(bill.dueDate)
             }
         val incomeMonths = resolveForecastIncomeMonths(horizon, includeRecurringIncome, incomeBaseline, today)
-        val allMonths = (billsByMonth.keys + incomeMonths).sorted()
+        val manualIncomeMonths = if (includeRecurringIncome) manualCreditsByMonth.keys else emptySet()
+        val allMonths = (billsByMonth.keys + incomeMonths + manualIncomeMonths).sorted()
 
         var runningBalance = startingLiquidBalancePaise
         var totalBills = 0L
@@ -497,7 +503,9 @@ object PassbookForwardCashflowCalculator {
             allMonths.map { ym ->
                 val monthBills = billsByMonth[ym].orEmpty()
                 val monthBillsPaise = monthBills.sumOf { it.amountPaise }
-                val monthIncomePaise = if (ym in incomeMonths) incomeBaseline.monthlyIncomePaise else 0L
+                val inferredIncomePaise = if (ym in incomeMonths) incomeBaseline.monthlyIncomePaise else 0L
+                val manualIncomePaise = if (includeRecurringIncome) manualCreditsByMonth[ym] ?: 0L else 0L
+                val monthIncomePaise = inferredIncomePaise + manualIncomePaise
                 val netPaise = monthIncomePaise - monthBillsPaise
                 totalBills += monthBillsPaise
                 totalIncome += monthIncomePaise
@@ -611,6 +619,8 @@ private fun advanceDateByCadence(
     cadence: PassbookRecurringCadence,
 ): LocalDate =
     when (cadence) {
+        PassbookRecurringCadence.DAILY -> date.plusDays(1)
+        PassbookRecurringCadence.WEEKLY -> date.plusWeeks(1)
         PassbookRecurringCadence.MONTHLY -> date.plusMonths(1)
         PassbookRecurringCadence.QUARTERLY -> date.plusMonths(3)
         PassbookRecurringCadence.ANNUAL -> date.plusYears(1)

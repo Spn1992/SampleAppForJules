@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -23,6 +24,7 @@ enum class PassbookActivityViewMode {
 enum class PassbookCalendarBillSource {
     UPCOMING_MANDATE,
     RECURRING_COMMITMENT,
+    MANUAL_RECURRING,
     CARD_BILL_DUE,
 }
 
@@ -37,6 +39,8 @@ data class PassbookCalendarBillItem(
     val transactionId: String? = null,
     val reminderId: String? = null,
     val recurringItem: PassbookRecurringBillItem? = null,
+    val manualTemplateId: String? = null,
+    val direction: TransactionDirection = TransactionDirection.DEBIT,
 )
 
 data class PassbookCalendarDayAggregate(
@@ -182,12 +186,16 @@ object PassbookActivityCalendarCalculator {
         return result
     }
 
+    @Suppress("LongParameterList")
     fun mergeUpcomingBills(
         openUpcomingMandates: List<FinancialTransaction>,
         recurringBills: List<PassbookRecurringBillItem>,
         cardBillDueByAccountId: Map<String, CardBillDueSummary>,
         selectedAccount: FinancialAccountRef? = null,
         zoneId: ZoneId = INDIA_ZONE,
+        manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+        processedOccurrenceKeys: Set<String> = emptySet(),
+        referenceTimeMillis: Long = System.currentTimeMillis(),
     ): Map<LocalDate, List<PassbookCalendarBillItem>> {
         val grouped = LinkedHashMap<LocalDate, MutableList<PassbookCalendarBillItem>>()
         val mandateKeysByDate =
@@ -201,6 +209,14 @@ object PassbookActivityCalendarCalculator {
             recurringBills = recurringBills,
             mandateKeysByDate = mandateKeysByDate,
             selectedAccount = selectedAccount,
+            zoneId = zoneId,
+            grouped = grouped,
+        )
+        appendManualRecurringBills(
+            manualRecurringTemplates = manualRecurringTemplates,
+            processedOccurrenceKeys = processedOccurrenceKeys,
+            selectedAccount = selectedAccount,
+            referenceTimeMillis = referenceTimeMillis,
             zoneId = zoneId,
             grouped = grouped,
         )
@@ -260,6 +276,7 @@ object PassbookActivityCalendarCalculator {
     ) {
         recurringBills
             .asSequence()
+            .filter { it.manualTemplateId == null }
             .filter { it.isActiveCommitment && it.projectedNextDebitEpochMillis != null }
             .filter { item ->
                 selectedAccount == null ||
@@ -289,6 +306,49 @@ object PassbookActivityCalendarCalculator {
                         recurringItem = item,
                     ),
                 )
+            }
+    }
+
+    @Suppress("LongParameterList")
+    private fun appendManualRecurringBills(
+        manualRecurringTemplates: List<ManualRecurringTemplate>,
+        processedOccurrenceKeys: Set<String>,
+        selectedAccount: FinancialAccountRef?,
+        referenceTimeMillis: Long,
+        zoneId: ZoneId,
+        grouped: MutableMap<LocalDate, MutableList<PassbookCalendarBillItem>>,
+    ) {
+        if (manualRecurringTemplates.isEmpty()) return
+        if (selectedAccount != null && selectedAccount.accountId != MANUAL_CASH_ACCOUNT_ID) return
+        val today = localDateOf(referenceTimeMillis, zoneId)
+        val horizonEnd = today.plusMonths(12)
+        manualRecurringTemplates
+            .asSequence()
+            .filter { it.isActive && it.amountPaise > 0L && it.merchantName.isNotBlank() }
+            .forEach { template ->
+                val rangeStart = if (template.startDate.isBefore(today)) template.startDate else today
+                val projectedDates =
+                    PassbookManualRecurringScheduleEngine.projectUpcomingDatesInRange(
+                        template = template,
+                        processedKeys = processedOccurrenceKeys,
+                        rangeStart = rangeStart,
+                        rangeEnd = horizonEnd,
+                    )
+                projectedDates.forEach { dueDate ->
+                    grouped.getOrPut(dueDate) { mutableListOf() }.add(
+                        PassbookCalendarBillItem(
+                            id = "manual_recurring:${template.id}:$dueDate",
+                            source = PassbookCalendarBillSource.MANUAL_RECURRING,
+                            dueDate = dueDate,
+                            title = template.merchantName.trim(),
+                            amountPaise = template.amountPaise,
+                            currencyCode = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+                            accountLast4 = MANUAL_CASH_LAST4,
+                            manualTemplateId = template.id,
+                            direction = template.direction,
+                        ),
+                    )
+                }
             }
     }
 
@@ -333,6 +393,9 @@ object PassbookActivityCalendarCalculator {
         selectedCategoryKey: PassbookCategoryKey? = null,
         customCategoriesById: Map<String, PassbookCustomCategory> = emptyMap(),
         zoneId: ZoneId = INDIA_ZONE,
+        manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+        processedOccurrenceKeys: Set<String> = emptySet(),
+        referenceTimeMillis: Long = System.currentTimeMillis(),
     ): PassbookCalendarBaseIndex {
         val bucketsByDate =
             aggregateTransactionsByDate(
@@ -355,6 +418,9 @@ object PassbookActivityCalendarCalculator {
                 cardBillDueByAccountId = cardBillDueByAccountId,
                 selectedAccount = selectedAccount,
                 zoneId = zoneId,
+                manualRecurringTemplates = manualRecurringTemplates,
+                processedOccurrenceKeys = processedOccurrenceKeys,
+                referenceTimeMillis = referenceTimeMillis,
             )
         return PassbookCalendarBaseIndex(
             bucketsByDate = bucketsByDate,

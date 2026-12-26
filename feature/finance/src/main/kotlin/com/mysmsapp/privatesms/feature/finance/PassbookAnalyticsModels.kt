@@ -150,6 +150,7 @@ data class PassbookRecurringBillItem(
     val monthlyEquivalentPaise: Long = cadence.monthlyEquivalentPaise(amountPaise),
     val annualizedPaise: Long = cadence.annualizedPaise(amountPaise),
     val accountId: String = "",
+    val manualTemplateId: String? = null,
 ) {
     val isPaidOff: Boolean
         get() = remainingInstallments != null && remainingInstallments <= 0
@@ -747,6 +748,10 @@ object PassbookAnalyticsCalculator {
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         commitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
         cadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+        manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+        processedOccurrenceKeys: Set<String> = emptySet(),
+        referenceTimeMillis: Long = System.currentTimeMillis(),
+        customCategories: List<PassbookCustomCategory> = emptyList(),
     ): PassbookRecurringBillsSummary =
         PassbookRecurringCommitmentsEngine.computeSummary(
             summary = summary,
@@ -759,6 +764,10 @@ object PassbookAnalyticsCalculator {
             financialMonthStartDay = financialMonthStartDay,
             commitmentOverrides = commitmentOverrides,
             cadenceHistory = cadenceHistory,
+            manualRecurringTemplates = manualRecurringTemplates,
+            processedOccurrenceKeys = processedOccurrenceKeys,
+            referenceTimeMillis = referenceTimeMillis,
+            customCategories = customCategories,
         )
 
     @Suppress("LongParameterList")

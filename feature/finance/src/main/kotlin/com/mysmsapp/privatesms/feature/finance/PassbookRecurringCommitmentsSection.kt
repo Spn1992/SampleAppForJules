@@ -59,6 +59,7 @@ object PassbookRecurringCommitmentsTestTags {
     fun recurringBillEmiBadge(merchantKey: String): String = "passbook_recurring_emi_remaining_$merchantKey"
 }
 
+@Suppress("LongParameterList", "LongMethod")
 @Composable
 internal fun PassbookRecurringBillsCard(
     summary: PassbookRecurringBillsSummary,
@@ -67,6 +68,9 @@ internal fun PassbookRecurringBillsCard(
     selectedRecurringMerchantKey: String? = null,
     onSelectRecurringBill: ((PassbookRecurringBillItem) -> Unit)? = null,
     onManageRecurringCommitment: ((PassbookRecurringBillItem) -> Unit)? = null,
+    onAddManualRecurring: (() -> Unit)? = null,
+    manualIncomeTemplates: List<ManualRecurringTemplate> = emptyList(),
+    onManageManualTemplate: ((ManualRecurringTemplate) -> Unit)? = null,
     initiallyExpanded: Boolean = false,
 ) {
     var selectedKindFilter by remember { mutableStateOf<PassbookCommitmentKind?>(null) }
@@ -78,24 +82,20 @@ internal fun PassbookRecurringBillsCard(
         }
     val availableKinds = remember(allGroups) { allGroups.map { it.kind } }
     LaunchedEffect(availableKinds, selectedKindFilter) {
-        if (selectedKindFilter != null && selectedKindFilter !in availableKinds) {
-            selectedKindFilter = null
-        }
+        if (selectedKindFilter !in availableKinds) selectedKindFilter = null
     }
     val effectiveKindFilter = selectedKindFilter?.takeIf { it in availableKinds }
     val filteredItems =
         remember(summary.items, effectiveKindFilter) {
-            val targetKind = effectiveKindFilter
-            if (targetKind == null) summary.items else summary.items.filter { it.commitmentKind == targetKind }
+            if (effectiveKindFilter == null) {
+                summary.items
+            } else {
+                summary.items.filter { it.commitmentKind == effectiveKindFilter }
+            }
         }
     val previewLimit = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS
     val canExpand = filteredItems.size > previewLimit
-    val visibleItems =
-        if (isExpanded || !canExpand) {
-            filteredItems
-        } else {
-            filteredItems.take(previewLimit)
-        }
+    val visibleItems = filteredItems.take(if (isExpanded) filteredItems.size else previewLimit)
     val visibleGroups =
         remember(visibleItems) {
             PassbookRecurringCommitmentsEngine.groupItems(visibleItems)
@@ -114,12 +114,35 @@ internal fun PassbookRecurringBillsCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SectionHeader(
-                title = stringResource(R.string.passbook_insights_recurring_title),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (summary.isEmpty) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionHeader(
+                    title = stringResource(R.string.passbook_insights_recurring_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onAddManualRecurring != null) {
+                    val addCd = stringResource(R.string.passbook_manual_recurring_add_cd)
+                    TextButton(
+                        onClick = onAddManualRecurring,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookManualRecurringTestTags.ADD_BUTTON)
+                                .semantics { contentDescription = addCd },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_manual_recurring_add_action),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+            if (summary.isEmpty && manualIncomeTemplates.isEmpty()) {
                 Text(
                     text = stringResource(R.string.passbook_insights_recurring_empty),
                     style = MaterialTheme.typography.bodySmall,
@@ -127,45 +150,57 @@ internal fun PassbookRecurringBillsCard(
                     modifier = Modifier.testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_EMPTY),
                 )
             } else {
-                RecurringOutflowHeader(summary = summary, hideBalances = hideBalances)
-                if (allGroups.size > 1) {
-                    RecurringGroupFilterRow(
-                        groups = allGroups,
-                        selectedKind = effectiveKindFilter,
-                        onSelectKind = { selectedKindFilter = it },
-                    )
-                }
-                if (filteredItems.isEmpty()) {
-                    RecurringFilterEmptyState(
-                        onShowAll = { selectedKindFilter = null },
-                    )
-                } else {
-                    RecurringGroupedList(
-                        groups = visibleGroups,
-                        hideBalances = hideBalances,
-                        selectedRecurringMerchantKey = selectedRecurringMerchantKey,
-                        onSelectRecurringBill = onSelectRecurringBill,
-                        onManageRecurringCommitment = onManageRecurringCommitment,
-                    )
-                }
-                if (canExpand) {
-                    TextButton(
-                        onClick = { isExpanded = !isExpanded },
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_EXPAND_TOGGLE),
-                    ) {
-                        Text(
-                            text =
-                                if (isExpanded) {
-                                    stringResource(R.string.passbook_recurring_collapse)
-                                } else {
-                                    stringResource(R.string.passbook_recurring_expand_all, filteredItems.size)
-                                },
+                if (!summary.isEmpty) {
+                    RecurringOutflowHeader(summary = summary, hideBalances = hideBalances)
+                    if (allGroups.size > 1) {
+                        RecurringGroupFilterRow(
+                            groups = allGroups,
+                            selectedKind = effectiveKindFilter,
+                            onSelectKind = { selectedKindFilter = it },
                         )
                     }
+                    if (filteredItems.isEmpty()) {
+                        RecurringFilterEmptyState(
+                            onShowAll = { selectedKindFilter = null },
+                        )
+                    } else {
+                        RecurringGroupedList(
+                            groups = visibleGroups,
+                            hideBalances = hideBalances,
+                            selectedRecurringMerchantKey = selectedRecurringMerchantKey,
+                            onSelectRecurringBill = onSelectRecurringBill,
+                            onManageRecurringCommitment = onManageRecurringCommitment,
+                        )
+                    }
+                    if (canExpand) {
+                        TextButton(
+                            onClick = { isExpanded = !isExpanded },
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_EXPAND_TOGGLE),
+                        ) {
+                            Text(
+                                text =
+                                    if (isExpanded) {
+                                        stringResource(R.string.passbook_recurring_collapse)
+                                    } else {
+                                        stringResource(R.string.passbook_recurring_expand_all, filteredItems.size)
+                                    },
+                            )
+                        }
+                    }
+                }
+                if (manualIncomeTemplates.isNotEmpty()) {
+                    if (!summary.isEmpty) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    RecurringManualIncomeSection(
+                        incomeTemplates = manualIncomeTemplates,
+                        hideBalances = hideBalances,
+                        onManageTemplate = onManageManualTemplate,
+                    )
                 }
             }
         }
@@ -513,6 +548,13 @@ private fun RecurringCommitmentBadgesRow(
             backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             textColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (item.manualTemplateId != null) {
+            StateBadgePill(
+                text = stringResource(R.string.passbook_manual_recurring_badge),
+                backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
         item.priceChange?.let { change ->
             RecurringPriceChangePill(
                 merchantKey = item.merchantKey,

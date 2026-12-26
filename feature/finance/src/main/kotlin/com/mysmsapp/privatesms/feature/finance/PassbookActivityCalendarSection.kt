@@ -753,6 +753,8 @@ private fun CalendarBillStripRow(
                 stringResource(R.string.passbook_calendar_bill_source_autopay)
             PassbookCalendarBillSource.RECURRING_COMMITMENT ->
                 stringResource(R.string.passbook_calendar_bill_source_recurring)
+            PassbookCalendarBillSource.MANUAL_RECURRING ->
+                stringResource(R.string.passbook_calendar_bill_source_manual_recurring)
             PassbookCalendarBillSource.CARD_BILL_DUE ->
                 stringResource(R.string.passbook_calendar_bill_source_card_bill)
         }
