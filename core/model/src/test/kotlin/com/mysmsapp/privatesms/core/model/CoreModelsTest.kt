@@ -166,6 +166,29 @@ class CoreModelsTest {
     }
 
     @Test
+    fun `InboxThreadSummary failedMessageCount defaults to 0 and derives hasFailedMessage`() {
+        val cleanThread =
+            InboxThreadSummary(
+                threadKey = "thread:4",
+                threadId = 4L,
+                senderAddress = "+919876543210",
+                displayTitle = "Asha",
+                avatarInitials = "A",
+                snippet = "Last sent",
+                isMms = false,
+                timestampEpochMs = 1_764_900_000_000L,
+                formattedTimestamp = "10:07 AM",
+                unreadCount = 0,
+            )
+        assertEquals(0, cleanThread.failedMessageCount)
+        assertFalse(cleanThread.hasFailedMessage)
+
+        val failedThread = cleanThread.copy(failedMessageCount = 2)
+        assertEquals(2, failedThread.failedMessageCount)
+        assertTrue(failedThread.hasFailedMessage)
+    }
+
+    @Test
     fun `InboxSwipeAction supports OFF and PIN storage round-trips and role requirements`() {
         assertFalse(InboxSwipeAction.OFF.requiresDefaultSmsRole)
         assertFalse(InboxSwipeAction.PIN.requiresDefaultSmsRole)

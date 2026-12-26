@@ -108,9 +108,13 @@ data class InboxThreadSummary(
     val hasDraft: Boolean = !draftPreview.isNullOrBlank(),
     val latestMessageId: String? = null,
     val isLatestMessageOutbound: Boolean? = null,
+    val failedMessageCount: Int = 0,
 ) {
     val isUnread: Boolean
         get() = unreadCount > 0
+
+    val hasFailedMessage: Boolean
+        get() = failedMessageCount > 0
 
     fun matchesFilter(tab: InboxFilterTab): Boolean =
         when (tab) {

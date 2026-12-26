@@ -2585,7 +2585,26 @@ object DatabaseMigrations {
             }
         }
 
+    private fun hasNocaseSenderAddressColumn(db: SupportSQLiteDatabase): Boolean {
+        db
+            .query(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'inbox_thread_summaries'",
+            ).use { cursor ->
+                if (!cursor.moveToFirst() || cursor.isNull(0)) {
+                    return false
+                }
+                val createTableSql = cursor.getString(0)
+                return Regex(
+                    """`?sender_address`?\s+TEXT\s+NOT\s+NULL\s+COLLATE\s+NOCASE""",
+                    RegexOption.IGNORE_CASE,
+                ).containsMatchIn(createTableSql)
+            }
+    }
+
     private fun rebuildInboxThreadSummariesWithNocaseSender(db: SupportSQLiteDatabase) {
+        if (hasNocaseSenderAddressColumn(db)) {
+            return
+        }
         db.execSQL("DROP TABLE IF EXISTS `inbox_thread_summaries_new`")
         db.execSQL(
             """
@@ -3093,6 +3112,32 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v54 -> v55: Non-destructive additive migration adding `failed_message_count`
+     * (`INTEGER NOT NULL DEFAULT 0`) to `inbox_thread_summaries` so inbox rows surface
+     * failed outbound SMS and MMS delivery states immediately on cold start.
+     */
+    val MIGRATION_54_55: Migration =
+        object : Migration(54, 55) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`inbox_thread_summaries`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("failed_message_count" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `inbox_thread_summaries` " +
+                            "ADD COLUMN `failed_message_count` INTEGER NOT NULL DEFAULT 0",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3148,6 +3193,7 @@ object DatabaseMigrations {
             MIGRATION_51_52,
             MIGRATION_52_53,
             MIGRATION_53_54,
+            MIGRATION_54_55,
         )
 }
 
@@ -3197,7 +3243,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 54,
+    version = 55,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

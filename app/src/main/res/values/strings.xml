@@ -104,6 +104,14 @@
     <string name="inbox_badge_downloading">Downloading…</string>
     <string name="inbox_badge_retry_mms">Retry MMS</string>
     <string name="inbox_retry_mms_cd">Retry MMS download for %1$s</string>
+    <plurals name="inbox_badge_failed_send">
+        <item quantity="one">Not sent</item>
+        <item quantity="other">%1$d not sent</item>
+    </plurals>
+    <plurals name="inbox_failed_send_cd">
+        <item quantity="one">1 message failed to send. Open conversation to retry.</item>
+        <item quantity="other">%1$d messages failed to send. Open conversation to retry.</item>
+    </plurals>
 
     <!-- Inbox empty state -->
     <string name="inbox_empty_unread_title">No unread conversations in %1$s</string>
