@@ -134,6 +134,72 @@ class LiveConversationReadSignatureSuppressionTest {
             )
         }
 
+    @Test
+    fun `markBoundThreadAsUnread updates repository suppresses self-observer reload and blocks unlock re-read`() =
+        runTest(testDispatcher) {
+            val repo =
+                ReadObserverTrackingTelephonyRepo(
+                    initialRecords = listOf(sampleUnreadRecord(id = 1L, body = "Follow up later")),
+                    emitSelfChangeOnMarkRead = true,
+                    emitSelfChangeOnMarkUnread = true,
+                )
+            val vm = createViewModel(repo)
+
+            vm.bindConversation(senderAddress = "+919876543210", threadId = 42L, allowMarkAsRead = true)
+            advanceUntilIdle()
+            assertEquals(1, repo.markReadCount.get())
+            assertEquals(2, repo.readSignatureCount.get())
+            assertEquals(1, repo.pageLoadCount.get())
+
+            vm.uiState.value.actionBridge
+                ?.onMarkThreadAsUnread
+                ?.invoke()
+            advanceUntilIdle()
+
+            assertEquals(1, repo.markUnreadCount.get())
+            assertEquals(2, repo.readSignatureCount.get())
+            assertEquals(1, repo.pageLoadCount.get())
+
+            // Simulate Whole-App Lock unlock while exiting: must NOT re-mark as read
+            vm.markBoundThreadAsRead()
+            advanceUntilIdle()
+            assertEquals(1, repo.markReadCount.get())
+
+            // Re-opening the thread later resets the bind cache and marks read again
+            vm.bindConversation(senderAddress = "+919876543210", threadId = 42L, allowMarkAsRead = true)
+            advanceUntilIdle()
+            assertEquals(2, repo.markReadCount.get())
+        }
+
+    @Test
+    fun `markBoundThreadAsUnread handles outbound-only zero updates and resets guard on new thread bind`() =
+        runTest(testDispatcher) {
+            val repo =
+                ReadObserverTrackingTelephonyRepo(
+                    initialRecords = listOf(sampleUnreadRecord(id = 1L, body = "Outbound only")),
+                    emitSelfChangeOnMarkRead = false,
+                    emitSelfChangeOnMarkUnread = false,
+                    markUnreadReturnCount = 0,
+                )
+            val vm = createViewModel(repo)
+
+            vm.bindConversation(senderAddress = "+919876543210", threadId = 42L, allowMarkAsRead = true)
+            advanceUntilIdle()
+            assertEquals(1, repo.markReadCount.get())
+
+            vm.markBoundThreadAsUnread()
+            advanceUntilIdle()
+            assertEquals(1, repo.markUnreadCount.get())
+
+            vm.markBoundThreadAsRead()
+            advanceUntilIdle()
+            assertEquals(1, repo.markReadCount.get())
+
+            vm.bindConversation(senderAddress = "+919999999999", threadId = 99L, allowMarkAsRead = true)
+            advanceUntilIdle()
+            assertEquals(2, repo.markReadCount.get())
+        }
+
     private fun createViewModel(repo: TelephonyThreadRepository): LiveConversationViewModel {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val passbookRepo = OfflinePassbookRepository(db.passbookDao())
@@ -176,11 +242,14 @@ class LiveConversationReadSignatureSuppressionTest {
 private class ReadObserverTrackingTelephonyRepo(
     initialRecords: List<ThreadSmsRecord>,
     private val emitSelfChangeOnMarkRead: Boolean,
+    private val emitSelfChangeOnMarkUnread: Boolean = false,
+    private val markUnreadReturnCount: Int = 1,
 ) : TelephonyThreadRepository {
     val records = CopyOnWriteArrayList(initialRecords)
     val smsChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val readSignatureCount = AtomicInteger(0)
     val markReadCount = AtomicInteger(0)
+    val markUnreadCount = AtomicInteger(0)
     val pageLoadCount = AtomicInteger(0)
 
     override suspend fun resolveThreadId(address: String): Long = 42L
@@ -226,6 +295,17 @@ private class ReadObserverTrackingTelephonyRepo(
             smsChanges.tryEmit(Unit)
         }
         return 1
+    }
+
+    override suspend fun markThreadAsUnread(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): Int {
+        markUnreadCount.incrementAndGet()
+        if (emitSelfChangeOnMarkUnread) {
+            smsChanges.tryEmit(Unit)
+        }
+        return markUnreadReturnCount
     }
 
     override fun observeSmsChanges(): Flow<Unit> = smsChanges

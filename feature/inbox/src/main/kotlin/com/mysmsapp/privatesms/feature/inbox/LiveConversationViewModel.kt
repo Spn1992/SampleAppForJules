@@ -135,6 +135,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -528,6 +529,7 @@ class LiveConversationViewModel(
             },
             onResetQuickReplyTemplates = { onResetQuickReplyTemplatesToDefaults() },
             onSelectConversationSignatureOverride = { override -> setConversationSignatureOverride(override) },
+            onMarkThreadAsUnread = { markBoundThreadAsUnread() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -536,6 +538,7 @@ class LiveConversationViewModel(
     private var boundThreadId: Long = -1L
     private var rawThreadParticipantAddresses: List<String> = emptyList()
     private var allowMarkAsReadForBind: Boolean = true
+    private var markedUnreadForCurrentBind: Boolean = false
     private var initialBindCompleted: Boolean = false
     private var hasCapturedInitialUnread: Boolean = false
     private var initialFirstUnreadMessageId: String? = null
@@ -857,7 +860,7 @@ class LiveConversationViewModel(
                 deepLinkHighlightedMessageId = normalizedHighlight
                 _uiState.update { it.copy(highlightedMessageId = normalizedHighlight) }
             }
-            if (allowMarkAsRead && !allowMarkAsReadForBind) {
+            if (allowMarkAsRead && !allowMarkAsReadForBind && !markedUnreadForCurrentBind) {
                 markBoundThreadAsRead()
             }
             return
@@ -883,6 +886,7 @@ class LiveConversationViewModel(
     }
 
     fun markBoundThreadAsRead() {
+        if (markedUnreadForCurrentBind) return
         allowMarkAsReadForBind = true
         if (!initialBindCompleted) return
         val targetSender = boundSenderAddress.orEmpty()
@@ -891,6 +895,23 @@ class LiveConversationViewModel(
         val generation = bindGeneration.get()
         viewModelScope.launch {
             markThreadAsReadSuppressingSelfObserver(
+                normalized = targetSender,
+                resolvedThreadId = targetThreadId,
+                generation = generation,
+            )
+        }
+    }
+
+    fun markBoundThreadAsUnread() {
+        markedUnreadForCurrentBind = true
+        allowMarkAsReadForBind = false
+        flushPendingDelayedSendOnExit()
+        val targetSender = boundSenderAddress.orEmpty()
+        val targetThreadId = boundThreadId
+        if (targetThreadId <= 0L && targetSender.isBlank()) return
+        val generation = bindGeneration.get()
+        viewModelScope.launch {
+            markThreadAsUnreadSuppressingSelfObserver(
                 normalized = targetSender,
                 resolvedThreadId = targetThreadId,
                 generation = generation,
@@ -933,6 +954,7 @@ class LiveConversationViewModel(
         threadSearchMatchTimestampsById.clear()
         chronologicalMergeCallCountForTest = 0
         lastThreadSignature = null
+        markedUnreadForCurrentBind = false
         hasCapturedInitialUnread = false
         initialFirstUnreadMessageId = null
         initialUnreadMessageCount = 0
@@ -1058,7 +1080,7 @@ class LiveConversationViewModel(
 
         observePinnedMessage(resolvedThreadId, generation)
         initialBindCompleted = true
-        val shouldMarkReadNow = allowMarkAsReadForBind
+        val shouldMarkReadNow = allowMarkAsReadForBind && !markedUnreadForCurrentBind
         if (shouldMarkReadNow) {
             markReadMutationsInFlight.incrementAndGet()
             try {
@@ -1163,6 +1185,29 @@ class LiveConversationViewModel(
             val updatedCount =
                 withContext(ioDispatcher) {
                     telephonyThreadRepository.markThreadAsRead(
+                        threadId = resolvedThreadId,
+                        fallbackAddress = normalized,
+                    )
+                }
+            if (updatedCount > 0) {
+                yield()
+            }
+        } finally {
+            markReadMutationsInFlight.decrementAndGet()
+        }
+    }
+
+    private suspend fun markThreadAsUnreadSuppressingSelfObserver(
+        normalized: String,
+        resolvedThreadId: Long,
+        generation: Long,
+    ) {
+        if (bindGeneration.get() != generation) return
+        markReadMutationsInFlight.incrementAndGet()
+        try {
+            val updatedCount =
+                withContext(ioDispatcher + NonCancellable) {
+                    telephonyThreadRepository.markThreadAsUnread(
                         threadId = resolvedThreadId,
                         fallbackAddress = normalized,
                     )
