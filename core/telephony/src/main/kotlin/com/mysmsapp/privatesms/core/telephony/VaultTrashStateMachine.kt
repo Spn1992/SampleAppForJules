@@ -1273,29 +1273,123 @@ class VaultTrashStateMachine(
         targetState: MessageStorageState,
         deferred: DeferredCleanupBuffers,
     ) {
-        for (index in prepared.indices) {
-            val item = prepared[index]
-            val deletedOk =
-                try {
-                    when (item.originalMeta.protocol) {
-                        MessageProtocol.SMS -> providerGateway.deleteSms(item.providerId)
-                        MessageProtocol.MMS -> providerGateway.deleteMms(item.providerId)
-                    }
-                } catch (t: Throwable) {
-                    rollbackUnappliedHideItems(prepared.subList(index, prepared.size), targetState)
-                    throw VaultTrashTransitionException(
-                        "TelephonyProvider delete threw an error; rolled back SQLCipher state.",
-                        t,
-                    )
-                }
+        val protocolGroups = prepared.groupBy { it.originalMeta.protocol }.entries.toList()
+        for (groupIndex in protocolGroups.indices) {
+            val (protocol, group) = protocolGroups[groupIndex]
+            val unattempted = protocolGroups.subList(groupIndex + 1, protocolGroups.size).flatMap { it.value }
+            if (group.size == 1) {
+                deleteSingleProviderRow(
+                    protocol = protocol,
+                    item = group[0],
+                    unattempted = unattempted,
+                    targetState = targetState,
+                    deferred = deferred,
+                )
+            } else {
+                deleteBatchProviderRows(
+                    protocol = protocol,
+                    group = group,
+                    unattempted = unattempted,
+                    targetState = targetState,
+                    deferred = deferred,
+                )
+            }
+        }
+    }
 
-            if (!deletedOk) {
-                rollbackUnappliedHideItems(prepared.subList(index, prepared.size), targetState)
+    private suspend fun deleteSingleProviderRow(
+        protocol: MessageProtocol,
+        item: PreparedHideSnapshot,
+        unattempted: List<PreparedHideSnapshot>,
+        targetState: MessageStorageState,
+        deferred: DeferredCleanupBuffers,
+    ) {
+        val deletedOk =
+            try {
+                when (protocol) {
+                    MessageProtocol.SMS -> providerGateway.deleteSms(item.providerId)
+                    MessageProtocol.MMS -> providerGateway.deleteMms(item.providerId)
+                }
+            } catch (t: Throwable) {
+                rollbackUnappliedHideItems(listOf(item) + unattempted, targetState)
                 throw VaultTrashTransitionException(
-                    "TelephonyProvider refused to delete ${item.originalMeta.protocol} ${item.providerId}; rolled back SQLCipher state.",
+                    "TelephonyProvider delete threw an error; rolled back SQLCipher state.",
+                    t,
                 )
             }
 
+        if (!deletedOk) {
+            rollbackUnappliedHideItems(listOf(item) + unattempted, targetState)
+            throw VaultTrashTransitionException(
+                "TelephonyProvider refused to delete $protocol ${item.providerId}; rolled back SQLCipher state.",
+            )
+        }
+
+        recordDeferredHideCleanupHooks(listOf(item), targetState, deferred)
+    }
+
+    private suspend fun deleteBatchProviderRows(
+        protocol: MessageProtocol,
+        group: List<PreparedHideSnapshot>,
+        unattempted: List<PreparedHideSnapshot>,
+        targetState: MessageStorageState,
+        deferred: DeferredCleanupBuffers,
+    ) {
+        val providerIds = group.map { it.providerId }
+        var batchFailure: Throwable? = null
+        val deletedCount =
+            try {
+                when (protocol) {
+                    MessageProtocol.SMS -> providerGateway.deleteSmsBatch(providerIds)
+                    MessageProtocol.MMS -> providerGateway.deleteMmsBatch(providerIds)
+                }
+            } catch (t: Throwable) {
+                batchFailure = t
+                -1
+            }
+
+        if (batchFailure == null && deletedCount == group.size) {
+            recordDeferredHideCleanupHooks(group, targetState, deferred)
+            return
+        }
+
+        val survivingIds =
+            runCatching {
+                when (protocol) {
+                    MessageProtocol.SMS -> providerGateway.listSmsMetadataByIds(providerIds)
+                    MessageProtocol.MMS -> providerGateway.listMmsMetadataByIds(providerIds)
+                }.mapTo(HashSet()) { it.providerId }
+            }.getOrElse { queryError ->
+                rollbackUnappliedHideItems(group + unattempted, targetState)
+                throw VaultTrashTransitionException(
+                    "TelephonyProvider batch delete failed and surviving-row lookup threw an error; rolled back SQLCipher state.",
+                    batchFailure ?: queryError,
+                )
+            }
+
+        val (survivingItems, deletedItems) = group.partition { it.providerId in survivingIds }
+        recordDeferredHideCleanupHooks(deletedItems, targetState, deferred)
+        rollbackUnappliedHideItems(survivingItems + unattempted, targetState)
+        if (batchFailure != null) {
+            throw VaultTrashTransitionException(
+                "TelephonyProvider batch delete threw an error; rolled back unapplied SQLCipher state.",
+                batchFailure,
+            )
+        }
+        val survivingProviderIds = survivingItems.map { it.providerId }
+        throw VaultTrashTransitionException(
+            "TelephonyProvider batch delete removed $deletedCount/${group.size} $protocol rows " +
+                "(surviving=$survivingProviderIds); rolled back unapplied SQLCipher state.",
+        )
+    }
+
+    private suspend fun recordDeferredHideCleanupHooks(
+        items: List<PreparedHideSnapshot>,
+        targetState: MessageStorageState,
+        deferred: DeferredCleanupBuffers,
+    ) {
+        if (items.isEmpty()) return
+        for (item in items) {
             val passbookId = formatPassbookSmsId(item.originalMeta.protocol, item.providerId)
             deferred.passbookIds += passbookId
             deferred.offerSourceSmsIds += passbookId
@@ -1303,13 +1397,13 @@ class VaultTrashStateMachine(
             if (item.originalMeta.protocol == MessageProtocol.SMS && item.providerId > 0L) {
                 deferred.reminderSmsIds += item.providerId
             }
-            if (targetState == MessageStorageState.VAULT_OWNED) {
-                recordOrDispatchScheduledMessageCleanup(
-                    metas = listOf(item.originalMeta),
-                    deferredVaultedThreadIds = deferred.vaultedThreadIds,
-                    deferredVaultedAddresses = deferred.vaultedAddresses,
-                )
-            }
+        }
+        if (targetState == MessageStorageState.VAULT_OWNED) {
+            recordOrDispatchScheduledMessageCleanup(
+                metas = items.map { it.originalMeta },
+                deferredVaultedThreadIds = deferred.vaultedThreadIds,
+                deferredVaultedAddresses = deferred.vaultedAddresses,
+            )
         }
     }
 

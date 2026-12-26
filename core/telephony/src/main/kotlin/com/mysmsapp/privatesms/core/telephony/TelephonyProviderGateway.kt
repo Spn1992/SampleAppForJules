@@ -205,6 +205,10 @@ interface TelephonyProviderGateway {
 
     fun deleteMms(providerPduId: Long): Boolean
 
+    fun deleteSmsBatch(providerSmsIds: Collection<Long>): Int = providerSmsIds.distinct().count { deleteSms(it) }
+
+    fun deleteMmsBatch(providerPduIds: Collection<Long>): Int = providerPduIds.distinct().count { deleteMms(it) }
+
     fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage
 
     fun insertMms(
@@ -491,6 +495,12 @@ class AndroidTelephonyProviderGateway(
         val uri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, providerPduId)
         return resolver.delete(uri, null, null) > 0
     }
+
+    override fun deleteSmsBatch(providerSmsIds: Collection<Long>): Int =
+        deleteProviderRowsByIdsBatch(resolver, Telephony.Sms.CONTENT_URI, Telephony.Sms._ID, providerSmsIds)
+
+    override fun deleteMmsBatch(providerPduIds: Collection<Long>): Int =
+        deleteProviderRowsByIdsBatch(resolver, Telephony.Mms.CONTENT_URI, Telephony.Mms._ID, providerPduIds)
 
     override fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage {
         val resolvedThreadId =
@@ -1297,4 +1307,22 @@ private object ProviderMetadataQueries {
             subId = getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
             isOutbound = getIntOrNull(Telephony.Mms.MESSAGE_BOX)?.let { ContentResolverTelephonyInboxThreadLoader.isOutboundMmsBox(it) },
         )
+}
+
+private fun deleteProviderRowsByIdsBatch(
+    resolver: ContentResolver,
+    uri: Uri,
+    idColumn: String,
+    providerIds: Collection<Long>,
+): Int {
+    val distinctIds = providerIds.distinct()
+    if (distinctIds.isEmpty()) return 0
+    var totalDeleted = 0
+    for (chunk in distinctIds.chunked(AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE)) {
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "$idColumn IN ($placeholders)"
+        val selectionArgs = Array(chunk.size) { index -> chunk[index].toString() }
+        totalDeleted += resolver.delete(uri, selection, selectionArgs)
+    }
+    return totalDeleted
 }

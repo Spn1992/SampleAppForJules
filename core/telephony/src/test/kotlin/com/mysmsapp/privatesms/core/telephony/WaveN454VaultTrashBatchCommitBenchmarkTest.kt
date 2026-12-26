@@ -231,6 +231,15 @@ class WaveN454VaultTrashBatchCommitBenchmarkTest {
                 object : TelephonyProviderGateway by provider {
                     override fun deleteSms(providerSmsId: Long): Boolean =
                         if (providerSmsId == sms2) false else provider.deleteSms(providerSmsId)
+
+                    override fun deleteSmsBatch(providerSmsIds: Collection<Long>): Int {
+                        var deleted = 0
+                        for (id in providerSmsIds) {
+                            if (id == sms2) break
+                            if (provider.deleteSms(id)) deleted += 1
+                        }
+                        return deleted
+                    }
                 }
             val cleanedPassbookIds = mutableListOf<String>()
             val partialMachine =
