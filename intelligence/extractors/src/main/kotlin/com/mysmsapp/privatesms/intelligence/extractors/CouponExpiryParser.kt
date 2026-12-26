@@ -12,9 +12,13 @@ internal object CouponExpiryParser {
     private val END_OF_DAY_TIME: LocalTime = LocalTime.of(23, 59, 59)
 
     private val TONIGHT_OR_TODAY_REGEX =
-        Regex("""\b(?:valid\s+(?:till|until|for)\s+)?(?:tonight|today(?:\s+only)?|midnight\s+tonight|ends?\s+(?:tonight|today))\b""")
+        Regex(
+            """\b(?:(?:valid\s+(?:till|until|for)|expires?(?:\s+(?:by|on))?|ends?(?:\s+(?:by|on))?|till|until)\s+(?:tonight|today)(?:\s+only)?|(?:today|tonight)\s+only|midnight\s+tonight)\b""",
+        )
     private val TOMORROW_REGEX =
-        Regex("""\b(?:valid\s+(?:till|until)\s+|expires?\s+|ends?\s+)?tomorrow\b""")
+        Regex(
+            """\b(?:(?:valid\s+(?:till|until|for)|expires?(?:\s+(?:by|on))?|ends?(?:\s+(?:by|on))?|till|until)\s+tomorrow(?:\s+only)?|tomorrow\s+only)\b""",
+        )
     private val VALID_FOR_DAYS_REGEX =
         Regex("""\b(?:valid|expires?)\s+(?:for|in)\s+(?:next\s+)?(\d{1,2})\s+days?\b""")
     private val EXPIRY_CUE_REGEX =
@@ -36,8 +40,8 @@ internal object CouponExpiryParser {
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): Long? {
         val resolved =
-            parseRelativeExpiryDate(lower, anchorEpochMillis, zoneId)
-                ?: parseAnchoredExplicitDate(body, anchorEpochMillis, zoneId)
+            parseAnchoredExplicitDate(body, anchorEpochMillis, zoneId)
+                ?: parseRelativeExpiryDate(lower, anchorEpochMillis, zoneId)
                 ?: return null
         return resolved.date
             .atTime(END_OF_DAY_TIME)
@@ -51,6 +55,14 @@ internal object CouponExpiryParser {
         anchorEpochMillis: Long,
         defaultZoneId: ZoneId,
     ): ResolvedExpiry? {
+        VALID_FOR_DAYS_REGEX.find(lower)?.let { match ->
+            val days = match.groupValues[1].toLongOrNull()
+            if (days != null && days in 1L..MAX_RELATIVE_DAYS) {
+                val resolvedZone = SmsDateParser.parseAdjacentZoneId(lower, match.range.last + 1) ?: defaultZoneId
+                val anchorDate = Instant.ofEpochMilli(anchorEpochMillis).atZone(resolvedZone).toLocalDate()
+                return ResolvedExpiry(date = anchorDate.plusDays(days), zoneId = resolvedZone)
+            }
+        }
         TONIGHT_OR_TODAY_REGEX.find(lower)?.let { match ->
             val resolvedZone = SmsDateParser.parseAdjacentZoneId(lower, match.range.last + 1) ?: defaultZoneId
             val anchorDate = Instant.ofEpochMilli(anchorEpochMillis).atZone(resolvedZone).toLocalDate()
@@ -61,14 +73,6 @@ internal object CouponExpiryParser {
             val anchorDate = Instant.ofEpochMilli(anchorEpochMillis).atZone(resolvedZone).toLocalDate()
             return ResolvedExpiry(date = anchorDate.plusDays(1), zoneId = resolvedZone)
         }
-        VALID_FOR_DAYS_REGEX.find(lower)?.let { match ->
-            val days = match.groupValues[1].toLongOrNull()
-            if (days != null && days in 1L..MAX_RELATIVE_DAYS) {
-                val resolvedZone = SmsDateParser.parseAdjacentZoneId(lower, match.range.last + 1) ?: defaultZoneId
-                val anchorDate = Instant.ofEpochMilli(anchorEpochMillis).atZone(resolvedZone).toLocalDate()
-                return ResolvedExpiry(date = anchorDate.plusDays(days), zoneId = resolvedZone)
-            }
-        }
         return null
     }
 
@@ -77,8 +81,7 @@ internal object CouponExpiryParser {
         anchorEpochMillis: Long,
         defaultZoneId: ZoneId,
     ): ResolvedExpiry? {
-        val cueMatch = EXPIRY_CUE_REGEX.find(body)
-        if (cueMatch != null) {
+        for (cueMatch in EXPIRY_CUE_REGEX.findAll(body)) {
             val start = cueMatch.range.first
             val end = (cueMatch.range.last + EXPIRY_WINDOW_CHARS).coerceAtMost(body.length)
             parseExplicitDate(body.substring(start, end), anchorEpochMillis, defaultZoneId)?.let { return it }

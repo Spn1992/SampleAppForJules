@@ -1,4 +1,4 @@
-@file:Suppress("TooManyFunctions")
+@file:Suppress("TooManyFunctions", "LargeClass")
 
 package com.mysmsapp.privatesms.intelligence.extractors
 
@@ -569,5 +569,195 @@ class DeterministicCouponExtractorTest {
             "Expected < 1.0 ms per unrecognized message, got $perMessageMillis ms",
             perMessageMillis < 1.0,
         )
+    }
+
+    @Test
+    fun `prioritizes explicit expiry date over promotional CTAs and relative words`() {
+        val cases =
+            listOf(
+                "Order today! Get Flat Rs.150 off on Swiggy. Use code SAVE150. Valid till 31 Dec 2026." to
+                    LocalDate.of(2026, 12, 31),
+                "Sale starts tomorrow! Get 20% off on Myntra with code MYN20. Expires 25/12/2026." to
+                    LocalDate.of(2026, 12, 25),
+                "Craving dinner tonight? Extra ₹250 off with code AJIO250. Valid until 28 Dec 2026." to
+                    LocalDate.of(2026, 12, 28),
+                "Today only bonus! Flat Rs.100 off with code DEAL100. Offer valid until 30 Dec 2026." to
+                    LocalDate.of(2026, 12, 30),
+            )
+
+        cases.forEachIndexed { idx, (body, expectedDate) ->
+            val extracted =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:explicit-over-cta-$idx",
+                        sender = "VM-SWIGGY-P",
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull("Expected coupon for '$body'", extracted)
+            assertNotNull("Expected expiry for '$body'", extracted!!.expiryEpochMillis)
+            val actualDate = Instant.ofEpochMilli(extracted.expiryEpochMillis!!).atZone(istZone).toLocalDate()
+            assertEquals("Expiry mismatch for '$body'", expectedDate, actualDate)
+        }
+    }
+
+    @Test
+    fun `prioritizes multi-day duration over promotional CTAs and same-day relative phrases`() {
+        val cases =
+            listOf(
+                "Shop today and enjoy 15% cashback with code BB150. Valid for 7 days." to
+                    LocalDate.of(2026, 12, 23),
+                "Order tomorrow for Flat Rs.100 off with code ZOM100. Expires in 5 days." to
+                    LocalDate.of(2026, 12, 21),
+                "Today only launch perk! Flat Rs.150 off with code PERK150. Valid for 10 days." to
+                    LocalDate.of(2026, 12, 26),
+            )
+
+        cases.forEachIndexed { idx, (body, expectedDate) ->
+            val extracted =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:duration-over-cta-$idx",
+                        sender = "VM-BIGBSK-P",
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull("Expected coupon for '$body'", extracted)
+            assertNotNull("Expected expiry for '$body'", extracted!!.expiryEpochMillis)
+            val actualDate = Instant.ofEpochMilli(extracted.expiryEpochMillis!!).atZone(istZone).toLocalDate()
+            assertEquals("Expiry mismatch for '$body'", expectedDate, actualDate)
+        }
+    }
+
+    @Test
+    fun `returns null expiry for bare marketing words without expiry cues`() {
+        val bodies =
+            listOf(
+                "Order today! Flat Rs.150 off on Swiggy. Use code SAVE150.",
+                "Craving dinner tonight? Get 20% off on Zomato with code ZOM20.",
+                "Sale starts tomorrow! Extra ₹200 off on Ajio with code AJIO200.",
+            )
+
+        bodies.forEachIndexed { idx, body ->
+            val extracted =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:bare-word-$idx",
+                        sender = "VM-SWIGGY-P",
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull("Expected coupon for '$body'", extracted)
+            assertNull("Expected null expiry for '$body'", extracted!!.expiryEpochMillis)
+        }
+    }
+
+    @Test
+    fun `scans all expiry cues when earlier cue has no explicit date in its window`() {
+        val cases =
+            listOf(
+                "Festival launched on 10 Dec 2026! Shop until you drop with code FEST200. Offer valid till 25 Dec 2026." to
+                    LocalDate.of(2026, 12, 25),
+                "Don't wait till the rush begins! Order today with code RUSH150 and Flat Rs.150 off. Expires 29/12/2026." to
+                    LocalDate.of(2026, 12, 29),
+            )
+
+        cases.forEachIndexed { idx, (body, expectedDate) ->
+            val extracted =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:multi-cue-$idx",
+                        sender = "VM-MYNTRA-P",
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull("Expected coupon for '$body'", extracted)
+            assertNotNull("Expected expiry for '$body'", extracted!!.expiryEpochMillis)
+            val actualDate = Instant.ofEpochMilli(extracted.expiryEpochMillis!!).atZone(istZone).toLocalDate()
+            assertEquals("Expiry mismatch for '$body'", expectedDate, actualDate)
+        }
+    }
+
+    @Test
+    fun `preserves cued relative expiry phrases`() {
+        val cuedCases =
+            listOf(
+                "Flat Rs.100 off with code CUE100. Valid till today!" to LocalDate.of(2026, 12, 16),
+                "Flat Rs.100 off with code CUE101. Valid till tonight!" to LocalDate.of(2026, 12, 16),
+                "Flat Rs.100 off with code CUE102. Today only!" to LocalDate.of(2026, 12, 16),
+                "Flat Rs.100 off with code CUE103. Offer ends at midnight tonight." to LocalDate.of(2026, 12, 16),
+                "Flat Rs.100 off with code CUE104. Deal ends tonight!" to LocalDate.of(2026, 12, 16),
+                "Flat Rs.100 off with code CUE105. Expires tomorrow!" to LocalDate.of(2026, 12, 17),
+                "Flat Rs.100 off with code CUE106. Tomorrow only!" to LocalDate.of(2026, 12, 17),
+            )
+
+        cuedCases.forEachIndexed { idx, (body, expectedDate) ->
+            val extracted =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:cued-rel-$idx",
+                        sender = "VM-SWIGGY-P",
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull("Expected coupon for '$body'", extracted)
+            assertNotNull("Expected expiry for '$body'", extracted!!.expiryEpochMillis)
+            val actualDate = Instant.ofEpochMilli(extracted.expiryEpochMillis!!).atZone(istZone).toLocalDate()
+            assertEquals("Expiry mismatch for '$body'", expectedDate, actualDate)
+        }
+    }
+
+    @Test
+    fun `preserves explicit timezone tokens after cued relative expiries`() {
+        val losAngeles = ZoneId.of("America/Los_Angeles")
+        val relativeUtc =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:cued-rel-tz-utc",
+                    sender = "VM-SWIGGY-P",
+                    body = "Flat Rs.100 off with code TZ100. Expires tomorrow UTC.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = losAngeles,
+                ),
+            )
+        assertNotNull(relativeUtc)
+        val expectedUtcExpiry =
+            LocalDate
+                .of(2026, 12, 17)
+                .atTime(LocalTime.of(23, 59, 59))
+                .atZone(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        assertEquals(expectedUtcExpiry, relativeUtc!!.expiryEpochMillis)
+
+        val relativeIst =
+            extractor.extract(
+                CouponExtractionInput(
+                    smsId = "sms:cued-rel-tz-ist",
+                    sender = "VM-SWIGGY-P",
+                    body = "Flat Rs.100 off with code TZ200. Valid till tonight only IST.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = losAngeles,
+                ),
+            )
+        assertNotNull(relativeIst)
+        val expectedIstExpiry =
+            LocalDate
+                .of(2026, 12, 16)
+                .atTime(LocalTime.of(23, 59, 59))
+                .atZone(istZone)
+                .toInstant()
+                .toEpochMilli()
+        assertEquals(expectedIstExpiry, relativeIst!!.expiryEpochMillis)
     }
 }
