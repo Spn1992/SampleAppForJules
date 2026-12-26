@@ -5,6 +5,7 @@ import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.telephony.SmsEncoding
@@ -21,6 +22,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -276,6 +279,114 @@ fun <T> refreshExactAlarmCapabilityIntoState(
             }
         }
     }
+
+/**
+ * Reusable ViewModel delegate that observes and mutates custom quick reply templates in [uiState],
+ * persisting changes via [store] on [ioDispatcher] or falling back to in-memory validation when
+ * [store] is `null`.
+ */
+@Suppress("LongParameterList")
+class QuickReplyTemplatesController<T>(
+    private val scope: CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher,
+    private val store: CustomQuickRepliesStore?,
+    private val uiState: MutableStateFlow<T>,
+    private val readTemplates: (T) -> List<String>,
+    private val withTemplates: (T, List<String>) -> T,
+    private val canMutate: (T) -> Boolean = { true },
+) {
+    fun observe() {
+        val activeStore = store ?: return
+        scope.launch {
+            activeStore
+                .observeTemplates()
+                .flowOn(ioDispatcher)
+                .catch { emit(QuickReplyDefaults.DEFAULT_TEMPLATES) }
+                .collect { templates ->
+                    uiState.update { current ->
+                        if (readTemplates(current) == templates) {
+                            current
+                        } else {
+                            withTemplates(current, templates)
+                        }
+                    }
+                }
+        }
+    }
+
+    fun addTemplate(rawText: String) {
+        if (!canMutate(uiState.value)) return
+        scope.launch {
+            val result =
+                store?.let { activeStore ->
+                    withContext(ioDispatcher) { activeStore.addTemplate(rawText) }
+                } ?: CustomQuickRepliesStore.validateAndAdd(readTemplates(uiState.value), rawText)
+            if (result.isSuccess) {
+                uiState.update { withTemplates(it, result.templates) }
+            }
+        }
+    }
+
+    fun editTemplate(
+        index: Int,
+        newText: String,
+    ) {
+        if (!canMutate(uiState.value)) return
+        scope.launch {
+            val result =
+                store?.let { activeStore ->
+                    withContext(ioDispatcher) { activeStore.updateTemplate(index = index, rawText = newText) }
+                } ?: CustomQuickRepliesStore.validateAndUpdate(readTemplates(uiState.value), index, newText)
+            if (result.isSuccess) {
+                uiState.update { withTemplates(it, result.templates) }
+            }
+        }
+    }
+
+    fun deleteTemplate(index: Int) {
+        if (!canMutate(uiState.value)) return
+        scope.launch {
+            val updated =
+                store?.let { activeStore ->
+                    withContext(ioDispatcher) { activeStore.deleteTemplate(index) }
+                } ?: readTemplates(uiState.value).filterIndexed { i, _ -> i != index }
+            uiState.update { withTemplates(it, updated) }
+        }
+    }
+
+    fun reorderTemplate(
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
+        if (!canMutate(uiState.value)) return
+        scope.launch {
+            val result =
+                store?.let { activeStore ->
+                    withContext(ioDispatcher) {
+                        activeStore.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
+                    }
+                } ?: CustomQuickRepliesStore.validateAndReorder(
+                    readTemplates(uiState.value),
+                    fromIndex,
+                    toIndex,
+                )
+            if (result.isSuccess) {
+                uiState.update { withTemplates(it, result.templates) }
+            }
+        }
+    }
+
+    fun resetToDefaults() {
+        if (!canMutate(uiState.value)) return
+        scope.launch {
+            val defaults =
+                store?.let { activeStore ->
+                    withContext(ioDispatcher) { activeStore.resetToDefaults() }
+                } ?: QuickReplyDefaults.DEFAULT_TEMPLATES
+            uiState.update { withTemplates(it, defaults) }
+        }
+    }
+}
 
 /**
  * Result of strictly loading all pending MMS attachments before dispatch.

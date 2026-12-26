@@ -905,6 +905,16 @@ class ComposeViewModel(
     private val overriddenPerSimSignatureIds: MutableSet<Int> = ConcurrentHashMap.newKeySet<Int>()
     private var hasUserToggledSimpleCharacters: Boolean = false
     private var hasManualMultiRecipientSendModeOverride: Boolean = false
+    private val quickReplyTemplatesController =
+        QuickReplyTemplatesController(
+            scope = viewModelScope,
+            ioDispatcher = ioDispatcher,
+            store = effectiveCustomQuickRepliesStore,
+            uiState = _uiState,
+            readTemplates = { it.quickReplyTemplates },
+            withTemplates = { state, templates -> state.copy(quickReplyTemplates = templates) },
+            canMutate = { !it.isSendCountdownActive },
+        )
 
     init {
         refreshRoleState()
@@ -983,24 +993,7 @@ class ComposeViewModel(
         }
     }
 
-    private fun observeCustomQuickReplies() {
-        val store = effectiveCustomQuickRepliesStore ?: return
-        viewModelScope.launch {
-            store
-                .observeTemplates()
-                .flowOn(ioDispatcher)
-                .catch { emit(QuickReplyDefaults.DEFAULT_TEMPLATES) }
-                .collect { templates ->
-                    _uiState.update { current ->
-                        if (current.quickReplyTemplates == templates) {
-                            current
-                        } else {
-                            current.copy(quickReplyTemplates = templates)
-                        }
-                    }
-                }
-        }
-    }
+    private fun observeCustomQuickReplies() = quickReplyTemplatesController.observe()
 
     private fun observeOutgoingSendModePreferences() {
         viewModelScope.launch {
@@ -1622,78 +1615,21 @@ class ComposeViewModel(
         onBodyChanged(nextBody)
     }
 
-    fun onAddQuickReplyTemplate(rawText: String) {
-        if (_uiState.value.isSendCountdownActive) return
-        viewModelScope.launch {
-            val result =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) { store.addTemplate(rawText) }
-                } ?: CustomQuickRepliesStore.validateAndAdd(_uiState.value.quickReplyTemplates, rawText)
-            if (result.isSuccess) {
-                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
-            }
-        }
-    }
+    fun onAddQuickReplyTemplate(rawText: String) = quickReplyTemplatesController.addTemplate(rawText)
 
     fun onEditQuickReplyTemplate(
         index: Int,
         newText: String,
-    ) {
-        if (_uiState.value.isSendCountdownActive) return
-        viewModelScope.launch {
-            val result =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) { store.updateTemplate(index = index, rawText = newText) }
-                } ?: CustomQuickRepliesStore.validateAndUpdate(_uiState.value.quickReplyTemplates, index, newText)
-            if (result.isSuccess) {
-                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
-            }
-        }
-    }
+    ) = quickReplyTemplatesController.editTemplate(index = index, newText = newText)
 
-    fun onDeleteQuickReplyTemplate(index: Int) {
-        if (_uiState.value.isSendCountdownActive) return
-        viewModelScope.launch {
-            val updated =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) { store.deleteTemplate(index) }
-                } ?: _uiState.value.quickReplyTemplates.filterIndexed { i, _ -> i != index }
-            _uiState.update { it.copy(quickReplyTemplates = updated) }
-        }
-    }
+    fun onDeleteQuickReplyTemplate(index: Int) = quickReplyTemplatesController.deleteTemplate(index)
 
     fun onReorderQuickReplyTemplate(
         fromIndex: Int,
         toIndex: Int,
-    ) {
-        if (_uiState.value.isSendCountdownActive) return
-        viewModelScope.launch {
-            val result =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) {
-                        store.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
-                    }
-                } ?: CustomQuickRepliesStore.validateAndReorder(
-                    _uiState.value.quickReplyTemplates,
-                    fromIndex,
-                    toIndex,
-                )
-            if (result.isSuccess) {
-                _uiState.update { it.copy(quickReplyTemplates = result.templates) }
-            }
-        }
-    }
+    ) = quickReplyTemplatesController.reorderTemplate(fromIndex = fromIndex, toIndex = toIndex)
 
-    fun onResetQuickReplyTemplatesToDefaults() {
-        if (_uiState.value.isSendCountdownActive) return
-        viewModelScope.launch {
-            val defaults =
-                effectiveCustomQuickRepliesStore?.let { store ->
-                    withContext(ioDispatcher) { store.resetToDefaults() }
-                } ?: QuickReplyDefaults.DEFAULT_TEMPLATES
-            _uiState.update { it.copy(quickReplyTemplates = defaults) }
-        }
-    }
+    fun onResetQuickReplyTemplatesToDefaults() = quickReplyTemplatesController.resetToDefaults()
 
     fun onVoiceTypingTextRecognized(spokenText: String) {
         if (_uiState.value.isSendCountdownActive) return
