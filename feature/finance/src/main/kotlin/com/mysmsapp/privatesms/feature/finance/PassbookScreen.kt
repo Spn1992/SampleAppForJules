@@ -84,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -294,7 +295,7 @@ fun PassbookScreen(
     var localSelectedTransactionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var localSelectionModeActive by rememberSaveable { mutableStateOf(false) }
     var localBulkFeedback by remember { mutableStateOf<PassbookBulkActionFeedback?>(null) }
-    var localBulkFeedbackSeq by remember { mutableStateOf(0L) }
+    var localBulkFeedbackSeq by remember { mutableLongStateOf(0L) }
     var localFilteredDismissedBudgetAlerts by remember {
         mutableStateOf<Set<FilteredBudgetAlertDismissalKey>>(emptySet())
     }
