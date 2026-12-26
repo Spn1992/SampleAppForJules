@@ -584,7 +584,6 @@ internal fun PrivateVaultMessageReaderSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -640,48 +639,91 @@ internal fun PrivateVaultMessageReaderSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            if (isLoading) {
-                AccessibleStatusBanner(
-                    message = stringResource(R.string.private_vault_reader_loading),
-                    severity = AccessibleStatusBannerSeverity.Progress,
-                    modifier = Modifier.testTag("vault_reader_loading"),
-                )
-            } else {
-                SensitiveSelectionContainer(
-                    isSensitive = true,
-                    autoClearDelaySeconds = VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                    clipLabel = copyClipLabel,
-                    onCopyText = onCopyText,
-                    onSensitiveCopy = { result ->
-                        onUserInteraction()
-                        updateCopyFeedback(result)
-                    },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("vault_reader_selection_container"),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .testTag("vault_reader_scroll_content"),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (isLoading) {
+                    AccessibleStatusBanner(
+                        message = stringResource(R.string.private_vault_reader_loading),
+                        severity = AccessibleStatusBannerSeverity.Progress,
+                        modifier = Modifier.testTag("vault_reader_loading"),
+                    )
+                } else {
+                    SensitiveSelectionContainer(
+                        isSensitive = true,
+                        autoClearDelaySeconds = VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                        clipLabel = copyClipLabel,
+                        onCopyText = onCopyText,
+                        onSensitiveCopy = { result ->
+                            onUserInteraction()
+                            updateCopyFeedback(result)
+                        },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_reader_selection_container"),
                     ) {
-                        if (subject != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (subject != null) {
+                                Text(
+                                    text = stringResource(R.string.private_vault_reader_subject_format, subject),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("vault_reader_subject"),
+                                )
+                            }
                             Text(
-                                text = stringResource(R.string.private_vault_reader_subject_format, subject),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                text = body ?: stringResource(R.string.private_vault_reader_no_text),
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("vault_reader_subject"),
+                                modifier = Modifier.testTag("vault_reader_body"),
                             )
                         }
-                        Text(
-                            text = body ?: stringResource(R.string.private_vault_reader_no_text),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("vault_reader_body"),
+                    }
+
+                    val attachments = content?.attachments.orEmpty()
+                    if (attachments.isNotEmpty()) {
+                        PrivateVaultReaderAttachmentsSection(
+                            attachments = attachments,
+                            onUserInteraction = onUserInteraction,
+                            onOpenPhotoPreview = onOpenPhotoPreview,
                         )
                     }
                 }
 
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.private_vault_reader_secure_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .testTag("vault_reader_footer"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 copyFeedback?.let { (message, severity) ->
                     AccessibleStatusBanner(
                         message = message,
@@ -690,70 +732,48 @@ internal fun PrivateVaultMessageReaderSheet(
                     )
                 }
 
-                val attachments = content?.attachments.orEmpty()
-                if (attachments.isNotEmpty()) {
-                    PrivateVaultReaderAttachmentsSection(
-                        attachments = attachments,
-                        onUserInteraction = onUserInteraction,
-                        onOpenPhotoPreview = onOpenPhotoPreview,
-                    )
-                }
-            }
-
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = stringResource(R.string.private_vault_reader_secure_notice),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { copySensitiveText(copyableText) },
-                    enabled = !isLoading && copyableText.isNotBlank(),
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("vault_reader_copy_btn"),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(R.string.private_vault_reader_copy_cta))
-                }
-                Button(
-                    onClick = onUnvault,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("vault_reader_unvault_btn"),
-                ) {
-                    Text(text = stringResource(R.string.vault_detail_unvault_cta))
-                }
-                OutlinedButton(
-                    onClick = onMoveToTrash,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("vault_reader_trash_btn"),
-                ) {
-                    Text(text = stringResource(R.string.vault_detail_trash_cta))
+                    OutlinedButton(
+                        onClick = { copySensitiveText(copyableText) },
+                        enabled = !isLoading && copyableText.isNotBlank(),
+                        shape = CircleShape,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vault_reader_copy_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.private_vault_reader_copy_cta))
+                    }
+                    Button(
+                        onClick = onUnvault,
+                        shape = CircleShape,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vault_reader_unvault_btn"),
+                    ) {
+                        Text(text = stringResource(R.string.vault_detail_unvault_cta))
+                    }
+                    OutlinedButton(
+                        onClick = onMoveToTrash,
+                        shape = CircleShape,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vault_reader_trash_btn"),
+                    ) {
+                        Text(text = stringResource(R.string.vault_detail_trash_cta))
+                    }
                 }
             }
         }
