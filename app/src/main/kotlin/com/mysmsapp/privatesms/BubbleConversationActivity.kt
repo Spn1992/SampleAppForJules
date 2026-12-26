@@ -262,9 +262,16 @@ class BubbleConversationActivity : FragmentActivity() {
             onHandoffForward = { body, attachmentUris ->
                 launchBubbleHandoffOrReport(BubbleMainActivityHandoff.createForwardIntent(this, body, attachmentUris), onShowError)
             },
-            onHandoffBlocking = { sender, reportBody, openReport ->
+            onHandoffBlocking = { sender, reportBody, openReport, incidentTimestampEpochMillis, subscriptionId ->
                 launchBubbleHandoffOrReport(
-                    BubbleMainActivityHandoff.createBlockingIntent(this, sender, reportBody, openReport),
+                    BubbleMainActivityHandoff.createBlockingIntent(
+                        context = this,
+                        sender = sender,
+                        reportBody = reportBody,
+                        openReport = openReport,
+                        incidentTimestampEpochMillis = incidentTimestampEpochMillis,
+                        subscriptionId = subscriptionId,
+                    ),
                     onShowError,
                 )
             },
@@ -398,7 +405,13 @@ internal data class BubbleConversationHostActions(
     val isVaultPinConfigured: () -> Boolean,
     val onHandoffVaultPinSetup: () -> Unit,
     val onHandoffForward: (body: String, attachmentUris: List<String>) -> Unit,
-    val onHandoffBlocking: (sender: String, reportBody: String?, openReport: Boolean) -> Unit,
+    val onHandoffBlocking: (
+        sender: String,
+        reportBody: String?,
+        openReport: Boolean,
+        incidentTimestampEpochMillis: Long?,
+        subscriptionId: Int,
+    ) -> Unit,
     val onHandoffScheduler: () -> Unit,
     val onHandoffMessageParticipant: suspend (participantAddress: String) -> Unit,
     val onOpenSystemNotificationSettings: () -> Unit,

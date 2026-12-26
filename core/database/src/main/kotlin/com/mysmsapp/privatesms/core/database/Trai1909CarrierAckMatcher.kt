@@ -3,6 +3,20 @@ package com.mysmsapp.privatesms.core.database
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import java.util.Locale
 
+sealed interface ParsedTrai1909CarrierReply {
+    val mentionedNormalizedSenders: Set<String>
+
+    data class Acknowledged(
+        val carrierReferenceId: String?,
+        override val mentionedNormalizedSenders: Set<String>,
+    ) : ParsedTrai1909CarrierReply
+
+    data class Rejected(
+        val rejectionReason: String,
+        override val mentionedNormalizedSenders: Set<String>,
+    ) : ParsedTrai1909CarrierReply
+}
+
 data class ParsedTrai1909CarrierAck(
     val carrierReferenceId: String?,
     val mentionedNormalizedSenders: Set<String>,
@@ -11,6 +25,8 @@ data class ParsedTrai1909CarrierAck(
 data class Trai1909AckMatchResult(
     val reportId: String,
     val carrierReferenceId: String?,
+    val status: Trai1909ReportStatus = Trai1909ReportStatus.ACKNOWLEDGED,
+    val failureReason: String? = null,
 )
 
 /**
@@ -88,19 +104,30 @@ object Trai1909CarrierAckParser {
         return normalized == TRAI_SHORT_CODE || TRAI_1909_HEADER_REGEX.matches(normalized)
     }
 
-    fun parseCarrierAck(
+    fun parseCarrierReply(
         body: String?,
         normalizer: SenderAddressNormalizer = SenderAddressNormalizer(),
-    ): ParsedTrai1909CarrierAck? {
+    ): ParsedTrai1909CarrierReply? {
         val trimmed = body?.trim().orEmpty()
         if (trimmed.isEmpty()) return null
         val lower = trimmed.lowercase(Locale.ROOT)
+        val referenceMatch = extractCarrierReferenceMatch(trimmed)
+        val bodyWithoutReference =
+            if (referenceMatch != null) {
+                trimmed.replaceRange(referenceMatch.range, " ")
+            } else {
+                trimmed
+            }
 
-        if (REJECTION_PHRASES.any { lower.contains(it) }) {
-            return null
+        val matchedRejection = REJECTION_PHRASES.firstOrNull { lower.contains(it) }
+        if (matchedRejection != null) {
+            val mentionedSenders = extractMentionedNormalizedSenders(bodyWithoutReference, normalizer)
+            return ParsedTrai1909CarrierReply.Rejected(
+                rejectionReason = matchedRejection.replaceFirstChar { it.titlecase(Locale.ROOT) },
+                mentionedNormalizedSenders = mentionedSenders,
+            )
         }
 
-        val referenceMatch = extractCarrierReferenceMatch(trimmed)
         val referenceId = referenceMatch?.value
         val hasAckKeyword = ACK_KEYWORDS.any { lower.contains(it) }
         val hasStrongAckPhrase = STRONG_ACK_PHRASES.any { lower.contains(it) }
@@ -111,17 +138,21 @@ object Trai1909CarrierAckParser {
             return null
         }
 
-        val bodyWithoutReference =
-            if (referenceMatch != null) {
-                trimmed.replaceRange(referenceMatch.range, " ")
-            } else {
-                trimmed
-            }
-
         val mentionedSenders = extractMentionedNormalizedSenders(bodyWithoutReference, normalizer)
-        return ParsedTrai1909CarrierAck(
+        return ParsedTrai1909CarrierReply.Acknowledged(
             carrierReferenceId = referenceId,
             mentionedNormalizedSenders = mentionedSenders,
+        )
+    }
+
+    fun parseCarrierAck(
+        body: String?,
+        normalizer: SenderAddressNormalizer = SenderAddressNormalizer(),
+    ): ParsedTrai1909CarrierAck? {
+        val ack = parseCarrierReply(body, normalizer) as? ParsedTrai1909CarrierReply.Acknowledged ?: return null
+        return ParsedTrai1909CarrierAck(
+            carrierReferenceId = ack.carrierReferenceId,
+            mentionedNormalizedSenders = ack.mentionedNormalizedSenders,
         )
     }
 
@@ -198,7 +229,7 @@ object Trai1909CarrierAckMatcher {
         if (!Trai1909CarrierAckParser.isTrai1909Sender(senderAddress, config.normalizer)) {
             return null
         }
-        val parsedAck = Trai1909CarrierAckParser.parseCarrierAck(body, config.normalizer) ?: return null
+        val parsedReply = Trai1909CarrierAckParser.parseCarrierReply(body, config.normalizer) ?: return null
         val sinceEpochMillis = (receivedAtEpochMillis - config.senderMatchWindowMillis).coerceAtLeast(0L)
         val candidates =
             dao
@@ -211,40 +242,64 @@ object Trai1909CarrierAckMatcher {
         val matched =
             findMatchingCandidate(
                 candidates = candidates,
-                parsedAck = parsedAck,
+                parsedReply = parsedReply,
                 rawBody = body.orEmpty(),
                 receivedAtEpochMillis = receivedAtEpochMillis,
                 windowFallbackMillis = config.windowFallbackMillis,
             ) ?: return null
 
-        val updatedRows =
-            dao.markAcknowledged(
-                reportId = matched.reportId,
-                carrierReferenceId = parsedAck.carrierReferenceId,
-                acknowledgedAtEpochMillis = receivedAtEpochMillis,
-            )
-        return if (updatedRows > 0) {
-            Trai1909AckMatchResult(
-                reportId = matched.reportId,
-                carrierReferenceId = parsedAck.carrierReferenceId,
-            )
-        } else {
-            null
+        return when (parsedReply) {
+            is ParsedTrai1909CarrierReply.Acknowledged -> {
+                val updatedRows =
+                    dao.markAcknowledged(
+                        reportId = matched.reportId,
+                        carrierReferenceId = parsedReply.carrierReferenceId,
+                        acknowledgedAtEpochMillis = receivedAtEpochMillis,
+                    )
+                if (updatedRows > 0) {
+                    Trai1909AckMatchResult(
+                        reportId = matched.reportId,
+                        carrierReferenceId = parsedReply.carrierReferenceId,
+                        status = Trai1909ReportStatus.ACKNOWLEDGED,
+                    )
+                } else {
+                    null
+                }
+            }
+
+            is ParsedTrai1909CarrierReply.Rejected -> {
+                val updatedRows =
+                    dao.markFailed(
+                        reportId = matched.reportId,
+                        failureReason = parsedReply.rejectionReason,
+                        updatedAtEpochMillis = receivedAtEpochMillis,
+                    )
+                if (updatedRows > 0) {
+                    Trai1909AckMatchResult(
+                        reportId = matched.reportId,
+                        carrierReferenceId = null,
+                        status = Trai1909ReportStatus.FAILED,
+                        failureReason = parsedReply.rejectionReason,
+                    )
+                } else {
+                    null
+                }
+            }
         }
     }
 
     private fun findMatchingCandidate(
         candidates: List<Trai1909ReportEntity>,
-        parsedAck: ParsedTrai1909CarrierAck,
+        parsedReply: ParsedTrai1909CarrierReply,
         rawBody: String,
         receivedAtEpochMillis: Long,
         windowFallbackMillis: Long,
     ): Trai1909ReportEntity? {
-        if (parsedAck.mentionedNormalizedSenders.isNotEmpty()) {
+        if (parsedReply.mentionedNormalizedSenders.isNotEmpty()) {
             val senderMatch =
                 candidates.firstOrNull { report ->
                     report.normalizedSender.isNotEmpty() &&
-                        report.normalizedSender in parsedAck.mentionedNormalizedSenders
+                        report.normalizedSender in parsedReply.mentionedNormalizedSenders
                 }
             if (senderMatch != null) {
                 return senderMatch
@@ -264,9 +319,14 @@ object Trai1909CarrierAckMatcher {
             return directSenderMatch
         }
 
-        // Fallback to recent complaint window only when carrier supplied a reference ID and did not
-        // name a conflicting sender.
-        if (parsedAck.carrierReferenceId == null) {
+        // Fallback to recent complaint window when carrier rejected the complaint without naming a
+        // conflicting sender, or acknowledged it with a reference ID.
+        val allowWindowFallback =
+            when (parsedReply) {
+                is ParsedTrai1909CarrierReply.Acknowledged -> parsedReply.carrierReferenceId != null
+                is ParsedTrai1909CarrierReply.Rejected -> true
+            }
+        if (!allowWindowFallback) {
             return null
         }
         val fallbackCutoff = (receivedAtEpochMillis - windowFallbackMillis).coerceAtLeast(0L)

@@ -614,7 +614,7 @@ class WaveV9BubbleActionsAndLifecycleTest {
                 isVaultPinConfigured = { false },
                 onHandoffVaultPinSetup = {},
                 onHandoffForward = { body, _ -> forwardedBodies += body },
-                onHandoffBlocking = { sender, reportBody, openReport ->
+                onHandoffBlocking = { sender, reportBody, openReport, _, _ ->
                     blockedSenders += Triple(sender, reportBody, openReport)
                 },
                 onHandoffScheduler = {},

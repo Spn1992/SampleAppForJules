@@ -135,6 +135,7 @@ internal class QuarantinedRuleMatchCache(
                     body = message.previewBody,
                     timestampEpochMillis = message.timestampEpochMillis,
                     reason = reason,
+                    simSlot = message.simSlot,
                 ),
             )
             if (results.size >= maxQuarantinedResults) {

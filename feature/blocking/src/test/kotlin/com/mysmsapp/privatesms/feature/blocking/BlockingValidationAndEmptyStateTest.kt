@@ -167,7 +167,7 @@ class BlockingValidationAndEmptyStateTest {
             val viewModel =
                 BlockingViewModel(
                     repository = createRepository(dao),
-                    report1909Dispatcher = { Report1909DispatchResult.Queued },
+                    report1909Dispatcher = { _, _ -> Report1909DispatchResult.Queued },
                     ioDispatcher = testDispatcher,
                 )
             advanceUntilIdle()
@@ -196,7 +196,7 @@ class BlockingValidationAndEmptyStateTest {
             val viewModel =
                 BlockingViewModel(
                     repository = createRepository(dao),
-                    report1909Dispatcher = { Report1909DispatchResult.Queued },
+                    report1909Dispatcher = { _, _ -> Report1909DispatchResult.Queued },
                     ioDispatcher = testDispatcher,
                 )
             advanceUntilIdle()
@@ -214,7 +214,7 @@ class BlockingValidationAndEmptyStateTest {
             val viewModel =
                 BlockingViewModel(
                     repository = createRepository(),
-                    report1909Dispatcher = { payload ->
+                    report1909Dispatcher = { payload, _ ->
                         queuedPayloads += payload
                         Report1909DispatchResult.Queued
                     },
@@ -260,7 +260,7 @@ class BlockingValidationAndEmptyStateTest {
         val viewModel =
             BlockingViewModel(
                 repository = createRepository(),
-                report1909Dispatcher = { Report1909DispatchResult.Queued },
+                report1909Dispatcher = { _, _ -> Report1909DispatchResult.Queued },
                 ioDispatcher = testDispatcher,
             )
         viewModel.openReport1909Dialog()
@@ -303,7 +303,7 @@ class BlockingValidationAndEmptyStateTest {
         val viewModel =
             BlockingViewModel(
                 repository = createRepository(),
-                report1909Dispatcher = { payload ->
+                report1909Dispatcher = { payload, _ ->
                     queuedPayloads += payload
                     Report1909DispatchResult.Queued
                 },
@@ -368,7 +368,7 @@ class BlockingValidationAndEmptyStateTest {
         val viewModel =
             BlockingViewModel(
                 repository = createRepository(InMemoryBlockRuleDao(listOf(senderRule))),
-                report1909Dispatcher = { Report1909DispatchResult.Queued },
+                report1909Dispatcher = { _, _ -> Report1909DispatchResult.Queued },
                 ioDispatcher = testDispatcher,
             )
         testDispatcher.scheduler.advanceUntilIdle()

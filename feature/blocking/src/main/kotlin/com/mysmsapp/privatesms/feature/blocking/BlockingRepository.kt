@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import android.database.sqlite.SQLiteConstraintException
+import android.telephony.SubscriptionManager
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
@@ -23,7 +24,9 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.UnknownSenderQuarantineInput
@@ -87,6 +90,7 @@ data class QuarantinedMessageItem(
     val body: String,
     val timestampEpochMillis: Long,
     val reason: QuarantineReason,
+    val simSlot: Int = 0,
 )
 
 enum class QuarantineBatchDeleteMode {
@@ -125,7 +129,16 @@ sealed interface Report1909DispatchResult {
 }
 
 fun interface Report1909Dispatcher {
-    suspend fun queueReportSms(payload: String): Report1909DispatchResult
+    suspend fun queueReportSms(
+        payload: String,
+        subId: Int,
+    ): Report1909DispatchResult
+
+    suspend fun queueReportSms(payload: String): Report1909DispatchResult =
+        queueReportSms(
+            payload = payload,
+            subId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        )
 }
 
 @Singleton
@@ -134,12 +147,16 @@ class TelephonyReport1909Dispatcher
     constructor(
         private val outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
     ) : Report1909Dispatcher {
-        override suspend fun queueReportSms(payload: String): Report1909DispatchResult =
+        override suspend fun queueReportSms(
+            payload: String,
+            subId: Int,
+        ): Report1909DispatchResult =
             when (
                 val result =
                     outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
                         recipients = listOf(TRAI_DND_SHORT_CODE),
                         body = payload,
+                        subId = subId,
                     )
             ) {
                 is OutboundSmsResult.Sent -> Report1909DispatchResult.Queued
@@ -169,6 +186,7 @@ class BlockingRepository internal constructor(
     private val classificationAuditDao: ClassificationAuditDao? = null,
     private val inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
     private val trai1909ReportDao: Trai1909ReportDao? = null,
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
 ) {
     private val resolvedClassificationAuditDao: ClassificationAuditDao?
         get() = classificationAuditDao ?: database?.classificationAuditDao()
@@ -205,6 +223,7 @@ class BlockingRepository internal constructor(
         trustedSenderDao: TrustedSenderDao,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
         database: PrivateSmsDatabase,
+        activeSimProvider: ActiveSimProvider,
     ) : this(
         blockRuleDao = blockRuleDao,
         passbookDao = passbookDao,
@@ -223,7 +242,25 @@ class BlockingRepository internal constructor(
             )
         },
         database = database,
+        activeSimProvider = activeSimProvider,
     )
+
+    fun resolveSubscriptionIdForSimSlot(simSlot: Int): Int {
+        if (simSlot <= 0) return SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        if (!activeSimProvider.hasReadPhoneStatePermission()) {
+            return SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        }
+        val matched =
+            activeSimProvider
+                .getActiveSims()
+                .firstOrNull { it.slotNumber == simSlot }
+                ?.subscriptionId
+        return if (matched != null && matched >= 0) {
+            matched
+        } else {
+            SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        }
+    }
 
     constructor(
         blockRuleDao: BlockRuleDao,

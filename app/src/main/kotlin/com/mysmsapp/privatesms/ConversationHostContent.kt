@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import android.telephony.SubscriptionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +28,7 @@ import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
@@ -56,7 +58,13 @@ internal data class ConversationHostCallbacks(
     val isVaultPinConfigured: () -> Boolean,
     val onSetupVaultPinForConversation: () -> Unit,
     val onForwardMessage: (body: String, attachmentUris: List<String>) -> Unit,
-    val onOpenBlocking: (sender: String, reportBody: String?, openReport: Boolean) -> Unit,
+    val onOpenBlocking: (
+        sender: String,
+        reportBody: String?,
+        openReport: Boolean,
+        incidentTimestampEpochMillis: Long?,
+        subscriptionId: Int,
+    ) -> Unit,
     val onOpenScheduler: () -> Unit,
     val onMessageParticipant: suspend (participantAddress: String) -> Unit,
     val onOpenSystemNotificationSettings: () -> ActivityLaunchResult,
@@ -179,6 +187,7 @@ internal fun ConversationHostContent(
         highlightedMessageId = highlightedMessageId,
     )
 
+    val latestConversationState by rememberUpdatedState(conversationState)
     val latestSelectedItem by rememberUpdatedState(conversationState.selectedItem)
     val launchVisualMediaPicker: () -> Unit = attachmentLaunchers.launchVisualMediaPicker
     val onAttachDocumentClick: () -> Unit = attachmentLaunchers.launchDocumentPicker
@@ -333,24 +342,68 @@ internal fun ConversationHostContent(
         }
     val onBlockSender =
         remember(callbacks, senderAddress) {
-            { callbacks.onOpenBlocking(senderAddress, null, false) }
+            {
+                callbacks.onOpenBlocking(
+                    senderAddress,
+                    null,
+                    false,
+                    null,
+                    SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                )
+            }
         }
     val onReportSpam1909 =
         remember(callbacks, senderAddress) {
-            { callbacks.onOpenBlocking(senderAddress, latestSelectedItem?.sms?.body, true) }
+            {
+                val selected = latestSelectedItem
+                val resolvedSubId =
+                    resolveConversationReport1909SubscriptionId(
+                        selected = selected,
+                        messageSubIdByMessageId = latestConversationState.messageSubIdByMessageId,
+                        availableSims = latestConversationState.availableSims,
+                        selectedSubscriptionId = latestConversationState.selectedSubscriptionId,
+                    )
+                callbacks.onOpenBlocking(
+                    senderAddress,
+                    selected?.sms?.body,
+                    true,
+                    selected?.sms?.timestampEpochMs?.takeIf { it > 0L },
+                    resolvedSubId,
+                )
+            }
         }
     val onBlockSenderAddress =
         remember(callbacks, senderAddress) {
             { targetAddress: String ->
                 val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
-                callbacks.onOpenBlocking(resolvedSender, null, false)
+                callbacks.onOpenBlocking(
+                    resolvedSender,
+                    null,
+                    false,
+                    null,
+                    SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                )
             }
         }
     val onReportSpam1909Address =
         remember(callbacks, senderAddress) {
             { targetAddress: String ->
                 val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
-                callbacks.onOpenBlocking(resolvedSender, latestSelectedItem?.sms?.body, true)
+                val selected = latestSelectedItem
+                val resolvedSubId =
+                    resolveConversationReport1909SubscriptionId(
+                        selected = selected,
+                        messageSubIdByMessageId = latestConversationState.messageSubIdByMessageId,
+                        availableSims = latestConversationState.availableSims,
+                        selectedSubscriptionId = latestConversationState.selectedSubscriptionId,
+                    )
+                callbacks.onOpenBlocking(
+                    resolvedSender,
+                    selected?.sms?.body,
+                    true,
+                    selected?.sms?.timestampEpochMs?.takeIf { it > 0L },
+                    resolvedSubId,
+                )
             }
         }
     val onMessageParticipant =
@@ -598,4 +651,23 @@ internal fun ConversationHostContent(
             modifier = Modifier.fillMaxSize(),
         )
     }
+}
+
+internal fun resolveConversationReport1909SubscriptionId(
+    selected: EvaluatedSmsMessage?,
+    messageSubIdByMessageId: Map<String, Int>,
+    availableSims: List<ActiveSimSlot>,
+    selectedSubscriptionId: Int,
+): Int {
+    val selectedMessageSubId =
+        selected?.let { item ->
+            messageSubIdByMessageId[item.sms.messageId]?.takeIf { it >= 0 }
+                ?: item.sms.simSlot
+                    .takeIf { it > 0 }
+                    ?.let { slot -> availableSims.firstOrNull { it.slotNumber == slot }?.subscriptionId }
+                    ?.takeIf { it >= 0 }
+        }
+    return selectedMessageSubId
+        ?: selectedSubscriptionId.takeIf { it >= 0 }
+        ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
 }

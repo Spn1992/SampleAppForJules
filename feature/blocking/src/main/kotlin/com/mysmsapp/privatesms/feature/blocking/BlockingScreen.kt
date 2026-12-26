@@ -3,6 +3,7 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import android.net.Uri
+import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -120,6 +121,8 @@ fun BlockingRoute(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: BlockingViewModel = hiltViewModel(),
+    initialIncidentTimestampEpochMillis: Long? = null,
+    initialSubscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -152,11 +155,19 @@ fun BlockingRoute(
             }
         }
 
-    LaunchedEffect(initialSender, initialReportBody, openReportOnLaunch) {
+    LaunchedEffect(
+        initialSender,
+        initialReportBody,
+        openReportOnLaunch,
+        initialIncidentTimestampEpochMillis,
+        initialSubscriptionId,
+    ) {
         viewModel.applyInitialContext(
             sender = initialSender,
             reportBody = initialReportBody,
             openReport = openReportOnLaunch,
+            incidentTimestampEpochMillis = initialIncidentTimestampEpochMillis,
+            subscriptionId = initialSubscriptionId,
         )
     }
 

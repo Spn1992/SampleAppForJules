@@ -82,6 +82,25 @@ class WaveN71Report1909SuspendCustodyTest {
         }
 
     @Test
+    fun `queueReportSms forwards explicit subId to OutboundSmsCustodyHandler`() =
+        runTest {
+            val dao = TrackingPreferenceDao(emptyMap())
+            val gateway = CapturingGateway()
+            val notifications = TrackingNotificationDispatcher()
+            val dispatcher = TelephonyReport1909Dispatcher(buildHandler(dao, gateway, notifications))
+
+            val result =
+                dispatcher.queueReportSms(
+                    payload = "Spam loan offer, VM-SPAM, 25/12/26",
+                    subId = 22,
+                )
+
+            assertEquals(Report1909DispatchResult.Queued, result)
+            assertEquals(22, gateway.lastSubId)
+            assertEquals(TelephonyReport1909Dispatcher.TRAI_DND_SHORT_CODE, gateway.lastRecipient)
+        }
+
+    @Test
     fun `queueReportSms notifies via notifyFailedMessageSuspend on send failure`() =
         runTest {
             val dao = TrackingPreferenceDao(emptyMap())
@@ -158,6 +177,7 @@ class WaveN71Report1909SuspendCustodyTest {
     private class CapturingGateway(
         private val throwOnSend: Boolean = false,
     ) : SmsTransportGateway {
+        var lastSubId: Int? = null
         var lastRecipient: String? = null
         var lastSentText: String? = null
         var lastDeliveryIntent: PendingIntent? = null
@@ -169,6 +189,7 @@ class WaveN71Report1909SuspendCustodyTest {
             sentIntent: PendingIntent?,
         ) {
             if (throwOnSend) error("Simulated radio error")
+            lastSubId = subId
             lastRecipient = destinationAddress
             lastSentText = body
         }
@@ -181,6 +202,7 @@ class WaveN71Report1909SuspendCustodyTest {
             deliveryIntentFactory: ((partIndex: Int, totalParts: Int) -> PendingIntent?)?,
         ) {
             if (throwOnSend) error("Simulated radio error")
+            lastSubId = subId
             lastRecipient = destinationAddress
             lastSentText = body
             lastDeliveryIntent = deliveryIntentFactory?.invoke(0, 1)

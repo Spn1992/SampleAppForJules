@@ -208,7 +208,7 @@ class WaveN450QuarantineFlowDeduplicationTest {
                 val viewModel =
                     BlockingViewModel(
                         repository = repository,
-                        report1909Dispatcher = { Report1909DispatchResult.Queued },
+                        report1909Dispatcher = { _, _ -> Report1909DispatchResult.Queued },
                         ioDispatcher = testDispatcher,
                         computeDispatcher = countingComputeDispatcher,
                         quarantineSearchDebounceMillis = 0L,
