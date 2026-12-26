@@ -301,18 +301,67 @@ class AospSimulatingTelephonyProvider(
         return removed
     }
 
+    override fun deleteSmsBatch(providerSmsIds: Collection<Long>): Int {
+        val distinctIds = providerSmsIds.distinct()
+        if (distinctIds.isEmpty()) return 0
+        val chunks = distinctIds.chunked(AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE)
+        totalInteractionsCount += chunks.size
+        if (failDeletes) return 0
+        var totalDeleted = 0
+        for (chunk in chunks) {
+            var chunkDeleted = 0
+            for (smsId in chunk) {
+                if (smsRows.remove(smsId) != null) {
+                    chunkDeleted += 1
+                }
+            }
+            if (chunkDeleted > 0) {
+                notifyChange(Uri.parse("content://sms"))
+            }
+            totalDeleted += chunkDeleted
+        }
+        return totalDeleted
+    }
+
     override fun deleteMms(providerPduId: Long): Boolean {
         totalInteractionsCount += 1
         if (failDeletes) return false
+        val removedPdu = removeMmsRowAndCascade(providerPduId)
+        if (removedPdu) {
+            notifyChange(Uri.parse("content://mms/$providerPduId"))
+        }
+        return removedPdu
+    }
+
+    override fun deleteMmsBatch(providerPduIds: Collection<Long>): Int {
+        val distinctIds = providerPduIds.distinct()
+        if (distinctIds.isEmpty()) return 0
+        val chunks = distinctIds.chunked(AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE)
+        totalInteractionsCount += chunks.size
+        if (failDeletes) return 0
+        var totalDeleted = 0
+        for (chunk in chunks) {
+            var chunkDeleted = 0
+            for (pduId in chunk) {
+                if (removeMmsRowAndCascade(pduId)) {
+                    chunkDeleted += 1
+                }
+            }
+            if (chunkDeleted > 0) {
+                notifyChange(Uri.parse("content://mms"))
+            }
+            totalDeleted += chunkDeleted
+        }
+        return totalDeleted
+    }
+
+    private fun removeMmsRowAndCascade(providerPduId: Long): Boolean {
         val removedPdu = mmsPduRows.remove(providerPduId) != null
         // AOSP MmsSmsDatabaseHelper cascade triggers: addr_cleanup + part_cleanup + MmsProvider file unlink!
         mmsAddrRows.remove(providerPduId)
         val removedParts = mmsPartRows.remove(providerPduId).orEmpty()
         removedParts.forEach { part ->
             partFilesById.remove(part.partId)?.delete()
-        }
-        if (removedPdu) {
-            notifyChange(Uri.parse("content://mms/$providerPduId"))
         }
         return removedPdu
     }

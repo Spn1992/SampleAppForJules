@@ -519,6 +519,10 @@ class VaultTrashStateMachineConcurrencyTest {
 
         override fun deleteMms(providerPduId: Long): Boolean = synchronized(lock) { delegate.deleteMms(providerPduId) }
 
+        override fun deleteSmsBatch(providerSmsIds: Collection<Long>): Int = synchronized(lock) { delegate.deleteSmsBatch(providerSmsIds) }
+
+        override fun deleteMmsBatch(providerPduIds: Collection<Long>): Int = synchronized(lock) { delegate.deleteMmsBatch(providerPduIds) }
+
         override fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage = synchronized(lock) { delegate.insertSms(envelope) }
 
         override fun insertMms(
