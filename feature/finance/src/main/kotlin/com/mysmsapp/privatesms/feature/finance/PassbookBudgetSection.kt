@@ -59,13 +59,16 @@ import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import java.util.Locale
 import kotlin.math.max
 
 object PassbookBudgetTestTags {
@@ -80,9 +83,14 @@ object PassbookBudgetTestTags {
     const val SWITCH_TO_MONTH_BUTTON = "passbook_switch_to_month_button"
     const val CATEGORY_BUDGETS_CARD = "passbook_category_budgets_card"
     const val CATEGORY_BUDGETS_SCOPE_NOTE = "passbook_category_budgets_scope_note"
+    const val MERCHANT_BUDGETS_CARD = "passbook_merchant_budgets_card"
+    const val MERCHANT_BUDGETS_SCOPE_NOTE = "passbook_merchant_budgets_scope_note"
     const val BUDGET_EDITOR_DIALOG = "passbook_budget_editor_dialog"
     const val BUDGET_EDITOR_SCOPE_NOTICE = "passbook_budget_editor_scope_notice"
     const val BUDGET_EDITOR_CLEAR_FILTER_BUTTON = "passbook_budget_editor_clear_filter_button"
+    const val BUDGET_MERCHANT_SEARCH_INPUT = "passbook_budget_merchant_search_input"
+    const val BUDGET_MERCHANT_CUSTOM_INPUT = "passbook_budget_merchant_custom_input"
+    const val BUDGET_MERCHANT_ERROR = "passbook_budget_merchant_error"
     const val BUDGET_AMOUNT_INPUT = "passbook_budget_amount_input"
     const val BUDGET_AMOUNT_ERROR = "passbook_budget_amount_error"
     const val BUDGET_AMOUNT_REVEAL_BUTTON = "passbook_budget_amount_reveal_button"
@@ -120,7 +128,28 @@ object PassbookBudgetTestTags {
     fun rolloverPolicyChip(policy: BudgetRolloverPolicy): String = "passbook_budget_rollover_${policy.name}"
 
     fun categoryRolloverBreakdown(scopeKey: String): String = "passbook_budget_category_rollover_$scopeKey"
+
+    fun merchantRow(merchantKey: String): String =
+        "passbook_budget_merchant_${PassbookMonthlyBudgetEntity.normalizeMerchantKey(merchantKey)}"
+
+    fun merchantRolloverBreakdown(scopeKey: String): String = "passbook_budget_merchant_rollover_$scopeKey"
+
+    fun scopeTypeChip(type: PassbookBudgetScopeType): String = "passbook_budget_scope_type_${type.name}"
+
+    fun merchantOptionChip(merchantKey: String): String =
+        "passbook_budget_merchant_option_${PassbookMonthlyBudgetEntity.normalizeMerchantKey(merchantKey)}"
 }
+
+enum class PassbookBudgetScopeType {
+    OVERALL,
+    CATEGORY,
+    MERCHANT,
+}
+
+data class PassbookBudgetMerchantOption(
+    val merchantKey: String,
+    val displayName: String,
+)
 
 @Composable
 internal fun PassbookBudgetHeroStrip(
@@ -429,7 +458,8 @@ private fun resolveBudgetAlertBannerCopy(
     activeAccountLabel: String?,
 ): BudgetAlertBannerCopy {
     val scopeLabel =
-        alert.category?.let { stringResource(it.labelResId) }
+        alert.merchantLabel
+            ?: alert.category?.let { stringResource(it.labelResId) }
             ?: alert.categoryLabel
             ?: stringResource(R.string.passbook_budget_overall_label)
     val isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100
@@ -732,11 +762,141 @@ internal fun PassbookCategoryBudgetsCard(
     }
 }
 
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+internal fun PassbookMerchantBudgetsCard(
+    merchantProgresses: List<PassbookBudgetProgress>,
+    hideBalances: Boolean,
+    onEditMerchantBudget: (merchantKey: String, displayName: String) -> Unit,
+    modifier: Modifier = Modifier,
+    selectedAccountDisplayName: String? = null,
+) {
+    val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookBudgetTestTags.MERCHANT_BUDGETS_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_budget_merchants_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (activeAccountLabel != null) {
+                PassbookBudgetScopeNote(
+                    text = stringResource(R.string.passbook_budget_merchant_account_scope_note, activeAccountLabel),
+                    modifier = Modifier.testTag(PassbookBudgetTestTags.MERCHANT_BUDGETS_SCOPE_NOTE),
+                )
+            }
+            merchantProgresses.forEach { progress ->
+                val merchantKey = progress.merchantKey ?: return@forEach
+                val merchantLabel =
+                    progress.merchantLabel?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: PassbookBudgetCalculator.formatFallbackMerchantDisplayName(merchantKey)
+                val spentDisplay = passbookMaskedAmountDisplay(progress.spentPaise, hideBalances)
+                val limitDisplay = passbookMaskedAmountDisplay(progress.limitPaise, hideBalances)
+                val statusLabel =
+                    budgetProgressStatusLabel(
+                        progress = progress,
+                        spentVisualText = spentDisplay.visualText,
+                        limitVisualText = limitDisplay.visualText,
+                        hideBalances = hideBalances,
+                    )
+                val rowCd =
+                    budgetProgressContentDescription(
+                        scopeTitle = merchantLabel,
+                        progress = progress,
+                        spentSpokenText = spentDisplay.spokenText,
+                        limitSpokenText = limitDisplay.spokenText,
+                        hideBalances = hideBalances,
+                        selectedAccountDisplayName = activeAccountLabel,
+                    )
+                val indicatorColor = budgetProgressIndicatorColor(progress.alertLevel)
+                val statusColor = budgetProgressStatusColor(progress.alertLevel, hideBalances)
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(
+                                role = Role.Button,
+                                onClick = { onEditMerchantBudget(merchantKey, merchantLabel) },
+                            ).padding(vertical = 4.dp)
+                            .testTag(PassbookBudgetTestTags.merchantRow(merchantKey))
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = rowCd
+                            },
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = merchantLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = passbookMaskedPercentLabel(progress.utilizationPercent, hideBalances),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = indicatorColor),
+                        )
+                    }
+                    PassbookPrivacyGatedProgressBar(
+                        hideBalances = hideBalances,
+                        contentDescription = rowCd,
+                        progress = { progress.utilizationRatio.coerceIn(0f, 1f) },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(6.dp),
+                        color = indicatorColor,
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor,
+                    )
+                    if (progress.rolloverPolicy.isEnabled || progress.carriedOverPaise != 0L) {
+                        PassbookBudgetRolloverBreakdownLine(
+                            baseLimitPaise = progress.baseLimitPaise,
+                            carriedOverPaise = progress.carriedOverPaise,
+                            effectiveLimitPaise = progress.effectiveLimitPaise,
+                            hideBalances = hideBalances,
+                            modifier = Modifier.testTag(PassbookBudgetTestTags.merchantRolloverBreakdown(progress.scopeKey)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 private sealed interface BudgetEditorPendingDiscardAction {
     data object Dismiss : BudgetEditorPendingDiscardAction
 
     data class SwitchCategory(
         val targetCategoryKey: PassbookCategoryKey?,
+    ) : BudgetEditorPendingDiscardAction
+
+    data class SwitchScopeType(
+        val targetScopeType: PassbookBudgetScopeType,
+    ) : BudgetEditorPendingDiscardAction
+
+    data class SelectMerchant(
+        val targetDisplayName: String,
     ) : BudgetEditorPendingDiscardAction
 }
 
@@ -764,32 +924,90 @@ internal fun PassbookBudgetEditorDialog(
     onSaveWithRollover: ((PassbookCategoryKey?, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
     historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot> = emptyMap(),
     rolloverHistory: RolloverHistoryResult? = null,
+    initialMerchantKey: String? = null,
+    initialMerchantDisplayName: String? = null,
+    knownMerchants: List<PassbookBudgetMerchantOption> = emptyList(),
+    onSaveForScope: ((String, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
+    onClearForScope: ((String, Boolean) -> Unit)? = null,
 ) {
     val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-    var selectedCategoryKey by remember(initialCategoryKey) { mutableStateOf(initialCategoryKey) }
+    val normalizedInitialMerchantKey =
+        initialMerchantKey?.let(PassbookMonthlyBudgetEntity::normalizeMerchantKey)?.takeIf { it.isNotEmpty() }
+    val initialScopeType =
+        when {
+            normalizedInitialMerchantKey != null -> PassbookBudgetScopeType.MERCHANT
+            initialCategoryKey != null -> PassbookBudgetScopeType.CATEGORY
+            else -> PassbookBudgetScopeType.OVERALL
+        }
+    val initialMerchantText =
+        remember(normalizedInitialMerchantKey, initialMerchantDisplayName, knownMerchants) {
+            if (normalizedInitialMerchantKey == null) {
+                ""
+            } else {
+                initialMerchantDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: knownMerchants.firstOrNull { it.merchantKey == normalizedInitialMerchantKey }?.displayName
+                    ?: PassbookBudgetCalculator.formatFallbackMerchantDisplayName(normalizedInitialMerchantKey)
+            }
+        }
+    var scopeType by remember(initialScopeType) { mutableStateOf(initialScopeType) }
+    var selectedCategoryKey by remember(initialCategoryKey, initialScopeType) {
+        mutableStateOf(if (initialScopeType == PassbookBudgetScopeType.CATEGORY) initialCategoryKey else null)
+    }
+    var merchantInput by remember(initialMerchantText) { mutableStateOf(initialMerchantText) }
+    var merchantSearchQuery by remember(initialScopeType) { mutableStateOf("") }
+    var merchantSelectionToken by remember(initialScopeType) { mutableStateOf(0) }
+    var showMerchantError by remember(scopeType) { mutableStateOf(false) }
+
+    val normalizedMerchantKey = PassbookMonthlyBudgetEntity.normalizeMerchantKey(merchantInput)
     val selectedScopeKey =
-        selectedCategoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
-            ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+        when (scopeType) {
+            PassbookBudgetScopeType.OVERALL -> PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+            PassbookBudgetScopeType.CATEGORY ->
+                selectedCategoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
+                    ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+            PassbookBudgetScopeType.MERCHANT ->
+                normalizedMerchantKey
+                    .takeIf { it.isNotEmpty() }
+                    ?.let(PassbookMonthlyBudgetEntity::merchantScopeKey)
+                    .orEmpty()
+        }
     val existingMonthOverride =
         remember(selectedScopeKey, activeYearMonth, existingBudgets) {
-            activeYearMonth.takeIf { it.isNotBlank() }?.let { ym ->
-                existingBudgets.firstOrNull { it.scopeKey == selectedScopeKey && it.yearMonth == ym }
+            if (selectedScopeKey.isBlank()) {
+                null
+            } else {
+                activeYearMonth.takeIf { it.isNotBlank() }?.let { ym ->
+                    existingBudgets.firstOrNull { it.scopeKey == selectedScopeKey && it.yearMonth == ym }
+                }
             }
         }
     val existingRecurring =
         remember(selectedScopeKey, existingBudgets) {
-            existingBudgets.firstOrNull {
-                it.scopeKey == selectedScopeKey && it.yearMonth == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            if (selectedScopeKey.isBlank()) {
+                null
+            } else {
+                existingBudgets.firstOrNull {
+                    it.scopeKey == selectedScopeKey && it.yearMonth == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+                }
             }
         }
+    val editorFormScopeKey =
+        when (scopeType) {
+            PassbookBudgetScopeType.MERCHANT ->
+                (existingMonthOverride ?: existingRecurring)?.scopeKey
+                    ?: "MERCHANT_DRAFT_$merchantSelectionToken"
+            PassbookBudgetScopeType.OVERALL,
+            PassbookBudgetScopeType.CATEGORY,
+            -> selectedScopeKey
+        }
     val initialMonthOnly = existingMonthOverride != null
-    var monthOnly by remember(selectedScopeKey, existingMonthOverride) {
+    var monthOnly by remember(editorFormScopeKey, existingMonthOverride) {
         mutableStateOf(initialMonthOnly)
     }
     val currentConfig = if (monthOnly) existingMonthOverride else existingRecurring
     val effectiveSavedConfig = currentConfig ?: existingMonthOverride ?: existingRecurring
     val initialRolloverPolicy = effectiveSavedConfig?.rolloverPolicy ?: BudgetRolloverPolicy.NONE
-    var selectedRolloverPolicy by remember(selectedScopeKey, monthOnly, initialRolloverPolicy) {
+    var selectedRolloverPolicy by remember(editorFormScopeKey, monthOnly, initialRolloverPolicy) {
         mutableStateOf(initialRolloverPolicy)
     }
     val resolvedRolloverStartYearMonth =
@@ -803,10 +1021,10 @@ internal fun PassbookBudgetEditorDialog(
         rememberPassbookPrivacyAmountState(
             savedPaise = effectiveSavedConfig?.limitPaise,
             hideBalances = hideBalances,
-            selectedScopeKey,
+            editorFormScopeKey,
             monthOnly,
         )
-    var showAmountError by remember(selectedScopeKey, monthOnly) { mutableStateOf(false) }
+    var showAmountError by remember(editorFormScopeKey, monthOnly) { mutableStateOf(false) }
     var alertsEnabled by remember(budgetAlertNotificationsEnabled) {
         mutableStateOf(budgetAlertNotificationsEnabled)
     }
@@ -839,11 +1057,34 @@ internal fun PassbookBudgetEditorDialog(
         }
     }
 
+    val applyScopeTypeChange: (PassbookBudgetScopeType) -> Unit = { targetType ->
+        scopeType = targetType
+        showMerchantError = false
+        showAmountError = false
+        when (targetType) {
+            PassbookBudgetScopeType.OVERALL -> selectedCategoryKey = null
+            PassbookBudgetScopeType.CATEGORY -> {
+                if (selectedCategoryKey == null) {
+                    selectedCategoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.entries.first())
+                }
+            }
+            PassbookBudgetScopeType.MERCHANT -> Unit
+        }
+    }
+
     val selectedScopeLabel =
-        selectedCategoryKey?.let { key ->
-            key.builtInOrNull?.let { stringResource(it.labelResId) }
-                ?: customCategories.firstOrNull { it.key == key }?.label
-        } ?: stringResource(R.string.passbook_budget_dialog_scope_overall)
+        when (scopeType) {
+            PassbookBudgetScopeType.MERCHANT ->
+                merchantInput.trim().ifEmpty {
+                    stringResource(R.string.passbook_budget_dialog_scope_merchant)
+                }
+            PassbookBudgetScopeType.CATEGORY ->
+                selectedCategoryKey?.let { key ->
+                    key.builtInOrNull?.let { stringResource(it.labelResId) }
+                        ?: customCategories.firstOrNull { it.key == key }?.label
+                } ?: stringResource(R.string.passbook_budget_dialog_scope_overall)
+            PassbookBudgetScopeType.OVERALL -> stringResource(R.string.passbook_budget_dialog_scope_overall)
+        }
 
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
@@ -872,24 +1113,68 @@ internal fun PassbookBudgetEditorDialog(
                     onClearAccountFilter = onClearAccountFilter,
                 )
             }
-            PassbookCategoryRadioSelector(
-                sectionTitle = stringResource(R.string.passbook_budget_dialog_scope_label),
-                nullOptionLabel = stringResource(R.string.passbook_budget_dialog_scope_overall),
-                selectedCategoryKey = selectedCategoryKey,
-                onSelectCategoryKey = { targetCategoryKey ->
-                    if (targetCategoryKey != selectedCategoryKey) {
+            PassbookBudgetScopeTypeSelector(
+                selectedScopeType = scopeType,
+                onSelectScopeType = { targetType ->
+                    if (targetType != scopeType) {
                         if (hasUnsavedChanges) {
-                            pendingDiscardAction = BudgetEditorPendingDiscardAction.SwitchCategory(targetCategoryKey)
+                            pendingDiscardAction = BudgetEditorPendingDiscardAction.SwitchScopeType(targetType)
                         } else {
-                            selectedCategoryKey = targetCategoryKey
+                            applyScopeTypeChange(targetType)
                         }
                     }
                 },
-                customCategories = customCategories,
-                nullOptionTestTag = PassbookBudgetTestTags.scopeChip(null),
-                builtInCategoryTestTag = PassbookBudgetTestTags::scopeChip,
-                customCategoryTestTag = PassbookBudgetTestTags::scopeChipByKey,
             )
+            if (scopeType == PassbookBudgetScopeType.MERCHANT) {
+                PassbookBudgetMerchantSelector(
+                    knownMerchants = knownMerchants,
+                    searchQuery = merchantSearchQuery,
+                    onSearchQueryChange = { merchantSearchQuery = it },
+                    merchantInput = merchantInput,
+                    onMerchantInputChange = { next ->
+                        merchantInput = next
+                        showMerchantError = false
+                    },
+                    selectedMerchantKey = normalizedMerchantKey,
+                    onSelectKnownMerchant = { option ->
+                        if (option.merchantKey != normalizedMerchantKey) {
+                            if (hasUnsavedChanges) {
+                                pendingDiscardAction = BudgetEditorPendingDiscardAction.SelectMerchant(option.displayName)
+                            } else {
+                                merchantInput = option.displayName
+                                merchantSelectionToken += 1
+                                showMerchantError = false
+                            }
+                        }
+                    },
+                    showError = showMerchantError,
+                )
+            } else {
+                PassbookCategoryRadioSelector(
+                    sectionTitle = stringResource(R.string.passbook_budget_dialog_scope_label),
+                    nullOptionLabel = stringResource(R.string.passbook_budget_dialog_scope_overall),
+                    selectedCategoryKey = selectedCategoryKey,
+                    onSelectCategoryKey = { targetCategoryKey ->
+                        if (targetCategoryKey != selectedCategoryKey) {
+                            if (hasUnsavedChanges) {
+                                pendingDiscardAction = BudgetEditorPendingDiscardAction.SwitchCategory(targetCategoryKey)
+                            } else {
+                                selectedCategoryKey = targetCategoryKey
+                                scopeType =
+                                    if (targetCategoryKey == null) {
+                                        PassbookBudgetScopeType.OVERALL
+                                    } else {
+                                        PassbookBudgetScopeType.CATEGORY
+                                    }
+                            }
+                        }
+                    },
+                    customCategories = customCategories,
+                    nullOptionTestTag = PassbookBudgetTestTags.scopeChip(null),
+                    builtInCategoryTestTag = PassbookBudgetTestTags::scopeChip,
+                    customCategoryTestTag = PassbookBudgetTestTags::scopeChipByKey,
+                )
+            }
 
             PassbookPrivacyAmountField(
                 state = amountState,
@@ -948,7 +1233,7 @@ internal fun PassbookBudgetEditorDialog(
                 onSelectPolicy = { selectedRolloverPolicy = it },
             )
 
-            if (selectedRolloverPolicy.isEnabled) {
+            if (selectedRolloverPolicy.isEnabled && selectedScopeKey.isNotBlank()) {
                 val previewBaseLimitPaise = amountState.resolveRequiredPaise() ?: effectiveSavedConfig?.limitPaise
                 if (previewBaseLimitPaise != null && previewBaseLimitPaise > 0L) {
                     val effectiveSnapshots = rolloverHistory?.snapshotsByYearMonth ?: historicalSpendByYearMonth
@@ -1049,11 +1334,25 @@ internal fun PassbookBudgetEditorDialog(
                 primaryLabel = stringResource(R.string.passbook_budget_dialog_save),
                 onDismiss = requestDismiss,
                 onPrimaryClick = {
+                    val missingMerchant =
+                        scopeType == PassbookBudgetScopeType.MERCHANT && selectedScopeKey.isBlank()
                     val paise = amountState.resolveRequiredPaise()
+                    if (missingMerchant) {
+                        showMerchantError = true
+                    }
                     if (paise == null) {
                         showAmountError = true
-                    } else {
-                        if (onSaveWithRollover != null) {
+                    }
+                    if (!missingMerchant && paise != null) {
+                        if (scopeType == PassbookBudgetScopeType.MERCHANT) {
+                            onSaveForScope?.invoke(
+                                selectedScopeKey,
+                                paise,
+                                monthOnly,
+                                selectedRolloverPolicy,
+                                resolvedRolloverStartYearMonth,
+                            )
+                        } else if (onSaveWithRollover != null) {
                             onSaveWithRollover(
                                 selectedCategoryKey,
                                 paise,
@@ -1063,6 +1362,14 @@ internal fun PassbookBudgetEditorDialog(
                             )
                         } else if (onSaveByKey != null) {
                             onSaveByKey(selectedCategoryKey, paise, monthOnly)
+                        } else if (onSaveForScope != null) {
+                            onSaveForScope(
+                                selectedScopeKey,
+                                paise,
+                                monthOnly,
+                                selectedRolloverPolicy,
+                                resolvedRolloverStartYearMonth,
+                            )
                         } else {
                             onSave(selectedCategoryKey?.builtInOrNull, paise, monthOnly)
                         }
@@ -1089,8 +1396,14 @@ internal fun PassbookBudgetEditorDialog(
             cancelLabel = stringResource(R.string.passbook_cancel),
             onConfirm = {
                 showClearConfirm = false
-                if (onClearByKey != null) {
+                if (scopeType == PassbookBudgetScopeType.MERCHANT) {
+                    if (selectedScopeKey.isNotBlank()) {
+                        onClearForScope?.invoke(selectedScopeKey, monthOnly)
+                    }
+                } else if (onClearByKey != null) {
                     onClearByKey(selectedCategoryKey, monthOnly)
+                } else if (onClearForScope != null) {
+                    onClearForScope(selectedScopeKey, monthOnly)
                 } else {
                     onClear(selectedCategoryKey?.builtInOrNull, monthOnly)
                 }
@@ -1112,9 +1425,153 @@ internal fun PassbookBudgetEditorDialog(
                     BudgetEditorPendingDiscardAction.Dismiss -> onDismiss()
                     is BudgetEditorPendingDiscardAction.SwitchCategory -> {
                         selectedCategoryKey = action.targetCategoryKey
+                        scopeType =
+                            if (action.targetCategoryKey == null) {
+                                PassbookBudgetScopeType.OVERALL
+                            } else {
+                                PassbookBudgetScopeType.CATEGORY
+                            }
+                    }
+                    is BudgetEditorPendingDiscardAction.SwitchScopeType -> {
+                        applyScopeTypeChange(action.targetScopeType)
+                    }
+                    is BudgetEditorPendingDiscardAction.SelectMerchant -> {
+                        merchantInput = action.targetDisplayName
+                        merchantSelectionToken += 1
+                        showMerchantError = false
                     }
                 }
             },
+        )
+    }
+}
+
+@Composable
+private fun PassbookBudgetScopeTypeSelector(
+    selectedScopeType: PassbookBudgetScopeType,
+    onSelectScopeType: (PassbookBudgetScopeType) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_budget_dialog_scope_type_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
+        ) {
+            PassbookBudgetScopeType.entries.forEach { type ->
+                val labelRes =
+                    when (type) {
+                        PassbookBudgetScopeType.OVERALL -> R.string.passbook_budget_dialog_scope_overall
+                        PassbookBudgetScopeType.CATEGORY -> R.string.passbook_budget_dialog_scope_category
+                        PassbookBudgetScopeType.MERCHANT -> R.string.passbook_budget_dialog_scope_merchant
+                    }
+                RadioChip(
+                    selected = selectedScopeType == type,
+                    onClick = { onSelectScopeType(type) },
+                    label = { Text(stringResource(labelRes)) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBudgetTestTags.scopeTypeChip(type)),
+                )
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PassbookBudgetMerchantSelector(
+    knownMerchants: List<PassbookBudgetMerchantOption>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    merchantInput: String,
+    onMerchantInputChange: (String) -> Unit,
+    selectedMerchantKey: String,
+    onSelectKnownMerchant: (PassbookBudgetMerchantOption) -> Unit,
+    showError: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
+    val filteredMerchants =
+        remember(knownMerchants, normalizedQuery) {
+            if (normalizedQuery.isEmpty()) {
+                knownMerchants.take(12)
+            } else {
+                knownMerchants
+                    .filter { option ->
+                        option.displayName.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+                            option.merchantKey.contains(normalizedQuery)
+                    }.take(12)
+            }
+        }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (knownMerchants.isNotEmpty()) {
+            PrivateSmsSearchField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                label = stringResource(R.string.passbook_budget_dialog_merchant_search_label),
+                placeholder = stringResource(R.string.passbook_budget_dialog_merchant_search_placeholder),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(PassbookBudgetTestTags.BUDGET_MERCHANT_SEARCH_INPUT),
+            )
+            if (filteredMerchants.isNotEmpty()) {
+                PrivateSmsSingleSelectChipGroup(
+                    layout = SingleSelectChipLayout.FlowWrap,
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 6.dp,
+                ) {
+                    filteredMerchants.forEach { option ->
+                        RadioChip(
+                            selected = selectedMerchantKey == option.merchantKey,
+                            onClick = { onSelectKnownMerchant(option) },
+                            label = { Text(option.displayName) },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookBudgetTestTags.merchantOptionChip(option.merchantKey)),
+                        )
+                    }
+                }
+            } else if (normalizedQuery.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.passbook_budget_dialog_merchant_no_matches),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        PrivateSmsLabeledTextField(
+            value = merchantInput,
+            onValueChange = onMerchantInputChange,
+            label = stringResource(R.string.passbook_budget_dialog_merchant_custom_label),
+            placeholder = stringResource(R.string.passbook_budget_dialog_merchant_custom_placeholder),
+            singleLine = true,
+            isError = showError,
+            errorMessage =
+                if (showError) {
+                    stringResource(R.string.passbook_budget_dialog_merchant_error)
+                } else {
+                    null
+                },
+            errorTestTag = PassbookBudgetTestTags.BUDGET_MERCHANT_ERROR,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(PassbookBudgetTestTags.BUDGET_MERCHANT_CUSTOM_INPUT),
         )
     }
 }

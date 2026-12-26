@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
@@ -261,6 +262,7 @@ object PassbookAnalyticsCalculator {
     private class HistoricalMonthAccumulator(
         var totalSpendPaise: Long = 0L,
         val totalsByKey: LinkedHashMap<PassbookCategoryKey, Long> = LinkedHashMap(),
+        val merchantTotalsByKey: LinkedHashMap<String, Long> = LinkedHashMap(),
     )
 
     @Suppress("LongParameterList")
@@ -315,6 +317,11 @@ object PassbookAnalyticsCalculator {
                 val key = allocation.categoryKey
                 accumulator.totalsByKey[key] = (accumulator.totalsByKey[key] ?: 0L) + allocation.amountPaise
             }
+            val merchantKey = resolveTransactionMerchantKey(txn)
+            if (merchantKey.isNotEmpty()) {
+                accumulator.merchantTotalsByKey[merchantKey] =
+                    (accumulator.merchantTotalsByKey[merchantKey] ?: 0L) + effectiveSpend
+            }
             accumulator.totalSpendPaise += effectiveSpend
         }
 
@@ -360,6 +367,7 @@ object PassbookAnalyticsCalculator {
                 PassbookMonthlySpendSnapshot(
                     netSpendPaise = accumulator.totalSpendPaise,
                     categoryTotalsByKeyPaise = accumulator.totalsByKey,
+                    merchantTotalsByKeyPaise = accumulator.merchantTotalsByKey,
                 )
         }
         return snapshots
@@ -393,6 +401,68 @@ object PassbookAnalyticsCalculator {
             ).toList()
     }
 
+    internal data class MerchantSpendAggregation(
+        val totalsByKeyPaise: Map<String, Long> = emptyMap(),
+        val displayNamesByKey: Map<String, String> = emptyMap(),
+    )
+
+    internal fun resolveTransactionMerchantDisplay(txn: FinancialTransaction): String =
+        txn.merchantDisplayName
+            .trim()
+            .ifEmpty { txn.merchantRaw.trim() }
+
+    internal fun resolveTransactionMerchantKey(txn: FinancialTransaction): String {
+        val display = resolveTransactionMerchantDisplay(txn)
+        val rawKey = txn.merchantNormalized.trim().ifEmpty { display }
+        return PassbookMonthlyBudgetEntity.normalizeMerchantKey(rawKey)
+    }
+
+    internal fun collectMerchantDisplayNames(settledActivity: List<FinancialTransaction>): Map<String, String> {
+        val displayByKey = LinkedHashMap<String, String>()
+        settledActivity.forEach { txn ->
+            val display = resolveTransactionMerchantDisplay(txn)
+            val key = resolveTransactionMerchantKey(txn)
+            if (key.isNotEmpty() && display.isNotEmpty() && !displayByKey.containsKey(key)) {
+                displayByKey[key] = display
+            }
+        }
+        return displayByKey
+    }
+
+    @Suppress("LongParameterList")
+    internal fun computeMerchantSpendAggregation(
+        settledActivity: List<FinancialTransaction>,
+        periodBounds: Pair<Long, Long>?,
+        selectedAccountId: String?,
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+    ): MerchantSpendAggregation {
+        val totalsByKey = LinkedHashMap<String, Long>()
+        val displayByKey = LinkedHashMap<String, String>()
+        settledActivity.forEach { txn ->
+            val effectiveSpend =
+                resolveEffectivePeriodSpend(
+                    txn = txn,
+                    periodBounds = periodBounds,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                )
+            if (effectiveSpend <= 0L) return@forEach
+            val display = resolveTransactionMerchantDisplay(txn)
+            val key = resolveTransactionMerchantKey(txn)
+            if (key.isEmpty()) return@forEach
+            totalsByKey[key] = (totalsByKey[key] ?: 0L) + effectiveSpend
+            if (display.isNotEmpty() && !displayByKey.containsKey(key)) {
+                displayByKey[key] = display
+            }
+        }
+        return MerchantSpendAggregation(
+            totalsByKeyPaise = totalsByKey,
+            displayNamesByKey = displayByKey,
+        )
+    }
+
     @Suppress("LongParameterList")
     fun computeTopMerchants(
         settledActivity: List<FinancialTransaction>,
@@ -417,11 +487,8 @@ object PassbookAnalyticsCalculator {
                     refundTotalsByDebitId = refundTotalsByDebitId,
                 )
             if (effectiveSpend <= 0L) return@forEach
-            val display =
-                txn.merchantDisplayName
-                    .trim()
-                    .ifEmpty { txn.merchantRaw.trim() }
-            val key = txn.merchantNormalized.trim().ifEmpty { display.lowercase(Locale.ROOT) }
+            val display = resolveTransactionMerchantDisplay(txn)
+            val key = resolveTransactionMerchantKey(txn)
             amountsByKey[key] = (amountsByKey[key] ?: 0L) + effectiveSpend
             countsByKey[key] = (countsByKey[key] ?: 0) + 1
             if (!displayByKey.containsKey(key)) {

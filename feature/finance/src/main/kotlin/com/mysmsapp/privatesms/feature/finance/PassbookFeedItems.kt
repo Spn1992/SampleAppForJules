@@ -42,6 +42,7 @@ internal class PassbookOverviewTabSlots(
     val iouLedgerCard: @Composable LazyItemScope.() -> Unit,
 )
 
+@Suppress("LongParameterList")
 internal class PassbookBudgetsAndBillsTabSlots(
     val monthlyBudgetSummary: @Composable LazyItemScope.() -> Unit,
     val budgetAlertBanner: @Composable LazyItemScope.(PassbookBudgetAlertBanner) -> Unit,
@@ -49,6 +50,7 @@ internal class PassbookBudgetsAndBillsTabSlots(
     val upcomingAutoPayBanner: @Composable LazyItemScope.() -> Unit,
     val savingsGoalsCard: @Composable LazyItemScope.() -> Unit,
     val recurringBillsCard: @Composable LazyItemScope.() -> Unit,
+    val merchantBudgetsCard: (@Composable LazyItemScope.() -> Unit)? = null,
 )
 
 internal fun LazyListScope.passbookTopHeaderAndBannerItems(
@@ -174,6 +176,7 @@ internal fun LazyListScope.passbookBudgetsAndBillsTabItems(
     showCategoryBudgets: Boolean,
     hasUpcomingMandates: Boolean,
     slots: PassbookBudgetsAndBillsTabSlots,
+    showMerchantBudgets: Boolean = false,
 ) {
     item(
         key = "monthly_budget_summary_card",
@@ -193,6 +196,13 @@ internal fun LazyListScope.passbookBudgetsAndBillsTabItems(
             key = "category_budgets_card",
             contentType = PassbookListContentType.CATEGORY_BUDGETS_CARD,
             content = slots.categoryBudgetsCard,
+        )
+    }
+    if (showMerchantBudgets && slots.merchantBudgetsCard != null) {
+        item(
+            key = "merchant_budgets_card",
+            contentType = PassbookListContentType.MERCHANT_BUDGETS_CARD,
+            content = slots.merchantBudgetsCard,
         )
     }
     if (hasUpcomingMandates) {

@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
 import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
 import kotlinx.coroutines.flow.Flow
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 
 private const val PASSBOOK_CATEGORY_OVERRIDE_CHUNK_SIZE: Int = 500
@@ -103,8 +104,9 @@ interface PassbookCategoryOverrideDao {
 }
 
 /**
- * Encrypted Room entity persisting monthly spend budget targets in paise (`Long`) for both
- * overall monthly spend (`scope_key = "OVERALL"`) and per-category targets (`"CATEGORY:<ENUM>"`).
+ * Encrypted Room entity persisting monthly spend budget targets in paise (`Long`) for overall
+ * monthly spend (`scope_key = "OVERALL"`), per-category targets (`"CATEGORY:<ENUM>"`), and
+ * per-merchant targets (`"MERCHANT:<normalized_merchant>"`).
  *
  * `year_month = ""` represents a recurring default target applied to all months unless overridden
  * by a month-specific row with `year_month = "YYYY-MM"`.
@@ -138,12 +140,28 @@ data class PassbookMonthlyBudgetEntity(
     companion object {
         const val SCOPE_OVERALL: String = "OVERALL"
         const val CATEGORY_SCOPE_PREFIX: String = "CATEGORY:"
+        const val MERCHANT_SCOPE_PREFIX: String = "MERCHANT:"
         const val RECURRING_YEAR_MONTH: String = ""
         const val ROLLOVER_POLICY_NONE: String = "NONE"
         const val ROLLOVER_POLICY_SURPLUS_ONLY: String = "SURPLUS_ONLY"
         const val ROLLOVER_POLICY_SURPLUS_AND_DEFICIT: String = "SURPLUS_AND_DEFICIT"
+        private val MERCHANT_WHITESPACE_REGEX = Regex("\\s+")
 
         fun categoryScopeKey(categoryName: String): String = "$CATEGORY_SCOPE_PREFIX${categoryName.trim()}"
+
+        fun normalizeMerchantKey(rawMerchant: String): String =
+            rawMerchant
+                .trim()
+                .replace(MERCHANT_WHITESPACE_REGEX, " ")
+                .lowercase(Locale.ROOT)
+
+        fun merchantScopeKey(merchantKey: String): String = "$MERCHANT_SCOPE_PREFIX${normalizeMerchantKey(merchantKey)}"
+
+        fun merchantKeyFromScopeOrNull(scopeKey: String): String? {
+            if (!scopeKey.startsWith(MERCHANT_SCOPE_PREFIX)) return null
+            return normalizeMerchantKey(scopeKey.removePrefix(MERCHANT_SCOPE_PREFIX))
+                .takeIf { it.isNotEmpty() }
+        }
     }
 }
 

@@ -152,7 +152,7 @@ class PassbookBudgetAlertEvaluator(
             BudgetAlertNotificationPayload(
                 scopeKey = alert.scopeKey,
                 yearMonth = yearMonthString,
-                scopeLabel = alert.categoryLabel ?: alert.category?.label,
+                scopeLabel = alert.merchantLabel ?: alert.categoryLabel ?: alert.category?.label,
                 isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100,
                 utilizationPercent = alert.utilizationPercent,
                 spentPaise = alert.spentPaise,

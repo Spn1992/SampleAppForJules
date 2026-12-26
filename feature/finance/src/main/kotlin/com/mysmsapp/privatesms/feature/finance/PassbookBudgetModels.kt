@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.YearMonth
+import java.util.Locale
 import kotlin.math.max
 
 /**
@@ -34,18 +35,29 @@ enum class BudgetRolloverPolicy {
 data class PassbookMonthlySpendSnapshot(
     val netSpendPaise: Long = 0L,
     val categoryTotalsByKeyPaise: Map<PassbookCategoryKey, Long> = emptyMap(),
+    val merchantTotalsByKeyPaise: Map<String, Long> = emptyMap(),
 ) {
     fun spendForScope(scopeKey: String): Long =
-        if (scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL) {
-            max(0L, netSpendPaise)
-        } else {
-            val rawName = scopeKey.removePrefix(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
-            val key = PassbookCategoryKey.fromPersistedOrNull(rawName)
-            if (key != null) {
-                max(0L, categoryTotalsByKeyPaise[key] ?: 0L)
-            } else {
-                0L
+        when {
+            scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL -> max(0L, netSpendPaise)
+            scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX) -> {
+                val merchantKey = PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scopeKey)
+                if (merchantKey != null) {
+                    max(0L, merchantTotalsByKeyPaise[merchantKey] ?: 0L)
+                } else {
+                    0L
+                }
             }
+            scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX) -> {
+                val rawName = scopeKey.removePrefix(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
+                val key = PassbookCategoryKey.fromPersistedOrNull(rawName)
+                if (key != null) {
+                    max(0L, categoryTotalsByKeyPaise[key] ?: 0L)
+                } else {
+                    0L
+                }
+            }
+            else -> 0L
         }
 }
 
@@ -86,12 +98,18 @@ data class PassbookBudgetConfig(
 
     val categoryKey: PassbookCategoryKey?
         get() =
-            if (scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL) {
-                null
-            } else {
+            if (scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)) {
                 val rawName = scopeKey.removePrefix(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
                 PassbookCategoryKey.fromPersistedOrNull(rawName)
+            } else {
+                null
             }
+
+    val merchantKey: String?
+        get() = PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scopeKey)
+
+    val isMerchantScope: Boolean
+        get() = merchantKey != null
 }
 
 /**
@@ -120,6 +138,8 @@ data class PassbookBudgetProgress(
     val effectiveLimitPaise: Long = limitPaise,
     val rolloverPolicy: BudgetRolloverPolicy = BudgetRolloverPolicy.NONE,
     val rolloverStartYearMonth: String? = null,
+    val merchantKey: String? = null,
+    val merchantLabel: String? = null,
 )
 
 /**
@@ -136,6 +156,8 @@ data class PassbookBudgetAlertBanner(
     val alertLevel: BudgetAlertLevel,
     val categoryKey: PassbookCategoryKey? = category?.let(PassbookCategoryKey::of),
     val categoryLabel: String? = category?.label,
+    val merchantKey: String? = null,
+    val merchantLabel: String? = null,
 )
 
 /**
@@ -157,9 +179,10 @@ data class PassbookBudgetSummary(
     val overallProgress: PassbookBudgetProgress? = null,
     val categoryProgresses: List<PassbookBudgetProgress> = emptyList(),
     val activeAlerts: List<PassbookBudgetAlertBanner> = emptyList(),
+    val merchantProgresses: List<PassbookBudgetProgress> = emptyList(),
 ) {
     val hasAnyBudget: Boolean
-        get() = overallProgress != null || categoryProgresses.isNotEmpty()
+        get() = overallProgress != null || categoryProgresses.isNotEmpty() || merchantProgresses.isNotEmpty()
 }
 
 /**
@@ -298,6 +321,17 @@ object PassbookBudgetCalculator {
         )
     }
 
+    fun formatFallbackMerchantDisplayName(normalizedKey: String): String =
+        PassbookMonthlyBudgetEntity
+            .normalizeMerchantKey(normalizedKey)
+            .split(' ')
+            .filter { it.isNotEmpty() }
+            .joinToString(" ") { word ->
+                word.replaceFirstChar { ch ->
+                    if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
+                }
+            }
+
     @Suppress("LongParameterList", "LongMethod")
     fun computeSummaryByCategoryKey(
         activeYearMonth: String,
@@ -307,6 +341,8 @@ object PassbookBudgetCalculator {
         customCategories: List<PassbookCustomCategory> = emptyList(),
         historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot> = emptyMap(),
         loadedLookbackMonths: Set<YearMonth>? = null,
+        merchantTotalsByKeyPaise: Map<String, Long> = emptyMap(),
+        merchantDisplayNamesByKey: Map<String, String> = emptyMap(),
     ): PassbookBudgetSummary {
         if (budgets.isEmpty()) {
             return PassbookBudgetSummary(activeYearMonth = activeYearMonth)
@@ -336,7 +372,7 @@ object PassbookBudgetCalculator {
         val categoryProgresses =
             effectiveByScope.values
                 .asSequence()
-                .filter { it.scopeKey != PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
+                .filter { it.scopeKey.startsWith(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX) }
                 .mapNotNull { cfg ->
                     val key = cfg.categoryKey ?: return@mapNotNull null
                     val builtIn = key.builtInOrNull
@@ -366,10 +402,24 @@ object PassbookBudgetCalculator {
                         .thenBy { it.categoryLabel.orEmpty() },
                 ).toList()
 
+        val merchantProgresses =
+            computeMerchantProgresses(
+                effectiveByScope = effectiveByScope,
+                activeYearMonth = activeYearMonth,
+                allBudgets = budgets,
+                historicalSpendByYearMonth = historicalSpendByYearMonth,
+                loadedLookbackMonths = loadedLookbackMonths,
+                merchantTotalsByKeyPaise = merchantTotalsByKeyPaise,
+                merchantDisplayNamesByKey = merchantDisplayNamesByKey,
+            )
+
         val activeAlerts =
             buildList {
                 overallProgress?.toBannerIfActive()?.let { add(it) }
                 categoryProgresses.forEach { progress ->
+                    progress.toBannerIfActive()?.let { add(it) }
+                }
+                merchantProgresses.forEach { progress ->
                     progress.toBannerIfActive()?.let { add(it) }
                 }
             }
@@ -379,8 +429,49 @@ object PassbookBudgetCalculator {
             overallProgress = overallProgress,
             categoryProgresses = categoryProgresses,
             activeAlerts = activeAlerts,
+            merchantProgresses = merchantProgresses,
         )
     }
+
+    @Suppress("LongParameterList")
+    private fun computeMerchantProgresses(
+        effectiveByScope: Map<String, PassbookBudgetConfig>,
+        activeYearMonth: String,
+        allBudgets: List<PassbookBudgetConfig>,
+        historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>,
+        loadedLookbackMonths: Set<YearMonth>?,
+        merchantTotalsByKeyPaise: Map<String, Long>,
+        merchantDisplayNamesByKey: Map<String, String>,
+    ): List<PassbookBudgetProgress> =
+        effectiveByScope.values
+            .asSequence()
+            .filter { it.scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX) }
+            .mapNotNull { cfg ->
+                val merchantKey = cfg.merchantKey ?: return@mapNotNull null
+                val resolvedMerchantLabel =
+                    merchantDisplayNamesByKey[merchantKey]?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: formatFallbackMerchantDisplayName(merchantKey)
+                val spent = max(0L, merchantTotalsByKeyPaise[merchantKey] ?: 0L)
+                val carriedOverPaise =
+                    computeCarryoverForConfig(
+                        config = cfg,
+                        activeYearMonth = activeYearMonth,
+                        allBudgets = allBudgets,
+                        historicalSpendByYearMonth = historicalSpendByYearMonth,
+                        loadedLookbackMonths = loadedLookbackMonths,
+                    )
+                buildProgress(
+                    config = cfg,
+                    activeYearMonth = activeYearMonth,
+                    spentPaise = spent,
+                    resolvedCategoryLabel = null,
+                    carriedOverPaise = carriedOverPaise,
+                    resolvedMerchantLabel = resolvedMerchantLabel,
+                )
+            }.sortedWith(
+                compareByDescending<PassbookBudgetProgress> { it.utilizationRatio }
+                    .thenBy { it.merchantLabel.orEmpty().lowercase(Locale.ROOT) },
+            ).toList()
 
     @Suppress("CyclomaticComplexMethod", "LongParameterList")
     private fun computeCarryoverForConfig(
@@ -480,12 +571,14 @@ object PassbookBudgetCalculator {
         return merged
     }
 
+    @Suppress("LongParameterList")
     private fun buildProgress(
         config: PassbookBudgetConfig,
         activeYearMonth: String,
         spentPaise: Long,
         resolvedCategoryLabel: String?,
         carriedOverPaise: Long = 0L,
+        resolvedMerchantLabel: String? = null,
     ): PassbookBudgetProgress {
         val baseLimit = config.limitPaise
         val effectiveLimit = max(0L, baseLimit + carriedOverPaise)
@@ -531,6 +624,8 @@ object PassbookBudgetCalculator {
             effectiveLimitPaise = effectiveLimit,
             rolloverPolicy = config.rolloverPolicy,
             rolloverStartYearMonth = config.rolloverStartYearMonth,
+            merchantKey = config.merchantKey,
+            merchantLabel = resolvedMerchantLabel,
         )
     }
 
@@ -566,6 +661,8 @@ object PassbookBudgetCalculator {
             alertLevel = alertLevel,
             categoryKey = categoryKey,
             categoryLabel = categoryLabel,
+            merchantKey = merchantKey,
+            merchantLabel = merchantLabel,
         )
     }
 }

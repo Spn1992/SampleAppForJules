@@ -189,7 +189,7 @@ object PassbookBudgetAlertEvaluationSupport {
                 }
         }
 
-        val (netSpendPaise, categoryTotalsByKeyPaise) =
+        val aggregatedSpend =
             aggregateMonthlySpend(
                 eligibleTransactions = eligibleTransactions,
                 customMeta = customMeta,
@@ -200,12 +200,14 @@ object PassbookBudgetAlertEvaluationSupport {
 
         return PassbookBudgetCalculator.computeSummaryByCategoryKey(
             activeYearMonth = activeYearMonth,
-            netSpendPaise = netSpendPaise,
-            categoryTotalsByKeyPaise = categoryTotalsByKeyPaise,
+            netSpendPaise = aggregatedSpend.netSpendPaise,
+            categoryTotalsByKeyPaise = aggregatedSpend.categoryTotalsByKeyPaise,
             budgets = allBudgets,
             customCategories = customMeta.customCategories,
             historicalSpendByYearMonth = rolloverHistory.snapshotsByYearMonth,
             loadedLookbackMonths = rolloverHistory.loadedLookbackMonths,
+            merchantTotalsByKeyPaise = aggregatedSpend.merchantTotalsByKeyPaise,
+            merchantDisplayNamesByKey = aggregatedSpend.merchantDisplayNamesByKey,
         )
     }
 
@@ -294,13 +296,20 @@ object PassbookBudgetAlertEvaluationSupport {
             }.toMap()
     }
 
+    private data class AggregatedMonthlySpend(
+        val netSpendPaise: Long,
+        val categoryTotalsByKeyPaise: Map<PassbookCategoryKey, Long>,
+        val merchantTotalsByKeyPaise: Map<String, Long>,
+        val merchantDisplayNamesByKey: Map<String, String>,
+    )
+
     private fun aggregateMonthlySpend(
         eligibleTransactions: List<FinancialTransaction>,
         customMeta: PersistedPassbookCustomCategoryMetadata,
         localMeta: PersistedPassbookLocalMetadata,
         categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         validCustomIds: Set<String>,
-    ): Pair<Long, Map<PassbookCategoryKey, Long>> {
+    ): AggregatedMonthlySpend {
         val manualCategories =
             localMeta.expenses
                 .mapNotNull { exp -> exp.category?.let { exp.id to it } }
@@ -310,6 +319,8 @@ object PassbookBudgetAlertEvaluationSupport {
 
         var netSpendPaise = 0L
         val categoryTotalsByKeyPaise = LinkedHashMap<PassbookCategoryKey, Long>()
+        val merchantTotalsByKeyPaise = LinkedHashMap<String, Long>()
+        val merchantDisplayNamesByKey = LinkedHashMap<String, String>()
         for (txn in eligibleTransactions) {
             val overrideKey = categoryKeyOverrides[txn.id] ?: manualCategories[txn.id]?.let(PassbookCategoryKey::of)
             val resolvedKey =
@@ -328,12 +339,43 @@ object PassbookBudgetAlertEvaluationSupport {
                     customCategoriesById = customCategoriesById,
                     linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
                 )
+            var txnEffectiveSpend = 0L
             for (allocation in allocations) {
                 netSpendPaise += allocation.amountPaise
+                txnEffectiveSpend += allocation.amountPaise
                 categoryTotalsByKeyPaise[allocation.categoryKey] =
                     (categoryTotalsByKeyPaise[allocation.categoryKey] ?: 0L) + allocation.amountPaise
             }
+            if (txnEffectiveSpend > 0L) {
+                recordMerchantSpend(
+                    txn = txn,
+                    effectiveSpendPaise = txnEffectiveSpend,
+                    merchantTotalsByKeyPaise = merchantTotalsByKeyPaise,
+                    merchantDisplayNamesByKey = merchantDisplayNamesByKey,
+                )
+            }
         }
-        return netSpendPaise to categoryTotalsByKeyPaise
+        return AggregatedMonthlySpend(
+            netSpendPaise = netSpendPaise,
+            categoryTotalsByKeyPaise = categoryTotalsByKeyPaise,
+            merchantTotalsByKeyPaise = merchantTotalsByKeyPaise,
+            merchantDisplayNamesByKey = merchantDisplayNamesByKey,
+        )
+    }
+
+    private fun recordMerchantSpend(
+        txn: FinancialTransaction,
+        effectiveSpendPaise: Long,
+        merchantTotalsByKeyPaise: MutableMap<String, Long>,
+        merchantDisplayNamesByKey: MutableMap<String, String>,
+    ) {
+        val merchantKey = PassbookAnalyticsCalculator.resolveTransactionMerchantKey(txn)
+        if (merchantKey.isEmpty()) return
+        merchantTotalsByKeyPaise[merchantKey] =
+            (merchantTotalsByKeyPaise[merchantKey] ?: 0L) + effectiveSpendPaise
+        val display = PassbookAnalyticsCalculator.resolveTransactionMerchantDisplay(txn)
+        if (display.isNotEmpty() && !merchantDisplayNamesByKey.containsKey(merchantKey)) {
+            merchantDisplayNamesByKey[merchantKey] = display
+        }
     }
 }
