@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -62,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
@@ -88,6 +88,7 @@ internal fun ConversationOptionsSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = "conversation_options_sheet",
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -161,6 +162,7 @@ internal fun ConversationDetailsAndPrivacySheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = "conversation_details_and_privacy_sheet",
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -472,7 +474,7 @@ private fun ConversationOptionsActionRow(
     val colors = MaterialTheme.colorScheme
     val iconTint = if (isDestructive) colors.error else colors.onSurfaceVariant
     val labelColor = if (isDestructive) colors.error else colors.onSurface
-    Row(
+    AdaptiveKeyValueRow(
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -488,35 +490,39 @@ private fun ConversationOptionsActionRow(
                 ).clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconTint,
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = labelColor,
-        )
-        if (trailingLabel != null) {
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = trailingLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-        } else if (trailingIcon != null) {
-            Spacer(modifier = Modifier.weight(1f))
+        horizontalSpacing = 14.dp,
+        verticalSpacing = 4.dp,
+        leadingContent = {
             Icon(
-                imageVector = trailingIcon,
+                imageVector = icon,
                 contentDescription = null,
-                tint = colors.onSurfaceVariant,
+                tint = iconTint,
             )
-        }
-    }
+        },
+        labelContent = { labelModifier ->
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = labelColor,
+                modifier = labelModifier,
+            )
+        },
+        valueContent = {
+            if (trailingLabel != null) {
+                Text(
+                    text = trailingLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+            } else if (trailingIcon != null) {
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                )
+            }
+        },
+    )
 }
 
 internal data class AutoDeleteRetroactiveImpactPreview(
@@ -557,6 +563,7 @@ internal fun ConversationAutoDeleteTimerSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = "conversation_auto_delete_sheet",
+        scrollable = false,
     ) {
         Column(
             modifier =

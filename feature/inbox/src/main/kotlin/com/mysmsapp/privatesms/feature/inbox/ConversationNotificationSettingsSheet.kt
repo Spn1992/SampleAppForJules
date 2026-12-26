@@ -200,6 +200,7 @@ internal fun ChatNotificationSettingsSheet(
         allowScrimDismiss = true,
         testTag = "chat_notification_settings_sheet",
         containerColor = colors.surfaceContainerLowest,
+        scrollable = false,
     ) {
         Column(
             modifier =

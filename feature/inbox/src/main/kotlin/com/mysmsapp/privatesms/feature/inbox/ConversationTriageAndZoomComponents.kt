@@ -313,6 +313,7 @@ internal fun ChatSnoozeBottomSheet(
         allowScrimDismiss = true,
         testTag = "chat_snooze_sheet",
         containerColor = colors.surfaceContainerLowest,
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -390,6 +391,7 @@ internal fun RemindMeBottomSheet(
         allowScrimDismiss = true,
         testTag = "remind_me_sheet",
         containerColor = colors.surfaceContainerLowest,
+        scrollable = false,
     ) {
         Column(
             modifier =

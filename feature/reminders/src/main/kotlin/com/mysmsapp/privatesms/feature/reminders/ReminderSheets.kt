@@ -357,6 +357,7 @@ internal fun ReminderEditorBottomSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         testTag = "new_reminder_sheet",
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -598,6 +599,7 @@ internal fun SnoozeDurationBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         testTag = "snooze_duration_sheet",
+        scrollable = false,
     ) {
         Column(
             modifier =

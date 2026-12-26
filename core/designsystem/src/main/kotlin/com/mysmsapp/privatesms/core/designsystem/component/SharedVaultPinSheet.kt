@@ -855,6 +855,7 @@ fun SharedVaultPinModalSheet(
         containerColor = Color.Transparent,
         dragHandle = null,
         securePolicy = securePolicy,
+        scrollable = false,
     ) {
         SharedVaultPinSheet(
             isPinConfigured = isPinConfigured,

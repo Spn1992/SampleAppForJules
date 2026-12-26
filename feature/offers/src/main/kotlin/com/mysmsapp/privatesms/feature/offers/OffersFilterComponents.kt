@@ -177,6 +177,7 @@ internal fun OffersBrandFilterSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = OffersTestTags.BRAND_FILTER_SHEET,
+        scrollable = false,
     ) {
         Column(
             modifier =

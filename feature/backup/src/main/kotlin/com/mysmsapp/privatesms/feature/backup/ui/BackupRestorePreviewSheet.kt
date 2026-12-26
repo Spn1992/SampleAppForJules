@@ -87,6 +87,7 @@ internal fun RestorePreviewBottomSheet(
         allowScrimDismiss = !isRestoring,
         testTag = "restore_preview_sheet",
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =

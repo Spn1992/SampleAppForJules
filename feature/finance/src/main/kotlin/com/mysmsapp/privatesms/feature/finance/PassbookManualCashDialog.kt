@@ -179,6 +179,7 @@ internal fun PassbookManualCashEditorSheet(
         onDismissRequest = requestDismiss,
         testTag = PassbookManualCashTestTags.DIALOG_SHEET,
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =

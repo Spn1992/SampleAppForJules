@@ -169,6 +169,7 @@ internal fun ComposeRecipientGroupsSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = ComposeTestTags.RECIPIENT_GROUPS_SHEET,
+        scrollable = false,
     ) {
         Column(
             modifier =

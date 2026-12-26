@@ -230,6 +230,7 @@ internal fun ChatThemeColorPickerSheet(
         allowScrimDismiss = true,
         testTag = "chat_theme_color_sheet",
         containerColor = colors.surfaceContainerLowest,
+        scrollable = false,
     ) {
         Column(
             modifier =

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -59,6 +60,7 @@ import com.mysmsapp.privatesms.core.common.PdfTextEncoder
 import com.mysmsapp.privatesms.core.common.XmlExportSupport
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.ExportDateRangeSelector
 import com.mysmsapp.privatesms.core.designsystem.component.ExportMatchCountBanner
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -919,6 +921,7 @@ internal fun ChatExportFormatDialog(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = "chat_export_format_dialog",
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -935,33 +938,34 @@ internal fun ChatExportFormatDialog(
                         .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SectionHeader(
-                        title = stringResource(R.string.inbox_export_dialog_title),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (conversationTitle.isNotBlank()) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.secondaryContainer,
-                        ) {
-                            Text(
-                                text = conversationTitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
+                AdaptiveHeaderRow(
+                    titleContent = { titleModifier ->
+                        SectionHeader(
+                            title = stringResource(R.string.inbox_export_dialog_title),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                            modifier = titleModifier,
+                        )
+                    },
+                    trailingContent = {
+                        if (conversationTitle.isNotBlank()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.secondaryContainer,
+                                modifier = Modifier.widthIn(max = 160.dp),
+                            ) {
+                                Text(
+                                    text = conversationTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
                         }
-                    }
-                }
+                    },
+                )
                 Text(
                     text =
                         if (hasMoreOlderMessages) {

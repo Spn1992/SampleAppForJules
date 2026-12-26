@@ -161,6 +161,7 @@ internal fun PassbookBulkCategorySheet(
         contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.windowInsets) },
         testTag = PassbookBulkSelectionTestTags.CATEGORY_SHEET,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -246,6 +247,7 @@ internal fun PassbookBulkTagSheet(
         contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.windowInsets) },
         testTag = PassbookBulkSelectionTestTags.TAG_SHEET,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        scrollable = false,
     ) {
         Column(
             modifier =

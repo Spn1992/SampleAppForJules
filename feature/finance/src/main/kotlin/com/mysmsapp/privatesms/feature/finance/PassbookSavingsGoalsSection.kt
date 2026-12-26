@@ -48,6 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -132,51 +135,51 @@ internal fun PassbookSavingsGoalsCard(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Savings,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = stringResource(R.string.passbook_savings_goals_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier =
-                            Modifier
-                                .semantics { heading() }
-                                .testTag(PassbookSavingsGoalsTestTags.SECTION_HEADING),
-                    )
-                }
-                if (activeGoals.isNotEmpty() || archivedGoals.isNotEmpty()) {
-                    TextButton(
-                        onClick = onAddGoalClick,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookSavingsGoalsTestTags.ADD_GOAL_BUTTON),
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = titleModifier,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Add,
+                            imageVector = Icons.Outlined.Savings,
                             contentDescription = null,
-                            modifier = Modifier.padding(end = 4.dp),
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = stringResource(R.string.passbook_savings_goals_add_cta),
-                            style = MaterialTheme.typography.labelLarge,
+                            text = stringResource(R.string.passbook_savings_goals_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier =
+                                Modifier
+                                    .semantics { heading() }
+                                    .testTag(PassbookSavingsGoalsTestTags.SECTION_HEADING),
                         )
                     }
-                }
-            }
+                },
+                trailingContent = {
+                    if (activeGoals.isNotEmpty() || archivedGoals.isNotEmpty()) {
+                        TextButton(
+                            onClick = onAddGoalClick,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookSavingsGoalsTestTags.ADD_GOAL_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 4.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.passbook_savings_goals_add_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                },
+            )
 
             if (activeGoals.isEmpty() && archivedGoals.isEmpty()) {
                 Column(
@@ -370,35 +373,36 @@ private fun PassbookSavingsGoalItemCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PassbookMaskedText(
-                    visualText =
-                        stringResource(
-                            R.string.passbook_savings_goal_progress_saved_of_target,
-                            savedDisplay.visualText,
-                            targetDisplay.visualText,
-                        ),
-                    spokenText =
-                        stringResource(
-                            R.string.passbook_savings_goal_progress_saved_of_target,
-                            savedDisplay.spokenText,
-                            targetDisplay.spokenText,
-                        ),
-                    isMasked = hideBalances,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = "${progress.progressPercent}%",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = statusColor,
-                )
-            }
+            AdaptiveKeyValueRow(
+                labelContent = { labelModifier ->
+                    PassbookMaskedText(
+                        visualText =
+                            stringResource(
+                                R.string.passbook_savings_goal_progress_saved_of_target,
+                                savedDisplay.visualText,
+                                targetDisplay.visualText,
+                            ),
+                        spokenText =
+                            stringResource(
+                                R.string.passbook_savings_goal_progress_saved_of_target,
+                                savedDisplay.spokenText,
+                                targetDisplay.spokenText,
+                            ),
+                        isMasked = hideBalances,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = labelModifier,
+                    )
+                },
+                valueContent = {
+                    Text(
+                        text = "${progress.progressPercent}%",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor,
+                    )
+                },
+            )
 
             AccessibleProgressIndicator(
                 contentDescription = progressAccessibility,
@@ -457,10 +461,9 @@ private fun PassbookSavingsGoalItemCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+            AdaptiveActionRow(
+                horizontalSpacing = 4.dp,
+                verticalSpacing = 4.dp,
             ) {
                 TextButton(
                     onClick = onToggleArchiveGoal,
@@ -574,6 +577,7 @@ internal fun PassbookSavingsGoalEditorDialog(
         onDismissRequest = requestDismiss,
         testTag = PassbookSavingsGoalsTestTags.EDITOR_DIALOG,
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -837,6 +841,7 @@ internal fun PassbookSavingsGoalContributionSheet(
         onDismissRequest = requestDismiss,
         testTag = PassbookSavingsGoalsTestTags.CONTRIBUTION_SHEET,
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =

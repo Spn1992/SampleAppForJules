@@ -874,6 +874,7 @@ fun BackupSettingsRoute(
                 testTag = "recovery_key_pin_gate_overlay",
                 dragHandle = null,
                 containerColor = MaterialTheme.colorScheme.surface,
+                scrollable = false,
             ) {
                 val defaultPinStrings = defaultSharedVaultPinSheetStrings()
                 val pinSheetStrings =
@@ -2538,6 +2539,7 @@ private fun RestoreUnlockBottomSheet(
         testTag = "restore_unlock_modal",
         shape = MaterialTheme.shapes.extraLarge.topOnly(),
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -3043,6 +3045,7 @@ private fun SetBackupPassphraseDialog(
         testTag = "set_passphrase_dialog",
         shape = MaterialTheme.shapes.extraLarge.topOnly(),
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =

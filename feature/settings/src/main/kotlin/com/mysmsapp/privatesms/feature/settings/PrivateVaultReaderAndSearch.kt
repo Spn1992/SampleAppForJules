@@ -554,6 +554,7 @@ internal fun PrivateVaultMessageReaderSheet(
         onDismissRequest = onDismiss,
         testTag = "private_vault_reader_sheet",
         securePolicy = SecureFlagPolicy.SecureOn,
+        scrollable = false,
     ) {
         Column(
             modifier =
