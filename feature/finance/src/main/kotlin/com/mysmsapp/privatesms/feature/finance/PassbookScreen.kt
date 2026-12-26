@@ -221,9 +221,11 @@ fun PassbookScreen(
     onDeleteCustomCategory: ((String) -> Unit)? = null,
     onSaveBudgetForKey: ((PassbookCategoryKey?, Long, Boolean) -> Unit)? = null,
     onSaveBudgetWithRollover: ((PassbookCategoryKey?, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
+    onSaveBudgetForScope: ((String, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
     loadHistoricalBudgetSpend: (() -> Map<String, PassbookMonthlySpendSnapshot>)? = null,
     loadRolloverHistory: (() -> RolloverHistoryResult)? = null,
     onClearBudgetForKey: ((PassbookCategoryKey?, Boolean) -> Unit)? = null,
+    onClearBudgetForScope: ((String, Boolean) -> Unit)? = null,
     onSaveManualCashWithCategoryKey: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
     onSelectPeriodScope: ((PassbookPeriodScope) -> Unit)? = null,
     onPreviousPeriodClick: (() -> Unit)? = null,
@@ -391,6 +393,23 @@ fun PassbookScreen(
                 }
             }
         }
+    val effectiveOnSaveBudgetForScope: (String, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit =
+        onSaveBudgetForScope ?: { scopeKey, limitPaise, monthOnly, rolloverPolicy, rolloverStartYearMonth ->
+            val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            PassbookBudgetStoreRegistry.getOrCreate(context).setBudget(
+                scopeKey = scopeKey,
+                yearMonth = ym,
+                limitPaise = limitPaise,
+                rolloverPolicy = rolloverPolicy,
+                rolloverStartYearMonth = rolloverStartYearMonth,
+            )
+            if (onDismissBudgetAlert == null && localFilteredDismissedBudgetAlerts.isNotEmpty()) {
+                localFilteredDismissedBudgetAlerts =
+                    localFilteredDismissedBudgetAlerts
+                        .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
+                        .toSet()
+            }
+        }
     val effectiveOnClearBudgetForKey: (PassbookCategoryKey?, Boolean) -> Unit =
         onClearBudgetForKey ?: { categoryKey, monthOnly ->
             if (categoryKey == null || categoryKey.builtInOrNull != null) {
@@ -405,6 +424,17 @@ fun PassbookScreen(
                             .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
                             .toSet()
                 }
+            }
+        }
+    val effectiveOnClearBudgetForScope: (String, Boolean) -> Unit =
+        onClearBudgetForScope ?: { scopeKey, monthOnly ->
+            val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            PassbookBudgetStoreRegistry.getOrCreate(context).clearBudget(scopeKey, ym)
+            if (onDismissBudgetAlert == null && localFilteredDismissedBudgetAlerts.isNotEmpty()) {
+                localFilteredDismissedBudgetAlerts =
+                    localFilteredDismissedBudgetAlerts
+                        .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
+                        .toSet()
             }
         }
     val effectiveOnDismissBudgetAlert: (String, String, BudgetAlertLevel) -> Unit =
@@ -623,6 +653,8 @@ fun PassbookScreen(
         }
     var showBudgetEditor by remember { mutableStateOf(false) }
     var budgetEditorInitialCategoryKey by remember { mutableStateOf<PassbookCategoryKey?>(null) }
+    var budgetEditorInitialMerchantKey by remember { mutableStateOf<String?>(null) }
+    var budgetEditorInitialMerchantDisplayName by remember { mutableStateOf<String?>(null) }
     var showManualCashEditor by remember { mutableStateOf(false) }
     var editingManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var pendingDeleteManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
@@ -1532,6 +1564,8 @@ fun PassbookScreen(
                                                     hasAnyBudget = budgetSummary.hasAnyBudget,
                                                     onOpenBudgetEditor = {
                                                         budgetEditorInitialCategoryKey = null
+                                                        budgetEditorInitialMerchantKey = null
+                                                        budgetEditorInitialMerchantDisplayName = null
                                                         showBudgetEditor = true
                                                     },
                                                     selectedAccountDisplayName = selectedAccountDisplayName,
@@ -1608,6 +1642,12 @@ fun PassbookScreen(
                                             )
                                         },
                                         topMerchantsCard = {
+                                            val budgetedMerchantKeys =
+                                                remember(effectiveState.budgetSummary.merchantProgresses) {
+                                                    effectiveState.budgetSummary.merchantProgresses
+                                                        .mapNotNull { it.merchantKey }
+                                                        .toSet()
+                                                }
                                             PassbookTopMerchantsCard(
                                                 items = activePrecomputedAnalytics?.topMerchantSpends ?: effectiveState.topMerchantSpends,
                                                 hideBalances = hideBalances,
@@ -1615,6 +1655,13 @@ fun PassbookScreen(
                                                 onSelectMerchant = { item ->
                                                     effectiveOnToggleMerchantFilter(item.merchantKey, item.merchantDisplayName)
                                                     navigateToActivityTab()
+                                                },
+                                                budgetedMerchantKeys = budgetedMerchantKeys,
+                                                onSetMerchantBudget = { item ->
+                                                    budgetEditorInitialCategoryKey = null
+                                                    budgetEditorInitialMerchantKey = item.merchantKey
+                                                    budgetEditorInitialMerchantDisplayName = item.merchantDisplayName
+                                                    showBudgetEditor = true
                                                 },
                                                 modifier =
                                                     Modifier
@@ -1804,6 +1851,8 @@ fun PassbookScreen(
                                     if (effectiveState.isMonthlyBudgetScope) budgetSummary.activeAlerts else emptyList(),
                                 showCategoryBudgets =
                                     effectiveState.isMonthlyBudgetScope && budgetSummary.categoryProgresses.isNotEmpty(),
+                                showMerchantBudgets =
+                                    effectiveState.isMonthlyBudgetScope && budgetSummary.merchantProgresses.isNotEmpty(),
                                 hasUpcomingMandates = hasUpcomingMandates,
                                 slots =
                                     PassbookBudgetsAndBillsTabSlots(
@@ -1816,6 +1865,8 @@ fun PassbookScreen(
                                                 hideBalances = hideBalances,
                                                 onOpenBudgetEditor = {
                                                     budgetEditorInitialCategoryKey = null
+                                                    budgetEditorInitialMerchantKey = null
+                                                    budgetEditorInitialMerchantDisplayName = null
                                                     showBudgetEditor = true
                                                 },
                                                 onSwitchToMonth = {
@@ -1848,10 +1899,31 @@ fun PassbookScreen(
                                                 hideBalances = hideBalances,
                                                 onEditCategoryBudget = { category ->
                                                     budgetEditorInitialCategoryKey = PassbookCategoryKey.of(category)
+                                                    budgetEditorInitialMerchantKey = null
+                                                    budgetEditorInitialMerchantDisplayName = null
                                                     showBudgetEditor = true
                                                 },
                                                 onEditCategoryBudgetKey = { categoryKey ->
                                                     budgetEditorInitialCategoryKey = categoryKey
+                                                    budgetEditorInitialMerchantKey = null
+                                                    budgetEditorInitialMerchantDisplayName = null
+                                                    showBudgetEditor = true
+                                                },
+                                                selectedAccountDisplayName = selectedAccountDisplayName,
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(bottom = 12.dp),
+                                            )
+                                        },
+                                        merchantBudgetsCard = {
+                                            PassbookMerchantBudgetsCard(
+                                                merchantProgresses = budgetSummary.merchantProgresses,
+                                                hideBalances = hideBalances,
+                                                onEditMerchantBudget = { merchantKey, displayName ->
+                                                    budgetEditorInitialCategoryKey = null
+                                                    budgetEditorInitialMerchantKey = merchantKey
+                                                    budgetEditorInitialMerchantDisplayName = displayName
                                                     showBudgetEditor = true
                                                 },
                                                 selectedAccountDisplayName = selectedAccountDisplayName,
@@ -1987,22 +2059,49 @@ fun PassbookScreen(
                 remember(state, rolloverHistory, loadHistoricalBudgetSpend) {
                     rolloverHistory?.snapshotsByYearMonth ?: loadHistoricalBudgetSpend?.invoke().orEmpty()
                 }
+            val knownBudgetMerchants =
+                remember(effectiveState.summary.settledActivity, state.budgetConfigs) {
+                    val displayByKey =
+                        LinkedHashMap(
+                            PassbookAnalyticsCalculator.collectMerchantDisplayNames(effectiveState.summary.settledActivity),
+                        )
+                    state.budgetConfigs.forEach { cfg ->
+                        val merchantKey = cfg.merchantKey ?: return@forEach
+                        displayByKey.putIfAbsent(
+                            merchantKey,
+                            PassbookBudgetCalculator.formatFallbackMerchantDisplayName(merchantKey),
+                        )
+                    }
+                    displayByKey.entries
+                        .map { (key, display) ->
+                            PassbookBudgetMerchantOption(merchantKey = key, displayName = display)
+                        }.sortedBy { it.displayName.lowercase() }
+                }
             PassbookBudgetEditorDialog(
                 initialCategory = budgetEditorInitialCategoryKey?.builtInOrNull,
                 initialCategoryKey = budgetEditorInitialCategoryKey,
+                initialMerchantKey = budgetEditorInitialMerchantKey,
+                initialMerchantDisplayName = budgetEditorInitialMerchantDisplayName,
+                knownMerchants = knownBudgetMerchants,
                 customCategories = state.customCategories,
                 monthLabel = summary.monthLabel,
                 activeYearMonth = activeYearMonth,
                 existingBudgets = state.budgetConfigs,
                 hideBalances = hideBalances,
-                onDismiss = { showBudgetEditor = false },
+                onDismiss = {
+                    showBudgetEditor = false
+                    budgetEditorInitialMerchantKey = null
+                    budgetEditorInitialMerchantDisplayName = null
+                },
                 onSave = effectiveOnSaveBudget,
                 onClear = effectiveOnClearBudget,
                 onSaveByKey = effectiveOnSaveBudgetForKey,
                 onSaveWithRollover = effectiveOnSaveBudgetWithRollover,
+                onSaveForScope = effectiveOnSaveBudgetForScope,
                 historicalSpendByYearMonth = historicalBudgetSpend,
                 rolloverHistory = rolloverHistory,
                 onClearByKey = effectiveOnClearBudgetForKey,
+                onClearForScope = effectiveOnClearBudgetForScope,
                 budgetAlertNotificationsEnabled = state.budgetAlertNotificationsEnabled,
                 onSetBudgetAlertNotificationsEnabled = effectiveOnSetBudgetAlertNotificationsEnabled,
                 selectedAccountDisplayName = selectedAccountDisplayName,

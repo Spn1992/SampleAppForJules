@@ -405,6 +405,8 @@ internal fun FinancePassbookSection(
             onClearCashWalletOpeningBalance = passbookViewModel::clearCashWalletOpeningBalance,
             onDismissBudgetAlert = passbookViewModel::dismissBudgetAlert,
             onSaveBudgetWithRollover = passbookViewModel::setBudgetForCategoryKey,
+            onSaveBudgetForScope = passbookViewModel::setBudgetForScope,
+            onClearBudgetForScope = passbookViewModel::clearBudgetForScope,
             loadHistoricalBudgetSpend = loadHistoricalBudgetSpend,
             loadRolloverHistory = loadRolloverHistory,
             onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,

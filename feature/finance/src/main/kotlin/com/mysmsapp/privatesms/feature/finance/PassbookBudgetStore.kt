@@ -67,7 +67,7 @@ class InMemoryPassbookBudgetStore(
         rolloverPolicy: BudgetRolloverPolicy,
         rolloverStartYearMonth: String?,
     ) {
-        if (scopeKey.isBlank() || limitPaise <= 0L) return
+        if (!isValidBudgetScopeKey(scopeKey) || limitPaise <= 0L) return
         val normalizedRolloverStart =
             if (rolloverPolicy.isEnabled) {
                 rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
@@ -186,7 +186,7 @@ class RoomPassbookBudgetStore(
         rolloverPolicy: BudgetRolloverPolicy,
         rolloverStartYearMonth: String?,
     ) {
-        if (scopeKey.isBlank() || limitPaise <= 0L) return
+        if (!isValidBudgetScopeKey(scopeKey) || limitPaise <= 0L) return
         val normalizedRolloverStart =
             if (rolloverPolicy.isEnabled) {
                 rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
@@ -294,6 +294,14 @@ class RoomPassbookBudgetStore(
             }
         }
     }
+}
+
+private fun isValidBudgetScopeKey(scopeKey: String): Boolean {
+    if (scopeKey.isBlank()) return false
+    if (scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX)) {
+        return PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scopeKey) != null
+    }
+    return true
 }
 
 private fun List<PassbookMonthlyBudgetEntity>.toBudgetConfigs(): List<PassbookBudgetConfig> =

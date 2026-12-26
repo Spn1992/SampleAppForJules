@@ -1344,6 +1344,21 @@ class PassbookDerivedCache {
                     )
                 }
             }
+        val periodBounds = activePeriodBounds(state)
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val merchantAggregation =
+            PassbookAnalyticsCalculator.computeMerchantSpendAggregation(
+                settledActivity = state.summary.settledActivity,
+                periodBounds = periodBounds,
+                selectedAccountId = state.selectedAccountId,
+                annotations = state.transactionAnnotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+            )
+        val merchantDisplayNames =
+            buildMap {
+                putAll(PassbookAnalyticsCalculator.collectMerchantDisplayNames(state.summary.settledActivity))
+                putAll(merchantAggregation.displayNamesByKey)
+            }
         val baseComputed =
             PassbookBudgetCalculator.computeSummaryByCategoryKey(
                 activeYearMonth = activeYearMonth,
@@ -1353,6 +1368,8 @@ class PassbookDerivedCache {
                 customCategories = state.customCategories,
                 historicalSpendByYearMonth = rolloverHistory.snapshotsByYearMonth,
                 loadedLookbackMonths = rolloverHistory.loadedLookbackMonths,
+                merchantTotalsByKeyPaise = merchantAggregation.totalsByKeyPaise,
+                merchantDisplayNamesByKey = merchantDisplayNames,
             )
         val computed =
             if (state.selectedAccountId != null && activeFilteredDismissals.isNotEmpty()) {
@@ -1495,6 +1512,16 @@ class PassbookDerivedCache {
                     progress
                 }
             }
+        val updatedMerchants =
+            summary.merchantProgresses.map { progress ->
+                if (!progress.isAlertDismissed &&
+                    isLocallyDismissed(progress.scopeKey, progress.yearMonth, progress.alertLevel)
+                ) {
+                    progress.copy(isAlertDismissed = true)
+                } else {
+                    progress
+                }
+            }
         val updatedAlerts =
             summary.activeAlerts.filterNot { alert ->
                 isLocallyDismissed(alert.scopeKey, alert.yearMonth, alert.alertLevel)
@@ -1502,6 +1529,7 @@ class PassbookDerivedCache {
         return summary.copy(
             overallProgress = updatedOverall,
             categoryProgresses = updatedCategories,
+            merchantProgresses = updatedMerchants,
             activeAlerts = updatedAlerts,
         )
     }
@@ -4491,10 +4519,29 @@ class PassbookViewModel(
         rolloverPolicy: BudgetRolloverPolicy = BudgetRolloverPolicy.NONE,
         rolloverStartYearMonth: String? = null,
     ) {
-        mutateBudgetForCategoryKey(categoryKey = categoryKey, monthOnly = monthOnly) { scopeKey, yearMonth ->
+        val scopeKey =
+            categoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
+                ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+        setBudgetForScope(
+            scopeKey = scopeKey,
+            limitPaise = limitPaise,
+            monthOnly = monthOnly,
+            rolloverPolicy = rolloverPolicy,
+            rolloverStartYearMonth = rolloverStartYearMonth,
+        )
+    }
+
+    fun setBudgetForScope(
+        scopeKey: String,
+        limitPaise: Long,
+        monthOnly: Boolean,
+        rolloverPolicy: BudgetRolloverPolicy = BudgetRolloverPolicy.NONE,
+        rolloverStartYearMonth: String? = null,
+    ) {
+        mutateBudgetForScope(scopeKey = scopeKey, monthOnly = monthOnly) { resolvedScopeKey, yearMonth ->
             val existing =
                 budgetStore.budgets.value.firstOrNull {
-                    it.scopeKey == scopeKey && it.yearMonth == yearMonth
+                    it.scopeKey == resolvedScopeKey && it.yearMonth == yearMonth
                 }
             val resolvedStartYearMonth =
                 if (rolloverPolicy.isEnabled) {
@@ -4505,7 +4552,7 @@ class PassbookViewModel(
                     null
                 }
             budgetStore.setBudget(
-                scopeKey = scopeKey,
+                scopeKey = resolvedScopeKey,
                 yearMonth = yearMonth,
                 limitPaise = limitPaise,
                 rolloverPolicy = rolloverPolicy,
@@ -4518,19 +4565,33 @@ class PassbookViewModel(
         categoryKey: PassbookCategoryKey?,
         monthOnly: Boolean,
     ) {
-        mutateBudgetForCategoryKey(categoryKey = categoryKey, monthOnly = monthOnly) { scopeKey, yearMonth ->
-            budgetStore.clearBudget(scopeKey = scopeKey, yearMonth = yearMonth)
-        }
-    }
-
-    private fun mutateBudgetForCategoryKey(
-        categoryKey: PassbookCategoryKey?,
-        monthOnly: Boolean,
-        mutate: (scopeKey: String, yearMonth: String) -> Unit,
-    ) {
         val scopeKey =
             categoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
                 ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+        clearBudgetForScope(scopeKey = scopeKey, monthOnly = monthOnly)
+    }
+
+    fun clearBudgetForScope(
+        scopeKey: String,
+        monthOnly: Boolean,
+    ) {
+        mutateBudgetForScope(scopeKey = scopeKey, monthOnly = monthOnly) { resolvedScopeKey, yearMonth ->
+            budgetStore.clearBudget(scopeKey = resolvedScopeKey, yearMonth = yearMonth)
+        }
+    }
+
+    private fun mutateBudgetForScope(
+        scopeKey: String,
+        monthOnly: Boolean,
+        mutate: (scopeKey: String, yearMonth: String) -> Unit,
+    ) {
+        val normalizedScopeKey =
+            if (scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX)) {
+                val merchantKey = PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scopeKey) ?: return
+                PassbookMonthlyBudgetEntity.merchantScopeKey(merchantKey)
+            } else {
+                scopeKey.trim().takeIf { it.isNotEmpty() } ?: return
+            }
         val ym =
             if (monthOnly) {
                 _uiState.value.selectedYearMonth
@@ -4539,12 +4600,12 @@ class PassbookViewModel(
             } else {
                 PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
             }
-        mutate(scopeKey, ym)
+        mutate(normalizedScopeKey, ym)
         val latestBudgets = budgetStore.budgets.value
         _uiState.update { current ->
             val updatedDismissals =
                 current.filteredDismissedBudgetAlerts
-                    .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
+                    .filterNot { it.scopeKey == normalizedScopeKey && it.yearMonth == ym }
                     .toSet()
             if (current.budgetConfigs == latestBudgets &&
                 current.filteredDismissedBudgetAlerts == updatedDismissals

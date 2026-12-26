@@ -5,12 +5,21 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -74,6 +83,8 @@ object PassbookAnalyticsTestTags {
     fun categoryRowByKey(categoryKey: PassbookCategoryKey): String = "passbook_breakdown_category_${categoryKey.rawKey}"
 
     fun merchantRow(index: Int): String = "passbook_top_merchant_$index"
+
+    fun merchantBudgetAction(index: Int): String = "passbook_top_merchant_budget_$index"
 
     fun tagRow(tagKey: String): String = "passbook_breakdown_tag_${tagKey.trim().lowercase(Locale.ROOT)}"
 
@@ -192,6 +203,8 @@ internal fun PassbookTopMerchantsCard(
     modifier: Modifier = Modifier,
     selectedMerchantKey: String? = null,
     onSelectMerchant: ((PassbookTopMerchantSpendItem) -> Unit)? = null,
+    budgetedMerchantKeys: Set<String> = emptySet(),
+    onSetMerchantBudget: ((PassbookTopMerchantSpendItem) -> Unit)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -226,6 +239,8 @@ internal fun PassbookTopMerchantsCard(
                         hideBalances = hideBalances,
                         isSelected = selectedMerchantKey == item.merchantKey,
                         onClick = onSelectMerchant?.let { callback -> { callback(item) } },
+                        hasBudget = item.merchantKey in budgetedMerchantKeys,
+                        onSetBudgetClick = onSetMerchantBudget?.let { callback -> { callback(item) } },
                     )
                 }
             }
@@ -242,6 +257,8 @@ private fun TopMerchantRow(
     hideBalances: Boolean,
     isSelected: Boolean,
     onClick: (() -> Unit)?,
+    hasBudget: Boolean = false,
+    onSetBudgetClick: (() -> Unit)? = null,
 ) {
     val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
     val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, item.transactionCount, item.transactionCount)
@@ -272,17 +289,62 @@ private fun TopMerchantRow(
                 item.transactionCount,
             )
         }
-    AnalyticsBreakdownRow(
-        title = "${index + 1}. $merchantName · $countText",
-        valueText = passbookMaskedAmountWithShare(amountDisplay.visualText, item.sharePercent, hideBalances),
-        progress = barFraction,
-        accentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-        hideBalances = hideBalances,
-        isSelected = isSelected,
-        testTag = PassbookAnalyticsTestTags.merchantRow(index),
-        contentDescription = rowCd,
-        onClick = onClick,
-    )
+    if (onSetBudgetClick == null) {
+        AnalyticsBreakdownRow(
+            title = "${index + 1}. $merchantName · $countText",
+            valueText = passbookMaskedAmountWithShare(amountDisplay.visualText, item.sharePercent, hideBalances),
+            progress = barFraction,
+            accentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+            hideBalances = hideBalances,
+            isSelected = isSelected,
+            testTag = PassbookAnalyticsTestTags.merchantRow(index),
+            contentDescription = rowCd,
+            onClick = onClick,
+        )
+    } else {
+        val budgetActionCd =
+            stringResource(
+                if (hasBudget) {
+                    R.string.passbook_insights_merchant_edit_budget_cd
+                } else {
+                    R.string.passbook_insights_merchant_set_budget_cd
+                },
+                merchantName,
+            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                AnalyticsBreakdownRow(
+                    title = "${index + 1}. $merchantName · $countText",
+                    valueText = passbookMaskedAmountWithShare(amountDisplay.visualText, item.sharePercent, hideBalances),
+                    progress = barFraction,
+                    accentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                    hideBalances = hideBalances,
+                    isSelected = isSelected,
+                    testTag = PassbookAnalyticsTestTags.merchantRow(index),
+                    contentDescription = rowCd,
+                    onClick = onClick,
+                )
+            }
+            IconButton(
+                onClick = onSetBudgetClick,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag(PassbookAnalyticsTestTags.merchantBudgetAction(index)),
+            ) {
+                Icon(
+                    imageVector = if (hasBudget) Icons.Outlined.Edit else Icons.Outlined.AccountBalanceWallet,
+                    contentDescription = budgetActionCd,
+                    tint = if (hasBudget) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable
