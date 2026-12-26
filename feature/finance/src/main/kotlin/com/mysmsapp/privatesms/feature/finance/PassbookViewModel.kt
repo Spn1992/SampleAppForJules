@@ -400,6 +400,20 @@ class PassbookDerivedCache {
         val effectiveOverrides: Map<String, PassbookCategoryKey>,
     )
 
+    private class SavingsGoalProgressesEntry(
+        val savingsGoals: List<PassbookSavingsGoal>,
+        val savingsGoalContributions: List<PassbookSavingsGoalContribution>,
+        val referenceTimeMillis: Long,
+        val zoneId: ZoneId,
+        val progresses: List<PassbookSavingsGoalProgress>,
+    )
+
+    private class IouLedgerSummaryEntry(
+        val iouEntries: List<PassbookIouEntry>,
+        val iouSettlementLinks: List<PassbookIouSettlementLink>,
+        val summary: PassbookIouLedgerSummary,
+    )
+
     internal val monthMetadataComputeCount = AtomicInteger(0)
     internal val categoryCacheRebuildCount = AtomicInteger(0)
     internal val filteredResultComputeCount = AtomicInteger(0)
@@ -416,6 +430,8 @@ class PassbookDerivedCache {
     internal val availableTagsComputeCount = AtomicInteger(0)
     internal val manualCashCategoriesComputeCount = AtomicInteger(0)
     internal val effectiveCategoryKeyOverridesComputeCount = AtomicInteger(0)
+    internal val savingsGoalProgressesComputeCount = AtomicInteger(0)
+    internal val iouLedgerSummaryComputeCount = AtomicInteger(0)
     internal val dateFilteredResultComputeCount = AtomicInteger(0)
     internal val dateFilteredResultCacheHitCount = AtomicInteger(0)
     internal val calendarBaseIndexComputeCount = AtomicInteger(0)
@@ -491,6 +507,12 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedEffectiveCategoryKeyOverrides: EffectiveCategoryKeyOverridesEntry? = null
+
+    @Volatile
+    private var cachedSavingsGoalProgresses: SavingsGoalProgressesEntry? = null
+
+    @Volatile
+    private var cachedIouLedgerSummary: IouLedgerSummaryEntry? = null
 
     internal fun excludedIncomeSmsIds(messages: List<PassbookSmsRecord>): Set<String> {
         if (messages.isEmpty()) return emptySet()
@@ -625,6 +647,57 @@ class PassbookDerivedCache {
                 categoryKeyOverrides = categoryKeyOverrides,
                 categoryOverrides = categoryOverrides,
                 effectiveOverrides = computed,
+            )
+        return computed
+    }
+
+    internal fun savingsGoalProgresses(state: PassbookUiState): List<PassbookSavingsGoalProgress> {
+        if (state.isFinanceLocked || state.savingsGoals.isEmpty()) return emptyList()
+        val zoneId = ZoneId.systemDefault()
+        cachedSavingsGoalProgresses
+            ?.takeIf {
+                it.savingsGoals === state.savingsGoals &&
+                    it.savingsGoalContributions === state.savingsGoalContributions &&
+                    it.referenceTimeMillis == state.referenceTimeMillis &&
+                    it.zoneId == zoneId
+            }?.let { return it.progresses }
+        savingsGoalProgressesComputeCount.incrementAndGet()
+        val computed =
+            PassbookSavingsGoalCalculator.evaluateAll(
+                goals = state.savingsGoals,
+                contributions = state.savingsGoalContributions,
+                referenceTimeMillis = state.referenceTimeMillis,
+                zoneId = zoneId,
+            )
+        cachedSavingsGoalProgresses =
+            SavingsGoalProgressesEntry(
+                savingsGoals = state.savingsGoals,
+                savingsGoalContributions = state.savingsGoalContributions,
+                referenceTimeMillis = state.referenceTimeMillis,
+                zoneId = zoneId,
+                progresses = computed,
+            )
+        return computed
+    }
+
+    internal fun iouLedgerSummary(state: PassbookUiState): PassbookIouLedgerSummary {
+        if (state.isFinanceLocked || state.iouEntries.isEmpty()) return PassbookIouLedgerSummary.EMPTY
+        cachedIouLedgerSummary
+            ?.takeIf {
+                it.iouEntries === state.iouEntries &&
+                    it.iouSettlementLinks === state.iouSettlementLinks
+            }?.let { return it.summary }
+        iouLedgerSummaryComputeCount.incrementAndGet()
+        val computed =
+            PassbookIouCalculator.evaluateLedger(
+                entries = state.iouEntries,
+                settlementLinks = state.iouSettlementLinks,
+            )
+        cachedIouLedgerSummary =
+            IouLedgerSummaryEntry(
+                iouEntries = state.iouEntries,
+                iouSettlementLinks = state.iouSettlementLinks,
+                summary = computed,
             )
         return computed
     }
@@ -2144,11 +2217,7 @@ data class PassbookUiState(
             if (isFinanceLocked) {
                 emptyList()
             } else {
-                PassbookSavingsGoalCalculator.evaluateAll(
-                    goals = savingsGoals,
-                    contributions = savingsGoalContributions,
-                    referenceTimeMillis = referenceTimeMillis,
-                )
+                derivedCache.savingsGoalProgresses(this)
             }
 
     val iouLedgerSummary: PassbookIouLedgerSummary
@@ -2156,10 +2225,7 @@ data class PassbookUiState(
             if (isFinanceLocked) {
                 PassbookIouLedgerSummary.EMPTY
             } else {
-                PassbookIouCalculator.evaluateLedger(
-                    entries = iouEntries,
-                    settlementLinks = iouSettlementLinks,
-                )
+                derivedCache.iouLedgerSummary(this)
             }
 
     internal fun toAnalyticsInputKey(): PassbookAnalyticsInputKey =

@@ -24,7 +24,9 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -461,5 +463,104 @@ class WaveN646PassbookIouTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_DIALOG).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookIouTestTags.EDITOR_COUNTERPARTY_INPUT).performTextInput("Kabir")
+    }
+
+    @Test
+    fun `PassbookUiState caches iouLedgerSummary across repeated reads and unrelated copy updates`() {
+        val entries =
+            listOf(
+                PassbookIouEntry(
+                    iouId = "iou-cache-1",
+                    counterpartyName = "Riya",
+                    normalizedCounterpartyKey = "riya",
+                    direction = PassbookIouDirection.LENT,
+                    principalAmountPaise = 120_000L,
+                    sourceTransactionId = "SMS-100",
+                    updatedAtEpochMillis = 1_000L,
+                ),
+            )
+        val settlements =
+            listOf(
+                PassbookIouSettlementLink(
+                    settlementId = "s-cache-1",
+                    iouId = "iou-cache-1",
+                    amountPaise = 20_000L,
+                    settledAtEpochMillis = 1_500L,
+                ),
+            )
+        val state =
+            PassbookUiState
+                .empty()
+                .copy(
+                    iouEntries = entries,
+                    iouSettlementLinks = settlements,
+                )
+
+        val first = state.iouLedgerSummary
+        val second = state.iouLedgerSummary
+        assertSame(first, second)
+        assertEquals(1, state.derivedCache.iouLedgerSummaryComputeCount.get())
+
+        val unrelatedCopy = state.copy(searchQuery = "dinner", hideBalances = true)
+        val third = unrelatedCopy.iouLedgerSummary
+        assertSame(first, third)
+        assertEquals(1, unrelatedCopy.derivedCache.iouLedgerSummaryComputeCount.get())
+    }
+
+    @Test
+    fun `PassbookUiState invalidates iouLedgerSummary cache on input changes and enforces lock and empty guards`() {
+        val entry =
+            PassbookIouEntry(
+                iouId = "iou-inv-1",
+                counterpartyName = "Dev",
+                normalizedCounterpartyKey = "dev",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 200_000L,
+                updatedAtEpochMillis = 1_000L,
+            )
+        val settlement =
+            PassbookIouSettlementLink(
+                settlementId = "s-inv-1",
+                iouId = "iou-inv-1",
+                amountPaise = 50_000L,
+                settledAtEpochMillis = 2_000L,
+            )
+        val initial =
+            PassbookUiState
+                .empty()
+                .copy(
+                    iouEntries = listOf(entry),
+                    iouSettlementLinks = listOf(settlement),
+                )
+
+        val first = initial.iouLedgerSummary
+        assertEquals(150_000L, first.totalOwedToUserPaise)
+        assertEquals(1, initial.derivedCache.iouLedgerSummaryComputeCount.get())
+
+        val entriesChanged = initial.copy(iouEntries = listOf(entry.copy(principalAmountPaise = 250_000L)))
+        val second = entriesChanged.iouLedgerSummary
+        assertNotSame(first, second)
+        assertEquals(200_000L, second.totalOwedToUserPaise)
+        assertEquals(2, entriesChanged.derivedCache.iouLedgerSummaryComputeCount.get())
+
+        val settlementsChanged =
+            entriesChanged.copy(iouSettlementLinks = listOf(settlement.copy(amountPaise = 100_000L)))
+        val third = settlementsChanged.iouLedgerSummary
+        assertNotSame(second, third)
+        assertEquals(150_000L, third.totalOwedToUserPaise)
+        assertEquals(3, settlementsChanged.derivedCache.iouLedgerSummaryComputeCount.get())
+
+        val lockedState = settlementsChanged.copy(isFinanceLocked = true)
+        assertSame(PassbookIouLedgerSummary.EMPTY, lockedState.iouLedgerSummary)
+        assertSame(PassbookIouLedgerSummary.EMPTY, lockedState.derivedCache.iouLedgerSummary(lockedState))
+        assertEquals(3, lockedState.derivedCache.iouLedgerSummaryComputeCount.get())
+
+        val reUnlockedState = lockedState.copy(isFinanceLocked = false)
+        assertSame(third, reUnlockedState.iouLedgerSummary)
+        assertEquals(3, reUnlockedState.derivedCache.iouLedgerSummaryComputeCount.get())
+
+        val emptyEntriesState = reUnlockedState.copy(iouEntries = emptyList())
+        assertSame(PassbookIouLedgerSummary.EMPTY, emptyEntriesState.iouLedgerSummary)
+        assertEquals(3, emptyEntriesState.derivedCache.iouLedgerSummaryComputeCount.get())
     }
 }
