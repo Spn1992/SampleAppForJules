@@ -33,19 +33,34 @@ class WaveN709MerchantBudgetScopeTest {
     }
 
     @Test
-    fun `normalizeMerchantKey trims collapses whitespace and folds case`() {
+    fun `normalizeMerchantKey delegates to MerchantNormalizer and rejects blank or symbol-only inputs`() {
         assertEquals("swiggy", PassbookMonthlyBudgetEntity.normalizeMerchantKey("  Swiggy  "))
-        assertEquals("uber eats", PassbookMonthlyBudgetEntity.normalizeMerchantKey("Uber   \t  Eats"))
+        assertEquals("ubereats", PassbookMonthlyBudgetEntity.normalizeMerchantKey("Uber   \t  Eats"))
+        assertEquals("swiggyinstamart", PassbookMonthlyBudgetEntity.normalizeMerchantKey("Swiggy Instamart"))
+        assertEquals("mcdonalds", PassbookMonthlyBudgetEntity.normalizeMerchantKey("McDonald's"))
+        assertEquals("nammametro", PassbookMonthlyBudgetEntity.normalizeMerchantKey("Namma Metro"))
+        assertEquals("bescom", PassbookMonthlyBudgetEntity.normalizeMerchantKey("BESCOM Electricity"))
         assertEquals("", PassbookMonthlyBudgetEntity.normalizeMerchantKey("   \n\t  "))
+        assertEquals("", PassbookMonthlyBudgetEntity.normalizeMerchantKey("---"))
+        assertEquals("", PassbookMonthlyBudgetEntity.normalizeMerchantKey("!@#$%^&*()"))
+        assertEquals("", PassbookMonthlyBudgetEntity.normalizeMerchantKey("@okaxis"))
     }
 
     @Test
-    fun `merchantScopeKey and merchantKeyFromScopeOrNull round-trip and reject invalid scopes`() {
+    fun `merchantScopeKey and merchantKeyFromScopeOrNull round-trip canonicalize legacy scopes and reject invalid scopes`() {
         val scope = PassbookMonthlyBudgetEntity.merchantScopeKey("  Swiggy   Instamart ")
-        assertEquals("MERCHANT:swiggy instamart", scope)
-        assertEquals("swiggy instamart", PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scope))
+        assertEquals("MERCHANT:swiggyinstamart", scope)
+        assertEquals("swiggyinstamart", PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scope))
+        assertEquals("swiggyinstamart", PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull("MERCHANT:swiggy instamart"))
+        assertEquals("MERCHANT:swiggyinstamart", PassbookMonthlyBudgetEntity.canonicalizeScopeKey("MERCHANT:swiggy instamart"))
+        assertEquals("MERCHANT:mcdonalds", PassbookMonthlyBudgetEntity.merchantScopeKey("McDonald's"))
+        assertEquals("MERCHANT:bescom", PassbookMonthlyBudgetEntity.merchantScopeKey("BESCOM Electricity"))
+        assertEquals("OVERALL", PassbookMonthlyBudgetEntity.canonicalizeScopeKey("OVERALL"))
+        assertEquals("CATEGORY:FOOD_AND_DINING", PassbookMonthlyBudgetEntity.canonicalizeScopeKey("CATEGORY:FOOD_AND_DINING"))
         assertNull(PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull("MERCHANT:"))
         assertNull(PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull("MERCHANT:   "))
+        assertNull(PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull("MERCHANT:---"))
+        assertNull(PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull("MERCHANT:@okicici"))
         assertNull(PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull("OVERALL"))
         assertNull(PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull("CATEGORY:FOOD_AND_DINING"))
     }
