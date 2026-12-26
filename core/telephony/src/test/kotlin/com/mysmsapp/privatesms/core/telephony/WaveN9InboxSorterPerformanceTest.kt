@@ -9,6 +9,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Build
+import android.provider.BaseColumns
 import android.provider.ContactsContract
 import android.provider.Telephony
 import androidx.room.Room
@@ -408,6 +409,133 @@ class WaveN9InboxSorterPerformanceTest {
             )
         }
 
+    @Test
+    fun `25-thread deletion batches SMS and MMS thread queries with exact updates, removal, and draft preservation`() =
+        runTest {
+            val mmsProvider = Robolectric.setupContentProvider(RecordingDeletionMmsProvider::class.java, "mms")
+            mmsProvider.clear()
+            val baseNow = 1_765_000_000_000L
+            seed25ThreadDeletionCorpus(baseNow, mmsProvider)
+
+            val loader = createLoader(clock = AtomicLong(baseNow), quarantineEnabled = false, batchIngestor = createTrackingIngestor())
+            assertEquals(30, loader.loadThreadsReadOnly().size)
+
+            val deletedIds = listOf(1L, 2L) + (103L..125L).toList()
+            deletedIds.forEach { smsProvider.removeRow(it) }
+            smsProvider.recordedQueries.clear()
+            mmsProvider.recordedQueries.clear()
+
+            val afterDelete = loader.loadThreadsReadOnly()
+            assertFalse("25-thread deletion must stay on targeted refresh path", didWatermarkZeroRescan())
+
+            val smsThreadIn = smsProvider.recordedQueries.filter { it.selection?.contains("${Telephony.Sms.THREAD_ID} IN (") == true }
+            val mmsThreadIn = mmsProvider.recordedQueries.filter { it.selection?.contains("${Telephony.Mms.THREAD_ID} IN (") == true }
+            assertEquals("Expected exactly one batched SMS thread query", 1, smsThreadIn.size)
+            assertEquals("Expected exactly one batched MMS thread query", 1, mmsThreadIn.size)
+            assertTrue(smsProvider.recordedQueries.none { it.selection?.contains("${Telephony.Sms.THREAD_ID} = ?") == true })
+            assertTrue(mmsProvider.recordedQueries.none { it.selection?.contains("${Telephony.Mms.THREAD_ID} = ?") == true })
+            assertEquals(
+                (1L..25L).toSet(),
+                smsThreadIn
+                    .single()
+                    .selectionArgs
+                    .map { it.toLong() }
+                    .toSet(),
+            )
+            assertEquals(
+                (1L..25L).toSet(),
+                mmsThreadIn
+                    .single()
+                    .selectionArgs
+                    .map { it.toLong() }
+                    .toSet(),
+            )
+
+            assertEquals(29, afterDelete.size)
+            assertTrue(afterDelete.none { it.threadId == 1L })
+            assertEquals("Keep draft 2", loader.draftsByThreadKey.value["thread:2"]?.draftBody)
+            assertEquals("Keep draft 2", afterDelete.first { it.threadId == 2L }.snippet)
+            for (idx in 3L..15L) {
+                val summary = afterDelete.first { it.threadId == idx }
+                assertFalse(summary.isMms)
+                assertEquals("Older SMS $idx", summary.snippet)
+            }
+            for (idx in 16L..25L) {
+                val summary = afterDelete.first { it.threadId == idx }
+                assertTrue("Thread $idx should revert to MMS", summary.isMms)
+                assertTrue("Expected MMS body for thread $idx, was ${summary.snippet}", summary.snippet.contains("Older MMS body $idx"))
+            }
+        }
+
+    @Test
+    fun `25-thread deletion falls back to full rebuild on SecurityException or IllegalArgumentException`() =
+        runTest {
+            val mmsProvider = Robolectric.setupContentProvider(RecordingDeletionMmsProvider::class.java, "mms")
+            assertBatchedDeletionFallback(
+                mmsProvider = mmsProvider,
+                configureFailure = { smsProvider.failOnThreadInQuery = { SecurityException("role revoked") } },
+            )
+            assertBatchedDeletionFallback(
+                mmsProvider = mmsProvider,
+                configureFailure = { smsProvider.failOnThreadInQuery = { IllegalArgumentException("bad IN clause") } },
+            )
+            assertBatchedDeletionFallback(
+                mmsProvider = mmsProvider,
+                configureFailure = { mmsProvider.failOnThreadInQuery = { IllegalArgumentException("bad MMS IN clause") } },
+            )
+        }
+
+    private fun seed25ThreadDeletionCorpus(
+        baseNow: Long,
+        mmsProvider: RecordingDeletionMmsProvider,
+    ) {
+        smsProvider.addRow(1L, 1L, "+919804000001", "Only SMS in thread 1", baseNow - 1_000L, read = 1)
+        smsProvider.addRow(2L, 2L, "+919804000002", "Regular SMS in thread 2", baseNow - 2_000L, read = 1)
+        smsProvider.addRow(202L, 2L, "+919804000002", "Keep draft 2", baseNow - 500L, read = 1, type = Telephony.Sms.MESSAGE_TYPE_DRAFT)
+        for (idx in 3L..15L) {
+            val phone = "+919804${idx.toString().padStart(6, '0')}"
+            smsProvider.addRow(idx, idx, phone, "Older SMS $idx", baseNow - 600_000L + idx * 1_000L, read = 1)
+            smsProvider.addRow(100L + idx, idx, phone, "Deleted SMS $idx", baseNow - 60_000L + idx * 1_000L, read = 0)
+        }
+        for (idx in 16L..25L) {
+            val phone = "+919804${idx.toString().padStart(6, '0')}"
+            mmsProvider.addMms(idx, idx, (baseNow - 600_000L + idx * 1_000L) / 1_000L, phone, "Older MMS body $idx")
+            smsProvider.addRow(100L + idx, idx, phone, "Deleted latest $idx", baseNow - 60_000L + idx * 1_000L, read = 0)
+        }
+        for (idx in 26L..30L) {
+            val phone = "+919804${idx.toString().padStart(6, '0')}"
+            smsProvider.addRow(idx, idx, phone, "Untouched SMS $idx", baseNow - 120_000L + idx * 1_000L, read = 1)
+        }
+    }
+
+    private suspend fun assertBatchedDeletionFallback(
+        mmsProvider: RecordingDeletionMmsProvider,
+        configureFailure: () -> Unit,
+    ) {
+        smsProvider.clear()
+        mmsProvider.clear()
+        val baseNow = 1_765_000_000_000L
+        smsProvider.addRow(1L, 1L, "+919805000001", "Only SMS 1", baseNow - 1_000L, read = 1)
+        for (idx in 2L..25L) {
+            val phone = "+919805${idx.toString().padStart(6, '0')}"
+            smsProvider.addRow(idx, idx, phone, "Older fallback SMS $idx", baseNow - 600_000L + idx * 1_000L, read = 1)
+            smsProvider.addRow(100L + idx, idx, phone, "Deleted fallback SMS $idx", baseNow - 60_000L + idx * 1_000L, read = 0)
+        }
+        val loader = createLoader(clock = AtomicLong(baseNow), quarantineEnabled = false, batchIngestor = createTrackingIngestor())
+        assertEquals(25, loader.loadThreadsReadOnly().size)
+
+        (listOf(1L) + (102L..125L).toList()).forEach { smsProvider.removeRow(it) }
+        smsProvider.recordedQueries.clear()
+        mmsProvider.recordedQueries.clear()
+        configureFailure()
+
+        val afterDelete = loader.loadThreadsReadOnly()
+        assertTrue("Failure in batched thread query must trigger watermark-0 rebuild", didWatermarkZeroRescan())
+        assertEquals(24, afterDelete.size)
+        assertTrue(afterDelete.none { it.threadId == 1L })
+        assertEquals("Older fallback SMS 25", afterDelete.first { it.threadId == 25L }.snippet)
+    }
+
     private suspend fun measureTargetedDeletionMs(
         messageCount: Int,
         deleteCount: Int,
@@ -671,11 +799,13 @@ class WaveN9InboxSorterPerformanceTest {
         val rows = ArrayList<TestSmsRow>()
         private val rowsById = LinkedHashMap<Long, TestSmsRow>()
         val recordedQueries = ArrayList<RecordedQuery>()
+        var failOnThreadInQuery: (() -> Throwable)? = null
 
         fun clear() {
             rows.clear()
             rowsById.clear()
             recordedQueries.clear()
+            failOnThreadInQuery = null
         }
 
         @Suppress("LongParameterList")
@@ -726,6 +856,9 @@ class WaveN9InboxSorterPerformanceTest {
                     selection = selection,
                     selectionArgs = selectionArgs?.toList().orEmpty(),
                 )
+            if (selection?.contains("${Telephony.Sms.THREAD_ID} IN (") == true) {
+                failOnThreadInQuery?.invoke()?.let { throw it }
+            }
             val cols = projection ?: DEFAULT_SMS_COLUMNS
             val cursor = MatrixCursor(cols)
             for (row in filterRows(selection, selectionArgs)) {
@@ -769,6 +902,10 @@ class WaveN9InboxSorterPerformanceTest {
                         .orEmpty()
                         .mapNotNull { arg -> arg.toLongOrNull()?.let { rowsById[it] } }
                         .sortedBy { it.id }
+                selection?.contains("${Telephony.Sms.THREAD_ID} IN (") == true -> {
+                    val targetThreadIds = selectionArgs.orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+                    rows.filter { it.threadId in targetThreadIds }.sortedBy { it.id }
+                }
                 selection?.trim() == "${Telephony.Sms.THREAD_ID} = ?" -> {
                     val targetThreadId = selectionArgs?.firstOrNull()?.toLongOrNull()
                     if (targetThreadId == null) emptyList() else rows.filter { it.threadId == targetThreadId }.sortedBy { it.id }
@@ -898,4 +1035,197 @@ class WaveN9InboxSorterPerformanceTest {
             selectionArgs: Array<out String>?,
         ): Int = 0
     }
+}
+
+private data class DeletionTestMmsRow(
+    val id: Long,
+    val threadId: Long,
+    val dateSec: Long,
+    val sender: String,
+    val text: String,
+)
+
+private class RecordingDeletionMmsProvider : ContentProvider() {
+    val rows = LinkedHashMap<Long, DeletionTestMmsRow>()
+    val recordedQueries = ArrayList<WaveN9InboxSorterPerformanceTest.RecordedQuery>()
+    var failOnThreadInQuery: (() -> Throwable)? = null
+
+    fun clear() {
+        rows.clear()
+        recordedQueries.clear()
+        failOnThreadInQuery = null
+    }
+
+    fun addMms(
+        id: Long,
+        threadId: Long,
+        dateSec: Long,
+        sender: String,
+        text: String,
+    ) {
+        rows[id] = DeletionTestMmsRow(id = id, threadId = threadId, dateSec = dateSec, sender = sender, text = text)
+    }
+
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val segments = uri.pathSegments
+        return when {
+            segments.isEmpty() -> queryRootMms(projection, selection, selectionArgs)
+            segments.size == 1 && segments[0] == "addr" -> queryAddrBatch(projection, selectionArgs)
+            segments.size == 1 && segments[0] == "part" -> queryPartBatch(projection, selectionArgs)
+            else -> MatrixCursor(projection ?: emptyArray())
+        }
+    }
+
+    private fun queryRootMms(
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Cursor {
+        recordedQueries +=
+            WaveN9InboxSorterPerformanceTest.RecordedQuery(
+                projection = projection?.copyOf(),
+                selection = selection,
+                selectionArgs = selectionArgs?.toList().orEmpty(),
+            )
+        if (selection?.contains("${Telephony.Mms.THREAD_ID} IN (") == true) {
+            failOnThreadInQuery?.invoke()?.let { throw it }
+        }
+        val cols = projection ?: arrayOf(BaseColumns._ID)
+        val filtered = filterRootRows(selection, selectionArgs)
+        val cursor = MatrixCursor(cols)
+        for (row in filtered) {
+            cursor.addRow(buildMmsRowValues(cols, row))
+        }
+        return cursor
+    }
+
+    private fun filterRootRows(
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): List<DeletionTestMmsRow> {
+        val all = rows.values.sortedBy { it.id }
+        val args = selectionArgs.orEmpty()
+        return when {
+            selection == null -> all
+            selection.contains("_id > ?") && args.isNotEmpty() -> {
+                val afterId = args[0].toLongOrNull() ?: 0L
+                all.filter { it.id > afterId }
+            }
+            selection.contains("${Telephony.Mms.THREAD_ID} IN (") -> {
+                val threadIds = args.mapNotNull { it.toLongOrNull() }.toSet()
+                all.filter { it.threadId in threadIds }
+            }
+            selection.contains("${Telephony.Mms.THREAD_ID} = ?") && args.isNotEmpty() -> {
+                val threadId = args[0].toLongOrNull() ?: 0L
+                all.filter { it.threadId == threadId }
+            }
+            selection.contains("IN (") -> {
+                val ids = args.mapNotNull { it.toLongOrNull() }.toSet()
+                all.filter { it.id in ids }
+            }
+            else -> all
+        }
+    }
+
+    private fun buildMmsRowValues(
+        cols: Array<out String>,
+        row: DeletionTestMmsRow,
+    ): Array<Any?> =
+        Array(cols.size) { idx ->
+            when (cols[idx]) {
+                BaseColumns._ID -> row.id
+                Telephony.Mms.THREAD_ID -> row.threadId
+                Telephony.Mms.DATE -> row.dateSec
+                Telephony.Mms.DATE_SENT -> row.dateSec
+                Telephony.Mms.READ -> 1
+                Telephony.Mms.MESSAGE_BOX -> Telephony.Mms.MESSAGE_BOX_INBOX
+                Telephony.Mms.MESSAGE_TYPE -> 132
+                Telephony.Mms.SUBJECT -> ""
+                Telephony.Mms.MESSAGE_SIZE -> 2048L
+                Telephony.Mms.STATUS -> 128
+                Telephony.Mms.SUBSCRIPTION_ID -> 1
+                else -> null
+            }
+        }
+
+    private fun queryAddrBatch(
+        projection: Array<out String>?,
+        selectionArgs: Array<out String>?,
+    ): Cursor {
+        val idSet = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet().orEmpty()
+        val cols = projection ?: arrayOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS)
+        val cursor = MatrixCursor(cols)
+        for (row in rows.values.filter { idSet.isEmpty() || it.id in idSet }) {
+            val values: Array<Any?> =
+                Array(cols.size) { idx ->
+                    when (cols[idx]) {
+                        Telephony.Mms.Addr.MSG_ID -> row.id
+                        Telephony.Mms.Addr.TYPE -> 137
+                        Telephony.Mms.Addr.ADDRESS -> row.sender
+                        else -> null
+                    }
+                }
+            cursor.addRow(values)
+        }
+        return cursor
+    }
+
+    private fun queryPartBatch(
+        projection: Array<out String>?,
+        selectionArgs: Array<out String>?,
+    ): Cursor {
+        val idSet = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet().orEmpty()
+        val cols =
+            projection ?: arrayOf(
+                BaseColumns._ID,
+                Telephony.Mms.Part.MSG_ID,
+                Telephony.Mms.Part.SEQ,
+                Telephony.Mms.Part.CONTENT_TYPE,
+                Telephony.Mms.Part.TEXT,
+            )
+        val cursor = MatrixCursor(cols)
+        for ((index, row) in rows.values.filter { idSet.isEmpty() || it.id in idSet }.withIndex()) {
+            val values: Array<Any?> =
+                Array(cols.size) { idx ->
+                    when (cols[idx]) {
+                        BaseColumns._ID -> (index + 1).toLong()
+                        Telephony.Mms.Part.MSG_ID -> row.id
+                        Telephony.Mms.Part.SEQ -> 0
+                        Telephony.Mms.Part.CONTENT_TYPE -> "text/plain"
+                        Telephony.Mms.Part.TEXT -> row.text
+                        else -> null
+                    }
+                }
+            cursor.addRow(values)
+        }
+        return cursor
+    }
+
+    override fun getType(uri: Uri): String? = null
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 }

@@ -1367,15 +1367,19 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             return false
         }
         val affectedThreads = resolveAffectedThreadsForDeletion(prunedIds) ?: return false
-        val requeriedByThreadKey = LinkedHashMap<String, List<RawProviderMessage>>(affectedThreads.size)
-        for ((threadKey, threadId) in affectedThreads) {
-            if (!accessGuard.canReadHistoricalTelephony()) {
-                return false
-            }
-            val smsMessages = querySmsForThreadSafely(threadId) ?: return false
-            val mmsMessages = queryMmsForThreadSafely(threadId) ?: return false
-            requeriedByThreadKey[threadKey] = smsMessages + mmsMessages
+        val distinctThreadIds = affectedThreads.values.distinct()
+        if (!accessGuard.canReadHistoricalTelephony()) {
+            return false
         }
+        val smsByThreadId = querySmsForThreadsSafely(distinctThreadIds) ?: return false
+        if (!accessGuard.canReadHistoricalTelephony()) {
+            return false
+        }
+        val mmsByThreadId = queryMmsForThreadsSafely(distinctThreadIds) ?: return false
+        val requeriedByThreadKey =
+            affectedThreads.mapValuesTo(LinkedHashMap(affectedThreads.size)) { (_, threadId) ->
+                smsByThreadId[threadId].orEmpty() + mmsByThreadId[threadId].orEmpty()
+            }
 
         synchronized(threadCacheLock) {
             for (prunedId in prunedIds) {
@@ -1487,24 +1491,15 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             ?: resolvedKey.removePrefix("thread:").toLongOrNull()
             ?: 0L
 
-    private fun querySmsForThreadSafely(threadId: Long): List<RawProviderMessage>? {
+    private fun querySmsForThreadsSafely(threadIds: Collection<Long>): Map<Long, List<RawProviderMessage>>? {
+        if (threadIds.isEmpty()) return emptyMap()
+        val distinctThreadIds = threadIds.distinct()
+        val messagesByThreadId = LinkedHashMap<Long, MutableList<RawProviderMessage>>(distinctThreadIds.size)
         return try {
-            val cursor =
-                context.contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    SMS_PROJECTION,
-                    "${Telephony.Sms.THREAD_ID} = ?",
-                    arrayOf(threadId.toString()),
-                    "${Telephony.Sms._ID} ASC",
-                ) ?: return emptyList()
-            cursor.use { c ->
-                val messages = ArrayList<RawProviderMessage>(c.count.coerceAtLeast(0))
-                while (c.moveToNext()) {
-                    val msg = readThreadSmsRowOrNull(c, threadId) ?: continue
-                    messages += msg
-                }
-                messages
+            for (chunk in distinctThreadIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
+                querySmsThreadChunkInto(chunk, messagesByThreadId)
             }
+            messagesByThreadId
         } catch (_: SecurityException) {
             null
         } catch (_: IllegalArgumentException) {
@@ -1512,12 +1507,35 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         }
     }
 
+    private fun querySmsThreadChunkInto(
+        chunk: List<Long>,
+        target: MutableMap<Long, MutableList<RawProviderMessage>>,
+    ) {
+        val chunkSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+        val cursor =
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                SMS_PROJECTION,
+                "${Telephony.Sms.THREAD_ID} IN ($placeholders)",
+                selectionArgs,
+                "${Telephony.Sms._ID} ASC",
+            ) ?: return
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val msg = readThreadSmsRowOrNull(c, chunkSet) ?: continue
+                target.getOrPut(msg.threadId) { ArrayList() } += msg
+            }
+        }
+    }
+
     private fun readThreadSmsRowOrNull(
         cursor: Cursor,
-        threadId: Long,
+        allowedThreadIds: Set<Long>,
     ): RawProviderMessage? {
         val rowThreadId = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
-        if (rowThreadId != threadId) return null
+        if (rowThreadId !in allowedThreadIds) return null
         val rowId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
         val address = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
         val body = cursor.getStringOrEmpty(Telephony.Sms.BODY)
@@ -1550,24 +1568,15 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         )
     }
 
-    private fun queryMmsForThreadSafely(threadId: Long): List<RawProviderMessage>? {
+    private fun queryMmsForThreadsSafely(threadIds: Collection<Long>): Map<Long, List<RawProviderMessage>>? {
+        if (threadIds.isEmpty()) return emptyMap()
+        val distinctThreadIds = threadIds.distinct()
+        val messagesByThreadId = LinkedHashMap<Long, MutableList<RawProviderMessage>>(distinctThreadIds.size)
         return try {
-            val cursor =
-                context.contentResolver.query(
-                    Telephony.Mms.CONTENT_URI,
-                    MMS_PROJECTION,
-                    "${Telephony.Mms.THREAD_ID} = ?",
-                    arrayOf(threadId.toString()),
-                    "${BaseColumns._ID} ASC",
-                ) ?: return emptyList()
-            cursor.use { c ->
-                val headers = ArrayList<RawMmsHeader>(c.count.coerceAtLeast(0))
-                while (c.moveToNext()) {
-                    val header = readThreadMmsHeaderOrNull(c, threadId) ?: continue
-                    headers += header
-                }
-                if (headers.isEmpty()) emptyList() else hydrateMmsHeadersBatch(headers)
+            for (chunk in distinctThreadIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
+                queryMmsThreadChunkInto(chunk, messagesByThreadId)
             }
+            messagesByThreadId
         } catch (_: SecurityException) {
             null
         } catch (_: IllegalArgumentException) {
@@ -1575,12 +1584,42 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         }
     }
 
+    private fun queryMmsThreadChunkInto(
+        chunk: List<Long>,
+        target: MutableMap<Long, MutableList<RawProviderMessage>>,
+    ) {
+        val chunkSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+        val cursor =
+            context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                MMS_PROJECTION,
+                "${Telephony.Mms.THREAD_ID} IN ($placeholders)",
+                selectionArgs,
+                "${BaseColumns._ID} ASC",
+            ) ?: return
+        val headers =
+            cursor.use { c ->
+                val list = ArrayList<RawMmsHeader>(c.count.coerceAtLeast(0))
+                while (c.moveToNext()) {
+                    val header = readThreadMmsHeaderOrNull(c, chunkSet) ?: continue
+                    list += header
+                }
+                list
+            }
+        if (headers.isEmpty()) return
+        for (msg in hydrateMmsHeadersBatch(headers)) {
+            target.getOrPut(msg.threadId) { ArrayList() } += msg
+        }
+    }
+
     private fun readThreadMmsHeaderOrNull(
         cursor: Cursor,
-        threadId: Long,
+        allowedThreadIds: Set<Long>,
     ): RawMmsHeader? {
         val rowThreadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
-        if (rowThreadId != threadId) return null
+        if (rowThreadId !in allowedThreadIds) return null
         val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
         if (mmsId <= 0L) return null
         val timestamps = cursor.readMmsTimestamps()
