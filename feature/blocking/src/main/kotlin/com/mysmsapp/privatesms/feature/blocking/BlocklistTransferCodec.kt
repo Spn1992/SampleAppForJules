@@ -25,6 +25,7 @@ internal object BlocklistTransferCodec {
     private const val KEY_RULE_TYPE = "ruleType"
     private const val KEY_PATTERN = "pattern"
     private const val KEY_CREATED_AT = "createdAtEpochMillis"
+    internal const val KEY_IS_ENABLED = "isEnabled"
 
     fun encodeToJson(
         rules: List<BlockRuleItem>,
@@ -37,6 +38,7 @@ internal object BlocklistTransferCodec {
             item.put(KEY_RULE_TYPE, rule.kind.storageType)
             item.put(KEY_PATTERN, rule.pattern)
             item.put(KEY_CREATED_AT, rule.createdAtEpochMillis)
+            item.put(KEY_IS_ENABLED, rule.isEnabled)
             rulesArray.put(item)
         }
         val trustedArray = JSONArray()
@@ -301,11 +303,12 @@ internal class ImportParseAccumulator {
             val kind = BlockingRuleKind.fromStorageType(rawType)
             val rawPattern = obj.optString("pattern", "")
             val createdAt = obj.optLong("createdAtEpochMillis", -1L).takeIf { it > 0L }
+            val isEnabled = obj.optBoolean(BlocklistTransferCodec.KEY_IS_ENABLED, true)
             val candidate = kind?.let { BlocklistTransferCodec.normalizeRule(it, rawPattern) }
             if (candidate == null) {
                 skippedInvalidCount++
             } else {
-                addRule(candidate.copy(createdAtEpochMillis = createdAt))
+                addRule(candidate.copy(createdAtEpochMillis = createdAt, isEnabled = isEnabled))
             }
         }
     }

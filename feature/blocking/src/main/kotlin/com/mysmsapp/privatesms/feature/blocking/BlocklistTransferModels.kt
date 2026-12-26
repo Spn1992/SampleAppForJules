@@ -35,6 +35,7 @@ data class ImportedBlockRuleCandidate(
     val displayPattern: String,
     val normalizedPattern: String,
     val createdAtEpochMillis: Long? = null,
+    val isEnabled: Boolean = true,
 ) {
     val dedupKey: Pair<String, String>
         get() = kind.storageType to normalizedPattern

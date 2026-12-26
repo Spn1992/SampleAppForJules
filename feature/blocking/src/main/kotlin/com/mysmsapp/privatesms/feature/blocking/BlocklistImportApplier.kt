@@ -138,6 +138,7 @@ internal class BlocklistImportApplier(
             normalizedPattern = normalizedPattern,
             createdAtEpochMillis = createdAt,
             updatedAtEpochMillis = nowEpochMillis,
+            isEnabled = isEnabled,
         )
     }
 }
