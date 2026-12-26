@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -43,6 +44,7 @@ data class InboxPreferences(
     val showIphoneReactionsAsEmoji: Boolean = InboxPreferencesStore.DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI,
     val unansweredNudgesEnabled: Boolean = InboxPreferencesStore.DEFAULT_UNANSWERED_NUDGES_ENABLED,
     val inboxPreviewLineDensity: InboxPreviewLineDensityOption = InboxPreviewLineDensityOption.DEFAULT,
+    val inboxSortMode: InboxSortMode = InboxSortMode.DEFAULT,
 )
 
 /**
@@ -78,6 +80,8 @@ class InboxPreferencesStore
                     ),
                 inboxPreviewLineDensity =
                     InboxPreviewLineDensityOption.fromStorageValue(valuesByKey[KEY_INBOX_PREVIEW_LINES]),
+                inboxSortMode =
+                    InboxSortMode.fromStorageValue(valuesByKey[KEY_INBOX_SORT_MODE]),
             )
         }
 
@@ -114,15 +118,28 @@ class InboxPreferencesStore
             )
         }
 
+        suspend fun setInboxSortMode(
+            sortMode: InboxSortMode,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            appMetadataDao.upsertValue(
+                key = KEY_INBOX_SORT_MODE,
+                value = sortMode.storageValue,
+                nowMillis = nowMillis,
+            )
+        }
+
         companion object {
             const val KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI = "pref_show_iphone_reactions_as_emoji"
             const val KEY_UNANSWERED_NUDGES_ENABLED = "pref_unanswered_nudges_enabled"
             const val KEY_INBOX_PREVIEW_LINES = "pref_inbox_preview_lines"
+            const val KEY_INBOX_SORT_MODE = "pref_inbox_sort_mode"
             private val ALL_KEYS: List<String> =
                 listOf(
                     KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI,
                     KEY_UNANSWERED_NUDGES_ENABLED,
                     KEY_INBOX_PREVIEW_LINES,
+                    KEY_INBOX_SORT_MODE,
                 )
 
             const val DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI = true

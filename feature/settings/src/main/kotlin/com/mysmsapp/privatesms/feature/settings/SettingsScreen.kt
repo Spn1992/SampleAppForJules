@@ -93,6 +93,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
@@ -779,6 +780,7 @@ fun SettingsRoute(
             onDeleteQuickReply = viewModel::onDeleteQuickReply,
             onResetQuickRepliesToDefaults = viewModel::onResetQuickRepliesToDefaults,
             onSelectInboxPreviewLineDensity = viewModel::onSelectInboxPreviewLineDensity,
+            onSelectInboxSortMode = viewModel::onSelectInboxSortMode,
             onToggleShowIphoneReactionsAsEmoji = viewModel::onToggleShowIphoneReactionsAsEmoji,
             onToggleUnansweredNudges = viewModel::onToggleUnansweredNudges,
             onToggleAwayModeEnabled = viewModel::onToggleAwayModeEnabled,
@@ -949,6 +951,7 @@ fun SettingsScreen(
     onDeleteQuickReply: (index: Int) -> Unit = {},
     onResetQuickRepliesToDefaults: () -> Unit = {},
     onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit = {},
+    onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit = {},
     onToggleUnansweredNudges: (Boolean) -> Unit = {},
     onToggleAwayModeEnabled: (Boolean) -> Unit = {},
@@ -1397,6 +1400,7 @@ fun SettingsScreen(
                         onSelectRightSwipeOption = onSelectRightSwipeOption,
                         onSelectDefaultInboxTab = onSelectDefaultInboxTab,
                         onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
+                        onSelectInboxSortMode = onSelectInboxSortMode,
                         onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
                         onToggleUnansweredNudges = onToggleUnansweredNudges,
                     )

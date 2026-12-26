@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.model.BackupHealthSnapshot
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -165,6 +166,7 @@ data class SettingsUiState(
     val showIphoneReactionsAsEmoji: Boolean = InboxPreferencesStore.DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI,
     val unansweredNudgesEnabled: Boolean = InboxPreferencesStore.DEFAULT_UNANSWERED_NUDGES_ENABLED,
     val inboxPreviewLineDensity: InboxPreviewLineDensityOption = InboxPreviewLineDensityOption.DEFAULT,
+    val inboxSortMode: InboxSortMode = InboxSortMode.DEFAULT,
     val awayModeSettings: AwayModeSettings = AwayModeSettings(),
 ) {
     val systemHealthChecklist: SystemHealthChecklistState
@@ -836,6 +838,7 @@ class SettingsViewModel private constructor(
                             showIphoneReactionsAsEmoji = prefs.showIphoneReactionsAsEmoji,
                             unansweredNudgesEnabled = prefs.unansweredNudgesEnabled,
                             inboxPreviewLineDensity = prefs.inboxPreviewLineDensity,
+                            inboxSortMode = prefs.inboxSortMode,
                         )
                     }
                 }
@@ -2297,6 +2300,24 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             inboxPreferencesStore?.setInboxPreviewLineDensity(density)
+        }
+    }
+
+    fun onSelectInboxSortMode(sortMode: InboxSortMode) {
+        _uiState.update {
+            it.copy(
+                inboxSortMode = sortMode,
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(
+                            R.string.settings_status_inbox_sort_mode_set_format,
+                            context.getString(sortMode.labelRes()),
+                        ),
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            inboxPreferencesStore?.setInboxSortMode(sortMode)
         }
     }
 

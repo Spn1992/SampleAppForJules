@@ -548,6 +548,13 @@
     <string name="settings_inbox_preview_density_compact">Compact (1 line)</string>
     <string name="settings_inbox_preview_density_balanced">Balanced (2 lines)</string>
     <string name="settings_inbox_preview_density_comfortable">Comfortable (3 lines)</string>
+    <string name="settings_inbox_sort_mode_title">Conversation sort order</string>
+    <string name="settings_inbox_sort_mode_subtitle">Choose how conversations are ordered in your inbox. Pinned threads always stay on top.</string>
+    <string name="settings_inbox_sort_mode_group_cd">Conversation sort order</string>
+    <string name="settings_inbox_sort_mode_newest_first">Newest first</string>
+    <string name="settings_inbox_sort_mode_oldest_first">Oldest first</string>
+    <string name="settings_inbox_sort_mode_unread_first">Unread first</string>
+    <string name="settings_inbox_sort_mode_sender_a_z">Sender A-Z</string>
     <string name="settings_iphone_reactions_title">Show iPhone reactions as emoji</string>
     <string name="settings_iphone_reactions_subtitle">Fold SMS tapback texts like \"Liked…\" into emoji chips on the matching message offline.</string>
     <string name="settings_unanswered_nudges_title">Unanswered message nudges</string>
@@ -678,6 +685,7 @@
     <string name="settings_status_unanswered_nudges_enabled">Unanswered message nudges enabled.</string>
     <string name="settings_status_unanswered_nudges_disabled">Unanswered message nudges disabled.</string>
     <string name="settings_status_inbox_preview_density_set_format">Inbox preview density set to %1$s.</string>
+    <string name="settings_status_inbox_sort_mode_set_format">Inbox sort order set to %1$s.</string>
     <string name="settings_status_delivery_reports_enabled">SMS delivery reports enabled.</string>
     <string name="settings_status_delivery_reports_disabled">SMS delivery reports disabled.</string>
     <string name="settings_status_mms_auto_download_enabled">Auto-download MMS enabled.</string>

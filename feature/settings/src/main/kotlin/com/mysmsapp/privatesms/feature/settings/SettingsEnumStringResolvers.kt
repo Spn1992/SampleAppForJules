@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.mysmsapp.privatesms.core.designsystem.labelRes
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 
 @StringRes
@@ -43,3 +44,15 @@ fun InboxPreviewLineDensityOption.labelRes(): Int =
 
 @Composable
 fun InboxPreviewLineDensityOption.localizedLabel(): String = stringResource(labelRes())
+
+@StringRes
+fun InboxSortMode.labelRes(): Int =
+    when (this) {
+        InboxSortMode.NEWEST_FIRST -> R.string.settings_inbox_sort_mode_newest_first
+        InboxSortMode.OLDEST_FIRST -> R.string.settings_inbox_sort_mode_oldest_first
+        InboxSortMode.UNREAD_FIRST -> R.string.settings_inbox_sort_mode_unread_first
+        InboxSortMode.SENDER_A_Z -> R.string.settings_inbox_sort_mode_sender_a_z
+    }
+
+@Composable
+fun InboxSortMode.localizedLabel(): String = stringResource(labelRes())

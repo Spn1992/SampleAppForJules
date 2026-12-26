@@ -14,6 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
@@ -77,6 +78,7 @@ class WaveG15InboxPreferencesSettingsTest {
             assertTrue(observed.showIphoneReactionsAsEmoji)
             assertTrue(observed.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.BALANCED, observed.inboxPreviewLineDensity)
+            assertEquals(InboxSortMode.NEWEST_FIRST, observed.inboxSortMode)
             assertEquals(observed, fetched)
         }
 
@@ -89,29 +91,35 @@ class WaveG15InboxPreferencesSettingsTest {
             dao.upsertValue(InboxPreferencesStore.KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI, " off ", nowMillis = 100L)
             dao.upsertValue(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED, "0", nowMillis = 100L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES, "1", nowMillis = 100L)
+            dao.upsertValue(InboxPreferencesStore.KEY_INBOX_SORT_MODE, "unread_first", nowMillis = 100L)
 
             var prefs = store.observePreferences().first()
             assertFalse(prefs.showIphoneReactionsAsEmoji)
             assertFalse(prefs.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.COMPACT, prefs.inboxPreviewLineDensity)
+            assertEquals(InboxSortMode.UNREAD_FIRST, prefs.inboxSortMode)
 
             dao.upsertValue(InboxPreferencesStore.KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI, "no", nowMillis = 200L)
             dao.upsertValue(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED, "FALSE", nowMillis = 200L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES, "comfortable", nowMillis = 200L)
+            dao.upsertValue(InboxPreferencesStore.KEY_INBOX_SORT_MODE, " SENDER_A_Z ", nowMillis = 200L)
 
             prefs = store.getPreferences()
             assertFalse(prefs.showIphoneReactionsAsEmoji)
             assertFalse(prefs.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.COMFORTABLE, prefs.inboxPreviewLineDensity)
+            assertEquals(InboxSortMode.SENDER_A_Z, prefs.inboxSortMode)
 
             dao.upsertValue(InboxPreferencesStore.KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI, "unexpected", nowMillis = 300L)
             dao.upsertValue(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED, "yes", nowMillis = 300L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES, "99", nowMillis = 300L)
+            dao.upsertValue(InboxPreferencesStore.KEY_INBOX_SORT_MODE, "invalid_mode", nowMillis = 300L)
 
             prefs = store.getPreferences()
             assertTrue(prefs.showIphoneReactionsAsEmoji)
             assertTrue(prefs.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.BALANCED, prefs.inboxPreviewLineDensity)
+            assertEquals(InboxSortMode.NEWEST_FIRST, prefs.inboxSortMode)
         }
 
     @Test
@@ -123,6 +131,7 @@ class WaveG15InboxPreferencesSettingsTest {
             store.setShowIphoneReactionsAsEmoji(enabled = false, nowMillis = 1_000L)
             store.setUnansweredNudgesEnabled(enabled = false, nowMillis = 1_000L)
             store.setInboxPreviewLineDensity(InboxPreviewLineDensityOption.COMFORTABLE, nowMillis = 1_000L)
+            store.setInboxSortMode(InboxSortMode.OLDEST_FIRST, nowMillis = 1_000L)
 
             assertEquals(
                 "false",
@@ -136,14 +145,20 @@ class WaveG15InboxPreferencesSettingsTest {
                 "3",
                 dao.getByKey("pref_inbox_preview_lines")?.metadataValue,
             )
+            assertEquals(
+                "oldest_first",
+                dao.getByKey("pref_inbox_sort_mode")?.metadataValue,
+            )
 
             store.setShowIphoneReactionsAsEmoji(enabled = true, nowMillis = 2_000L)
             store.setUnansweredNudgesEnabled(enabled = true, nowMillis = 2_000L)
             store.setInboxPreviewLineDensity(InboxPreviewLineDensityOption.COMPACT, nowMillis = 2_000L)
+            store.setInboxSortMode(InboxSortMode.NEWEST_FIRST, nowMillis = 2_000L)
 
             assertEquals("true", dao.getByKey("pref_show_iphone_reactions_as_emoji")?.metadataValue)
             assertEquals("true", dao.getByKey("pref_unanswered_nudges_enabled")?.metadataValue)
             assertEquals("1", dao.getByKey("pref_inbox_preview_lines")?.metadataValue)
+            assertEquals("newest_first", dao.getByKey("pref_inbox_sort_mode")?.metadataValue)
         }
 
     @Test
@@ -153,6 +168,7 @@ class WaveG15InboxPreferencesSettingsTest {
             dao.upsertValue(InboxPreferencesStore.KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI, "false", nowMillis = 500L)
             dao.upsertValue(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED, "false", nowMillis = 500L)
             dao.upsertValue(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES, "3", nowMillis = 500L)
+            dao.upsertValue(InboxPreferencesStore.KEY_INBOX_SORT_MODE, "unread_first", nowMillis = 500L)
 
             val store = InboxPreferencesStore(dao)
             val viewModel = createSettingsViewModel(inboxPreferencesStore = store)
@@ -161,18 +177,22 @@ class WaveG15InboxPreferencesSettingsTest {
             assertFalse(viewModel.uiState.value.showIphoneReactionsAsEmoji)
             assertFalse(viewModel.uiState.value.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.COMFORTABLE, viewModel.uiState.value.inboxPreviewLineDensity)
+            assertEquals(InboxSortMode.UNREAD_FIRST, viewModel.uiState.value.inboxSortMode)
 
             viewModel.onToggleShowIphoneReactionsAsEmoji(true)
             viewModel.onToggleUnansweredNudges(true)
             viewModel.onSelectInboxPreviewLineDensity(InboxPreviewLineDensityOption.COMPACT)
+            viewModel.onSelectInboxSortMode(InboxSortMode.SENDER_A_Z)
             advanceUntilIdle()
 
             assertTrue(viewModel.uiState.value.showIphoneReactionsAsEmoji)
             assertTrue(viewModel.uiState.value.unansweredNudgesEnabled)
             assertEquals(InboxPreviewLineDensityOption.COMPACT, viewModel.uiState.value.inboxPreviewLineDensity)
+            assertEquals(InboxSortMode.SENDER_A_Z, viewModel.uiState.value.inboxSortMode)
             assertEquals("true", dao.getByKey(InboxPreferencesStore.KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI)?.metadataValue)
             assertEquals("true", dao.getByKey(InboxPreferencesStore.KEY_UNANSWERED_NUDGES_ENABLED)?.metadataValue)
             assertEquals("1", dao.getByKey(InboxPreferencesStore.KEY_INBOX_PREVIEW_LINES)?.metadataValue)
+            assertEquals("sender_a_z", dao.getByKey(InboxPreferencesStore.KEY_INBOX_SORT_MODE)?.metadataValue)
         }
 
     @Test
@@ -233,6 +253,46 @@ class WaveG15InboxPreferencesSettingsTest {
             .assertIsOn()
             .performClick()
         assertEquals(false, nudgesToggled)
+    }
+
+    @Test
+    fun `SettingsScreen renders inbox sort mode controls and handles clicks`() {
+        var selectedSortMode: InboxSortMode? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsScreen(
+                    uiState =
+                        SettingsUiState(
+                            installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+                            isSmsRoleHeld = true,
+                        ),
+                    onBackClick = null,
+                    onRestoreDefaultSmsClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onSelectInboxSortMode = { selectedSortMode = it },
+                )
+            }
+        }
+
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
+
+        composeRule
+            .scrollToSettingsTag(SettingsWaveG15TestTags.inboxSortModeOption(InboxSortMode.NEWEST_FIRST))
+            .assertIsSelected()
+
+        composeRule
+            .scrollToSettingsTag(SettingsWaveG15TestTags.inboxSortModeOption(InboxSortMode.UNREAD_FIRST))
+            .performClick()
+        assertEquals(InboxSortMode.UNREAD_FIRST, selectedSortMode)
+
+        composeRule
+            .scrollToSettingsTag(SettingsWaveG15TestTags.inboxSortModeOption(InboxSortMode.SENDER_A_Z))
+            .performClick()
+        assertEquals(InboxSortMode.SENDER_A_Z, selectedSortMode)
     }
 
     @Test

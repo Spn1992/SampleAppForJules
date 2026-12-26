@@ -4,6 +4,7 @@ package com.mysmsapp.privatesms
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -77,9 +80,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -179,6 +185,143 @@ internal fun InboxDraftsFilterChip(
         modifier = modifier,
     )
 }
+
+/**
+ * Compact inbox sort selector chip displaying the active [InboxSortMode] and opening a
+ * `FLAG_SECURE`-inheriting dropdown menu with minimum 48dp touch targets.
+ */
+@Composable
+internal fun InboxSortFilterChip(
+    selectedSortMode: InboxSortMode,
+    onSelectSortMode: (InboxSortMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val extended = LocalPrivateSmsExtendedColors.current
+    val isCustomSort = selectedSortMode != InboxSortMode.DEFAULT
+    val activeModeLabel = selectedSortMode.inboxLabel()
+    val chipLabel = stringResource(R.string.inbox_sort_chip_label_format, activeModeLabel)
+    val chipCd = stringResource(R.string.inbox_sort_chip_cd_format, activeModeLabel)
+    val openActionLabel = stringResource(R.string.inbox_sort_chip_open_action)
+    val contentColor =
+        if (isCustomSort) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+
+    Box {
+        Surface(
+            modifier =
+                modifier
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.DropdownList,
+                        onClick = { expanded = true },
+                    ).semantics(mergeDescendants = true) {
+                        contentDescription = chipCd
+                        onClick(label = openActionLabel, action = null)
+                    },
+            shape = CircleShape,
+            color =
+                if (isCustomSort) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+            border =
+                if (isCustomSort) {
+                    null
+                } else {
+                    BorderStroke(1.dp, extended.controlBorder)
+                },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = contentColor,
+                )
+                Text(
+                    text = chipLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isCustomSort) FontWeight.SemiBold else FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = Icons.Filled.ArrowDropDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = contentColor,
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            properties = PopupProperties(focusable = true, securePolicy = SecureFlagPolicy.Inherit),
+            modifier = Modifier.testTag(InboxTestTags.SORT_MENU),
+        ) {
+            InboxSortMode.entries.forEach { mode ->
+                val isSelected = mode == selectedSortMode
+                val optionLabel = mode.inboxLabel()
+                val optionCd =
+                    if (isSelected) {
+                        stringResource(R.string.inbox_sort_option_selected_cd_format, optionLabel)
+                    } else {
+                        optionLabel
+                    }
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = optionLabel,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    trailingIcon =
+                        if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    onClick = {
+                        expanded = false
+                        onSelectSortMode(mode)
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = optionCd }
+                            .testTag(InboxTestTags.sortOption(mode)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxSortMode.inboxLabel(): String =
+    stringResource(
+        when (this) {
+            InboxSortMode.NEWEST_FIRST -> R.string.inbox_sort_mode_newest_first
+            InboxSortMode.OLDEST_FIRST -> R.string.inbox_sort_mode_oldest_first
+            InboxSortMode.UNREAD_FIRST -> R.string.inbox_sort_mode_unread_first
+            InboxSortMode.SENDER_A_Z -> R.string.inbox_sort_mode_sender_a_z
+        },
+    )
 
 @Composable
 private fun InboxQuickFilterToggleChip(

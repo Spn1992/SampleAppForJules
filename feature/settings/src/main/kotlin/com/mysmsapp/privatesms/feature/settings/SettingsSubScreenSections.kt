@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.OemSkin
 
 internal enum class SettingsListContentType {
@@ -73,6 +74,7 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
     onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit,
     onSelectDefaultInboxTab: (InboxFilterTab) -> Unit,
     onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit,
+    onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit,
     onToggleUnansweredNudges: (Boolean) -> Unit,
 ) {
@@ -116,9 +118,11 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
     ) {
         SettingsInboxExperienceCard(
             selectedPreviewDensity = uiState.inboxPreviewLineDensity,
+            selectedSortMode = uiState.inboxSortMode,
             showIphoneReactionsAsEmoji = uiState.showIphoneReactionsAsEmoji,
             unansweredNudgesEnabled = uiState.unansweredNudgesEnabled,
             onSelectPreviewDensity = onSelectInboxPreviewLineDensity,
+            onSelectSortMode = onSelectInboxSortMode,
             onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
             onToggleUnansweredNudges = onToggleUnansweredNudges,
         )
