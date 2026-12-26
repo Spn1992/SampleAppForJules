@@ -283,7 +283,6 @@ object PassbookForwardCashflowCalculator {
         val mandateKeysByDate =
             appendOpenMandateBills(
                 input = input,
-                today = today,
                 windowEnd = windowEnd,
                 target = bills,
             )
@@ -297,7 +296,6 @@ object PassbookForwardCashflowCalculator {
         )
         appendCardDueBills(
             input = input,
-            today = today,
             windowEnd = windowEnd,
             target = bills,
         )
@@ -312,7 +310,6 @@ object PassbookForwardCashflowCalculator {
 
     private fun appendOpenMandateBills(
         input: PassbookForwardCashflowInput,
-        today: LocalDate,
         windowEnd: LocalDate,
         target: MutableList<PassbookForecastBillItem>,
     ): Map<LocalDate, List<String>> {
@@ -326,7 +323,7 @@ object PassbookForwardCashflowCalculator {
             .forEach { mandate ->
                 val dueEpoch = mandate.scheduledDebitEpochMillis ?: mandate.occurredAtEpochMillis
                 val dueDate = forecastLocalDateOf(dueEpoch, input.zoneId)
-                if (dueDate.isBefore(today) || dueDate.isAfter(windowEnd)) return@forEach
+                if (dueDate.isAfter(windowEnd)) return@forEach
                 val normalizedKey = normalizeMerchantRuleKey(mandate.merchantNormalized)
                 mandateKeysByDate.getOrPut(dueDate) { mutableListOf() }.add(normalizedKey)
                 target.add(
@@ -418,7 +415,6 @@ object PassbookForwardCashflowCalculator {
 
     private fun appendCardDueBills(
         input: PassbookForwardCashflowInput,
-        today: LocalDate,
         windowEnd: LocalDate,
         target: MutableList<PassbookForecastBillItem>,
     ) {
@@ -429,7 +425,7 @@ object PassbookForwardCashflowCalculator {
             .filter { input.selectedAccountId == null || it.accountId == input.selectedAccountId }
             .forEach { cardDue ->
                 val dueDate = forecastLocalDateOf(cardDue.dueEpochMillis, input.zoneId)
-                if (dueDate.isBefore(today) || dueDate.isAfter(windowEnd)) return@forEach
+                if (dueDate.isAfter(windowEnd)) return@forEach
                 target.add(
                     PassbookForecastBillItem(
                         id = "card_bill:${cardDue.accountId}:${cardDue.reminderId}",
@@ -486,7 +482,11 @@ object PassbookForwardCashflowCalculator {
         today: LocalDate,
         zoneId: ZoneId,
     ): PassbookHorizonForecast {
-        val billsByMonth = bills.groupBy { YearMonth.from(it.dueDate) }
+        val currentMonth = YearMonth.from(today)
+        val billsByMonth =
+            bills.groupBy { bill ->
+                if (bill.dueDate.isBefore(today)) currentMonth else YearMonth.from(bill.dueDate)
+            }
         val incomeMonths = resolveForecastIncomeMonths(horizon, includeRecurringIncome, incomeBaseline, today)
         val allMonths = (billsByMonth.keys + incomeMonths).sorted()
 
