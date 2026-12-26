@@ -53,12 +53,12 @@ class WaveN641Inbound1909AckCoordinatorTest {
                         isUserUnlocked = { true },
                     )
 
-                // 1. Unmatched invalid-format reply from 1909 safely keeps report QUEUED
+                // 1. Unmatched informational reply from 1909 safely keeps report QUEUED
                 coordinator.processInboundSms(
                     InboundSmsPostPersistenceRequest(
                         messageUri = Uri.parse("content://sms/101"),
                         sender = "1909",
-                        body = "Invalid format. Please send description, sender, date.",
+                        body = "Your DND preferences are active on this number.",
                         subId = 1,
                         threadId = 10L,
                         receivedAtEpochMs = 1_796_400_060_000L,
@@ -83,6 +83,55 @@ class WaveN641Inbound1909AckCoordinatorTest {
                 assertEquals(Trai1909ReportStatus.ACKNOWLEDGED.name, afterAck?.status)
                 assertEquals("TRAI-88990011", afterAck?.carrierReferenceId)
                 assertEquals(1_796_400_120_000L, afterAck?.acknowledgedAtEpochMillis)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `processInboundSms transitions matching QUEUED 1909 report to FAILED on carrier rejection reply`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val reportDao = db.trai1909ReportDao()
+                reportDao.upsert(
+                    Trai1909ReportEntity(
+                        reportId = "rep-live-reject-1",
+                        senderAddress = "VM-SPAMCO-P",
+                        normalizedSender = "VM-SPAMCO-P",
+                        complaintExcerpt = "Instant credit card spam",
+                        dispatchedPayload = "Instant credit card spam, VM-SPAMCO-P, 25/12/26",
+                        status = Trai1909ReportStatus.QUEUED.name,
+                        createdAtEpochMillis = 1_796_400_000_000L,
+                        updatedAtEpochMillis = 1_796_400_000_000L,
+                    ),
+                )
+
+                val coordinator =
+                    InboundMessagePostPersistenceCoordinator(
+                        context = context,
+                        notificationDispatcher = NoOpNotificationDispatcher,
+                        backgroundInboxSorter = NoOpInboxSorter,
+                        trai1909ReportDao = reportDao,
+                        isUserUnlocked = { true },
+                    )
+
+                coordinator.processInboundSms(
+                    InboundSmsPostPersistenceRequest(
+                        messageUri = Uri.parse("content://sms/103"),
+                        sender = "1909",
+                        body = "Invalid format. Please send description, sender, date.",
+                        subId = 1,
+                        threadId = 10L,
+                        receivedAtEpochMs = 1_796_400_060_000L,
+                    ),
+                )
+                val afterRejection = reportDao.getById("rep-live-reject-1")
+                assertEquals(Trai1909ReportStatus.FAILED.name, afterRejection?.status)
+                assertEquals("Invalid format", afterRejection?.failureReason)
+                assertNull(afterRejection?.carrierReferenceId)
+                assertEquals(1_796_400_060_000L, afterRejection?.updatedAtEpochMillis)
             } finally {
                 db.close()
             }
