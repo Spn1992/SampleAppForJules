@@ -87,6 +87,7 @@ class WaveN125ChatExportBottomSheetTest {
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         composeRule
             .onNodeWithTag("export_section_header_format")
+            .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         composeRule
@@ -94,6 +95,7 @@ class WaveN125ChatExportBottomSheetTest {
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
         composeRule
             .onNodeWithTag("export_format_option_txt")
+            .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsSelected()

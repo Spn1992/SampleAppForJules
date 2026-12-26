@@ -268,7 +268,7 @@ fun QuickReplyManagerContent(
             maxTemplateLength = maxTemplateLength,
             maxTemplatesCount = maxTemplatesCount,
         ),
-    templateMaxLines: Int = 3,
+    templateMaxLines: Int = Int.MAX_VALUE,
     showRowDividers: Boolean = true,
     rowContentSpacing: Dp = 4.dp,
     templateListSpacing: Dp = 8.dp,
