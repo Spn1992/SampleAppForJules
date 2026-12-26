@@ -87,8 +87,11 @@ class SmsDateParserTest {
 
     @Test
     fun `parses ISO dates and rejects invalid calendar dates`() {
-        assertEquals(LocalDate.of(2026, 12, 28), SmsDateParser.parseIsoDateMatch("Journey on 2026-12-28 confirmed")?.date)
-        assertNull(SmsDateParser.parseIsoDateMatch("Invalid 2026-02-30")?.date)
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 28)),
+            SmsDateParser.findIsoDateMatches("Journey on 2026-12-28 confirmed").map { it.date }.toList(),
+        )
+        assertEquals(emptyList<ParsedDateMatch>(), SmsDateParser.findIsoDateMatches("Invalid 2026-02-30").toList())
     }
 
     @Test
@@ -129,7 +132,6 @@ class SmsDateParserTest {
     @Test
     fun `sequence matchers skip invalid calendar dates while single-match methods return null`() {
         val isoInput = "Invalid 2026-02-30 rescheduled to 2026-12-28"
-        assertNull(SmsDateParser.parseIsoDateMatch(isoInput))
         val isoMatches = SmsDateParser.findIsoDateMatches(isoInput).toList()
         assertEquals(1, isoMatches.size)
         assertEquals(LocalDate.of(2026, 12, 28), isoMatches.single().date)

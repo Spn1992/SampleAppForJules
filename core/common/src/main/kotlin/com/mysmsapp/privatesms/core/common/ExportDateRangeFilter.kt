@@ -140,16 +140,6 @@ data class ExportDateRangeFilter(
                 .toInstant()
                 .toEpochMilli()
 
-        fun toUtcEndOfDay(epochMs: Long): Long =
-            Instant
-                .ofEpochMilli(epochMs)
-                .atZone(ZoneOffset.UTC)
-                .toLocalDate()
-                .plusDays(1)
-                .atStartOfDay(ZoneOffset.UTC)
-                .toInstant()
-                .toEpochMilli() - 1L
-
         fun pickerDayToLocalStartOfDay(
             pickerUtcDayMs: Long,
             zoneId: ZoneId = ZoneId.systemDefault(),

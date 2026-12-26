@@ -74,7 +74,7 @@ class ExportDateRangeFilterTest {
     }
 
     @Test
-    fun `utc day boundary helpers normalize start and end of day cleanly`() {
+    fun `utc day boundary helpers normalize start of day and format date cleanly`() {
         val midDay =
             LocalDate
                 .of(2026, 3, 15)
@@ -83,7 +83,6 @@ class ExportDateRangeFilterTest {
                 .toEpochMilli()
 
         val startOfDay = ExportDateRangeFilter.normalizeToUtcStartOfDay(midDay)
-        val endOfDay = ExportDateRangeFilter.toUtcEndOfDay(midDay)
 
         assertEquals(
             LocalDate
@@ -92,14 +91,6 @@ class ExportDateRangeFilterTest {
                 .toInstant()
                 .toEpochMilli(),
             startOfDay,
-        )
-        assertEquals(
-            LocalDate
-                .of(2026, 3, 16)
-                .atStartOfDay(ZoneOffset.UTC)
-                .toInstant()
-                .toEpochMilli() - 1L,
-            endOfDay,
         )
         assertEquals("Mar 15, 2026", ExportDateRangeFilter.formatUtcDate(midDay, Locale.US))
     }
