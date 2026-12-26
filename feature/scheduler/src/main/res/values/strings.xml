@@ -116,4 +116,21 @@
     <string name="scheduler_error_send_now">Unable to send scheduled message now.</string>
     <string name="scheduler_error_skip_next">Unable to skip the next occurrence.</string>
     <string name="scheduler_error_pause_resume">Unable to update schedule pause state.</string>
+    <string name="scheduler_search_label">Search scheduled messages</string>
+    <string name="scheduler_search_placeholder">Recipient, number, message, or subject</string>
+    <string name="scheduler_search_clear_cd">Clear search</string>
+    <string name="scheduler_filter_all">All</string>
+    <string name="scheduler_filter_needs_attention">Needs attention</string>
+    <string name="scheduler_filter_upcoming">Upcoming</string>
+    <string name="scheduler_filter_paused">Paused</string>
+    <string name="scheduler_filter_recurring">Recurring</string>
+    <string name="scheduler_filter_sent">Sent</string>
+    <string name="scheduler_filter_chip_count_format">%1$s · %2$d</string>
+    <plurals name="scheduler_filter_chip_cd">
+        <item quantity="one">%1$s, %2$d message</item>
+        <item quantity="other">%1$s, %2$d messages</item>
+    </plurals>
+    <string name="scheduler_filtered_empty_title">No matching scheduled messages</string>
+    <string name="scheduler_filtered_empty_body">No scheduled messages match your current search or status filter.</string>
+    <string name="scheduler_filtered_empty_reset_cta">Reset</string>
 </resources>
