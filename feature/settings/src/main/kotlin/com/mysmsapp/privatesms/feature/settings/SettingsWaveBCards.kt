@@ -531,6 +531,7 @@ internal fun SettingsAutoDeleteCard(
     modifier: Modifier = Modifier,
     onToggleKeepUnreadRetention: (Boolean) -> Unit = {},
     showTitle: Boolean = true,
+    onOpenRecycleBinRecovery: (() -> Unit)? = null,
 ) {
     var showRunCleanupConfirm by remember { mutableStateOf(false) }
 
@@ -621,6 +622,27 @@ internal fun SettingsAutoDeleteCard(
                     text = stringResource(R.string.settings_auto_delete_run_now_cta),
                     style = MaterialTheme.typography.labelLarge,
                 )
+            }
+
+            if (onOpenRecycleBinRecovery != null) {
+                OutlinedButton(
+                    onClick = onOpenRecycleBinRecovery,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_AUTO_DELETE_RECYCLE_BIN_LINK),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.settings_auto_delete_open_recycle_bin_cta,
+                                preferences.recycleBin.days,
+                            ),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }

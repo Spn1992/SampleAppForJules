@@ -106,9 +106,9 @@ class AppLockAndRoutesWiringTest {
 
         composeRule
             .onNodeWithTag(SettingsTestTags.SETTINGS_HUB_LIST)
-            .performScrollToNode(hasTestTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY))
+            .performScrollToNode(hasTestTag(SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY))
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+            .onNodeWithTag(SettingsTestTags.SETTINGS_HUB_CARD_PRIVACY_SECURITY)
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()

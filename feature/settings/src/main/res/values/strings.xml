@@ -231,6 +231,7 @@
 
     <string name="settings_auto_delete_title">Auto-Delete &amp; Cleanup</string>
     <string name="settings_auto_delete_subtitle">Automatically move older messages to the %1$d-day Recycle Bin. Unread (when enabled), Starred, and Private Vault messages are never auto-deleted.</string>
+    <string name="settings_auto_delete_open_recycle_bin_cta">Open Recycle Bin recovery (%1$d-day retention)</string>
     <string name="settings_auto_delete_keep_unread_label">Keep unread messages</string>
     <string name="settings_auto_delete_keep_unread_subtitle">Skip unread messages during automatic cleanup so you don\'t miss anything important.</string>
     <string name="settings_auto_delete_otp_label">One-Time Passwords (OTP)</string>
@@ -259,7 +260,6 @@
 
     <string name="settings_spam_and_blocked_title">Spam &amp; Blocked</string>
     <string name="settings_spam_and_blocked_subtitle">Review quarantined spam messages and manage blocked senders offline.</string>
-    <string name="settings_spam_and_blocked_cta">Open Spam &amp; Blocked</string>
 
     <string name="vault_detail_empty_title">No private messages in Vault</string>
     <string name="vault_detail_empty_body">Conversations you move to Private Vault are stored encrypted on this device and hidden from the main inbox.</string>
@@ -285,11 +285,9 @@
 
     <string name="settings_app_lock_title">App Lock</string>
     <string name="settings_app_lock_subtitle">Require biometric or Vault PIN verification on launch and automatically lock when leaving the app.</string>
-    <string name="settings_app_lock_cta">Configure App Lock</string>
 
     <string name="settings_vault_bin_card_title">Private Vault &amp; Recycle Bin</string>
     <string name="settings_vault_bin_card_subtitle">Manage encrypted Private Conversations, review %1$d-day Recycle Bin items, or restore hidden messages before switching default SMS apps.</string>
-    <string name="settings_vault_bin_card_cta">Open Vault &amp; Recycle Bin</string>
 
     <string name="settings_summary_title">Install &amp; Privacy Summary</string>
     <string name="settings_summary_package_format">Package: %1$s</string>
@@ -305,7 +303,6 @@
 
     <string name="settings_backup_card_title">Encrypted Backup &amp; Restore</string>
     <string name="settings_backup_card_subtitle">Manage persistent backup folders, recovery keys, and encrypted archive restore.</string>
-    <string name="settings_backup_card_cta">Backup &amp; Restore</string>
 
     <string name="settings_rule_scope_similar">Similar messages</string>
     <string name="settings_rule_scope_all_non_otp">All non-OTP messages</string>
@@ -487,10 +484,22 @@
     <string name="settings_search_empty_state">No settings match \"%1$s\".</string>
     <string name="settings_section_appearance_inbox">Appearance &amp; Inbox</string>
     <string name="settings_section_messaging">Messaging &amp; SIM</string>
-    <string name="settings_section_notifications_privacy">Notifications &amp; Privacy</string>
+    <string name="settings_section_notifications">Notifications</string>
+    <string name="settings_section_privacy_security">Privacy &amp; Security</string>
     <string name="settings_section_backup_storage">Backup &amp; Storage</string>
     <string name="settings_section_advanced">Advanced &amp; Maintenance</string>
     <string name="settings_section_about_support">About &amp; Support</string>
+    <string name="settings_group_appearance">Appearance</string>
+    <string name="settings_group_inbox_organization">Inbox &amp; Organization</string>
+    <string name="settings_group_default_sms">Default SMS</string>
+    <string name="settings_group_delivery_encoding">Delivery &amp; Encoding</string>
+    <string name="settings_group_sim_mms">SIM &amp; MMS</string>
+    <string name="settings_group_compose_replies">Compose &amp; Replies</string>
+    <string name="settings_group_alerts_channels">Alerts &amp; Channels</string>
+    <string name="settings_group_delivery_reliability">Delivery Reliability</string>
+    <string name="settings_group_vault_spam_access">Vault, Spam &amp; Access</string>
+    <string name="settings_group_device_hardening">Device Hardening</string>
+    <string name="settings_group_security_notices">Security &amp; Permission Notices</string>
     <string name="settings_db_encryption_state_recovery">Recovery required</string>
     <string name="settings_db_encryption_state_reset_pending">Restart required</string>
     <string name="settings_db_encryption_state_healthy">Encryption active</string>
@@ -866,14 +875,15 @@
     </plurals>
 
     <!-- Wave R1: Categorized Settings Hub & Sub-Screens -->
-    <string name="settings_hub_appearance_inbox_summary_format">%1$s • %2$s • Default tab: %3$s</string>
+    <string name="settings_hub_appearance_inbox_summary_format">%1$s • %2$s • Default tab: %3$s • %4$s</string>
     <string name="settings_hub_messaging_sim_summary_format">Delivery reports %1$s • Ask SIM %2$s • %3$s</string>
     <plurals name="settings_hub_shortcuts_count">
         <item quantity="one">%1$d shortcut</item>
         <item quantity="other">%1$d shortcuts</item>
     </plurals>
     <string name="settings_restricted_unlock_guide_title">Restricted settings unlock guide</string>
-    <string name="settings_hub_notifications_summary_format">Notifications %1$s • Screen block %2$s</string>
+    <string name="settings_hub_notifications_summary_format">Alerts %1$s • %2$s</string>
+    <string name="settings_hub_privacy_security_summary_format">Screen block %1$s • Incognito %2$s</string>
     <string name="settings_hub_advanced_summary">Database encryption, key rotation, and storage maintenance</string>
     <string name="settings_hub_about_summary_format">Version %1$s • Privacy policy, FAQ &amp; diagnostics</string>
     <string name="settings_hub_status_on">On</string>
@@ -948,7 +958,11 @@
         <item quantity="one">%1$d custom folder</item>
         <item quantity="other">%1$d custom folders</item>
     </plurals>
-    <string name="settings_hub_backup_summary_plural_format">OTP cleanup: %1$s • %2$s</string>
+    <plurals name="settings_recycle_bin_days_count">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="settings_hub_backup_summary_format">OTP cleanup: %1$s • Recycle Bin: %2$s</string>
     <string name="settings_subscreen_smart_sorting_summary_plural_format">%1$s • %2$s</string>
     <string name="settings_smart_sorting_counts_plural_format">%1$s · %2$s</string>
 

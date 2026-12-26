@@ -2,10 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -13,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
 @Composable
@@ -74,46 +70,6 @@ internal fun SettingsSimpleCharactersCard(
                 onCheckedChange = onToggleEnabled,
                 modifier = Modifier.testTag(SettingsTestTags.SETTINGS_SIMPLE_CHARACTERS_SWITCH),
             )
-        }
-    }
-}
-
-@Composable
-internal fun SettingsSpamAndBlockedCard(
-    onOpenSpamAndBlockedClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    SettingsCardSurface(
-        modifier = modifier.testTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.settings_spam_and_blocked_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.settings_spam_and_blocked_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            PrivateSmsPrimaryButton(
-                onClick = onOpenSpamAndBlockedClick,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsTestTags.SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_spam_and_blocked_cta),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
         }
     }
 }

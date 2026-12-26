@@ -23,7 +23,8 @@ internal enum class SettingsSubScreen(
     HUB(R.string.settings_screen_title),
     APPEARANCE_INBOX(R.string.settings_section_appearance_inbox),
     MESSAGING_SIM(R.string.settings_section_messaging),
-    NOTIFICATIONS_PRIVACY(R.string.settings_section_notifications_privacy),
+    NOTIFICATIONS(R.string.settings_section_notifications),
+    PRIVACY_SECURITY(R.string.settings_section_privacy_security),
     BACKUP_STORAGE(R.string.settings_section_backup_storage),
     ADVANCED_MAINTENANCE(R.string.settings_section_advanced),
     ABOUT_SUPPORT(R.string.settings_section_about_support),
@@ -43,11 +44,13 @@ internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
         SettingsSubScreen.HUB -> SettingsSubScreen.HUB
         SettingsSubScreen.APPEARANCE_INBOX,
         SettingsSubScreen.MESSAGING_SIM,
-        SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+        SettingsSubScreen.NOTIFICATIONS,
+        SettingsSubScreen.PRIVACY_SECURITY,
         SettingsSubScreen.BACKUP_STORAGE,
         SettingsSubScreen.ADVANCED_MAINTENANCE,
         SettingsSubScreen.ABOUT_SUPPORT,
         -> SettingsSubScreen.HUB
+        SettingsSubScreen.SMART_SORTING_RULES -> SettingsSubScreen.APPEARANCE_INBOX
         SettingsSubScreen.SMS_SIGNATURES,
         SettingsSubScreen.QUICK_REPLIES,
         SettingsSubScreen.AUTO_REPLY,
@@ -56,10 +59,8 @@ internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
         SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS,
         SettingsSubScreen.QUIET_HOURS,
         SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS,
-        -> SettingsSubScreen.NOTIFICATIONS_PRIVACY
-        SettingsSubScreen.AUTO_DELETE_CLEANUP,
-        SettingsSubScreen.SMART_SORTING_RULES,
-        -> SettingsSubScreen.BACKUP_STORAGE
+        -> SettingsSubScreen.NOTIFICATIONS
+        SettingsSubScreen.AUTO_DELETE_CLEANUP -> SettingsSubScreen.BACKUP_STORAGE
     }
 
 @Composable
@@ -195,6 +196,14 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
             messagingShortcutsCount,
         )
 
+    val quietHoursSummary = quietHoursSummaryText(uiState)
+    val recycleBinDaysLabel =
+        pluralStringResource(
+            R.plurals.settings_recycle_bin_days_count,
+            uiState.retentionPreferences.recycleBin.days,
+            uiState.retentionPreferences.recycleBin.days,
+        )
+
     return SettingsHubSummaryTexts(
         appearanceInbox =
             stringResource(
@@ -202,6 +211,7 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
                 themeLabel,
                 fontSizeLabel,
                 tabLabel,
+                rulesCountLabel,
             ),
         messagingSim =
             stringResource(
@@ -210,17 +220,23 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
                 if (uiState.askSimEveryTimeEnabled) onLabel else offLabel,
                 messagingShortcutsLabel,
             ),
-        notificationsPrivacy =
+        notifications =
             stringResource(
                 R.string.settings_hub_notifications_summary_format,
                 if (uiState.isNotificationsGranted) onLabel else offLabel,
+                quietHoursSummary,
+            ),
+        privacySecurity =
+            stringResource(
+                R.string.settings_hub_privacy_security_summary_format,
                 if (uiState.wholeAppFlagSecureEnabled) onLabel else offLabel,
+                if (uiState.incognitoKeyboardEnabled) onLabel else offLabel,
             ),
         backupStorage =
             stringResource(
-                R.string.settings_hub_backup_summary_plural_format,
+                R.string.settings_hub_backup_summary_format,
                 uiState.retentionPreferences.otp.localizedLabel(),
-                rulesCountLabel,
+                recycleBinDaysLabel,
             ),
         advanced = stringResource(R.string.settings_hub_advanced_summary),
         aboutSupport = stringResource(R.string.settings_hub_about_summary_format, versionDisplay),
@@ -259,7 +275,7 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
             ),
         repeatUnreadAlerts = repeatUnreadAlertsSummaryText(uiState),
         notificationActionButtons = notificationActionButtonsSummaryText(uiState),
-        quietHours = quietHoursSummaryText(uiState),
+        quietHours = quietHoursSummary,
         perSimNotificationChannels = perSimNotificationChannelsSummaryText(uiState),
     )
 }
@@ -345,7 +361,8 @@ private fun perSimNotificationChannelsSummaryText(uiState: SettingsUiState): Str
 internal data class SettingsHubSummaryTexts(
     val appearanceInbox: String,
     val messagingSim: String,
-    val notificationsPrivacy: String,
+    val notifications: String,
+    val privacySecurity: String,
     val backupStorage: String,
     val advanced: String,
     val aboutSupport: String,
