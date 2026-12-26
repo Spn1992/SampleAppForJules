@@ -58,6 +58,8 @@ data class PlaintextExportResult(
     val format: PlaintextExportFormat,
     val includedVaultAndTrash: Boolean,
     val abortedNoMatches: Boolean = false,
+    val exportedMediaCount: Int = 0,
+    val omittedMediaCount: Int = 0,
 )
 
 @Serializable
@@ -409,6 +411,7 @@ class PlaintextMessageExporter(
         endEpochMs: Long? = null,
         isRealVaultExportAuthorized: () -> Boolean = { true },
         onProgress: ((PlaintextExportProgress) -> Unit)? = null,
+        includeMmsMedia: Boolean = true,
     ): PlaintextExportResult {
         val dateRangeFilter = buildOptionalDateRangeFilter(startEpochMs, endEpochMs)
         val filter =
@@ -427,6 +430,7 @@ class PlaintextMessageExporter(
             allowed
         }
         val messageFlow = buildMessageFlow(dataSource, filter, canStreamVaultAndTrash)
+        val xmlMediaAccumulator = XmlMmsMediaAccumulator()
         val count =
             when (format) {
                 PlaintextExportFormat.TXT -> writeTxt(messageFlow, outputStream, onProgress)
@@ -440,7 +444,7 @@ class PlaintextMessageExporter(
                     }
                 PlaintextExportFormat.XML ->
                     if (hasAnyMatchingXmlRecord(dataSource, filter, canStreamVaultAndTrash)) {
-                        writeXml(dataSource, filter, canStreamVaultAndTrash, outputStream, onProgress)
+                        writeXml(dataSource, filter, canStreamVaultAndTrash, outputStream, includeMmsMedia, xmlMediaAccumulator, onProgress)
                     } else {
                         0
                     }
@@ -458,6 +462,8 @@ class PlaintextMessageExporter(
             format = format,
             includedVaultAndTrash = count > 0 && vaultExportAuthorized,
             abortedNoMatches = count == 0,
+            exportedMediaCount = xmlMediaAccumulator.exportedMediaCount,
+            omittedMediaCount = xmlMediaAccumulator.omittedMediaCount,
         )
     }
 
@@ -663,11 +669,14 @@ class PlaintextMessageExporter(
         return count
     }
 
+    @Suppress("LongParameterList")
     private suspend fun writeXml(
         dataSource: StreamingBackupDataSource,
         filter: ConversationExportFilter?,
         canIncludeVaultAndTrash: () -> Boolean,
         outputStream: OutputStream,
+        includeMmsMedia: Boolean,
+        mediaAccumulator: XmlMmsMediaAccumulator,
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
@@ -694,9 +703,12 @@ class PlaintextMessageExporter(
         count =
             writeXmlMmsRecords(
                 serializer = serializer,
+                rawOut = bufferedOut,
                 dataSource = dataSource,
                 filter = filter,
                 canIncludeVaultAndTrash = canIncludeVaultAndTrash,
+                includeMmsMedia = includeMmsMedia,
+                mediaAccumulator = mediaAccumulator,
                 initialCount = count,
                 onProgress = onProgress,
             )
@@ -764,16 +776,28 @@ class PlaintextMessageExporter(
     @Suppress("LongParameterList")
     private suspend fun writeXmlMmsRecords(
         serializer: XmlSerializer,
+        rawOut: OutputStream,
         dataSource: StreamingBackupDataSource,
         filter: ConversationExportFilter?,
         canIncludeVaultAndTrash: () -> Boolean,
+        includeMmsMedia: Boolean,
+        mediaAccumulator: XmlMmsMediaAccumulator,
         initialCount: Int,
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = initialCount
         dataSource.mmsMessages().collect { mms ->
             currentCoroutineContext().ensureActive()
-            if ((filter == null || filter.matchesMms(mms)) && XmlElementWriter.writeMms(serializer, mms)) {
+            val written =
+                (filter == null || filter.matchesMms(mms)) &&
+                    XmlElementWriter.writeMms(
+                        serializer = serializer,
+                        rawOut = rawOut,
+                        mms = mms,
+                        includeMmsMedia = includeMmsMedia,
+                        accumulator = mediaAccumulator,
+                    )
+            if (written) {
                 count++
                 if (count % PROGRESS_STEP == 0) {
                     onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
@@ -784,7 +808,17 @@ class PlaintextMessageExporter(
             dataSource.vaultTrashMmsMessages().collect { hidden ->
                 currentCoroutineContext().ensureActive()
                 val allowed = canIncludeVaultAndTrash() && (filter == null || filter.matchesVaultTrashMms(hidden))
-                if (allowed && XmlElementWriter.writeVaultTrashMms(serializer, hidden)) {
+                val written =
+                    allowed &&
+                        XmlElementWriter.writeVaultTrashMms(
+                            serializer = serializer,
+                            rawOut = rawOut,
+                            hidden = hidden,
+                            includeMmsMedia = includeMmsMedia,
+                            canIncludeVaultAndTrash = canIncludeVaultAndTrash,
+                            accumulator = mediaAccumulator,
+                        )
+                if (written) {
                     count++
                     if (count % PROGRESS_STEP == 0) {
                         onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
@@ -796,12 +830,16 @@ class PlaintextMessageExporter(
     }
 
     private object XmlElementWriter {
-        fun writeMms(
+        suspend fun writeMms(
             serializer: XmlSerializer,
+            rawOut: OutputStream,
             mms: MmsMessageBackupSource,
+            includeMmsMedia: Boolean,
+            accumulator: XmlMmsMediaAccumulator,
         ): Boolean =
             writeMmsPayload(
                 serializer = serializer,
+                rawOut = rawOut,
                 mms =
                     XmlMmsPayload(
                         timestampEpochMs = mms.timestampEpochMs,
@@ -812,28 +850,41 @@ class PlaintextMessageExporter(
                         subject = mms.subject,
                         contentType = DEFAULT_MMS_CONTENT_TYPE,
                         addresses = mms.addresses.map { XmlMmsAddr(it.address, it.type, DEFAULT_UTF8_CHARSET) },
-                        textParts =
+                        parts =
                             mms.parts.mapNotNull { part ->
-                                val inline = part.inlineText ?: return@mapNotNull null
                                 if (part.contentType.equals(SMIL_MIME_TYPE, ignoreCase = true)) {
                                     return@mapNotNull null
                                 }
-                                XmlMmsTextPart(
+                                if (part.inlineText == null && !includeMmsMedia) {
+                                    return@mapNotNull null
+                                }
+                                XmlMmsPartSpec(
                                     seq = part.seq,
                                     contentType = part.contentType,
                                     name = part.fileName,
-                                    text = inline,
+                                    contentLocation = part.fileName,
+                                    inlineText = part.inlineText,
+                                    openBinaryStream = part.openBinaryStream,
                                 )
                             },
                     ),
+                includeMmsMedia = includeMmsMedia,
+                canOpenBinaryStream = { true },
+                accumulator = accumulator,
             )
 
-        fun writeVaultTrashMms(
+        @Suppress("LongParameterList")
+        suspend fun writeVaultTrashMms(
             serializer: XmlSerializer,
+            rawOut: OutputStream,
             hidden: VaultTrashMmsBackupSource,
+            includeMmsMedia: Boolean,
+            canIncludeVaultAndTrash: () -> Boolean,
+            accumulator: XmlMmsMediaAccumulator,
         ): Boolean =
             writeMmsPayload(
                 serializer = serializer,
+                rawOut = rawOut,
                 mms =
                     XmlMmsPayload(
                         timestampEpochMs = hidden.timestampMillis.takeIf { it > 0L } ?: (hidden.pdu.dateSeconds * MILLIS_PER_SECOND),
@@ -844,20 +895,29 @@ class PlaintextMessageExporter(
                         subject = hidden.pdu.subject,
                         contentType = hidden.pdu.contentType.ifBlank { DEFAULT_MMS_CONTENT_TYPE },
                         addresses = hidden.addresses.map { addr -> XmlMmsAddr(addr.address, addr.addrType, addr.charset) },
-                        textParts =
+                        parts =
                             hidden.parts.mapNotNull { part ->
-                                val text = part.textContent ?: return@mapNotNull null
                                 if (part.contentType.equals(SMIL_MIME_TYPE, ignoreCase = true)) {
                                     return@mapNotNull null
                                 }
-                                XmlMmsTextPart(
+                                if (part.textContent == null && !includeMmsMedia) {
+                                    return@mapNotNull null
+                                }
+                                val resolvedName = part.name?.takeIf { it.isNotBlank() } ?: part.fileName.orEmpty()
+                                val resolvedCl = part.contentLocation?.takeIf { it.isNotBlank() } ?: resolvedName
+                                XmlMmsPartSpec(
                                     seq = part.seq,
                                     contentType = part.contentType,
-                                    name = part.name ?: part.fileName.orEmpty(),
-                                    text = text,
+                                    name = resolvedName,
+                                    contentLocation = resolvedCl,
+                                    inlineText = part.textContent,
+                                    openBinaryStream = part.openBinaryStream,
                                 )
                             },
                     ),
+                includeMmsMedia = includeMmsMedia,
+                canOpenBinaryStream = canIncludeVaultAndTrash,
+                accumulator = accumulator,
             )
 
         @Suppress("LongParameterList")
@@ -886,16 +946,21 @@ class PlaintextMessageExporter(
             serializer.text("\n")
         }
 
-        private fun writeMmsPayload(
+        @Suppress("LongParameterList")
+        private suspend fun writeMmsPayload(
             serializer: XmlSerializer,
+            rawOut: OutputStream,
             mms: XmlMmsPayload,
+            includeMmsMedia: Boolean,
+            canOpenBinaryStream: () -> Boolean,
+            accumulator: XmlMmsMediaAccumulator,
         ): Boolean {
             val validAddrs =
                 mms.addresses.filter { addr ->
                     val trimmed = addr.address.trim()
                     trimmed.isNotEmpty() && !trimmed.equals(INSERT_ADDRESS_TOKEN, ignoreCase = true)
                 }
-            if (validAddrs.isEmpty() && mms.textParts.isEmpty()) return false
+            if (validAddrs.isEmpty() && mms.parts.isEmpty()) return false
 
             serializer.text("  ")
             serializer.startTag(null, "mms")
@@ -912,38 +977,20 @@ class PlaintextMessageExporter(
             }
             serializer.text("\n")
 
-            writeParts(serializer, mms.textParts)
+            XmlMmsPartStreamWriter.writeParts(
+                serializer = serializer,
+                rawOut = rawOut,
+                parts = mms.parts,
+                includeMmsMedia = includeMmsMedia,
+                canOpenBinaryStream = canOpenBinaryStream,
+                accumulator = accumulator,
+            )
             writeAddrs(serializer, validAddrs)
 
             serializer.text("  ")
             serializer.endTag(null, "mms")
             serializer.text("\n")
             return true
-        }
-
-        private fun writeParts(
-            serializer: XmlSerializer,
-            textParts: List<XmlMmsTextPart>,
-        ) {
-            serializer.text("    ")
-            serializer.startTag(null, "parts")
-            serializer.text("\n")
-            for (part in textParts) {
-                val redactedText = OtpRedactionFilter.redactOtps(part.text)
-                serializer.text("      ")
-                serializer.startTag(null, "part")
-                serializer.attribute(null, "seq", part.seq.toString())
-                serializer.attribute(null, "ct", XmlExportSupport.sanitizeXmlText(part.contentType))
-                part.name.trim().takeIf { it.isNotEmpty() }?.let { name ->
-                    serializer.attribute(null, "name", XmlExportSupport.sanitizeXmlText(name))
-                }
-                serializer.attribute(null, "text", XmlExportSupport.sanitizeXmlText(redactedText))
-                serializer.endTag(null, "part")
-                serializer.text("\n")
-            }
-            serializer.text("    ")
-            serializer.endTag(null, "parts")
-            serializer.text("\n")
         }
 
         private fun writeAddrs(
@@ -973,13 +1020,6 @@ class PlaintextMessageExporter(
             val charset: Int,
         )
 
-        private data class XmlMmsTextPart(
-            val seq: Int,
-            val contentType: String,
-            val name: String,
-            val text: String,
-        )
-
         private data class XmlMmsPayload(
             val timestampEpochMs: Long,
             val messageBox: Int,
@@ -989,7 +1029,7 @@ class PlaintextMessageExporter(
             val subject: String?,
             val contentType: String,
             val addresses: List<XmlMmsAddr>,
-            val textParts: List<XmlMmsTextPart>,
+            val parts: List<XmlMmsPartSpec>,
         )
     }
 

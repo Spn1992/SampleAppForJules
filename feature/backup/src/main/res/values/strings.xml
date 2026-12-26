@@ -136,6 +136,9 @@
     <string name="backup_export_plaintext_dialog_warning">Warning: Unencrypted exports are not protected by encryption. Anyone with access to the saved file can read your messages. Detected OTP codes are automatically redacted as ••••••.</string>
     <string name="backup_export_plaintext_include_vault">Include Private Vault &amp; Recycle Bin messages (excluded by default)</string>
     <string name="backup_export_plaintext_unlock_vault_hint">Unlock Private Vault first to include Vault &amp; Recycle Bin messages.</string>
+    <string name="backup_export_plaintext_include_mms_media">Include MMS media attachments</string>
+    <string name="backup_export_plaintext_include_mms_media_size_note">Photos, videos, and audio are embedded in the XML file, which may significantly increase file size.</string>
+    <string name="backup_export_plaintext_exclude_mms_media_warning">MMS photos, videos, audio, and other binary attachments will be excluded from this XML export.</string>
     <string name="backup_auth_required_plaintext_vault_export_error">Unlock Private Vault before exporting Vault and Recycle Bin messages.</string>
     <string name="backup_export_plaintext_confirm_btn">Export unencrypted</string>
     <string name="backup_restore_summary_sms">Restored %1$d SMS</string>
@@ -294,6 +297,26 @@
     <plurals name="backup_plaintext_export_complete">
         <item quantity="one">Exported %1$d message to unencrypted %2$s (OTPs redacted).</item>
         <item quantity="other">Exported %1$d messages to unencrypted %2$s (OTPs redacted).</item>
+    </plurals>
+    <plurals name="backup_plaintext_export_media_exported">
+        <item quantity="one">%1$d media attachment</item>
+        <item quantity="other">%1$d media attachments</item>
+    </plurals>
+    <plurals name="backup_plaintext_export_media_omitted">
+        <item quantity="one">%1$d unreadable attachment omitted</item>
+        <item quantity="other">%1$d unreadable attachments omitted</item>
+    </plurals>
+    <plurals name="backup_plaintext_export_complete_with_media">
+        <item quantity="one">Exported %1$d message and %2$s to unencrypted %3$s (OTPs redacted).</item>
+        <item quantity="other">Exported %1$d messages and %2$s to unencrypted %3$s (OTPs redacted).</item>
+    </plurals>
+    <plurals name="backup_plaintext_export_complete_with_omitted_media">
+        <item quantity="one">Exported %1$d message to unencrypted %2$s (OTPs redacted); %3$s.</item>
+        <item quantity="other">Exported %1$d messages to unencrypted %2$s (OTPs redacted); %3$s.</item>
+    </plurals>
+    <plurals name="backup_plaintext_export_complete_with_media_and_omitted">
+        <item quantity="one">Exported %1$d message and %2$s to unencrypted %3$s (OTPs redacted); %4$s.</item>
+        <item quantity="other">Exported %1$d messages and %2$s to unencrypted %3$s (OTPs redacted); %4$s.</item>
     </plurals>
     <plurals name="backup_restore_status_messages_inserted">
         <item quantity="one">%1$d message</item>
