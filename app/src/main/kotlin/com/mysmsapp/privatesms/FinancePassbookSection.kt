@@ -667,6 +667,7 @@ internal fun PassbookPinGateOverlay(
         containerColor = Color.Transparent,
         dragHandle = null,
         securePolicy = SecureFlagPolicy.SecureOn,
+        scrollable = false,
     ) {
         SharedVaultPinSheet(
             isPinConfigured = !isCreateFinancePinMode,

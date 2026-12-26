@@ -1262,7 +1262,10 @@ internal fun PassbookManageAccountsSheet(
         cashOpeningBalanceInvalid = false
     }
 
-    MySmsModalBottomSheet(onDismissRequest = requestDismiss) {
+    MySmsModalBottomSheet(
+        onDismissRequest = requestDismiss,
+        scrollable = false,
+    ) {
         Column(
             modifier =
                 Modifier

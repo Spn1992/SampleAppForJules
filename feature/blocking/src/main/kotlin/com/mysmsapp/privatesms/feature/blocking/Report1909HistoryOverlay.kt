@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -32,7 +33,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
@@ -50,6 +50,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -105,6 +107,7 @@ internal fun Report1909HistoryOverlay(
         containerColor = colors.surfaceContainerLowest,
         securePolicy = SecureFlagPolicy.SecureOn,
         testTag = "report_1909_history_overlay",
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -116,34 +119,34 @@ internal fun Report1909HistoryOverlay(
                     .testTag("report_1909_history_sheet_content"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.blocking_report_1909_history_title),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = stringResource(R.string.blocking_report_1909_history_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("report_1909_history_close_button"),
-                ) {
-                    Text(stringResource(R.string.blocking_close))
-                }
-            }
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
+                    Column(modifier = titleModifier) {
+                        Text(
+                            text = stringResource(R.string.blocking_report_1909_history_title),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text = stringResource(R.string.blocking_report_1909_history_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                },
+                trailingContent = {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("report_1909_history_close_button"),
+                    ) {
+                        Text(stringResource(R.string.blocking_close))
+                    }
+                },
+            )
 
             statusBannerMessage?.let { bannerText ->
                 AccessibleStatusBanner(
@@ -182,82 +185,115 @@ internal fun Report1909HistoryOverlay(
 
             when (historyState) {
                 Report1909HistoryContentState.Loading -> {
-                    AccessibleStatePlaceholder(
-                        kind = AccessibleStatePlaceholderKind.Loading,
-                        message = stringResource(R.string.blocking_report_1909_history_loading),
+                    Column(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .testTag("report_1909_history_loading_state"),
-                    )
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                    ) {
+                        AccessibleStatePlaceholder(
+                            kind = AccessibleStatePlaceholderKind.Loading,
+                            message = stringResource(R.string.blocking_report_1909_history_loading),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("report_1909_history_loading_state"),
+                        )
+                    }
                 }
 
                 is Report1909HistoryContentState.Error -> {
-                    AccessibleStatePlaceholder(
-                        kind = AccessibleStatePlaceholderKind.Error,
-                        message = historyState.messageRes?.resolve() ?: historyState.message,
-                        icon = Icons.Outlined.ErrorOutline,
-                        actionLabel = stringResource(R.string.blocking_retry),
-                        onActionClick = onRetryLoad,
-                        actionTestTag = "report_1909_history_retry_button",
+                    Column(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .testTag("report_1909_history_error_state"),
-                    )
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                    ) {
+                        AccessibleStatePlaceholder(
+                            kind = AccessibleStatePlaceholderKind.Error,
+                            message = historyState.messageRes?.resolve() ?: historyState.message,
+                            icon = Icons.Outlined.ErrorOutline,
+                            actionLabel = stringResource(R.string.blocking_retry),
+                            onActionClick = onRetryLoad,
+                            actionTestTag = "report_1909_history_retry_button",
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("report_1909_history_error_state"),
+                        )
+                    }
                 }
 
                 Report1909HistoryContentState.Empty -> {
-                    AccessibleListEmptyState(
-                        icon = Icons.Outlined.History,
-                        title = stringResource(R.string.blocking_report_1909_history_empty_title),
-                        message = stringResource(R.string.blocking_report_1909_history_empty_body),
+                    Column(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .testTag("report_1909_history_empty_state"),
-                        actionContent = {
-                            Button(
-                                onClick = onNewReport,
-                                shape = CircleShape,
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("report_1909_history_new_report_button"),
-                            ) {
-                                Text(stringResource(R.string.blocking_report_1909))
-                            }
-                        },
-                    )
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                    ) {
+                        AccessibleListEmptyState(
+                            icon = Icons.Outlined.History,
+                            title = stringResource(R.string.blocking_report_1909_history_empty_title),
+                            message = stringResource(R.string.blocking_report_1909_history_empty_body),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("report_1909_history_empty_state"),
+                            actionContent = {
+                                Button(
+                                    onClick = onNewReport,
+                                    shape = CircleShape,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("report_1909_history_new_report_button"),
+                                ) {
+                                    Text(stringResource(R.string.blocking_report_1909))
+                                }
+                            },
+                        )
+                    }
                 }
 
                 is Report1909HistoryContentState.Populated -> {
                     if (filteredReports.isEmpty()) {
-                        AccessibleListEmptyState(
-                            icon = Icons.Outlined.History,
-                            title = stringResource(R.string.blocking_report_1909_history_filtered_empty_title),
-                            message = stringResource(R.string.blocking_report_1909_history_filtered_empty_body),
+                        Column(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .testTag("report_1909_history_filtered_empty_state"),
-                            actionContent = {
-                                PrivateSmsOutlinedButton(
-                                    onClick = onClearFilter,
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("report_1909_history_clear_filter_cta"),
-                                ) {
-                                    Text(stringResource(R.string.blocking_clear_filter_cta))
-                                }
-                            },
-                        )
+                                    .weight(1f, fill = false)
+                                    .verticalScroll(rememberScrollState()),
+                        ) {
+                            AccessibleListEmptyState(
+                                icon = Icons.Outlined.History,
+                                title = stringResource(R.string.blocking_report_1909_history_filtered_empty_title),
+                                message = stringResource(R.string.blocking_report_1909_history_filtered_empty_body),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .testTag("report_1909_history_filtered_empty_state"),
+                                actionContent = {
+                                    PrivateSmsOutlinedButton(
+                                        onClick = onClearFilter,
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("report_1909_history_clear_filter_cta"),
+                                    ) {
+                                        Text(stringResource(R.string.blocking_clear_filter_cta))
+                                    }
+                                },
+                            )
+                        }
                     } else {
                         LazyColumn(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
+                                    .weight(1f, fill = false)
                                     .heightIn(max = 420.dp)
                                     .testTag("report_1909_history_list"),
                             contentPadding = PaddingValues(bottom = 8.dp),
@@ -295,34 +331,36 @@ private fun Report1909HistoryFilterBar(
     onFilterQueryChanged: (String) -> Unit,
     onClearFilter: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        PrivateSmsLabeledTextField(
-            value = filterQuery,
-            onValueChange = onFilterQueryChanged,
-            label = stringResource(R.string.blocking_report_1909_history_filter_label),
-            placeholder = stringResource(R.string.blocking_report_1909_history_filter_placeholder),
-            singleLine = true,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .testTag("report_1909_history_filter_input"),
-        )
-        if (filterQuery.isNotBlank()) {
-            TextButton(
-                onClick = onClearFilter,
+    AdaptiveKeyValueRow(
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 8.dp,
+        labelContent = { labelModifier ->
+            PrivateSmsLabeledTextField(
+                value = filterQuery,
+                onValueChange = onFilterQueryChanged,
+                label = stringResource(R.string.blocking_report_1909_history_filter_label),
+                placeholder = stringResource(R.string.blocking_report_1909_history_filter_placeholder),
+                singleLine = true,
                 modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("report_1909_history_clear_filter_button"),
-            ) {
-                Text(stringResource(R.string.blocking_clear_filter_cta))
+                    labelModifier
+                        .fillMaxWidth()
+                        .testTag("report_1909_history_filter_input"),
+            )
+        },
+        valueContent = {
+            if (filterQuery.isNotBlank()) {
+                TextButton(
+                    onClick = onClearFilter,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("report_1909_history_clear_filter_button"),
+                ) {
+                    Text(stringResource(R.string.blocking_clear_filter_cta))
+                }
             }
-        }
-    }
+        },
+    )
 }
 
 @Suppress("LongMethod")
@@ -354,27 +392,27 @@ private fun Report1909HistoryCard(
                     .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = senderDisplay,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = formattedTime,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-                Report1909StatusBadge(item = item)
-            }
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
+                    Column(modifier = titleModifier) {
+                        Text(
+                            text = senderDisplay,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = formattedTime,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                },
+                trailingContent = {
+                    Report1909StatusBadge(item = item)
+                },
+            )
 
             Text(
                 text = item.complaintExcerpt,

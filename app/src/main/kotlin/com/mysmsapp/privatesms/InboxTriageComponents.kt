@@ -646,6 +646,7 @@ internal fun InboxMoveToBottomSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =

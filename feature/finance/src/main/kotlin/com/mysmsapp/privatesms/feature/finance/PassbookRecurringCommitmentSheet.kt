@@ -121,6 +121,7 @@ internal fun PassbookRecurringCommitmentSheet(
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
         testTag = PassbookRecurringSheetTestTags.SHEET,
+        scrollable = false,
     ) {
         Column(
             modifier =

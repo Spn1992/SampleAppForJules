@@ -45,10 +45,10 @@ import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
  * [allowScrimDismiss] to `false` prevents accidental scrim-tap or drag-to-dismiss gestures
  * on high-stakes consent sheets while keeping explicit Back/Escape cancellation active.
  *
- * Set [scrollable] to `true` for non-lazy sheet content so rows and actions remain reachable
- * via vertical scroll at 200% font scale and in landscape viewports (WCAG 2.2 SC 1.4.4 &
- * SC 1.4.10). Defaults to `false` so callers hosting a `LazyColumn` or custom scroll container
- * do not receive infinite vertical constraints.
+ * Defaults [scrollable] to `true` so non-lazy sheet content remains reachable via vertical scroll
+ * at 200% font scale and in landscape viewports (WCAG 2.2 SC 1.4.4 & SC 1.4.10). Callers hosting
+ * a `LazyColumn` or custom vertical scroll container MUST pass `scrollable = false` so they do
+ * not receive infinite vertical constraints.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,7 +71,7 @@ fun MySmsModalBottomSheet(
     scrimColor: Color = BottomSheetDefaults.ScrimColor,
     dragHandle: (@Composable () -> Unit)? = { BottomSheetDefaults.DragHandle() },
     securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
-    scrollable: Boolean = false,
+    scrollable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val sheetFocusRequester = remember { FocusRequester() }

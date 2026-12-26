@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Refresh
@@ -51,6 +53,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -93,48 +96,49 @@ internal fun ConversationFilterSummaryRow(
     enabled: Boolean = true,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
-    Row(
+    AdaptiveKeyValueRow(
         modifier =
             modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp)
-                    .mergedSemanticGroup(),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        OutlinedButton(
-            onClick = onClick,
-            enabled = enabled,
-            border = BorderStroke(1.dp, extendedColors.controlBorder),
-            shape = CircleShape,
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .accessibleLabelWithContext(
-                        visibleLabel = buttonLabel,
-                        supplementalContext = title,
-                    ).testTag(buttonTestTag),
-        ) {
-            Text(text = buttonLabel)
-        }
-    }
+        horizontalSpacing = 12.dp,
+        verticalSpacing = 8.dp,
+        labelContent = { labelModifier ->
+            Column(
+                modifier =
+                    labelModifier
+                        .mergedSemanticGroup(),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        valueContent = {
+            OutlinedButton(
+                onClick = onClick,
+                enabled = enabled,
+                border = BorderStroke(1.dp, extendedColors.controlBorder),
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .accessibleLabelWithContext(
+                            visibleLabel = buttonLabel,
+                            supplementalContext = title,
+                        ).testTag(buttonTestTag),
+            ) {
+                Text(text = buttonLabel)
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -188,6 +192,7 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
         onDismissRequest = onDismiss,
         testTag = tags.sheetTag,
         containerColor = containerColor,
+        scrollable = false,
     ) {
         val columnModifier =
             Modifier
@@ -220,52 +225,76 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
             )
             when {
                 isLoading && copy.loadingText != null -> {
-                    Row(
+                    Column(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 16.dp)
-                                .semantics(mergeDescendants = true) {
-                                    liveRegion = LiveRegionMode.Polite
-                                },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
                     ) {
-                        AccessibleProgressIndicator(
-                            contentDescription = copy.loadingText,
-                            variant = AccessibleProgressIndicatorVariant.Circular,
+                        Row(
                             modifier =
                                 Modifier
-                                    .size(20.dp)
-                                    .clearAndSetSemantics {},
-                            strokeWidth = 2.dp,
-                        )
-                        Text(
-                            text = copy.loadingText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        liveRegion = LiveRegionMode.Polite
+                                    },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AccessibleProgressIndicator(
+                                contentDescription = copy.loadingText,
+                                variant = AccessibleProgressIndicatorVariant.Circular,
+                                modifier =
+                                    Modifier
+                                        .size(20.dp)
+                                        .clearAndSetSemantics {},
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = copy.loadingText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 !errorMessage.isNullOrBlank() -> {
-                    ConversationSelectionPickerErrorState(
-                        errorMessage = errorMessage,
-                        retryButtonLabel = copy.retryButtonLabel,
-                        onRetry = onRetry,
-                        errorBoxTag = tags.errorBoxTag,
-                        retryButtonTag = tags.retryButtonTag,
-                    )
-                }
-                filteredItems.isEmpty() -> {
-                    Text(
-                        text = copy.emptyText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Column(
                         modifier =
                             Modifier
-                                .padding(vertical = 12.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                    )
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                    ) {
+                        ConversationSelectionPickerErrorState(
+                            errorMessage = errorMessage,
+                            retryButtonLabel = copy.retryButtonLabel,
+                            onRetry = onRetry,
+                            errorBoxTag = tags.errorBoxTag,
+                            retryButtonTag = tags.retryButtonTag,
+                        )
+                    }
+                }
+                filteredItems.isEmpty() -> {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            text = copy.emptyText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier =
+                                Modifier
+                                    .padding(vertical = 12.dp)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
                 }
                 else -> {
                     LazyColumn(

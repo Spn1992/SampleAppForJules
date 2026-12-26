@@ -220,6 +220,7 @@ internal fun BlocklistImportPreviewOverlay(
         allowScrimDismiss = !isApplying,
         containerColor = colors.surfaceContainerLowest,
         testTag = "blocklist_import_preview_overlay",
+        scrollable = false,
     ) {
         Column(
             modifier =

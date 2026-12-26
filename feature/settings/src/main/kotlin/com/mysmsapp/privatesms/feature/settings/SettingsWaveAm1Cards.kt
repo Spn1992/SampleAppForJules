@@ -455,6 +455,7 @@ private fun DiscardGuardedRuleEditorSheet(
         onDismissRequest = requestDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
     ) {
         Column(
             modifier =
@@ -635,6 +636,7 @@ internal fun SettingsEraseAllPinOverlay(
         securePolicy = SecureFlagPolicy.SecureOn,
         containerColor = MaterialTheme.colorScheme.surface,
         testTag = SettingsWaveAm1TestTags.ERASE_ALL_PIN_SHEET_OVERLAY,
+        scrollable = false,
     ) {
         VaultPinSheet(
             isPinConfigured = true,

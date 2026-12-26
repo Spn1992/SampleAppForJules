@@ -4522,6 +4522,7 @@ private fun TransactionDetailOverlay(
         contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.windowInsets) },
         testTag = "transaction_detail_sheet",
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        scrollable = false,
     ) {
         Column(
             modifier =

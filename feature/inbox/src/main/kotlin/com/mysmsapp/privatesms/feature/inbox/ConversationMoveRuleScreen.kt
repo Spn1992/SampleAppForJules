@@ -182,6 +182,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
@@ -4056,6 +4057,7 @@ private fun ConversationModalSheetOverlay(
         allowScrimDismiss = true,
         testTag = activeSheetTag,
         containerColor = colors.surfaceContainerLowest,
+        scrollable = false,
     ) {
         when (effectiveSheetMode) {
             ActiveSheetMode.GROUP_PARTICIPANTS -> {
@@ -8955,26 +8957,28 @@ fun WhyIsThisHereSheetContent(
                 .padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.inbox_why_is_this_here_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.onSurface,
-            )
-            IconButton(
-                onClick = onCloseClick,
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = stringResource(R.string.inbox_action_close_cd),
-                    tint = colors.onSurfaceVariant,
+        AdaptiveHeaderRow(
+            titleContent = { titleModifier ->
+                SectionHeader(
+                    title = stringResource(R.string.inbox_why_is_this_here_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.onSurface,
+                    modifier = titleModifier,
                 )
-            }
-        }
+            },
+            trailingContent = {
+                IconButton(
+                    onClick = onCloseClick,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.inbox_action_close_cd),
+                        tint = colors.onSurfaceVariant,
+                    )
+                }
+            },
+        )
 
         // 1. Parsed TRAI Suffix Prior Signal
         WhySignalDetailRow(

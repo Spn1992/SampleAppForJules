@@ -531,6 +531,7 @@ internal fun EditScheduledMessageDialog(
         onDismissRequest = requestDismiss,
         sheetState = sheetState,
         modifier = Modifier.testTag("inline_scheduled_edit_dialog"),
+        scrollable = false,
     ) {
         Column(
             modifier =
