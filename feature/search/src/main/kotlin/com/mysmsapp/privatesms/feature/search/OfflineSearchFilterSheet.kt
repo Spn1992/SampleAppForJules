@@ -49,9 +49,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialog
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogCopy
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogTags
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderOptionChip
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.resolveCustomFolderPresentations
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import java.time.Instant
 import java.time.ZoneId
@@ -113,6 +116,7 @@ internal fun OfflineSearchFiltersBottomSheet(
     isContactsPermissionPermanentlyDenied: Boolean = false,
     onRequestContactsPermission: (() -> Unit)? = null,
     availableCustomFolders: List<String> = emptyList(),
+    availableCustomFolderOptions: List<CustomFolderPresentation> = emptyList(),
     callbacks: OfflineSearchFilterCallbacks,
     onDismissRequest: () -> Unit,
 ) {
@@ -140,6 +144,7 @@ internal fun OfflineSearchFiltersBottomSheet(
                 selectedCategory = filters.category,
                 selectedCustomFolderName = filters.customFolderName,
                 availableCustomFolders = availableCustomFolders,
+                availableCustomFolderOptions = availableCustomFolderOptions,
                 onToggleCategoryFilter = callbacks.onToggleCategoryFilter,
                 onSetCustomFolderFilter = callbacks.onSetCustomFolderFilter,
             )
@@ -277,15 +282,16 @@ private fun DestinationFilterSection(
     selectedCategory: SmsCategory?,
     selectedCustomFolderName: String?,
     availableCustomFolders: List<String>,
+    availableCustomFolderOptions: List<CustomFolderPresentation>,
     onToggleCategoryFilter: ((SmsCategory) -> Unit)?,
     onSetCustomFolderFilter: ((String?) -> Unit)?,
 ) {
     val normalizedFolders =
-        remember(availableCustomFolders) {
-            availableCustomFolders
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinctBy { it.lowercase(Locale.ROOT) }
+        remember(availableCustomFolderOptions, availableCustomFolders) {
+            resolveCustomFolderPresentations(
+                styledFolders = availableCustomFolderOptions,
+                fallbackNames = availableCustomFolders,
+            )
         }
     val trimmedSelectedFolder = selectedCustomFolderName?.trim()?.takeIf { it.isNotEmpty() }
     val effectiveCategory = if (trimmedSelectedFolder != null) null else selectedCategory
@@ -335,18 +341,21 @@ private fun DestinationFilterSection(
                     modifier = Modifier.testTag(option.testTag),
                 )
             }
-            for (folderName in normalizedFolders) {
+            for (folder in normalizedFolders) {
                 val isSelected =
-                    trimmedSelectedFolder != null && trimmedSelectedFolder.equals(folderName, ignoreCase = true)
-                PrivateSmsFilterChip(
+                    trimmedSelectedFolder != null &&
+                        trimmedSelectedFolder.equals(folder.displayName, ignoreCase = true)
+                CustomFolderOptionChip(
+                    folder = folder,
                     selected = isSelected,
                     onClick = {
-                        onSetCustomFolderFilter?.invoke(if (isSelected) null else folderName)
+                        onSetCustomFolderFilter?.invoke(if (isSelected) null else folder.displayName)
                     },
                     enabled = onSetCustomFolderFilter != null,
-                    role = Role.RadioButton,
-                    label = { Text(folderName) },
-                    modifier = Modifier.testTag("search_filter_custom_folder_${folderName.lowercase(Locale.ROOT)}"),
+                    modifier =
+                        Modifier.testTag(
+                            "search_filter_custom_folder_${folder.displayName.lowercase(Locale.ROOT)}",
+                        ),
                 )
             }
         }

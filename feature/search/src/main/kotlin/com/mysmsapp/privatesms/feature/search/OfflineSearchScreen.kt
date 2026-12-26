@@ -56,6 +56,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
@@ -218,6 +219,7 @@ fun OfflineSearchRoute(
         onSetDirectionFilter = viewModel::setDirectionFilter,
         onSetCustomFolderFilter = viewModel::setCustomFolderFilter,
         availableCustomFolders = state.availableCustomFolders,
+        availableCustomFolderOptions = state.availableCustomFolderOptions,
         onClearFilters = viewModel::clearFilters,
         onRetrySearch = viewModel::retrySearch,
         onSubmitSearch = viewModel::submitSearch,
@@ -288,6 +290,7 @@ fun OfflineSearchTab(
     onLoadMore: (() -> Unit)? = null,
     onToggleDraftsOnly: (() -> Unit)? = null,
     availableCustomFolders: List<String> = emptyList(),
+    availableCustomFolderOptions: List<CustomFolderPresentation> = emptyList(),
     onSetDirectionFilter: ((SearchDirectionFilter) -> Unit)? = null,
     onSetCustomFolderFilter: ((String?) -> Unit)? = null,
     conversationGroups: List<ConversationSearchGroup> = emptyList(),
@@ -408,6 +411,7 @@ fun OfflineSearchTab(
                 categoriesByMetaId = categoriesByMetaId,
                 filters = filters,
                 availableCustomFolders = availableCustomFolders,
+                availableCustomFolderOptions = availableCustomFolderOptions,
                 filterCallbacks = filterCallbacks,
                 savedSearches = savedSearches,
                 onApplySavedSearch = onApplySavedSearch,
@@ -468,6 +472,7 @@ fun OfflineSearchTab(
         isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
         onRequestContactsPermission = onRequestContactsPermission,
         availableCustomFolders = availableCustomFolders,
+        availableCustomFolderOptions = availableCustomFolderOptions,
         filterCallbacks = filterCallbacks,
         onSaveCurrentSearch = onSaveCurrentSearch,
         onDeleteSavedSearch = onDeleteSavedSearch,
@@ -490,6 +495,7 @@ private fun OfflineSearchDialogs(
     isContactsPermissionPermanentlyDenied: Boolean,
     onRequestContactsPermission: (() -> Unit)?,
     availableCustomFolders: List<String>,
+    availableCustomFolderOptions: List<CustomFolderPresentation>,
     filterCallbacks: OfflineSearchFilterCallbacks,
     onSaveCurrentSearch: ((String?) -> Unit)?,
     onDeleteSavedSearch: ((String) -> Unit)?,
@@ -504,6 +510,7 @@ private fun OfflineSearchDialogs(
             isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
             onRequestContactsPermission = onRequestContactsPermission,
             availableCustomFolders = availableCustomFolders,
+            availableCustomFolderOptions = availableCustomFolderOptions,
             callbacks = filterCallbacks,
             onDismissRequest = onDismissFiltersSheet,
         )
@@ -553,6 +560,7 @@ private fun OfflineSearchBodyContent(
     categoriesByMetaId: Map<Long, SmsCategory>,
     filters: SearchFilterCriteria,
     availableCustomFolders: List<String>,
+    availableCustomFolderOptions: List<CustomFolderPresentation>,
     filterCallbacks: OfflineSearchFilterCallbacks,
     savedSearches: List<SavedSearchPreset>,
     onApplySavedSearch: ((SavedSearchPreset) -> Unit)?,
@@ -597,7 +605,9 @@ private fun OfflineSearchBodyContent(
                 filters.customFolderName
                     ?.trim()
                     ?.takeIf { folder ->
-                        folder.isNotEmpty() && availableCustomFolders.none { it.equals(folder, ignoreCase = true) }
+                        folder.isNotEmpty() &&
+                            availableCustomFolders.none { it.equals(folder, ignoreCase = true) } &&
+                            availableCustomFolderOptions.none { it.displayName.equals(folder, ignoreCase = true) }
                     }
             OfflineSearchEmptyResults(
                 hasActiveFilters = filters.hasActiveFilters && onClearFilters != null,

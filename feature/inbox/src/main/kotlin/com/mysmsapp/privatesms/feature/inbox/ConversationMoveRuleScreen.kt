@@ -58,7 +58,6 @@ import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Reply
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
@@ -79,7 +78,6 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Mic
@@ -184,6 +182,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderOptionRow
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
@@ -216,6 +216,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
+import com.mysmsapp.privatesms.core.designsystem.component.resolveCustomFolderPresentations
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
@@ -450,6 +451,7 @@ data class ConversationMoveUiState(
     val selectedDestination: SmsCategory = SmsCategory.PROMOTIONS,
     val selectedScope: RuleScope = RuleScope.SIMILAR_MESSAGES,
     val customFolders: List<String> = emptyList(),
+    val customFolderOptions: List<CustomFolderPresentation> = emptyList(),
     val selectedCustomFolderName: String? = null,
     val showCustomFolderDialog: Boolean = false,
     val highlightedMessageId: String? = null,
@@ -3202,6 +3204,7 @@ fun ConversationMoveRuleScreen(
         if (state.showCustomFolderDialog) {
             CustomFolderPickerOverlay(
                 existingFolders = state.customFolders,
+                existingFolderOptions = state.customFolderOptions,
                 selectedFolderName = state.selectedCustomFolderName,
                 onSelectFolder = onSelectCustomFolder,
                 onDismiss = onDismissCustomFolderDialog,
@@ -8498,62 +8501,22 @@ private fun resolveCustomFolderErrorText(
 
 @Composable
 private fun CustomFolderExistingOptionsList(
-    existingFolders: List<String>,
+    existingFolders: List<CustomFolderPresentation>,
     selectedFolderName: String?,
     onSelectFolder: (String) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Column(
         modifier = Modifier.selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         for (folder in existingFolders) {
-            val isSelected = folder.equals(selectedFolderName, ignoreCase = true)
-            Surface(
-                color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, if (isSelected) colors.primary else controlBorder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .selectable(
-                            selected = isSelected,
-                            role = Role.RadioButton,
-                            onClick = { onSelectFolder(folder) },
-                        ).testTag("custom_folder_option_$folder"),
-            ) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Folder,
-                        contentDescription = null,
-                        tint = if (isSelected) colors.onSecondaryContainer else colors.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Text(
-                        text = folder,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                        color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = null,
-                            tint = colors.onSecondaryContainer,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
+            val isSelected = folder.displayName.equals(selectedFolderName, ignoreCase = true)
+            CustomFolderOptionRow(
+                folder = folder,
+                selected = isSelected,
+                onClick = { onSelectFolder(folder.displayName) },
+                modifier = Modifier.testTag("custom_folder_option_${folder.displayName}"),
+            )
         }
     }
 }
@@ -8564,8 +8527,16 @@ internal fun CustomFolderPickerOverlay(
     selectedFolderName: String?,
     onSelectFolder: (String) -> Unit,
     onDismiss: () -> Unit,
+    existingFolderOptions: List<CustomFolderPresentation> = emptyList(),
 ) {
     val colors = MaterialTheme.colorScheme
+    val resolvedFolders =
+        remember(existingFolderOptions, existingFolders) {
+            resolveCustomFolderPresentations(
+                styledFolders = existingFolderOptions,
+                fallbackNames = existingFolders,
+            )
+        }
     var newFolderName by remember(selectedFolderName) { mutableStateOf("") }
     var hasAttemptedSave by remember(selectedFolderName) { mutableStateOf(false) }
     val errorText = resolveCustomFolderErrorText(validateCustomFolderName(newFolderName), hasAttemptedSave)
@@ -8606,9 +8577,9 @@ internal fun CustomFolderPickerOverlay(
                 color = colors.onSurfaceVariant,
             )
 
-            if (existingFolders.isNotEmpty()) {
+            if (resolvedFolders.isNotEmpty()) {
                 CustomFolderExistingOptionsList(
-                    existingFolders = existingFolders,
+                    existingFolders = resolvedFolders,
                     selectedFolderName = selectedFolderName,
                     onSelectFolder = onSelectFolder,
                 )

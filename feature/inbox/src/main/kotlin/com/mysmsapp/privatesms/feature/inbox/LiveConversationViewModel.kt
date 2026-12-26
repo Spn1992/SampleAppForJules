@@ -51,6 +51,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
@@ -605,11 +606,21 @@ class LiveConversationViewModel(
             viewModelScope.launch {
                 dao
                     .observeAllFolders()
-                    .map { folders -> folders.map { it.displayName } }
-                    .distinctUntilChanged()
-                    .collect { folderNames ->
+                    .map { folders ->
+                        folders.map {
+                            CustomFolderPresentation(
+                                displayName = it.displayName,
+                                iconKey = it.iconKey,
+                                accentColorKey = it.accentColorKey,
+                            )
+                        }
+                    }.distinctUntilChanged()
+                    .collect { folderOptions ->
                         _uiState.update { current ->
-                            current.copy(customFolders = folderNames)
+                            current.copy(
+                                customFolders = folderOptions.map { it.displayName },
+                                customFolderOptions = folderOptions,
+                            )
                         }
                     }
             }
@@ -5842,10 +5853,12 @@ class LiveConversationViewModel(
             val existingMatch = current.customFolders.firstOrNull { it.equals(trimmed, ignoreCase = true) }
             canonicalName = existingMatch ?: trimmed
             val updatedList = (current.customFolders + canonicalName).distinctBy { it.lowercase(Locale.ROOT) }
+            val updatedOptions = mergeCustomFolderOption(current.customFolderOptions, canonicalName)
             current.copy(
                 selectedDestination = SmsCategory.CUSTOM_FOLDER,
                 selectedCustomFolderName = canonicalName,
                 customFolders = updatedList,
+                customFolderOptions = updatedOptions,
                 showCustomFolderDialog = false,
             )
         }
@@ -5937,6 +5950,17 @@ class LiveConversationViewModel(
             existing
         }
 
+    private fun mergeCustomFolderOption(
+        existing: List<CustomFolderPresentation>,
+        folder: String?,
+    ): List<CustomFolderPresentation> =
+        if (folder != null) {
+            (existing + CustomFolderPresentation(displayName = folder))
+                .distinctBy { option -> option.displayName.lowercase(Locale.ROOT) }
+        } else {
+            existing
+        }
+
     fun applyJustThisMessageMove(onRulesUpdated: () -> Unit = {}) {
         applyMove(
             scopeOverride = RuleScope.JUST_THIS_MESSAGE,
@@ -5996,6 +6020,7 @@ class LiveConversationViewModel(
                 it.copy(
                     messages = evaluated,
                     customFolders = mergeCustomFolderName(it.customFolders, resolvedCustomFolder),
+                    customFolderOptions = mergeCustomFolderOption(it.customFolderOptions, resolvedCustomFolder),
                     selectedCustomFolderName = resolvedCustomFolder ?: it.selectedCustomFolderName,
                     activeSheetMode = ActiveSheetMode.NONE,
                     showCustomFolderDialog = false,

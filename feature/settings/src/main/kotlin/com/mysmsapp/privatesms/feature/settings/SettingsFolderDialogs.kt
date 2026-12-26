@@ -367,7 +367,7 @@ internal fun CustomFolderAppearancePicker(
                         stringResource(
                             R.string.settings_custom_folder_icon_option_cd_format,
                             iconSectionLabel,
-                            option.label,
+                            stringResource(option.labelRes),
                         ),
                     selectionStateLabel = if (isSelected) selectedStateLabel else notSelectedStateLabel,
                     isSelected = isSelected,
@@ -424,7 +424,7 @@ internal fun CustomFolderAppearancePicker(
                         stringResource(
                             R.string.settings_custom_folder_color_option_cd_format,
                             colorSectionLabel,
-                            option.label,
+                            stringResource(option.labelRes),
                         ),
                     selectionStateLabel = if (isSelected) selectedStateLabel else notSelectedStateLabel,
                     isSelected = isSelected,

@@ -303,4 +303,28 @@
     <string name="attachment_media_category_pdf">PDF document</string>
     <string name="attachment_media_category_vcard">Contact card</string>
     <string name="attachment_media_category_file">File</string>
+
+    <!-- CustomFolderPalette icon labels -->
+    <string name="custom_folder_icon_work">Work</string>
+    <string name="custom_folder_icon_home">Family</string>
+    <string name="custom_folder_icon_finance">Finance</string>
+    <string name="custom_folder_icon_receipt">Receipts</string>
+    <string name="custom_folder_icon_shopping">Shopping</string>
+    <string name="custom_folder_icon_travel">Travel</string>
+    <string name="custom_folder_icon_star">VIP</string>
+    <string name="custom_folder_icon_favorite">Personal</string>
+    <string name="custom_folder_icon_school">Education</string>
+    <string name="custom_folder_icon_health">Health</string>
+    <string name="custom_folder_icon_folder">Folder</string>
+    <string name="custom_folder_icon_label">Tag</string>
+
+    <!-- CustomFolderPalette accent color labels -->
+    <string name="custom_folder_accent_teal">Teal</string>
+    <string name="custom_folder_accent_blue">Blue</string>
+    <string name="custom_folder_accent_indigo">Indigo</string>
+    <string name="custom_folder_accent_purple">Purple</string>
+    <string name="custom_folder_accent_rose">Rose</string>
+    <string name="custom_folder_accent_amber">Amber</string>
+    <string name="custom_folder_accent_green">Green</string>
+    <string name="custom_folder_accent_slate">Slate</string>
 </resources>
