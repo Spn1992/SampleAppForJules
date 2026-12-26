@@ -11,7 +11,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -38,7 +37,6 @@ class WaveN634SearchActiveFilterChipA11yTest {
         val node =
             composeRule
                 .onNodeWithTag(testTag)
-                .performScrollTo()
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
@@ -92,10 +90,10 @@ class WaveN634SearchActiveFilterChipA11yTest {
         assertActionChipRemovalSemantics("search_active_filter_direction", "Sent")
         assertActionChipRemovalSemantics("search_active_filter_media", "Images")
 
-        composeRule.onNodeWithTag("search_active_filter_starred").performScrollTo().performClick()
-        composeRule.onNodeWithTag("search_active_filter_category").performScrollTo().performClick()
-        composeRule.onNodeWithTag("search_active_filter_direction").performScrollTo().performClick()
-        composeRule.onNodeWithTag("search_active_filter_media").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_active_filter_starred").performClick()
+        composeRule.onNodeWithTag("search_active_filter_category").performClick()
+        composeRule.onNodeWithTag("search_active_filter_direction").performClick()
+        composeRule.onNodeWithTag("search_active_filter_media").performClick()
 
         assertEquals(1, starredRemoved)
         assertEquals(SmsCategory.TRANSACTIONS, removedCategory)

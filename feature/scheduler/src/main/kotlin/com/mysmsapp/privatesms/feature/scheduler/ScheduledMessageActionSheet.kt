@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.scheduler
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -60,6 +59,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -1174,14 +1174,9 @@ private fun SimSelectorSection(
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .selectableGroup()
-                    .testTag(ScheduledMessageActionSheetTestTags.SIM_SELECTOR_ROW),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        PrivateSmsChipFlowRow(
+            modifier = Modifier.testTag(ScheduledMessageActionSheetTestTags.SIM_SELECTOR_ROW),
+            selectableGroup = true,
         ) {
             SchedulerOptionFilterChip(
                 selected = selectedSubId == null,
@@ -1213,14 +1208,9 @@ private fun ReschedulePresetAndMinuteControls(
     onOpenDatePicker: () -> Unit,
     onOpenTimePicker: () -> Unit,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .selectableGroup()
-                .testTag("scheduled_edit_presets_row"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    PrivateSmsChipFlowRow(
+        modifier = Modifier.testTag("scheduled_edit_presets_row"),
+        selectableGroup = true,
     ) {
         SchedulerOptionFilterChip(
             selected = selectedPreset == ReschedulePreset.KEEP_CURRENT,

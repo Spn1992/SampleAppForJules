@@ -4,7 +4,6 @@ package com.mysmsapp.privatesms.feature.search
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -50,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -127,7 +126,6 @@ internal fun OfflineSearchCompactFilterBar(
             stringResource(R.string.offline_search_filters_button_cd_none)
         }
     val summaryItems = buildActiveFilterSummaries(filters, callbacks)
-    val wrapFilterBar = LocalDensity.current.fontScale >= LARGE_FONT_SCALE_THRESHOLD
     val showSaveChip = canSaveCurrentSearch && onSaveCurrentSearch != null
     val triggerContent: (@Composable () -> Unit)? =
         if (callbacks.hasAnyFilterCallback) {
@@ -145,84 +143,17 @@ internal fun OfflineSearchCompactFilterBar(
     val clearAction: (() -> Unit)? =
         if (filters.hasActiveFilters) callbacks.onClearFilters else null
 
-    if (wrapFilterBar) {
-        WrappedCompactFilterBar(
-            triggerContent = triggerContent,
-            summaryItems = summaryItems,
-            isCurrentSearchSaved = isCurrentSearchSaved,
-            onSaveCurrentSearch = if (showSaveChip) onSaveCurrentSearch else null,
-            onClearFilters = clearAction,
-        )
-    } else {
-        SingleRowCompactFilterBar(
-            triggerContent = triggerContent,
-            summaryItems = summaryItems,
-            isCurrentSearchSaved = isCurrentSearchSaved,
-            onSaveCurrentSearch = if (showSaveChip) onSaveCurrentSearch else null,
-            onClearFilters = clearAction,
-        )
-    }
-}
-
-@Composable
-private fun WrappedCompactFilterBar(
-    triggerContent: (@Composable () -> Unit)?,
-    summaryItems: List<ActiveFilterSummaryItem>,
-    isCurrentSearchSaved: Boolean,
-    onSaveCurrentSearch: (() -> Unit)?,
-    onClearFilters: (() -> Unit)?,
-) {
-    FlowRow(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("offline_search_filters_row"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
+    PrivateSmsChipFlowRow(
+        modifier = Modifier.testTag("offline_search_filters_row"),
     ) {
         triggerContent?.invoke()
-        onSaveCurrentSearch?.let { SaveSearchPresetChip(isSaved = isCurrentSearchSaved, onClick = it) }
+        if (showSaveChip) {
+            SaveSearchPresetChip(isSaved = isCurrentSearchSaved, onClick = onSaveCurrentSearch)
+        }
         for (item in summaryItems) {
             ActiveFilterSummaryChip(item = item, maxLines = 2)
         }
-        onClearFilters?.let { ClearFiltersButton(onClearFilters = it) }
-    }
-}
-
-@Composable
-private fun SingleRowCompactFilterBar(
-    triggerContent: (@Composable () -> Unit)?,
-    summaryItems: List<ActiveFilterSummaryItem>,
-    isCurrentSearchSaved: Boolean,
-    onSaveCurrentSearch: (() -> Unit)?,
-    onClearFilters: (() -> Unit)?,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("offline_search_filters_row"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        triggerContent?.invoke()
-        if (summaryItems.isNotEmpty() || onSaveCurrentSearch != null) {
-            Row(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                onSaveCurrentSearch?.let { SaveSearchPresetChip(isSaved = isCurrentSearchSaved, onClick = it) }
-                for (item in summaryItems) {
-                    ActiveFilterSummaryChip(item = item, maxLines = 1)
-                }
-            }
-        }
-        onClearFilters?.let { ClearFiltersButton(onClearFilters = it) }
+        clearAction?.let { ClearFiltersButton(onClearFilters = it) }
     }
 }
 
