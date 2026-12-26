@@ -1531,6 +1531,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val smsType = cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
         val isDraft = smsType == Telephony.Sms.MESSAGE_TYPE_DRAFT
         val isOutbound = isOutboundSmsType(smsType)
+        val isFailed = smsType == Telephony.Sms.MESSAGE_TYPE_FAILED
         val readFlag = if (isDraft) true else cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0
         val subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
         return RawProviderMessage(
@@ -1545,6 +1546,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
             isDraft = isDraft,
             isOutbound = isOutbound,
+            isFailed = isFailed,
         )
     }
 
@@ -1606,6 +1608,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             mmsType = mmsType,
             status = status,
             isOutbound = isOutboundMmsBox(msgBox),
+            isFailed = msgBox == Telephony.Mms.MESSAGE_BOX_FAILED,
         )
     }
 
@@ -1754,6 +1757,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                                 mmsType = mmsType,
                                 status = status,
                                 isOutbound = isOutboundMmsBox(msgBox),
+                                isFailed = msgBox == Telephony.Mms.MESSAGE_BOX_FAILED,
                             )
                     }
                     if (headers.isNotEmpty()) {
@@ -1782,9 +1786,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             return UnreadAndDraftRefreshResult()
         }
         val unreadByKey = HashMap<String, Int>()
+        val failedByKey = HashMap<String, Int>()
         val latestDraftByKey = LinkedHashMap<String, RawProviderMessage>()
-        val smsQueried = collectUnreadSmsAndDrafts(unreadByKey, latestDraftByKey)
-        val mmsQueried = if (hasCachedThreads) collectUnreadMmsCounts(unreadByKey) else false
+        val smsQueried = collectUnreadSmsAndDrafts(unreadByKey, failedByKey, latestDraftByKey)
+        val mmsQueried = if (hasCachedThreads) collectUnreadMmsCounts(unreadByKey, failedByKey) else false
 
         var removedDraftOnlyThreads = false
         val unreadChangedKeys = HashSet<String>()
@@ -1842,7 +1847,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             }
             if (smsQueried || mmsQueried) {
                 for ((key, acc) in threadAccumulators) {
-                    if (acc.setUnreadCount(unreadByKey[key] ?: 0)) {
+                    if (acc.setUnreadAndFailedCounts(unreadByKey[key] ?: 0, failedByKey[key] ?: 0)) {
                         unreadChangedKeys += key
                         modified = true
                     }
@@ -1860,6 +1865,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
 
     private fun collectUnreadSmsAndDrafts(
         unreadByKey: MutableMap<String, Int>,
+        failedByKey: MutableMap<String, Int>,
         latestDraftByKey: MutableMap<String, RawProviderMessage>,
     ): Boolean {
         var queried = false
@@ -1869,7 +1875,8 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 .query(
                     Telephony.Sms.CONTENT_URI,
                     UNREAD_SMS_PROJECTION,
-                    "${Telephony.Sms.READ} = 0 OR ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_DRAFT}",
+                    "${Telephony.Sms.READ} = 0 OR ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_DRAFT} " +
+                        "OR ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_FAILED}",
                     null,
                     null,
                 )?.use { cursor ->
@@ -1880,16 +1887,12 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             hasDraftRows = true
                             continue
                         }
-                        if (cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0) continue
-                        val tid = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
-                        val addr = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
-                        val key =
-                            if (tid > 0L) {
-                                "thread:$tid"
-                            } else {
-                                "sender:${SenderAddressNormalizer.normalizeForGrouping(addr)}"
-                            }
-                        unreadByKey[key] = (unreadByKey[key] ?: 0) + 1
+                        recordSmsUnreadOrFailedRow(
+                            cursor = cursor,
+                            smsType = smsType,
+                            unreadByKey = unreadByKey,
+                            failedByKey = failedByKey,
+                        )
                     }
                 }
         }
@@ -1898,6 +1901,31 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             return queried || draftsQueried
         }
         return queried
+    }
+
+    private fun recordSmsUnreadOrFailedRow(
+        cursor: Cursor,
+        smsType: Int,
+        unreadByKey: MutableMap<String, Int>,
+        failedByKey: MutableMap<String, Int>,
+    ) {
+        val isUnread = cursor.getIntOrDefault(Telephony.Sms.READ, 1) == 0
+        val isFailed = smsType == Telephony.Sms.MESSAGE_TYPE_FAILED
+        if (!isUnread && !isFailed) return
+        val tid = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
+        val addr = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+        val key =
+            if (tid > 0L) {
+                "thread:$tid"
+            } else {
+                "sender:${SenderAddressNormalizer.normalizeForGrouping(addr)}"
+            }
+        if (isUnread) {
+            unreadByKey[key] = (unreadByKey[key] ?: 0) + 1
+        }
+        if (isFailed) {
+            failedByKey[key] = (failedByKey[key] ?: 0) + 1
+        }
     }
 
     private fun collectDraftSmsMessages(latestDraftByKey: MutableMap<String, RawProviderMessage>): Boolean {
@@ -1961,30 +1989,41 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return candidate.rowId >= existing.rowId
     }
 
-    private fun collectUnreadMmsCounts(unreadByKey: MutableMap<String, Int>): Boolean {
+    private fun collectUnreadMmsCounts(
+        unreadByKey: MutableMap<String, Int>,
+        failedByKey: MutableMap<String, Int>,
+    ): Boolean {
         var queried = false
         runCatching {
             context.contentResolver
                 .query(
                     Telephony.Mms.CONTENT_URI,
-                    arrayOf(BaseColumns._ID, Telephony.Mms.THREAD_ID, Telephony.Mms.READ),
-                    "${Telephony.Mms.READ} = 0",
+                    UNREAD_AND_FAILED_MMS_PROJECTION,
+                    "${Telephony.Mms.READ} = 0 OR ${Telephony.Mms.MESSAGE_BOX} = ${Telephony.Mms.MESSAGE_BOX_FAILED}",
                     null,
                     null,
                 )?.use { cursor ->
                     queried = true
                     while (cursor.moveToNext()) {
-                        if (cursor.getIntOrDefault(Telephony.Mms.READ, 1) != 0) continue
+                        val isUnread = cursor.getIntOrDefault(Telephony.Mms.READ, 1) == 0
+                        val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
+                        val isFailed = msgBox == Telephony.Mms.MESSAGE_BOX_FAILED
+                        if (!isUnread && !isFailed) continue
                         val tid = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
                         val key =
                             if (tid > 0L) {
                                 "thread:$tid"
                             } else {
                                 val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
-                                val sender = if (mmsId > 0L) queryMmsSenderAddress(mmsId) else ""
+                                val sender = if (mmsId > 0L) queryMmsSenderAddress(mmsId, preferRecipient = isFailed) else ""
                                 "sender:${SenderAddressNormalizer.normalizeForGrouping(sender)}"
                             }
-                        unreadByKey[key] = (unreadByKey[key] ?: 0) + 1
+                        if (isUnread) {
+                            unreadByKey[key] = (unreadByKey[key] ?: 0) + 1
+                        }
+                        if (isFailed) {
+                            failedByKey[key] = (failedByKey[key] ?: 0) + 1
+                        }
                     }
                 }
         }
@@ -2544,6 +2583,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             isArchived = input.triage?.isArchived == true,
             latestMessageId = input.latestMessageId.takeIf { it.isNotBlank() && !it.endsWith(":0") },
             isLatestMessageOutbound = input.isLatestMessageOutbound,
+            failedMessageCount = input.failedMessageCount,
         )
     }
 
@@ -2689,6 +2729,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val smsType = cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
         val isDraft = smsType == Telephony.Sms.MESSAGE_TYPE_DRAFT
         val isOutbound = isOutboundSmsType(smsType)
+        val isFailed = smsType == Telephony.Sms.MESSAGE_TYPE_FAILED
         val readFlag = if (isDraft) true else cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0
         val subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
         return RawProviderMessage(
@@ -2703,6 +2744,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
             isDraft = isDraft,
             isOutbound = isOutbound,
+            isFailed = isFailed,
         )
     }
 
@@ -2717,6 +2759,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val mmsType: Int,
         val status: Int,
         val isOutbound: Boolean = false,
+        val isFailed: Boolean = false,
     )
 
     private fun queryMmsPageSafely(
@@ -2758,6 +2801,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val status = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
         val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
         val isOutbound = isOutboundMmsBox(msgBox)
+        val isFailed = msgBox == Telephony.Mms.MESSAGE_BOX_FAILED
         return RawMmsHeader(
             mmsId = mmsId,
             threadId = threadId,
@@ -2769,6 +2813,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             mmsType = mmsType,
             status = status,
             isOutbound = isOutbound,
+            isFailed = isFailed,
         )
     }
 
@@ -2791,6 +2836,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     isRead = hdr.readFlag,
                     mmsDownloadState = downloadStates[idx],
                     isOutbound = hdr.isOutbound,
+                    isFailed = hdr.isFailed,
                 )
             }
 
@@ -2835,6 +2881,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 isMms = true,
                 mmsDownloadState = downloadState,
                 isOutbound = hdr.isOutbound,
+                isFailed = hdr.isFailed,
             )
         }
     }
@@ -3085,6 +3132,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val mmsDownloadState: MmsDownloadState,
         val timestampEpochMs: Long,
         val unreadCount: Int,
+        val failedMessageCount: Int = 0,
         val subId: Int,
         val isOtp: Boolean,
         val resolvedCategory: SmsCategory,
@@ -3121,6 +3169,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         private var latestDecision: ClassificationDecision? = null
         private var persistedCategory: SmsCategory? = null
         private var unreadCount: Int = 0
+        private var failedMessageCount: Int = 0
         private var otpDetected: Boolean = false
         private var hasAutoPay: Boolean = false
         private var hasOutboundMessage: Boolean? = null
@@ -3132,10 +3181,15 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
 
         fun latestMessageSnapshot(): RawProviderMessage? = latestMessage
 
-        fun setUnreadCount(count: Int): Boolean {
-            val coerced = count.coerceAtLeast(0)
-            if (unreadCount == coerced) return false
-            unreadCount = coerced
+        fun setUnreadAndFailedCounts(
+            nextUnreadCount: Int,
+            nextFailedCount: Int,
+        ): Boolean {
+            val coercedUnread = nextUnreadCount.coerceAtLeast(0)
+            val coercedFailed = nextFailedCount.coerceAtLeast(0)
+            if (unreadCount == coercedUnread && failedMessageCount == coercedFailed) return false
+            unreadCount = coercedUnread
+            failedMessageCount = coercedFailed
             return true
         }
 
@@ -3158,6 +3212,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             cachedNormalizedSenderKey = null
             persistedCategory = parseSmsCategory(entity.category)
             unreadCount = entity.unreadCount.coerceAtLeast(0)
+            failedMessageCount = entity.failedMessageCount.coerceAtLeast(0)
             otpDetected = entity.isOtp
             hasAutoPay = entity.hasAutoPayNotice
             hasOutboundMessage =
@@ -3192,6 +3247,16 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     msg.rowId > 0L
             if (!msg.isRead && !isSameMessageInPlace) {
                 unreadCount += 1
+            }
+            if (msg.isFailed && !isSameMessageInPlace) {
+                failedMessageCount += 1
+            } else if (isSameMessageInPlace && currentLatest.isFailed != msg.isFailed) {
+                failedMessageCount =
+                    if (msg.isFailed) {
+                        failedMessageCount + 1
+                    } else {
+                        (failedMessageCount - 1).coerceAtLeast(0)
+                    }
             }
             if (!otpDetected &&
                 (
@@ -3257,6 +3322,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 updatedAtEpochMs = nowMs,
                 latestMessageIsOutbound = latest.isOutbound,
                 hasOutboundMessage = hasOutboundMessage,
+                failedMessageCount = failedMessageCount,
             )
         }
 
@@ -3326,6 +3392,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 mmsDownloadState = latest.mmsDownloadState,
                 timestampEpochMs = latest.timestampEpochMs,
                 unreadCount = unreadCount,
+                failedMessageCount = failedMessageCount,
                 subId = latest.subId,
                 isOtp = otpDetected,
                 resolvedCategory = resolvedCategory,
@@ -3441,6 +3508,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val isRead: Boolean,
         val mmsDownloadState: MmsDownloadState,
         val isOutbound: Boolean? = null,
+        val isFailed: Boolean = false,
     )
 
     private data class RawProviderMessage(
@@ -3455,6 +3523,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val mmsDownloadState: MmsDownloadState,
         val isDraft: Boolean = false,
         val isOutbound: Boolean? = null,
+        val isFailed: Boolean = false,
     ) {
         val groupingKey: String
             get() =
@@ -3475,6 +3544,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     isRead = isRead,
                     mmsDownloadState = mmsDownloadState,
                     isOutbound = isOutbound,
+                    isFailed = isFailed,
                 )
     }
 
@@ -3511,6 +3581,14 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 Telephony.Sms.ADDRESS,
                 Telephony.Sms.READ,
                 Telephony.Sms.TYPE,
+            )
+
+        private val UNREAD_AND_FAILED_MMS_PROJECTION =
+            arrayOf(
+                BaseColumns._ID,
+                Telephony.Mms.THREAD_ID,
+                Telephony.Mms.READ,
+                Telephony.Mms.MESSAGE_BOX,
             )
 
         private val SMS_PROJECTION =

@@ -470,6 +470,8 @@ object InboxTestTags {
     fun moveToCustomFolderOption(folderName: String): String = "inbox_move_to_custom_folder_${folderName.trim().lowercase()}"
 
     fun retryMmsBadge(threadKey: String): String = "inbox_retry_mms_badge_$threadKey"
+
+    fun failedSendBadge(threadKey: String): String = "inbox_failed_send_badge_$threadKey"
 }
 
 enum class PrimarySectionTab(
@@ -6111,7 +6113,8 @@ internal fun InboxThreadRow(
 
             val simBadgeLabel = thread.simBadgeLabel?.takeIf { it.isNotBlank() }
             val hasInfoBadges =
-                thread.isOtp ||
+                thread.hasFailedMessage ||
+                    thread.isOtp ||
                     thread.hasAutoPayNotice ||
                     thread.isArchived ||
                     simBadgeLabel != null ||
@@ -6123,6 +6126,12 @@ internal fun InboxThreadRow(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (thread.hasFailedMessage) {
+                        InboxThreadFailedSendBadge(
+                            threadKey = thread.threadKey,
+                            failedMessageCount = thread.failedMessageCount,
+                        )
+                    }
                     if (unansweredNudge != null) {
                         UnansweredNudgeBadge(nudge = unansweredNudge)
                     }
@@ -6174,6 +6183,36 @@ internal fun InboxThreadRow(
             }
         }
     }
+}
+
+@Composable
+private fun InboxThreadFailedSendBadge(
+    threadKey: String,
+    failedMessageCount: Int,
+) {
+    val count = failedMessageCount.coerceAtLeast(1)
+    val failedCd =
+        pluralStringResource(
+            R.plurals.inbox_failed_send_cd,
+            count,
+            count,
+        )
+    InboxThreadBadge(
+        text =
+            pluralStringResource(
+                R.plurals.inbox_badge_failed_send,
+                count,
+                count,
+            ),
+        backgroundColor = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        bold = true,
+        modifier =
+            Modifier
+                .semantics {
+                    contentDescription = failedCd
+                }.testTag(InboxTestTags.failedSendBadge(threadKey)),
+    )
 }
 
 @Composable

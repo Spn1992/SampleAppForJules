@@ -67,6 +67,8 @@ data class InboxThreadSummaryEntity(
     val latestMessageIsOutbound: Boolean? = null,
     @ColumnInfo(name = "has_outbound_message")
     val hasOutboundMessage: Boolean? = null,
+    @ColumnInfo(name = "failed_message_count", defaultValue = "0")
+    val failedMessageCount: Int = 0,
 )
 
 /**
