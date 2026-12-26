@@ -29,7 +29,9 @@ import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -38,6 +40,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.TimeZone
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -366,6 +369,139 @@ class WaveN644PassbookSavingsGoalsTest {
 
         assertEquals("Emergency Fund", savedName)
         assertEquals(2_500_000L, savedTargetPaise)
+    }
+
+    @Test
+    fun `PassbookUiState caches savingsGoalProgresses across repeated reads and unrelated copy updates`() {
+        val now = epochMillisOf(2026, 2, 1)
+        val goals =
+            listOf(
+                PassbookSavingsGoal(
+                    goalId = "g-cache",
+                    name = "Emergency Fund",
+                    targetAmountPaise = 1_000_000L,
+                    targetDateEpochMillis = epochMillisOf(2026, 6, 1),
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+        val contributions =
+            listOf(
+                PassbookSavingsGoalContribution(
+                    contributionId = "c-cache",
+                    goalId = "g-cache",
+                    amountPaise = 250_000L,
+                    occurredAtEpochMillis = now,
+                ),
+            )
+        val state =
+            PassbookUiState
+                .empty(referenceTimeMillis = now)
+                .copy(
+                    savingsGoals = goals,
+                    savingsGoalContributions = contributions,
+                )
+
+        val first = state.savingsGoalProgresses
+        val second = state.savingsGoalProgresses
+        assertSame(first, second)
+        assertEquals(1, state.derivedCache.savingsGoalProgressesComputeCount.get())
+
+        val unrelatedCopy = state.copy(searchQuery = "coffee", hideBalances = true)
+        val third = unrelatedCopy.savingsGoalProgresses
+        assertSame(first, third)
+        assertEquals(1, unrelatedCopy.derivedCache.savingsGoalProgressesComputeCount.get())
+    }
+
+    @Test
+    fun `PassbookUiState invalidates savingsGoalProgresses cache on input, referenceTimeMillis, and timezone changes`() {
+        val now = epochMillisOf(2026, 2, 1)
+        val goal =
+            PassbookSavingsGoal(
+                goalId = "g-inv",
+                name = "Laptop",
+                targetAmountPaise = 800_000L,
+                targetDateEpochMillis = epochMillisOf(2026, 5, 1),
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        val contribution =
+            PassbookSavingsGoalContribution(
+                contributionId = "c-inv",
+                goalId = "g-inv",
+                amountPaise = 200_000L,
+                occurredAtEpochMillis = now,
+            )
+        val initial =
+            PassbookUiState
+                .empty(referenceTimeMillis = now)
+                .copy(
+                    savingsGoals = listOf(goal),
+                    savingsGoalContributions = listOf(contribution),
+                )
+
+        val first = initial.savingsGoalProgresses
+        assertEquals(1, initial.derivedCache.savingsGoalProgressesComputeCount.get())
+
+        val goalsChanged = initial.copy(savingsGoals = listOf(goal.copy(targetAmountPaise = 900_000L)))
+        val second = goalsChanged.savingsGoalProgresses
+        assertNotSame(first, second)
+        assertEquals(2, goalsChanged.derivedCache.savingsGoalProgressesComputeCount.get())
+
+        val contribChanged = goalsChanged.copy(savingsGoalContributions = listOf(contribution.copy(amountPaise = 300_000L)))
+        val third = contribChanged.savingsGoalProgresses
+        assertNotSame(second, third)
+        assertEquals(3, contribChanged.derivedCache.savingsGoalProgressesComputeCount.get())
+
+        val timeChanged = contribChanged.copy(referenceTimeMillis = epochMillisOf(2026, 3, 1))
+        val fourth = timeChanged.savingsGoalProgresses
+        assertNotSame(third, fourth)
+        assertEquals(4, timeChanged.derivedCache.savingsGoalProgressesComputeCount.get())
+
+        val originalTimeZone = TimeZone.getDefault()
+        val alternateZoneId = if (originalTimeZone.id == "UTC") "Asia/Kolkata" else "UTC"
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone(alternateZoneId))
+            val fifth = timeChanged.savingsGoalProgresses
+            assertNotSame(fourth, fifth)
+            assertEquals(5, timeChanged.derivedCache.savingsGoalProgressesComputeCount.get())
+        } finally {
+            TimeZone.setDefault(originalTimeZone)
+        }
+
+        val emptyGoalsState = timeChanged.copy(savingsGoals = emptyList())
+        assertTrue(emptyGoalsState.savingsGoalProgresses.isEmpty())
+        assertEquals(5, emptyGoalsState.derivedCache.savingsGoalProgressesComputeCount.get())
+    }
+
+    @Test
+    fun `PassbookUiState returns empty savingsGoalProgresses when locked without exposing cached data`() {
+        val now = epochMillisOf(2026, 2, 1)
+        val goal =
+            PassbookSavingsGoal(
+                goalId = "g-lock",
+                name = "House Deposit",
+                targetAmountPaise = 2_000_000L,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        val unlockedState =
+            PassbookUiState
+                .empty(referenceTimeMillis = now)
+                .copy(savingsGoals = listOf(goal))
+
+        val cached = unlockedState.savingsGoalProgresses
+        assertEquals(1, cached.size)
+        assertEquals(1, unlockedState.derivedCache.savingsGoalProgressesComputeCount.get())
+
+        val lockedState = unlockedState.copy(isFinanceLocked = true)
+        assertTrue(lockedState.savingsGoalProgresses.isEmpty())
+        assertTrue(lockedState.derivedCache.savingsGoalProgresses(lockedState).isEmpty())
+        assertEquals(1, lockedState.derivedCache.savingsGoalProgressesComputeCount.get())
+
+        val reUnlockedState = lockedState.copy(isFinanceLocked = false)
+        assertSame(cached, reUnlockedState.savingsGoalProgresses)
+        assertEquals(1, reUnlockedState.derivedCache.savingsGoalProgressesComputeCount.get())
     }
 }
 

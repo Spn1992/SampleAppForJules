@@ -2245,6 +2245,7 @@ fun PassbookScreen(
                     state.effectiveCategoryKeyOverrides[selectedTxn.id]
                 }
             val merchantRuleKey = normalizeMerchantRuleKey(selectedTxn.merchantNormalized)
+            val linkedIouSummary = effectiveState.iouLedgerSummary.entriesBySourceTransactionId[selectedTxn.id]
             TransactionDetailOverlay(
                 transaction = selectedTxn,
                 sourceSms = state.selectedSourceSms,
@@ -2258,9 +2259,9 @@ fun PassbookScreen(
                 refundLinks = state.refundLinks,
                 onLinkRefund = effectiveOnLinkRefund,
                 onUnlinkRefund = effectiveOnUnlinkRefund,
-                linkedIouSummary = effectiveState.iouLedgerSummary.entriesBySourceTransactionId[selectedTxn.id],
+                linkedIouSummary = linkedIouSummary,
                 onMarkOrEditIou = {
-                    val existingIou = effectiveState.iouLedgerSummary.entriesBySourceTransactionId[selectedTxn.id]?.entry
+                    val existingIou = linkedIouSummary?.entry
                     editingIouEntry = existingIou
                     iouEditorSourceTransaction = if (existingIou == null) selectedTxn else null
                     showIouEditor = true
