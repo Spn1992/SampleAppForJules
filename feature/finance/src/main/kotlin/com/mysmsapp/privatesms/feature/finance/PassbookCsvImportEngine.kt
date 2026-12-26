@@ -1,0 +1,960 @@
+@file:Suppress("LargeClass", "LongMethod", "CyclomaticComplexMethod")
+
+package com.mysmsapp.privatesms.feature.finance
+
+import com.mysmsapp.privatesms.core.common.CsvSanitizer
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.MerchantNormalizer
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import java.io.OutputStream
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.DateTimeParseException
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * Offline CSV import engine handling preset detection, flexible date & amount parsing,
+ * account number masking/redaction, duplicate detection, starter template generation,
+ * and sanitized per-row error report export.
+ */
+@Suppress("TooManyFunctions")
+object PassbookCsvImportEngine {
+    const val ERROR_REPORT_HEADER: String = "line_number,error_reason,raw_row"
+    private const val UNKNOWN_LAST4: String = "0000"
+    private const val DEFAULT_IMPORTED_INSTITUTION: String = "Imported Statement"
+    private const val DUPLICATE_TIME_WINDOW_MILLIS: Long = 24L * 60L * 60L * 1000L
+    private const val SAMPLE_PREVIEW_ROW_LIMIT: Int = 5
+    private val PASSBOOK_HEADER_COLUMNS: List<String> =
+        PassbookCsvExporter.CSV_HEADER.split(",").map { it.trim().lowercase(Locale.US) }
+
+    private val NUMBERED_PREFIX_REGEX = Regex("^\\(\\d+\\)\\s*")
+    private val NON_ALPHANUM_REGEX = Regex("[^a-z0-9]+")
+    private val NON_ALPHANUM_SLUG_REGEX = Regex("[^a-z0-9]+")
+    private val CURRENCY_SYMBOL_PREFIX_REGEX =
+        Regex("^(?:rs\\.?|inr|usd|eur|gbp|aed|sgd|aud|cad|jpy|₹|\\$|€|£)\\s*", RegexOption.IGNORE_CASE)
+    private val CURRENCY_CODE_REGEX = Regex("^[A-Z]{3}$")
+    private val LEADING_CSV_NEUTRALIZE_QUOTE = Regex("^'(?=[=+\\-@\\t\\r])")
+
+    private val LOCAL_DATE_TIME_FORMATTERS: List<DateTimeFormatter> =
+        listOf(
+            DateTimeFormatter.ISO_LOCAL_DATE_TIME,
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US),
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US),
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss", Locale.US),
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", Locale.US),
+            DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss", Locale.US),
+            DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm", Locale.US),
+            DateTimeFormatter.ofPattern("MM/dd/yyyy HH:mm:ss", Locale.US),
+            DateTimeFormatter.ofPattern("MM/dd/yyyy HH:mm", Locale.US),
+            DateTimeFormatterBuilder()
+                .parseCaseInsensitive()
+                .appendPattern("dd MMM yyyy HH:mm:ss")
+                .toFormatter(Locale.US),
+            DateTimeFormatterBuilder()
+                .parseCaseInsensitive()
+                .appendPattern("dd-MMM-yyyy HH:mm:ss")
+                .toFormatter(Locale.US),
+        )
+
+    private val LOCAL_DATE_FORMATTERS: List<DateTimeFormatter> =
+        listOf(
+            DateTimeFormatter.ISO_LOCAL_DATE,
+            DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.US),
+            DateTimeFormatter.ofPattern("d/M/yyyy", Locale.US),
+            DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.US),
+            DateTimeFormatter.ofPattern("d-M-yyyy", Locale.US),
+            DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US),
+            DateTimeFormatter.ofPattern("MM/dd/yyyy", Locale.US),
+            DateTimeFormatter.ofPattern("M/d/yyyy", Locale.US),
+            DateTimeFormatter.ofPattern("dd/MM/yy", Locale.US),
+            DateTimeFormatter.ofPattern("dd-MM-yy", Locale.US),
+            DateTimeFormatterBuilder()
+                .parseCaseInsensitive()
+                .appendPattern("dd MMM yyyy")
+                .toFormatter(Locale.US),
+            DateTimeFormatterBuilder()
+                .parseCaseInsensitive()
+                .appendPattern("d MMM yyyy")
+                .toFormatter(Locale.US),
+            DateTimeFormatterBuilder()
+                .parseCaseInsensitive()
+                .appendPattern("dd-MMM-yyyy")
+                .toFormatter(Locale.US),
+            DateTimeFormatterBuilder()
+                .parseCaseInsensitive()
+                .appendPattern("d-MMM-yyyy")
+                .toFormatter(Locale.US),
+            DateTimeFormatterBuilder()
+                .parseCaseInsensitive()
+                .appendPattern("MMM dd, yyyy")
+                .toFormatter(Locale.US),
+        )
+
+    fun detectPresetAndMapping(headers: List<String>): Pair<CsvImportSourcePreset, CsvColumnMapping> {
+        val normalized = headers.map(::normalizeHeader)
+        if (isPassbookHeader(normalized)) {
+            return CsvImportSourcePreset.PASSBOOK_EXPORT to passbookColumnMapping()
+        }
+        if (isBluecoinsAdvancedHeader(normalized)) {
+            return CsvImportSourcePreset.BLUECOINS_ADVANCED to bluecoinsAdvancedMapping(normalized)
+        }
+        if (isBluecoinsStandardHeader(normalized)) {
+            return CsvImportSourcePreset.BLUECOINS_STANDARD to bluecoinsStandardMapping(normalized)
+        }
+        return CsvImportSourcePreset.CUSTOM_CSV to inferCustomColumnMapping(normalized)
+    }
+
+    @Suppress("LongMethod")
+    fun buildDryRunPreview(
+        fileName: String,
+        records: List<CsvStreamRecord>,
+        existingTransactions: List<FinancialTransaction>,
+        mappingOverride: CsvColumnMapping? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): CsvImportDryRunPreview {
+        val safeFileName = AccountMaskValidator.redactAccountRuns(fileName.trim().ifEmpty { "statement.csv" })
+        if (records.isEmpty()) {
+            return CsvImportDryRunPreview(
+                fileName = safeFileName,
+                detectedPreset = CsvImportSourcePreset.CUSTOM_CSV,
+                headers = emptyList(),
+                sampleRows = emptyList(),
+                mapping = mappingOverride ?: CsvColumnMapping(),
+                totalDataRows = 0,
+                candidates = emptyList(),
+                errors = emptyList(),
+            )
+        }
+        val headerRecord = records.first()
+        val headers = headerRecord.fields.map { it.trim() }
+        val (detectedPreset, detectedMapping) = detectPresetAndMapping(headers)
+        val activeMapping = mappingOverride ?: detectedMapping
+        val dataRecords = records.drop(1)
+        val sampleRows = dataRecords.take(SAMPLE_PREVIEW_ROW_LIMIT).map { it.fields }
+
+        val existingIndex = DuplicateLookupIndex.fromTransactions(existingTransactions, zoneId)
+        val seenIntraFile = ArrayList<DuplicateFingerprint>()
+        val candidates = ArrayList<CsvParsedRowCandidate>(dataRecords.size)
+        val errors = ArrayList<CsvRowValidationError>()
+
+        for (record in dataRecords) {
+            when (val parsed = parseRow(record, activeMapping, detectedPreset, zoneId)) {
+                is RowParseOutcome.Valid -> {
+                    val candidate = parsed.candidate
+                    val duplicateMatch =
+                        detectDuplicate(
+                            candidate = candidate,
+                            existingIndex = existingIndex,
+                            seenIntraFile = seenIntraFile,
+                            zoneId = zoneId,
+                        )
+                    val annotated =
+                        if (duplicateMatch != null) {
+                            candidate.copy(
+                                duplicateReason = duplicateMatch.first,
+                                duplicateMatchedTransactionId = duplicateMatch.second,
+                                includeInImport = false,
+                            )
+                        } else {
+                            candidate.copy(includeInImport = true)
+                        }
+                    candidates.add(annotated)
+                    seenIntraFile.add(DuplicateFingerprint.fromCandidate(annotated, zoneId))
+                }
+                is RowParseOutcome.Error -> {
+                    errors.add(
+                        CsvRowValidationError(
+                            lineNumber = record.lineNumber,
+                            reason = parsed.reason,
+                            rawRow = AccountMaskValidator.redactAccountRuns(record.rawRecord),
+                        ),
+                    )
+                }
+            }
+        }
+
+        return CsvImportDryRunPreview(
+            fileName = safeFileName,
+            detectedPreset = detectedPreset,
+            headers = headers,
+            sampleRows = sampleRows,
+            mapping = activeMapping,
+            totalDataRows = dataRecords.size,
+            candidates = candidates,
+            errors = errors,
+        )
+    }
+
+    fun writeStarterTemplateToStream(outputStream: OutputStream): Int {
+        val sampleRows =
+            listOf(
+                listOf(
+                    "2026-12-01T09:30:00Z",
+                    "Swiggy",
+                    "Food & Dining",
+                    "DEBIT",
+                    "INR",
+                    "450.00",
+                    "0.00",
+                    "450.00",
+                    "HDFC Bank",
+                    "BANK_ACCOUNT",
+                    "····1234",
+                    "UPI",
+                    "POSTED_EXPENSE",
+                    "633512345678",
+                    "lunch|weekday",
+                    "Sample expense row - replace with your transactions",
+                ),
+                listOf(
+                    "2026-12-02T11:00:00Z",
+                    "Acme Corp Payroll",
+                    "Other",
+                    "CREDIT",
+                    "INR",
+                    "85000.00",
+                    "0.00",
+                    "0.00",
+                    "HDFC Bank",
+                    "BANK_ACCOUNT",
+                    "····1234",
+                    "NEFT",
+                    "POSTED_EXPENSE",
+                    "",
+                    "salary",
+                    "Sample credit row",
+                ),
+            )
+        outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
+            writer.write(PassbookCsvExporter.CSV_HEADER)
+            writer.write("\r\n")
+            for (row in sampleRows) {
+                writer.write(CsvSanitizer.escapeCsvRow(row))
+                writer.write("\r\n")
+            }
+            writer.flush()
+        }
+        return sampleRows.size
+    }
+
+    fun writeErrorReportToStream(
+        errors: List<CsvRowValidationError>,
+        outputStream: OutputStream,
+    ): Int {
+        outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
+            writer.write(ERROR_REPORT_HEADER)
+            writer.write("\r\n")
+            for (error in errors) {
+                writer.write(
+                    CsvSanitizer.escapeCsvRow(
+                        error.lineNumber.toString(),
+                        AccountMaskValidator.redactAccountRuns(error.reason),
+                        AccountMaskValidator.redactAccountRuns(error.rawRow),
+                    ),
+                )
+                writer.write("\r\n")
+            }
+            writer.flush()
+        }
+        return errors.size
+    }
+
+    internal fun buildImportedAccountId(
+        institution: String,
+        accountKind: AccountKind,
+        last4: String,
+    ): String {
+        val safeLast4 = AccountMaskValidator.requireMaskedLast4(last4)
+        val kindPrefix =
+            when (accountKind) {
+                AccountKind.BANK_ACCOUNT -> "bank_account_"
+                AccountKind.CREDIT_CARD -> "credit_card_"
+                AccountKind.RUPAY_CREDIT_CARD -> "rupay_credit_card_"
+                AccountKind.WALLET -> "wallet_"
+            }
+        val slug =
+            institution
+                .trim()
+                .lowercase(Locale.US)
+                .replace(NON_ALPHANUM_SLUG_REGEX, "_")
+                .trim('_')
+                .ifEmpty { "imported" }
+        return "$kindPrefix${slug}_$safeLast4"
+    }
+
+    internal fun parseDateToEpochMillis(
+        rawValue: String,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long? {
+        val cleaned = stripCsvFormulaQuote(rawValue).trim()
+        if (cleaned.isEmpty()) return null
+        try {
+            return Instant.parse(cleaned).toEpochMilli()
+        } catch (_: DateTimeParseException) {
+            // Fall through to offset/local formatters.
+        }
+        try {
+            return OffsetDateTime.parse(cleaned).toInstant().toEpochMilli()
+        } catch (_: DateTimeParseException) {
+            // Fall through.
+        }
+        for (formatter in LOCAL_DATE_TIME_FORMATTERS) {
+            try {
+                return LocalDateTime
+                    .parse(cleaned, formatter)
+                    .atZone(zoneId)
+                    .toInstant()
+                    .toEpochMilli()
+            } catch (_: DateTimeParseException) {
+                // Continue trying formatters.
+            }
+        }
+        for (formatter in LOCAL_DATE_FORMATTERS) {
+            try {
+                return LocalDate
+                    .parse(cleaned, formatter)
+                    .atStartOfDay(zoneId)
+                    .toInstant()
+                    .toEpochMilli()
+            } catch (_: DateTimeParseException) {
+                // Continue trying formatters.
+            }
+        }
+        return null
+    }
+
+    internal fun parseSignedAmountPaise(rawValue: String): ParsedAmount? {
+        var cleaned = stripCsvFormulaQuote(rawValue).trim()
+        if (cleaned.isEmpty()) return null
+        var isNegative = false
+        var explicitDirection: TransactionDirection? = null
+
+        if (cleaned.startsWith("(") && cleaned.endsWith(")")) {
+            isNegative = true
+            cleaned = cleaned.substring(1, cleaned.length - 1).trim()
+        }
+        when {
+            cleaned.endsWith(" DR", ignoreCase = true) || cleaned.endsWith("DR", ignoreCase = true) -> {
+                explicitDirection = TransactionDirection.DEBIT
+                cleaned = cleaned.dropLast(2).trim()
+            }
+            cleaned.endsWith(" CR", ignoreCase = true) || cleaned.endsWith("CR", ignoreCase = true) -> {
+                explicitDirection = TransactionDirection.CREDIT
+                cleaned = cleaned.dropLast(2).trim()
+            }
+        }
+        if (cleaned.startsWith("-")) {
+            isNegative = !isNegative
+            cleaned = cleaned.drop(1).trim()
+        } else if (cleaned.startsWith("+")) {
+            cleaned = cleaned.drop(1).trim()
+        }
+        cleaned = CURRENCY_SYMBOL_PREFIX_REGEX.replace(cleaned, "").trim()
+        if (cleaned.startsWith("-")) {
+            isNegative = !isNegative
+            cleaned = cleaned.drop(1).trim()
+        } else if (cleaned.startsWith("+")) {
+            cleaned = cleaned.drop(1).trim()
+        }
+        val normalizedNumber = cleaned.replace(",", "").replace(" ", "")
+        if (normalizedNumber.isEmpty()) return null
+        val decimal = normalizedNumber.toBigDecimalOrNull() ?: return null
+        val minorUnits =
+            try {
+                decimal
+                    .abs()
+                    .movePointRight(2)
+                    .setScale(0, RoundingMode.HALF_UP)
+                    .longValueExact()
+            } catch (_: ArithmeticException) {
+                return null
+            }
+        return ParsedAmount(
+            absolutePaise = minorUnits,
+            isNegative = isNegative || decimal < BigDecimal.ZERO,
+            explicitDirection = explicitDirection,
+        )
+    }
+
+    internal data class ParsedAmount(
+        val absolutePaise: Long,
+        val isNegative: Boolean,
+        val explicitDirection: TransactionDirection?,
+    )
+
+    private sealed interface RowParseOutcome {
+        data class Valid(
+            val candidate: CsvParsedRowCandidate,
+        ) : RowParseOutcome
+
+        data class Error(
+            val reason: String,
+        ) : RowParseOutcome
+    }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
+    private fun parseRow(
+        record: CsvStreamRecord,
+        mapping: CsvColumnMapping,
+        preset: CsvImportSourcePreset,
+        zoneId: ZoneId,
+    ): RowParseOutcome {
+        val dateRaw = fieldAt(record.fields, mapping.dateColumnIndex)
+        val occurredAt =
+            parseDateToEpochMillis(dateRaw, zoneId)
+                ?: return RowParseOutcome.Error("Invalid or missing date: '${dateRaw.take(40)}'")
+
+        val merchantRawInput = stripCsvFormulaQuote(fieldAt(record.fields, mapping.merchantColumnIndex)).trim()
+        if (merchantRawInput.isEmpty()) {
+            return RowParseOutcome.Error("Missing merchant or description")
+        }
+        val merchantRedacted = AccountMaskValidator.redactAccountRuns(merchantRawInput)
+        val merchantNormalized = MerchantNormalizer.normalize(merchantRedacted).ifEmpty { merchantRedacted.lowercase(Locale.US) }
+        val merchantDisplayName =
+            AccountMaskValidator.redactAccountRuns(
+                MerchantNormalizer.toDisplayTitle(merchantRedacted).ifEmpty { merchantRedacted },
+            )
+
+        val amountResolution =
+            resolveAmountAndDirection(
+                fields = record.fields,
+                mapping = mapping,
+                preset = preset,
+            ) ?: return RowParseOutcome.Error("Invalid or missing amount")
+        if (amountResolution.amountPaise <= 0L) {
+            return RowParseOutcome.Error("Amount must be greater than zero")
+        }
+
+        val currencyRaw = stripCsvFormulaQuote(fieldAt(record.fields, mapping.currencyColumnIndex)).trim().uppercase(Locale.US)
+        val currencyCode =
+            if (CURRENCY_CODE_REGEX.matches(currencyRaw)) {
+                InrCurrencyFormatter.normalizeCurrencyCode(currencyRaw)
+            } else {
+                FinancialTransaction.DEFAULT_CURRENCY_CODE
+            }
+
+        val institutionRaw = stripCsvFormulaQuote(fieldAt(record.fields, mapping.institutionColumnIndex)).trim()
+        val institution =
+            AccountMaskValidator.redactAccountRuns(
+                institutionRaw.ifEmpty { DEFAULT_IMPORTED_INSTITUTION },
+            )
+
+        val accountKind = parseAccountKind(fieldAt(record.fields, mapping.accountKindColumnIndex))
+        val accountToken =
+            fieldAt(record.fields, mapping.accountLast4ColumnIndex).ifBlank {
+                institutionRaw
+            }
+        val last4 = extractSafeLast4OrUnknown(accountToken)
+        val accountId = buildImportedAccountId(institution, accountKind, last4)
+
+        val paymentRail = parsePaymentRail(fieldAt(record.fields, mapping.paymentRailColumnIndex))
+        val state =
+            resolveTransactionState(
+                rawState = fieldAt(record.fields, mapping.stateColumnIndex),
+                rawDirectionType = fieldAt(record.fields, mapping.directionColumnIndex),
+                accountKind = accountKind,
+                paymentRail = paymentRail,
+            )
+        val rrn =
+            stripCsvFormulaQuote(fieldAt(record.fields, mapping.rrnColumnIndex))
+                .trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { rawRrn ->
+                    val digitsOnly = rawRrn.filter { it.isDigit() }
+                    if (digitsOnly.length == 12) digitsOnly else AccountMaskValidator.redactAccountRuns(rawRrn)
+                }
+        val categoryName =
+            stripCsvFormulaQuote(fieldAt(record.fields, mapping.categoryColumnIndex))
+                .trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { AccountMaskValidator.redactAccountRuns(it) }
+        val tags =
+            stripCsvFormulaQuote(fieldAt(record.fields, mapping.tagsColumnIndex))
+                .split('|', ';')
+                .map { AccountMaskValidator.redactAccountRuns(it.trim()) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        val note =
+            stripCsvFormulaQuote(fieldAt(record.fields, mapping.noteColumnIndex))
+                .trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { AccountMaskValidator.redactAccountRuns(it) }
+
+        return RowParseOutcome.Valid(
+            CsvParsedRowCandidate(
+                lineNumber = record.lineNumber,
+                occurredAtEpochMillis = occurredAt,
+                merchantRaw = merchantRedacted,
+                merchantNormalized = merchantNormalized,
+                merchantDisplayName = merchantDisplayName,
+                amountPaise = amountResolution.amountPaise,
+                direction = amountResolution.direction,
+                state = state,
+                currencyCode = currencyCode,
+                institution = institution,
+                accountKind = accountKind,
+                last4 = last4,
+                accountId = accountId,
+                paymentRail = paymentRail,
+                rrn = rrn,
+                categoryName = categoryName,
+                tags = tags,
+                note = note,
+            ),
+        )
+    }
+
+    private data class ResolvedAmountAndDirection(
+        val amountPaise: Long,
+        val direction: TransactionDirection,
+    )
+
+    @Suppress("ReturnCount")
+    private fun resolveAmountAndDirection(
+        fields: List<String>,
+        mapping: CsvColumnMapping,
+        preset: CsvImportSourcePreset,
+    ): ResolvedAmountAndDirection? {
+        val rawDirectionText = stripCsvFormulaQuote(fieldAt(fields, mapping.directionColumnIndex)).trim()
+        val explicitColumnDirection = parseDirectionToken(rawDirectionText)
+
+        if (mapping.amountMode == CsvAmountMode.SEPARATE_DEBIT_CREDIT) {
+            val debitParsed = parseSignedAmountPaise(fieldAt(fields, mapping.debitColumnIndex))
+            val creditParsed = parseSignedAmountPaise(fieldAt(fields, mapping.creditColumnIndex))
+            val hasDebit = debitParsed != null && debitParsed.absolutePaise > 0L
+            val hasCredit = creditParsed != null && creditParsed.absolutePaise > 0L
+            if (!hasDebit && !hasCredit) return null
+            val baseDirection =
+                if (hasDebit) TransactionDirection.DEBIT else TransactionDirection.CREDIT
+            val amountPaise = if (hasDebit) debitParsed!!.absolutePaise else creditParsed!!.absolutePaise
+            val finalDirection = if (mapping.invertSign) invertDirection(baseDirection) else baseDirection
+            return ResolvedAmountAndDirection(amountPaise = amountPaise, direction = finalDirection)
+        }
+
+        val parsed = parseSignedAmountPaise(fieldAt(fields, mapping.amountColumnIndex)) ?: return null
+        val baseDirection =
+            when {
+                explicitColumnDirection != null -> explicitColumnDirection
+                parsed.explicitDirection != null -> parsed.explicitDirection
+                preset == CsvImportSourcePreset.PASSBOOK_EXPORT -> TransactionDirection.DEBIT
+                parsed.isNegative -> TransactionDirection.DEBIT
+                else -> TransactionDirection.CREDIT
+            }
+        val finalDirection = if (mapping.invertSign) invertDirection(baseDirection) else baseDirection
+        return ResolvedAmountAndDirection(amountPaise = parsed.absolutePaise, direction = finalDirection)
+    }
+
+    private fun invertDirection(direction: TransactionDirection): TransactionDirection =
+        when (direction) {
+            TransactionDirection.DEBIT -> TransactionDirection.CREDIT
+            TransactionDirection.CREDIT -> TransactionDirection.DEBIT
+            TransactionDirection.NEUTRAL -> TransactionDirection.NEUTRAL
+            TransactionDirection.NOTICE -> TransactionDirection.NOTICE
+        }
+
+    private fun parseDirectionToken(raw: String): TransactionDirection? {
+        val lower = raw.trim().lowercase(Locale.US)
+        if (lower.isEmpty()) return null
+        return when {
+            lower == "debit" || lower == "dr" || lower == "expense" || lower == "withdrawal" || lower == "outflow" ->
+                TransactionDirection.DEBIT
+            lower == "credit" || lower == "cr" || lower == "income" || lower == "deposit" || lower == "inflow" ->
+                TransactionDirection.CREDIT
+            lower.contains("transfer") -> TransactionDirection.DEBIT
+            else -> null
+        }
+    }
+
+    private fun parseAccountKind(raw: String): AccountKind {
+        val lower = stripCsvFormulaQuote(raw).trim().lowercase(Locale.US)
+        return when {
+            lower.contains("rupay") && lower.contains("credit") -> AccountKind.RUPAY_CREDIT_CARD
+            lower.contains("credit") || lower.contains("card") || lower == "liability" -> AccountKind.CREDIT_CARD
+            lower.contains("wallet") || lower.contains("cash") -> AccountKind.WALLET
+            else -> AccountKind.BANK_ACCOUNT
+        }
+    }
+
+    private fun parsePaymentRail(raw: String): PaymentRail {
+        val normalized = stripCsvFormulaQuote(raw).trim().uppercase(Locale.US).replace(' ', '_')
+        return PaymentRail.entries.firstOrNull { it.name == normalized } ?: PaymentRail.NEFT
+    }
+
+    private fun resolveTransactionState(
+        rawState: String,
+        rawDirectionType: String,
+        accountKind: AccountKind,
+        paymentRail: PaymentRail,
+    ): FinancialTransactionState {
+        val normalizedState = stripCsvFormulaQuote(rawState).trim().uppercase(Locale.US).replace(' ', '_')
+        FinancialTransactionState.entries.firstOrNull { it.name == normalizedState }?.let { return it }
+        if (rawDirectionType.contains("transfer", ignoreCase = true)) {
+            return FinancialTransactionState.INTERNAL_TRANSFER
+        }
+        if (accountKind == AccountKind.RUPAY_CREDIT_CARD && paymentRail == PaymentRail.UPI) {
+            return FinancialTransactionState.CREDIT_CARD_UPI_SPEND
+        }
+        return FinancialTransactionState.POSTED_EXPENSE
+    }
+
+    private fun extractSafeLast4OrUnknown(rawToken: String): String {
+        val cleaned = stripCsvFormulaQuote(rawToken)
+        return try {
+            val extracted = AccountMaskValidator.extractSafeLast4(cleaned)
+            AccountMaskValidator.requireMaskedLast4(extracted)
+        } catch (_: IllegalArgumentException) {
+            AccountMaskValidator.requireMaskedLast4(UNKNOWN_LAST4)
+        }
+    }
+
+    private fun stripCsvFormulaQuote(value: String): String = LEADING_CSV_NEUTRALIZE_QUOTE.replace(value, "")
+
+    private fun fieldAt(
+        fields: List<String>,
+        index: Int?,
+    ): String {
+        if (index == null || index !in fields.indices) return ""
+        return fields[index]
+    }
+
+    private fun normalizeHeader(raw: String): String =
+        NUMBERED_PREFIX_REGEX
+            .replace(raw.trim(), "")
+            .lowercase(Locale.US)
+            .replace(NON_ALPHANUM_REGEX, " ")
+            .trim()
+
+    private fun isPassbookHeader(normalizedHeaders: List<String>): Boolean {
+        if (normalizedHeaders.size < PASSBOOK_HEADER_COLUMNS.size) return false
+        val expected = PASSBOOK_HEADER_COLUMNS.map { it.replace('_', ' ') }
+        return expected.indices.all { idx -> normalizedHeaders[idx] == expected[idx] }
+    }
+
+    private fun isBluecoinsAdvancedHeader(normalizedHeaders: List<String>): Boolean {
+        val hasType = normalizedHeaders.firstOrNull() == "type"
+        val hasPayee = normalizedHeaders.any { it == "item or payee" || it == "title" }
+        val hasCurrency = normalizedHeaders.any { it == "currency" }
+        val hasConversionRate = normalizedHeaders.any { it == "conversion rate" || it == "exchange rate" }
+        return hasType && hasPayee && hasCurrency && hasConversionRate && normalizedHeaders.size >= 14
+    }
+
+    private fun isBluecoinsStandardHeader(normalizedHeaders: List<String>): Boolean {
+        val hasType = normalizedHeaders.firstOrNull() == "type"
+        val hasDate = normalizedHeaders.getOrNull(1) == "date"
+        val hasPayee = normalizedHeaders.getOrNull(2)?.let { it == "item or payee" || it == "title" } == true
+        val hasAmount = normalizedHeaders.getOrNull(3) == "amount"
+        return hasType && hasDate && hasPayee && hasAmount && normalizedHeaders.size >= 10
+    }
+
+    private fun passbookColumnMapping(): CsvColumnMapping =
+        CsvColumnMapping(
+            dateColumnIndex = 0,
+            merchantColumnIndex = 1,
+            categoryColumnIndex = 2,
+            directionColumnIndex = 3,
+            currencyColumnIndex = 4,
+            amountMode = CsvAmountMode.SINGLE_SIGNED,
+            amountColumnIndex = 5,
+            institutionColumnIndex = 8,
+            accountKindColumnIndex = 9,
+            accountLast4ColumnIndex = 10,
+            paymentRailColumnIndex = 11,
+            stateColumnIndex = 12,
+            rrnColumnIndex = 13,
+            tagsColumnIndex = 14,
+            noteColumnIndex = 15,
+        )
+
+    private fun bluecoinsStandardMapping(normalizedHeaders: List<String>): CsvColumnMapping =
+        CsvColumnMapping(
+            directionColumnIndex = findIndex(normalizedHeaders, "type") ?: 0,
+            dateColumnIndex = findIndex(normalizedHeaders, "date") ?: 1,
+            merchantColumnIndex = findIndex(normalizedHeaders, "item or payee", "title") ?: 2,
+            amountMode = CsvAmountMode.SINGLE_SIGNED,
+            amountColumnIndex = findIndex(normalizedHeaders, "amount") ?: 3,
+            categoryColumnIndex = findIndex(normalizedHeaders, "category", "parent category") ?: 5,
+            accountKindColumnIndex = findIndex(normalizedHeaders, "account type") ?: 6,
+            institutionColumnIndex = findIndex(normalizedHeaders, "account") ?: 7,
+            accountLast4ColumnIndex = findIndex(normalizedHeaders, "account") ?: 7,
+            noteColumnIndex = findIndex(normalizedHeaders, "notes", "note") ?: 8,
+            tagsColumnIndex = findIndex(normalizedHeaders, "label", "labels", "tags") ?: 9,
+        )
+
+    private fun bluecoinsAdvancedMapping(normalizedHeaders: List<String>): CsvColumnMapping =
+        CsvColumnMapping(
+            directionColumnIndex = findIndex(normalizedHeaders, "type") ?: 0,
+            dateColumnIndex = findIndex(normalizedHeaders, "date") ?: 1,
+            merchantColumnIndex = findIndex(normalizedHeaders, "item or payee", "title") ?: 2,
+            amountMode = CsvAmountMode.SINGLE_SIGNED,
+            amountColumnIndex = findIndex(normalizedHeaders, "amount") ?: 3,
+            currencyColumnIndex = findIndex(normalizedHeaders, "currency") ?: 4,
+            categoryColumnIndex = findIndex(normalizedHeaders, "category", "parent category") ?: 7,
+            accountKindColumnIndex = findIndex(normalizedHeaders, "account type") ?: 8,
+            institutionColumnIndex = findIndex(normalizedHeaders, "account") ?: 9,
+            accountLast4ColumnIndex = findIndex(normalizedHeaders, "account") ?: 9,
+            noteColumnIndex = findIndex(normalizedHeaders, "notes", "note") ?: 10,
+            tagsColumnIndex = findIndex(normalizedHeaders, "label", "labels", "tags") ?: 11,
+        )
+
+    private fun inferCustomColumnMapping(normalizedHeaders: List<String>): CsvColumnMapping {
+        val dateIdx =
+            findIndex(
+                normalizedHeaders,
+                "date",
+                "txn date",
+                "transaction date",
+                "value date",
+                "occurred at",
+                "occurred at utc",
+                "timestamp",
+                "posting date",
+            )
+        val merchantIdx =
+            findIndex(
+                normalizedHeaders,
+                "merchant",
+                "description",
+                "narration",
+                "particulars",
+                "payee",
+                "item or payee",
+                "details",
+                "transaction remarks",
+                "remarks",
+            )
+        val debitIdx =
+            findIndex(
+                normalizedHeaders,
+                "debit",
+                "withdrawal",
+                "withdrawal amt",
+                "debit amount",
+                "dr",
+                "dr amount",
+                "paid out",
+            )
+        val creditIdx =
+            findIndex(
+                normalizedHeaders,
+                "credit",
+                "deposit",
+                "deposit amt",
+                "credit amount",
+                "cr",
+                "cr amount",
+                "paid in",
+            )
+        val amountIdx =
+            findIndex(
+                normalizedHeaders,
+                "amount",
+                "txn amount",
+                "transaction amount",
+                "amt",
+            )
+        val useSeparate = (debitIdx != null || creditIdx != null) && (debitIdx != null && creditIdx != null || amountIdx == null)
+        return CsvColumnMapping(
+            dateColumnIndex = dateIdx,
+            merchantColumnIndex = merchantIdx,
+            amountMode = if (useSeparate) CsvAmountMode.SEPARATE_DEBIT_CREDIT else CsvAmountMode.SINGLE_SIGNED,
+            amountColumnIndex = amountIdx,
+            debitColumnIndex = debitIdx,
+            creditColumnIndex = creditIdx,
+            directionColumnIndex = findIndex(normalizedHeaders, "direction", "type", "dr cr", "cr dr", "txn type"),
+            currencyColumnIndex = findIndex(normalizedHeaders, "currency", "ccy", "curr"),
+            institutionColumnIndex = findIndex(normalizedHeaders, "institution", "bank", "bank name", "account", "account name"),
+            accountKindColumnIndex = findIndex(normalizedHeaders, "account kind", "account type"),
+            accountLast4ColumnIndex =
+                findIndex(
+                    normalizedHeaders,
+                    "account last4",
+                    "last4",
+                    "account no",
+                    "account number",
+                    "card no",
+                    "account",
+                ),
+            paymentRailColumnIndex = findIndex(normalizedHeaders, "payment rail", "mode", "channel", "payment mode"),
+            stateColumnIndex = findIndex(normalizedHeaders, "state", "status"),
+            categoryColumnIndex = findIndex(normalizedHeaders, "category", "expense category"),
+            rrnColumnIndex =
+                findIndex(
+                    normalizedHeaders,
+                    "rrn",
+                    "utr",
+                    "ref no",
+                    "reference",
+                    "reference no",
+                    "chq ref no",
+                    "cheque ref no",
+                ),
+            tagsColumnIndex = findIndex(normalizedHeaders, "tags", "tag", "label", "labels"),
+            noteColumnIndex = findIndex(normalizedHeaders, "note", "notes", "memo", "comment"),
+        )
+    }
+
+    private fun findIndex(
+        normalizedHeaders: List<String>,
+        vararg aliases: String,
+    ): Int? {
+        for (alias in aliases) {
+            val exact = normalizedHeaders.indexOfFirst { it == alias }
+            if (exact >= 0) return exact
+        }
+        for (alias in aliases) {
+            val partial = normalizedHeaders.indexOfFirst { it.contains(alias) }
+            if (partial >= 0) return partial
+        }
+        return null
+    }
+
+    private data class DuplicateFingerprint(
+        val id: String,
+        val isImported: Boolean,
+        val occurredAtEpochMillis: Long,
+        val localDate: LocalDate,
+        val amountPaise: Long,
+        val direction: TransactionDirection,
+        val last4: String,
+        val merchantNormalized: String,
+        val rrn: String?,
+    ) {
+        companion object {
+            fun fromTransaction(
+                txn: FinancialTransaction,
+                zoneId: ZoneId,
+            ): DuplicateFingerprint =
+                DuplicateFingerprint(
+                    id = txn.id,
+                    isImported = isImportedCsvTransaction(txn),
+                    occurredAtEpochMillis = txn.occurredAtEpochMillis,
+                    localDate = Instant.ofEpochMilli(txn.occurredAtEpochMillis).atZone(zoneId).toLocalDate(),
+                    amountPaise = txn.amountPaise,
+                    direction = txn.direction,
+                    last4 = txn.last4,
+                    merchantNormalized = txn.merchantNormalized.lowercase(Locale.US),
+                    rrn = txn.rrn?.trim()?.takeIf { it.isNotEmpty() },
+                )
+
+            fun fromCandidate(
+                candidate: CsvParsedRowCandidate,
+                zoneId: ZoneId,
+            ): DuplicateFingerprint =
+                DuplicateFingerprint(
+                    id = "line:${candidate.lineNumber}",
+                    isImported = true,
+                    occurredAtEpochMillis = candidate.occurredAtEpochMillis,
+                    localDate = Instant.ofEpochMilli(candidate.occurredAtEpochMillis).atZone(zoneId).toLocalDate(),
+                    amountPaise = candidate.amountPaise,
+                    direction = candidate.direction,
+                    last4 = candidate.last4,
+                    merchantNormalized = candidate.merchantNormalized.lowercase(Locale.US),
+                    rrn = candidate.rrn?.trim()?.takeIf { it.isNotEmpty() },
+                )
+        }
+    }
+
+    private class DuplicateLookupIndex(
+        private val byRrn: Map<String, List<DuplicateFingerprint>>,
+        private val byAmount: Map<Long, List<DuplicateFingerprint>>,
+    ) {
+        fun match(candidate: DuplicateFingerprint): Pair<CsvDuplicateMatchReason, String>? {
+            val rrn = candidate.rrn
+            if (rrn != null) {
+                val rrnMatch =
+                    byRrn[rrn].orEmpty().firstOrNull { existing ->
+                        existing.amountPaise == candidate.amountPaise
+                    }
+                if (rrnMatch != null) {
+                    return CsvDuplicateMatchReason.RRN_MATCH to rrnMatch.id
+                }
+            }
+            val amountMatches = byAmount[candidate.amountPaise].orEmpty()
+            for (existing in amountMatches) {
+                if (isFuzzyMatch(candidate, existing)) {
+                    val reason =
+                        if (existing.isImported) {
+                            CsvDuplicateMatchReason.PREVIOUS_IMPORT_OVERLAP
+                        } else {
+                            CsvDuplicateMatchReason.SMS_OVERLAP
+                        }
+                    return reason to existing.id
+                }
+            }
+            return null
+        }
+
+        companion object {
+            fun fromTransactions(
+                transactions: List<FinancialTransaction>,
+                zoneId: ZoneId,
+            ): DuplicateLookupIndex {
+                val fingerprints = transactions.map { DuplicateFingerprint.fromTransaction(it, zoneId) }
+                val byRrn =
+                    fingerprints
+                        .filter { it.rrn != null }
+                        .groupBy { it.rrn!! }
+                val byAmount = fingerprints.groupBy { it.amountPaise }
+                return DuplicateLookupIndex(byRrn = byRrn, byAmount = byAmount)
+            }
+        }
+    }
+
+    private fun detectDuplicate(
+        candidate: CsvParsedRowCandidate,
+        existingIndex: DuplicateLookupIndex,
+        seenIntraFile: List<DuplicateFingerprint>,
+        zoneId: ZoneId,
+    ): Pair<CsvDuplicateMatchReason, String>? {
+        val candidateFp = DuplicateFingerprint.fromCandidate(candidate, zoneId)
+        existingIndex.match(candidateFp)?.let { return it }
+        for (earlier in seenIntraFile) {
+            if (candidateFp.rrn != null && candidateFp.rrn == earlier.rrn && candidateFp.amountPaise == earlier.amountPaise) {
+                return CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE to earlier.id
+            }
+            if (isFuzzyMatch(candidateFp, earlier)) {
+                return CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE to earlier.id
+            }
+        }
+        return null
+    }
+
+    private fun isFuzzyMatch(
+        a: DuplicateFingerprint,
+        b: DuplicateFingerprint,
+    ): Boolean {
+        if (a.amountPaise != b.amountPaise || a.direction != b.direction) return false
+        val sameDateOrWithin24h =
+            a.localDate == b.localDate ||
+                abs(a.occurredAtEpochMillis - b.occurredAtEpochMillis) <= DUPLICATE_TIME_WINDOW_MILLIS
+        if (!sameDateOrWithin24h) return false
+        val compatibleLast4 =
+            a.last4 == b.last4 || a.last4 == UNKNOWN_LAST4 || b.last4 == UNKNOWN_LAST4
+        if (!compatibleLast4) return false
+        return merchantsMatch(a.merchantNormalized, b.merchantNormalized)
+    }
+
+    private fun merchantsMatch(
+        a: String,
+        b: String,
+    ): Boolean {
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (a == b) return true
+        val shorter = if (a.length <= b.length) a else b
+        val longer = if (a.length <= b.length) b else a
+        return shorter.length >= 3 && longer.contains(shorter)
+    }
+}

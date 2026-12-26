@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
 import java.time.YearMonth
@@ -2247,6 +2248,7 @@ data class PassbookUiState(
     val iouSettlementLinks: List<PassbookIouSettlementLink> = emptyList(),
     val manualAccounts: List<PassbookManualAccount> = emptyList(),
     val netWorthSnapshots: List<PassbookNetWorthSnapshot> = emptyList(),
+    val csvImportState: CsvImportUiState = CsvImportUiState(),
     internal val precomputedAnalytics: PassbookAnalyticsSnapshot? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
@@ -2630,6 +2632,7 @@ class PassbookViewModel(
     private val savingsGoalStore: PassbookSavingsGoalStore = InMemoryPassbookSavingsGoalStore(),
     private val iouStore: PassbookIouStore = InMemoryPassbookIouStore(),
     private val netWorthStore: PassbookNetWorthStore = InMemoryPassbookNetWorthStore(),
+    private val csvImportStore: PassbookCsvImportStore = InMemoryPassbookCsvImportStore(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -2646,6 +2649,7 @@ class PassbookViewModel(
         savingsGoalStore: PassbookSavingsGoalStore,
         iouStore: PassbookIouStore,
         netWorthStore: PassbookNetWorthStore,
+        csvImportStore: PassbookCsvImportStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -2664,6 +2668,7 @@ class PassbookViewModel(
         savingsGoalStore = savingsGoalStore,
         iouStore = iouStore,
         netWorthStore = netWorthStore,
+        csvImportStore = csvImportStore,
     )
 
     private data class LedgerTimeConfig(
@@ -2696,6 +2701,7 @@ class PassbookViewModel(
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         val cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
         val refundLinks: List<RefundLink> = emptyList(),
+        val inMemoryImportedTransactions: List<FinancialTransaction> = emptyList(),
     )
 
     private data class AdjustedLedgerProjection(
@@ -2755,6 +2761,12 @@ class PassbookViewModel(
     private var sourceSmsLookupJob: Job? = null
     private var allMessagesLoadJob: Job? = null
     private var fullSettledExportCountJob: Job? = null
+
+    @Volatile
+    private var cachedCsvImportRecords: List<CsvStreamRecord> = emptyList()
+
+    @Volatile
+    private var cachedCsvImportFileName: String = ""
 
     private val _uiState: MutableStateFlow<PassbookUiState> =
         MutableStateFlow(
@@ -2966,6 +2978,16 @@ class PassbookViewModel(
                     highlightedSmsId = null,
                     showExportCsvDialog = false,
                     fullSettledExportCount = null,
+                    csvImportState =
+                        current.csvImportState.copy(
+                            isSheetVisible = false,
+                            step = CsvImportWizardStep.HOME,
+                            isBusy = false,
+                            preview = null,
+                            lastCommitResult = null,
+                            lastCommitErrors = emptyList(),
+                            feedback = null,
+                        ),
                     messages = emptyList(),
                     persistedExcludedIncomeSmsIds = emptySet(),
                     precomputedAnalytics = null,
@@ -3174,6 +3196,7 @@ class PassbookViewModel(
         }
         observeIouStore()
         observeNetWorthStore()
+        observeCsvImportStore()
         viewModelScope.launch {
             budgetStore.budgetAlertNotificationsEnabled.collect { enabled ->
                 _uiState.update { current ->
@@ -3224,9 +3247,10 @@ class PassbookViewModel(
         }
     }
 
+    @Suppress("LongMethod")
     private fun observeLocalSummaryAdjustments() {
         viewModelScope.launch(defaultDispatcher) {
-            val localAdjustmentsFlow =
+            val baseLocalFlow =
                 combine(
                     localMetadataStore.manualCashExpenses,
                     localMetadataStore.hiddenAccountIds,
@@ -3244,6 +3268,18 @@ class PassbookViewModel(
                     )
                 }.distinctUntilChanged()
 
+            val localAdjustmentsFlow =
+                if (repository == null) {
+                    combine(
+                        baseLocalFlow,
+                        csvImportStore.observeAllTransactions().map { records -> records.map { it.transaction } },
+                    ) { local, importedTxns ->
+                        local.copy(inMemoryImportedTransactions = importedTxns)
+                    }.distinctUntilChanged()
+                } else {
+                    baseLocalFlow
+                }
+
             val isLockedFlow = _uiState.map { it.isFinanceLocked }.distinctUntilChanged()
             combine(baseSummaryFlow, localAdjustmentsFlow, isLockedFlow) { base, local, isLocked ->
                 Triple(base, local, isLocked)
@@ -3256,7 +3292,20 @@ class PassbookViewModel(
                 if (applied != null && (base.generation < applied.first || applied == key)) {
                     return@collectLatest
                 }
-                val (adjustedSummary, hiddenAccounts) = runLocalSummaryAdjustments(base, local)
+                val (baseAdjusted, hiddenAccounts) = runLocalSummaryAdjustments(base, local)
+                val adjustedSummary =
+                    if (local.inMemoryImportedTransactions.isNotEmpty()) {
+                        mergeImportedCsvIntoSummary(
+                            baseSummary = baseAdjusted,
+                            importedTransactions = local.inMemoryImportedTransactions,
+                            hiddenAccountIds = local.hiddenAccountIds,
+                            referenceTimeMillis = base.referenceTimeMillis,
+                            monthLabelOverride = base.monthLabelOverride,
+                            financialMonthStartDay = local.financialMonthStartDay,
+                        )
+                    } else {
+                        baseAdjusted
+                    }
                 applyAdjustedLedgerProjection(
                     AdjustedLedgerProjection(
                         base = base,
@@ -3440,10 +3489,28 @@ class PassbookViewModel(
     @Suppress("LongMethod")
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun buildLedgerPipelineFlow(repo: OfflinePassbookRepository): Flow<LedgerPipelineInput> {
-        val metadataFlow =
+        val combinedTimeBoundsFlow =
             combine(
                 repo.observeTransactionTimeBounds(),
+                csvImportStore.observeTransactionTimeBounds(),
+            ) { (smsMin, smsMax), (csvMin, csvMax) ->
+                val minTs = listOfNotNull(smsMin, csvMin).minOrNull()
+                val maxTs = listOfNotNull(smsMax, csvMax).maxOrNull()
+                minTs to maxTs
+            }.distinctUntilChanged()
+
+        val combinedYearMonthsFlow =
+            combine(
                 repo.observeDistinctTransactionYearMonths(),
+                csvImportStore.observeDistinctTransactionYearMonths(),
+            ) { smsMonths, csvMonths ->
+                (smsMonths + csvMonths).distinct().sorted()
+            }.distinctUntilChanged()
+
+        val metadataFlow =
+            combine(
+                combinedTimeBoundsFlow,
+                combinedYearMonthsFlow,
             ) { (minTimestampMillis, maxTimestampMillis), availableYearMonths ->
                 LedgerMetadataSnapshot(
                     minTimestampMillis = minTimestampMillis,
@@ -3500,12 +3567,23 @@ class PassbookViewModel(
                         request.startInclusiveMillis,
                         resolveCadenceHistoryStartMillis(request.endExclusiveMillis),
                     )
-                val windowAndCadenceFlow =
+                val combinedWindowTransactionsFlow =
                     combine(
                         repo.observeTransactionsInWindow(
                             startInclusiveMillis = request.startInclusiveMillis,
                             endExclusiveMillis = request.endExclusiveMillis,
                         ),
+                        csvImportStore
+                            .observeTransactionsInWindow(
+                                startInclusiveMillis = request.startInclusiveMillis,
+                                endExclusiveMillis = request.endExclusiveMillis,
+                            ).map { records -> records.map { it.transaction } },
+                    ) { smsWindowTxns, csvWindowTxns ->
+                        mergeDescendingByTimestamp(smsWindowTxns, ensureDescendingByTimestamp(csvWindowTxns))
+                    }.distinctUntilChanged()
+                val windowAndCadenceFlow =
+                    combine(
+                        combinedWindowTransactionsFlow,
                         repo.observeRecurringCadenceHistoryInWindow(
                             startInclusiveMillis = cadenceStartInclusiveMillis,
                             endExclusiveMillis = request.endExclusiveMillis,
@@ -3524,11 +3602,16 @@ class PassbookViewModel(
                     repo.observeReminders(),
                     repo.observeUserOverrides(),
                 ) { (windowTransactions, cadenceHistory, activeCycleTransactions), activeMandates, accounts, reminders, overrides ->
+                    val mergedAccounts =
+                        mergeSynthesizedImportedAccounts(
+                            existingAccounts = accounts,
+                            importedTransactions = windowTransactions.filter(::isImportedCsvTransaction),
+                        )
                     LedgerPipelineInput(
                         persisted =
                             PersistedLedgerSnapshot(
                                 transactions = mergeWindowTransactionsAndMandates(windowTransactions, activeMandates),
-                                accounts = accounts,
+                                accounts = mergedAccounts,
                                 reminders = reminders,
                                 overrides = overrides,
                                 recurringCadenceHistory = cadenceHistory,
@@ -5662,7 +5745,10 @@ class PassbookViewModel(
     private suspend fun loadFullSettledTransactionsForExport(snapshot: PassbookUiState): List<FinancialTransaction> {
         val repo = repository ?: return snapshot.summary.settledActivity
         return withContext(ioDispatcher) {
-            val allTransactions = repo.getTransactionsSnapshot()
+            val smsTransactions = repo.getTransactionsSnapshot()
+            val importedTransactions = csvImportStore.getAllTransactionsSnapshot().map { it.transaction }
+            val allTransactions =
+                mergeDescendingByTimestamp(smsTransactions, ensureDescendingByTimestamp(importedTransactions))
             val allOverrides = repo.getUserOverridesSnapshot()
             val baseSummary =
                 engine.buildSummaryFromPersistedRows(
@@ -5681,6 +5767,476 @@ class PassbookViewModel(
                 )
             adjustedSummary.settledActivity
         }
+    }
+
+    private fun observeCsvImportStore() {
+        viewModelScope.launch {
+            csvImportStore.recentBatches.collect { batches ->
+                _uiState.update { current ->
+                    if (current.csvImportState.recentBatches == batches) {
+                        current
+                    } else {
+                        current.copy(
+                            csvImportState = current.csvImportState.copy(recentBatches = batches),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openCsvImportSheet() {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        _uiState.update { current ->
+            current.copy(
+                csvImportState =
+                    current.csvImportState.copy(
+                        isSheetVisible = true,
+                        step = CsvImportWizardStep.HOME,
+                        feedback = null,
+                    ),
+            )
+        }
+    }
+
+    fun dismissCsvImportSheet() {
+        cachedCsvImportRecords = emptyList()
+        cachedCsvImportFileName = ""
+        _uiState.update { current ->
+            current.copy(
+                csvImportState =
+                    current.csvImportState.copy(
+                        isSheetVisible = false,
+                        step = CsvImportWizardStep.HOME,
+                        isBusy = false,
+                        preview = null,
+                        lastCommitResult = null,
+                        lastCommitErrors = emptyList(),
+                        feedback = null,
+                    ),
+            )
+        }
+    }
+
+    fun dismissCsvImportFeedback() {
+        _uiState.update { current ->
+            current.copy(csvImportState = current.csvImportState.copy(feedback = null))
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught", "LongMethod")
+    fun loadCsvForImport(
+        fileName: String,
+        openInputStream: () -> InputStream?,
+    ) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        _uiState.update { current ->
+            current.copy(
+                csvImportState =
+                    current.csvImportState.copy(
+                        isSheetVisible = true,
+                        isBusy = true,
+                        feedback = null,
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val (records, preview) =
+                    withContext(ioDispatcher) {
+                        val stream = openInputStream() ?: return@withContext null to null
+                        val parsedRecords = stream.use { Rfc4180StreamingCsvReader.readAll(it) }
+                        if (parsedRecords.size <= 1) {
+                            return@withContext parsedRecords to null
+                        }
+                        val existing = loadAllTransactionsForDuplicateCheck()
+                        val dryRun =
+                            PassbookCsvImportEngine.buildDryRunPreview(
+                                fileName = fileName,
+                                records = parsedRecords,
+                                existingTransactions = existing,
+                            )
+                        parsedRecords to dryRun
+                    }
+                if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) {
+                    cachedCsvImportRecords = emptyList()
+                    cachedCsvImportFileName = ""
+                    return@launch
+                }
+                if (records == null) {
+                    _uiState.update { current ->
+                        current.copy(
+                            csvImportState =
+                                current.csvImportState.copy(
+                                    isBusy = false,
+                                    feedback = CsvImportFeedback.ReadFileFailed,
+                                ),
+                        )
+                    }
+                    return@launch
+                }
+                if (preview == null) {
+                    _uiState.update { current ->
+                        current.copy(
+                            csvImportState =
+                                current.csvImportState.copy(
+                                    isBusy = false,
+                                    feedback = CsvImportFeedback.EmptyFile,
+                                ),
+                        )
+                    }
+                    return@launch
+                }
+                cachedCsvImportRecords = records
+                cachedCsvImportFileName = fileName
+                val nextStep =
+                    if (preview.detectedPreset.autoSkipsColumnMapping && preview.mapping.isReadyForPreview) {
+                        CsvImportWizardStep.PREVIEW
+                    } else {
+                        CsvImportWizardStep.COLUMN_MAPPING
+                    }
+                _uiState.update { current ->
+                    current.copy(
+                        csvImportState =
+                            current.csvImportState.copy(
+                                isSheetVisible = true,
+                                isBusy = false,
+                                step = nextStep,
+                                preview = preview,
+                                lastCommitResult = null,
+                                lastCommitErrors = emptyList(),
+                                feedback = null,
+                            ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { current ->
+                    current.copy(
+                        csvImportState =
+                            current.csvImportState.copy(
+                                isBusy = false,
+                                feedback = CsvImportFeedback.ReadFileFailed,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateCsvColumnMapping(mapping: CsvColumnMapping) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        val records = cachedCsvImportRecords
+        if (records.size <= 1) {
+            _uiState.update { current ->
+                val existingPreview = current.csvImportState.preview ?: return@update current
+                current.copy(
+                    csvImportState =
+                        current.csvImportState.copy(preview = existingPreview.copy(mapping = mapping)),
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val recomputed =
+                withContext(ioDispatcher) {
+                    val existing = loadAllTransactionsForDuplicateCheck()
+                    PassbookCsvImportEngine.buildDryRunPreview(
+                        fileName = cachedCsvImportFileName,
+                        records = records,
+                        existingTransactions = existing,
+                        mappingOverride = mapping,
+                    )
+                }
+            if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return@launch
+            _uiState.update { current ->
+                current.copy(
+                    csvImportState = current.csvImportState.copy(preview = recomputed),
+                )
+            }
+        }
+    }
+
+    fun proceedToCsvImportPreview() {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        _uiState.update { current ->
+            val preview = current.csvImportState.preview ?: return@update current
+            if (!preview.mapping.isReadyForPreview) return@update current
+            current.copy(
+                csvImportState = current.csvImportState.copy(step = CsvImportWizardStep.PREVIEW),
+            )
+        }
+    }
+
+    fun returnToCsvColumnMapping() {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        _uiState.update { current ->
+            if (current.csvImportState.preview == null) return@update current
+            current.copy(
+                csvImportState = current.csvImportState.copy(step = CsvImportWizardStep.COLUMN_MAPPING),
+            )
+        }
+    }
+
+    fun toggleCsvDuplicateInclusion(lineNumber: Int) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        _uiState.update { current ->
+            val preview = current.csvImportState.preview ?: return@update current
+            val updatedCandidates =
+                preview.candidates.map { candidate ->
+                    if (candidate.lineNumber == lineNumber && candidate.isProbableDuplicate) {
+                        candidate.copy(includeInImport = !candidate.includeInImport)
+                    } else {
+                        candidate
+                    }
+                }
+            current.copy(
+                csvImportState =
+                    current.csvImportState.copy(
+                        preview = preview.copy(candidates = updatedCandidates),
+                    ),
+            )
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    fun confirmCsvImportCommit() {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        val preview = _uiState.value.csvImportState.preview ?: return
+        val toCommit = preview.candidates.filter { it.includeInImport }
+        if (toCommit.isEmpty()) return
+        _uiState.update { current ->
+            current.copy(csvImportState = current.csvImportState.copy(isBusy = true, feedback = null))
+        }
+        viewModelScope.launch {
+            try {
+                val result =
+                    withContext(ioDispatcher) {
+                        csvImportStore.commitImportBatch(
+                            fileName = preview.fileName,
+                            sourcePreset = preview.detectedPreset,
+                            totalRows = preview.totalDataRows,
+                            duplicateSkippedCount = preview.skippedDuplicateCount,
+                            errorCount = preview.errors.size,
+                            candidates = toCommit,
+                        )
+                    }
+                applyImportedRowMetadata(result.importedTransactions)
+                cachedCsvImportRecords = emptyList()
+                cachedCsvImportFileName = ""
+                _uiState.update { current ->
+                    current.copy(
+                        csvImportState =
+                            current.csvImportState.copy(
+                                isBusy = false,
+                                step = CsvImportWizardStep.RESULT,
+                                preview = null,
+                                lastCommitResult = result,
+                                lastCommitErrors = preview.errors,
+                                feedback = null,
+                            ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { current ->
+                    current.copy(
+                        csvImportState =
+                            current.csvImportState.copy(
+                                isBusy = false,
+                                feedback = CsvImportFeedback.CommitFailed,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    fun undoCsvImportBatch(batchId: String) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        if (batchId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val batchRecords =
+                    withContext(ioDispatcher) {
+                        csvImportStore.getTransactionsByBatchId(batchId)
+                    }
+                val deletedCount =
+                    withContext(ioDispatcher) {
+                        csvImportStore.undoImportBatch(batchId)
+                    }
+                cleanupUndoneBatchMetadata(batchRecords)
+                _uiState.update { current ->
+                    val clearedResult =
+                        if (current.csvImportState.lastCommitResult
+                                ?.batch
+                                ?.batchId == batchId
+                        ) {
+                            null
+                        } else {
+                            current.csvImportState.lastCommitResult
+                        }
+                    val nextStep =
+                        if (current.csvImportState.step == CsvImportWizardStep.RESULT && clearedResult == null) {
+                            CsvImportWizardStep.HOME
+                        } else {
+                            current.csvImportState.step
+                        }
+                    current.copy(
+                        csvImportState =
+                            current.csvImportState.copy(
+                                step = nextStep,
+                                lastCommitResult = clearedResult,
+                                feedback = CsvImportFeedback.BatchUndone(deletedCount),
+                            ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { current ->
+                    current.copy(
+                        csvImportState = current.csvImportState.copy(feedback = CsvImportFeedback.CommitFailed),
+                    )
+                }
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    fun exportCsvStarterTemplate(openOutputStream: () -> OutputStream?) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        viewModelScope.launch {
+            val saved =
+                try {
+                    withContext(ioDispatcher) {
+                        val stream = openOutputStream() ?: return@withContext false
+                        stream.use { PassbookCsvImportEngine.writeStarterTemplateToStream(it) }
+                        true
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+            _uiState.update { current ->
+                current.copy(
+                    csvImportState =
+                        current.csvImportState.copy(
+                            feedback =
+                                if (saved) {
+                                    CsvImportFeedback.TemplateSaved
+                                } else {
+                                    CsvImportFeedback.TemplateSaveFailed
+                                },
+                        ),
+                )
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    fun exportCsvErrorReport(openOutputStream: () -> OutputStream?) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        val errors =
+            _uiState.value.csvImportState.preview
+                ?.errors
+                ?: _uiState.value.csvImportState.lastCommitErrors
+        if (errors.isEmpty()) return
+        viewModelScope.launch {
+            val writtenCount =
+                try {
+                    withContext(ioDispatcher) {
+                        val stream = openOutputStream() ?: return@withContext null
+                        stream.use { PassbookCsvImportEngine.writeErrorReportToStream(errors, it) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            _uiState.update { current ->
+                current.copy(
+                    csvImportState =
+                        current.csvImportState.copy(
+                            feedback =
+                                if (writtenCount != null) {
+                                    CsvImportFeedback.ErrorReportSaved(writtenCount)
+                                } else {
+                                    CsvImportFeedback.ErrorReportSaveFailed
+                                },
+                        ),
+                )
+            }
+        }
+    }
+
+    private suspend fun loadAllTransactionsForDuplicateCheck(): List<FinancialTransaction> {
+        val smsTransactions =
+            repository?.getTransactionsSnapshot()
+                ?: _uiState.value.summary.allTransactions
+                    .filterNot(::isImportedCsvTransaction)
+        val importedTransactions = csvImportStore.getAllTransactionsSnapshot().map { it.transaction }
+        return smsTransactions + importedTransactions
+    }
+
+    private fun applyImportedRowMetadata(records: List<ImportedCsvTransactionRecord>) {
+        val customCategories = customCategoryStore.customCategories.value
+        val categoryUpdates = LinkedHashMap<String, PassbookCategoryKey?>()
+        for (record in records) {
+            val categoryName = record.categoryName?.trim().orEmpty()
+            if (categoryName.isNotEmpty()) {
+                val resolvedKey = resolveImportedCategoryKey(categoryName, customCategories)
+                if (resolvedKey != null) {
+                    categoryUpdates[record.transaction.id] = resolvedKey
+                }
+            }
+            if (record.tags.isNotEmpty() || !record.note.isNullOrBlank()) {
+                localMetadataStore.setAnnotation(
+                    transactionId = record.transaction.id,
+                    note = record.note.orEmpty(),
+                    tags = record.tags,
+                )
+            }
+        }
+        if (categoryUpdates.isNotEmpty()) {
+            categoryOverrideStore.applyCategoryKeyOverrides(categoryUpdates)
+        }
+    }
+
+    private fun cleanupUndoneBatchMetadata(records: List<ImportedCsvTransactionRecord>) {
+        if (records.isEmpty()) return
+        val clearedCategories = LinkedHashMap<String, PassbookCategoryKey?>()
+        for (record in records) {
+            clearedCategories[record.transaction.id] = null
+            if (record.transaction.id in localMetadataStore.annotations.value) {
+                localMetadataStore.setAnnotation(
+                    transactionId = record.transaction.id,
+                    note = "",
+                    tags = emptyList(),
+                )
+            }
+        }
+        categoryOverrideStore.applyCategoryKeyOverrides(clearedCategories)
+    }
+
+    private fun resolveImportedCategoryKey(
+        rawCategory: String,
+        customCategories: List<PassbookCustomCategory>,
+    ): PassbookCategoryKey? {
+        val cleaned = rawCategory.substringBefore(" | ").substringBefore(" (").trim()
+        if (cleaned.isEmpty()) return null
+        PassbookExpenseCategory.fromPersistedNameOrNull(cleaned)?.let { return PassbookCategoryKey.of(it) }
+        PassbookExpenseCategory.entries
+            .firstOrNull { it.label.equals(cleaned, ignoreCase = true) }
+            ?.let { return PassbookCategoryKey.of(it) }
+        customCategories
+            .firstOrNull { it.label.equals(cleaned, ignoreCase = true) }
+            ?.let { return it.key }
+        return null
     }
 
     fun exportCsvToStream(
@@ -6817,4 +7373,105 @@ private fun buildMergedSpendBuckets(
     } else {
         rescaled
     }
+}
+
+internal fun mergeSynthesizedImportedAccounts(
+    existingAccounts: List<FinancialAccountRef>,
+    importedTransactions: List<FinancialTransaction>,
+): List<FinancialAccountRef> {
+    if (importedTransactions.isEmpty()) return existingAccounts
+    val existingIds = existingAccounts.mapTo(HashSet()) { it.accountId }
+    val synthesized = LinkedHashMap<String, FinancialAccountRef>()
+    for (txn in importedTransactions) {
+        if (txn.accountId in existingIds || txn.accountId in synthesized) continue
+        val displayLabel =
+            if (txn.last4 == "0000") {
+                txn.institution
+            } else {
+                "${txn.institution} ··${txn.last4}"
+            }
+        synthesized[txn.accountId] =
+            FinancialAccountRef(
+                accountId = txn.accountId,
+                institution = txn.institution,
+                displayName = displayLabel,
+                accountKind = txn.accountKind,
+                last4 = txn.last4,
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = null,
+                lastSmsTimestampMillis = txn.occurredAtEpochMillis,
+                lastSmsId = "",
+            )
+    }
+    return if (synthesized.isEmpty()) existingAccounts else existingAccounts + synthesized.values
+}
+
+@Suppress("LongMethod", "LongParameterList")
+internal fun mergeImportedCsvIntoSummary(
+    baseSummary: MonthlyPassbookSummary,
+    importedTransactions: List<FinancialTransaction>,
+    hiddenAccountIds: Set<String>,
+    referenceTimeMillis: Long,
+    monthLabelOverride: String?,
+    financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+): MonthlyPassbookSummary {
+    val visibleImported = importedTransactions.filter { it.accountId !in hiddenAccountIds }
+    if (visibleImported.isEmpty()) return baseSummary
+    val mergedAccounts = mergeSynthesizedImportedAccounts(baseSummary.accounts, visibleImported)
+    val effectiveMonthLabel =
+        monthLabelOverride?.takeIf { it.isNotBlank() }
+            ?: baseSummary.monthLabel.takeIf { it.isNotBlank() }
+            ?: PassbookDateFormatters.formatMonthYear(
+                SmsDateFormatter
+                    .financialCycleEpochBounds(
+                        SmsDateFormatter.financialCycleYearMonthOf(
+                            visibleImported.maxOfOrNull { it.occurredAtEpochMillis } ?: referenceTimeMillis,
+                            financialMonthStartDay,
+                        ),
+                        financialMonthStartDay,
+                    ).first,
+            )
+    val targetYearMonth =
+        PassbookDateFormatters.parseMonthYearOrNull(effectiveMonthLabel)
+            ?: SmsDateFormatter.financialCycleYearMonthOf(referenceTimeMillis, financialMonthStartDay)
+    val (monthStartInclusive, nextMonthStartExclusive) =
+        SmsDateFormatter.financialCycleEpochBounds(targetYearMonth, financialMonthStartDay)
+
+    var inMonthSpendPaise = 0L
+    var inMonthExpenseCount = 0
+    var inMonthIncomePaise = 0L
+    var inMonthIncomeCount = 0
+    var inMonthTransferPaise = 0L
+    for (txn in visibleImported) {
+        if (txn.occurredAtEpochMillis !in monthStartInclusive until nextMonthStartExclusive) continue
+        if (!txn.isInr) continue
+        when {
+            txn.countsTowardMonthlySpend -> {
+                inMonthSpendPaise += txn.amountPaise
+                inMonthExpenseCount += 1
+            }
+            txn.countsTowardMonthlyIncome -> {
+                inMonthIncomePaise += txn.amountPaise
+                inMonthIncomeCount += 1
+            }
+            txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
+                inMonthTransferPaise += txn.amountPaise
+            }
+        }
+    }
+    val nextNetSpendPaise = baseSummary.netSpendPaise + inMonthSpendPaise
+    val nextTotalIncomePaise = baseSummary.totalIncomePaise + inMonthIncomePaise
+    val sortedImported = ensureDescendingByTimestamp(visibleImported)
+    return baseSummary.copy(
+        monthLabel = effectiveMonthLabel,
+        netSpendPaise = nextNetSpendPaise,
+        settledExpenseCount = baseSummary.settledExpenseCount + inMonthExpenseCount,
+        excludedInternalTransferPaise = baseSummary.excludedInternalTransferPaise + inMonthTransferPaise,
+        accounts = mergedAccounts,
+        settledActivity = mergeDescendingByTimestamp(baseSummary.settledActivity, sortedImported),
+        allTransactions = mergeDescendingByTimestamp(baseSummary.allTransactions, sortedImported),
+        totalIncomePaise = nextTotalIncomePaise,
+        settledIncomeCount = baseSummary.settledIncomeCount + inMonthIncomeCount,
+        netCashflowPaise = nextTotalIncomePaise - nextNetSpendPaise,
+    )
 }
