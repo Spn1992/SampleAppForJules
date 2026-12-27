@@ -1073,49 +1073,53 @@ private fun AwayModeAudienceAndExclusionsSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PrivateSmsLabeledTextField(
-                value = exclusionDraft,
-                onValueChange = onExclusionDraftChange,
-                label = stringResource(R.string.settings_auto_reply_exclusions_input_label),
-                placeholder = stringResource(R.string.settings_auto_reply_exclusions_input_placeholder),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .testTag(AwayModeTestTags.EXCLUSION_INPUT),
-            )
-            IconButton(
-                onClick = onPickExclusionContactClick,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag(AwayModeTestTags.EXCLUSION_PICK_CONTACT_BUTTON),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.PersonAdd,
-                    contentDescription =
-                        stringResource(R.string.settings_auto_reply_exclusions_pick_contact_cd),
-                    tint = MaterialTheme.colorScheme.primary,
+        AdaptiveActionRow(
+            primaryAction = { inputModifier ->
+                PrivateSmsLabeledTextField(
+                    value = exclusionDraft,
+                    onValueChange = onExclusionDraftChange,
+                    label = stringResource(R.string.settings_auto_reply_exclusions_input_label),
+                    placeholder = stringResource(R.string.settings_auto_reply_exclusions_input_placeholder),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = inputModifier.testTag(AwayModeTestTags.EXCLUSION_INPUT),
                 )
-            }
-            Button(
-                onClick = onAddExclusion,
-                enabled = exclusionDraft.trim().isNotEmpty(),
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(stringResource(R.string.settings_auto_reply_exclusions_add_cta))
-            }
-        }
+            },
+            secondaryAction = { actionsModifier ->
+                FlowRow(
+                    modifier = actionsModifier,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onPickExclusionContactClick,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag(AwayModeTestTags.EXCLUSION_PICK_CONTACT_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PersonAdd,
+                            contentDescription =
+                                stringResource(R.string.settings_auto_reply_exclusions_pick_contact_cd),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Button(
+                        onClick = onAddExclusion,
+                        enabled = exclusionDraft.trim().isNotEmpty(),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON),
+                        shape = CircleShape,
+                    ) {
+                        Text(stringResource(R.string.settings_auto_reply_exclusions_add_cta))
+                    }
+                }
+            },
+        )
         if (exclusions.isEmpty()) {
             Text(
                 text = stringResource(R.string.settings_auto_reply_exclusions_empty),

@@ -7,14 +7,19 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -29,6 +34,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -1157,5 +1163,112 @@ class AwayModeDiscardAndDisclosureTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(AwayModeTestTags.CARD).assertDoesNotExist()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_REPLY).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h900dp-xxhdpi")
+    fun `exclusion input is inline at 411dp 100 percent and stacks full width without overlap at 320dp 200 percent`() {
+        var containerWidthDp by mutableStateOf(411.dp)
+        var activeFontScale by mutableStateOf(1.0f)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = activeFontScale)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(containerWidthDp).testTag("away_exclusions_container")) {
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                            SettingsAwayModeCard(
+                                settings =
+                                    AwayModeSettings(
+                                        isEnabled = true,
+                                        carrierCostAcknowledged = true,
+                                    ),
+                                activeSims = emptyList(),
+                                onToggleEnabled = {},
+                                onConfirmCarrierCostAndEnable = {},
+                                onSelectPreset = {},
+                                onSavePresetMessage = { _, _ -> },
+                                onSetExpiryDurationMinutes = {},
+                                onSelectAudienceScope = {},
+                                onAddDoNotReplyExclusion = {},
+                                onRemoveDoNotReplyExclusion = {},
+                                onSelectCooldownMinutes = {},
+                                onTogglePauseWhileRoaming = {},
+                                onToggleSimEnabled = { _, _ -> },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // At 411dp width and 100% font scale, input remains inline beside both buttons on one row
+        composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_INPUT).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_PICK_CONTACT_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON).assertIsDisplayed()
+
+        val inputWide = composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_INPUT).fetchSemanticsNode().boundsInRoot
+        val pickWide =
+            composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_PICK_CONTACT_BUTTON).fetchSemanticsNode().boundsInRoot
+        val addWide =
+            composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON).fetchSemanticsNode().boundsInRoot
+
+        assertTrue(
+            "Expected pick-contact button inline to the right of input at 411dp/1.0x (input=$inputWide, pick=$pickWide)",
+            pickWide.left >= inputWide.right - 1f && pickWide.top < inputWide.bottom && inputWide.top < pickWide.bottom,
+        )
+        assertTrue(
+            "Expected Add button inline to the right of pick-contact button at 411dp/1.0x (pick=$pickWide, add=$addWide)",
+            addWide.left >= pickWide.right - 1f && addWide.top < inputWide.bottom && inputWide.top < addWide.bottom,
+        )
+
+        // At 320dp width and 200% font scale, input spans full width and stacks above the buttons without overlap
+        containerWidthDp = 320.dp
+        activeFontScale = 2.0f
+        composeRule.waitForIdle()
+
+        val fullWidthRef =
+            composeRule
+                .onNodeWithTag(AwayModeTestTags.MESSAGE_INPUT)
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_INPUT).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_PICK_CONTACT_BUTTON).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON).performScrollTo().assertIsDisplayed()
+
+        val containerNarrow = composeRule.onNodeWithTag("away_exclusions_container").fetchSemanticsNode().boundsInRoot
+        val inputNarrow = composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_INPUT).fetchSemanticsNode().boundsInRoot
+        val pickNarrow =
+            composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_PICK_CONTACT_BUTTON).fetchSemanticsNode().boundsInRoot
+        val addNarrow =
+            composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON).fetchSemanticsNode().boundsInRoot
+
+        assertTrue(
+            "Expected exclusion input to span full inner width at 320dp/2.0x (input=$inputNarrow, ref=$fullWidthRef)",
+            inputNarrow.width >= fullWidthRef.width - 1f,
+        )
+        assertTrue(
+            "Expected pick-contact button stacked below input without overlap (input=$inputNarrow, pick=$pickNarrow)",
+            pickNarrow.top >= inputNarrow.bottom - 1f,
+        )
+        assertTrue(
+            "Expected Add button stacked below input without overlap (input=$inputNarrow, add=$addNarrow)",
+            addNarrow.top >= inputNarrow.bottom - 1f,
+        )
+        assertTrue(
+            "Expected pick-contact and Add buttons not to overlap each other (pick=$pickNarrow, add=$addNarrow)",
+            addNarrow.left >= pickNarrow.right - 1f || addNarrow.top >= pickNarrow.bottom - 1f,
+        )
+        assertTrue(
+            "Expected controls to remain within 320dp container (container=$containerNarrow, input=$inputNarrow, add=$addNarrow)",
+            inputNarrow.right <= containerNarrow.right + 1f && addNarrow.right <= containerNarrow.right + 1f,
+        )
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.EXCLUSION_PICK_CONTACT_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON).assertHeightIsAtLeast(48.dp)
     }
 }
