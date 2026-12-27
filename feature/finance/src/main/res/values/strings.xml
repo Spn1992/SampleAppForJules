@@ -197,6 +197,14 @@
     <string name="passbook_direction_all">All</string>
     <string name="passbook_direction_debit">Debits</string>
     <string name="passbook_direction_credit">Credits</string>
+    <string name="passbook_sort_newest_first">Newest first</string>
+    <string name="passbook_sort_oldest_first">Oldest first</string>
+    <string name="passbook_sort_amount_high_to_low">Amount: high to low</string>
+    <string name="passbook_sort_amount_low_to_high">Amount: low to high</string>
+    <string name="passbook_sort_merchant_a_to_z">Merchant: A to Z</string>
+    <string name="passbook_sort_chip_label">Sort: %1$s</string>
+    <string name="passbook_sort_chip_cd">Sort activity, current order: %1$s</string>
+    <string name="passbook_sort_multi_currency_note">Grouped by currency (INR first) while sorting by amount.</string>
     <string name="passbook_category_food_and_dining">Food &amp; Dining</string>
     <string name="passbook_category_bills_and_utilities">Bills &amp; Utilities</string>
     <string name="passbook_category_shopping">Shopping</string>
