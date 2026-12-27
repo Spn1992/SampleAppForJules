@@ -2213,26 +2213,14 @@ private fun ThreadGalleryEmptyState(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier =
-                if (onAction == null) {
-                    Modifier
-                        .semantics(mergeDescendants = true) {
-                            liveRegion = LiveRegionMode.Polite
-                        }.testTag(testTag)
-                } else {
-                    Modifier.testTag(testTag)
-                },
+            modifier = Modifier.testTag(testTag),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(
                 modifier =
-                    if (onAction != null) {
-                        Modifier.semantics(mergeDescendants = true) {
-                            liveRegion = LiveRegionMode.Polite
-                        }
-                    } else {
-                        Modifier
+                    Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
