@@ -43,7 +43,10 @@ data class PassbookLiquidPositionSummary(
     val includesManualCash: Boolean = false,
     val upcoming30dObligationsPaise: Long = 0L,
     val upcoming30dObligationCount: Int = 0,
-    val safeToSpend30dPaise: Long? = totalLiquidBalancePaise?.let { it - upcoming30dObligationsPaise },
+    val overdueBillsPaise: Long = 0L,
+    val overdueBillCount: Int = 0,
+    val safeToSpend30dPaise: Long? =
+        totalLiquidBalancePaise?.let { it - maxOf(upcoming30dObligationsPaise, overdueBillsPaise) },
 ) {
     val hasLiquidBalance: Boolean
         get() = reportingLiquidAccountCount > 0 && totalLiquidBalancePaise != null
@@ -91,33 +94,23 @@ internal fun computeLiquidPositionSummary(
     selectedAccountId: String? = null,
     upcoming30dObligationsPaise: Long = 0L,
     upcoming30dObligationCount: Int = 0,
+    overdueBillsPaise: Long = 0L,
+    overdueBillCount: Int = 0,
 ): PassbookLiquidPositionSummary {
     val visibleAccounts =
         accounts
             .filterNot { it.accountId in hiddenAccountIds }
-            .let { visible ->
-                if (selectedAccountId != null) {
-                    visible.filter { it.accountId == selectedAccountId }
-                } else {
-                    visible
-                }
-            }
+            .let { visible -> if (selectedAccountId != null) visible.filter { it.accountId == selectedAccountId } else visible }
     val liquidAccounts =
         visibleAccounts.filter { account ->
             val isLiquidKind =
                 account.accountKind == AccountKind.BANK_ACCOUNT || account.accountKind == AccountKind.WALLET
-            val isUnconfiguredCashWallet =
-                account.accountId == MANUAL_CASH_ACCOUNT_ID && account.reportedBalancePaise == null
-            isLiquidKind && !isUnconfiguredCashWallet
+            val isUnconfiguredCash = account.accountId == MANUAL_CASH_ACCOUNT_ID && account.reportedBalancePaise == null
+            isLiquidKind && !isUnconfiguredCash
         }
     val reportingLiquidAccounts = liquidAccounts.filter { it.reportedBalancePaise != null }
     val includesManualCash = reportingLiquidAccounts.any { it.accountId == MANUAL_CASH_ACCOUNT_ID }
-    val totalLiquidBalance =
-        if (reportingLiquidAccounts.isNotEmpty()) {
-            reportingLiquidAccounts.sumOf { it.reportedBalancePaise ?: 0L }
-        } else {
-            null
-        }
+    val totalLiquidBalance = reportingLiquidAccounts.takeIf { it.isNotEmpty() }?.sumOf { it.reportedBalancePaise ?: 0L }
     val oldestBalanceTimestamp =
         reportingLiquidAccounts
             .asSequence()
@@ -133,8 +126,10 @@ internal fun computeLiquidPositionSummary(
             .mapNotNull { cardBillDueByAccountId[it.accountId]?.totalDuePaise }
             .toList()
     val totalCardDues = cardDues.sum()
+    val effective30dObligationsPaise = maxOf(upcoming30dObligationsPaise, overdueBillsPaise)
+    val effective30dObligationCount = maxOf(upcoming30dObligationCount, overdueBillCount)
     val netPositionOrNull = totalLiquidBalance?.let { it - totalCardDues }
-    val safeToSpendOrNull = totalLiquidBalance?.let { it - upcoming30dObligationsPaise }
+    val safeToSpendOrNull = totalLiquidBalance?.let { it - effective30dObligationsPaise }
 
     return PassbookLiquidPositionSummary(
         totalLiquidBalancePaise = totalLiquidBalance,
@@ -145,8 +140,10 @@ internal fun computeLiquidPositionSummary(
         reportingCardDueCount = cardDues.size,
         oldestBalanceSmsTimestampMillis = oldestBalanceTimestamp,
         includesManualCash = includesManualCash,
-        upcoming30dObligationsPaise = upcoming30dObligationsPaise,
-        upcoming30dObligationCount = upcoming30dObligationCount,
+        upcoming30dObligationsPaise = effective30dObligationsPaise,
+        upcoming30dObligationCount = effective30dObligationCount,
+        overdueBillsPaise = overdueBillsPaise,
+        overdueBillCount = overdueBillCount,
         safeToSpend30dPaise = safeToSpendOrNull,
     )
 }
@@ -257,6 +254,7 @@ internal fun LiquidPositionSummaryCard(
                         SafeToSpend30dRow(
                             safeToSpendPaise = summary.safeToSpend30dPaise,
                             upcoming30dObligationsPaise = summary.upcoming30dObligationsPaise,
+                            overdueBillsPaise = summary.overdueBillsPaise,
                             hasShortfall = summary.hasSafeToSpendShortfall,
                             hideBalances = hideBalances,
                         )
@@ -278,22 +276,40 @@ internal fun LiquidPositionSummaryCard(
 private fun SafeToSpend30dRow(
     safeToSpendPaise: Long,
     upcoming30dObligationsPaise: Long,
+    overdueBillsPaise: Long,
     hasShortfall: Boolean,
     hideBalances: Boolean,
 ) {
     val safeDisplay = passbookMaskedAmountDisplay(safeToSpendPaise, hideBalances)
     val billsDisplay = passbookMaskedAmountDisplay(upcoming30dObligationsPaise, hideBalances)
+    val overdueDisplay = passbookMaskedAmountDisplay(overdueBillsPaise, hideBalances)
+    val upcomingOnlyPaise = (upcoming30dObligationsPaise - overdueBillsPaise).coerceAtLeast(0L)
     val billsSubtitle =
-        if (upcoming30dObligationsPaise > 0L || hideBalances) {
-            stringResource(R.string.passbook_liquid_position_safe_to_spend_after_bills, billsDisplay.visualText)
-        } else {
-            stringResource(R.string.passbook_liquid_position_safe_to_spend_no_bills)
-        }
+        formatSafeToSpendBillsSubtitle(
+            upcoming30dObligationsPaise = upcoming30dObligationsPaise,
+            overdueBillsPaise = overdueBillsPaise,
+            upcomingOnlyPaise = upcomingOnlyPaise,
+            hideBalances = hideBalances,
+            billsAmountText = billsDisplay.visualText,
+            overdueAmountText = overdueDisplay.visualText,
+        )
     val billsSpokenSubtitle =
-        if (upcoming30dObligationsPaise > 0L || hideBalances) {
-            stringResource(R.string.passbook_liquid_position_safe_to_spend_after_bills, billsDisplay.spokenText)
-        } else {
-            stringResource(R.string.passbook_liquid_position_safe_to_spend_no_bills)
+        formatSafeToSpendBillsSubtitle(
+            upcoming30dObligationsPaise = upcoming30dObligationsPaise,
+            overdueBillsPaise = overdueBillsPaise,
+            upcomingOnlyPaise = upcomingOnlyPaise,
+            hideBalances = hideBalances,
+            billsAmountText = billsDisplay.spokenText,
+            overdueAmountText = overdueDisplay.spokenText,
+        )
+    val shortfallText =
+        when {
+            overdueBillsPaise > 0L && upcomingOnlyPaise == 0L ->
+                stringResource(R.string.passbook_liquid_position_safe_to_spend_shortfall_overdue_only)
+            overdueBillsPaise > 0L ->
+                stringResource(R.string.passbook_liquid_position_safe_to_spend_shortfall_with_overdue)
+            else ->
+                stringResource(R.string.passbook_liquid_position_safe_to_spend_shortfall)
         }
     val valueColor =
         when {
@@ -357,7 +373,7 @@ private fun SafeToSpend30dRow(
             )
             if (!hideBalances && hasShortfall) {
                 Text(
-                    text = stringResource(R.string.passbook_liquid_position_safe_to_spend_shortfall),
+                    text = shortfallText,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.error,
@@ -367,6 +383,37 @@ private fun SafeToSpend30dRow(
         }
     }
 }
+
+@Suppress("LongParameterList")
+@Composable
+private fun formatSafeToSpendBillsSubtitle(
+    upcoming30dObligationsPaise: Long,
+    overdueBillsPaise: Long,
+    upcomingOnlyPaise: Long,
+    hideBalances: Boolean,
+    billsAmountText: String,
+    overdueAmountText: String,
+): String =
+    when {
+        overdueBillsPaise > 0L && upcomingOnlyPaise > 0L ->
+            stringResource(
+                R.string.passbook_liquid_position_safe_to_spend_after_bills_incl_overdue,
+                billsAmountText,
+                overdueAmountText,
+            )
+        overdueBillsPaise > 0L ->
+            stringResource(
+                R.string.passbook_liquid_position_safe_to_spend_after_overdue_only,
+                overdueAmountText,
+            )
+        upcoming30dObligationsPaise > 0L || hideBalances ->
+            stringResource(
+                R.string.passbook_liquid_position_safe_to_spend_after_bills,
+                billsAmountText,
+            )
+        else ->
+            stringResource(R.string.passbook_liquid_position_safe_to_spend_no_bills)
+    }
 
 @Composable
 private fun LiquidPositionMetricColumn(
