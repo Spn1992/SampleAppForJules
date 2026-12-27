@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,9 +20,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenu
 import com.mysmsapp.privatesms.core.designsystem.component.SendDelayCountdownBanner
 import com.mysmsapp.privatesms.core.designsystem.component.SendDelayCountdownBannerTestTags
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS as SHARED_DEFAULT_SMS_SEND_DELAY_TICK_MS
 import com.mysmsapp.privatesms.core.common.KEY_SMS_SEND_DELAY_SECONDS as SHARED_KEY_SMS_SEND_DELAY_SECONDS
 import com.mysmsapp.privatesms.core.common.MAX_SMS_SEND_DELAY_SECONDS as SHARED_MAX_SMS_SEND_DELAY_SECONDS
@@ -49,6 +54,45 @@ private val ComposeSendDelayBannerTestTags =
     )
 
 /**
+ * Frozen signature and character-transliteration settings captured from [ComposeUiState] at Send
+ * tap time so multi-recipient Mass SMS dispatches resolve each recipient's per-thread signature
+ * override consistently across immediate sends and send-delay exit flushes.
+ */
+internal data class PendingSmsSendSignatureContext(
+    val rawBody: String,
+    val isSignatureEnabled: Boolean,
+    val globalSignature: String,
+    val perSimSignatures: Map<Int, String>,
+    val isSignatureHiddenForSession: Boolean,
+    val simpleCharactersEnabled: Boolean,
+) {
+    fun toSmsBody(
+        conversationOverride: ConversationSignatureOverride,
+        subscriptionId: Int,
+    ): String {
+        val resolvedSignature =
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = isSignatureEnabled,
+                globalSignature = globalSignature,
+                perSimSignatures = perSimSignatures,
+                selectedSubscriptionId = subscriptionId,
+                conversationOverride = conversationOverride,
+                isSignatureHiddenForSession = isSignatureHiddenForSession,
+            )
+        val rawBodyWithSignature =
+            SmsSignatureResolver.applySignatureToBody(
+                body = rawBody,
+                activeSignature = resolvedSignature,
+            )
+        return if (simpleCharactersEnabled) {
+            composeUiStateTransliterator(rawBodyWithSignature)
+        } else {
+            rawBodyWithSignature
+        }
+    }
+}
+
+/**
  * Frozen plain-SMS payload captured when a cancelable send-delay countdown begins so that
  * the transmitted message always matches what the user reviewed before tapping Send.
  */
@@ -56,7 +100,56 @@ internal data class PendingSmsSendSnapshot(
     val recipients: List<String>,
     val body: String,
     val subId: Int,
+    val signatureContext: PendingSmsSendSignatureContext? = null,
 )
+
+/**
+ * Merges grouped per-body Mass SMS dispatch outcomes into a single [OutboundSmsResult]. If any
+ * grouped batch fails, aggregates all [OutboundSmsResult.Failed.failedUris] and returns
+ * [OutboundSmsResult.Failed] so callers preserve the persisted draft.
+ */
+internal fun mergeOutboundSmsResults(
+    results: List<OutboundSmsResult>,
+    fallbackSubId: Int,
+): OutboundSmsResult {
+    if (results.size == 1) return results.single()
+    val sentUris = ArrayList<Uri>()
+    val failedUris = ArrayList<Uri>()
+    var resolvedSubId = fallbackSubId
+    var hasFailure = false
+    var failureReason: String? = null
+    var failureDetails: SmsSendFailureDetails? = null
+    for (result in results) {
+        when (result) {
+            is OutboundSmsResult.Sent -> {
+                sentUris += result.messageUris
+                resolvedSubId = result.resolvedSubId
+            }
+            is OutboundSmsResult.Failed -> {
+                hasFailure = true
+                failedUris += result.failedUris
+                if (failureReason == null) {
+                    failureReason = result.reason
+                }
+                if (result.failureDetails != null) {
+                    failureDetails = result.failureDetails
+                }
+            }
+        }
+    }
+    return if (hasFailure) {
+        OutboundSmsResult.Failed(
+            failedUris = failedUris,
+            reason = failureReason ?: "One or more messages failed to send",
+            failureDetails = failureDetails,
+        )
+    } else {
+        OutboundSmsResult.Sent(
+            messageUris = sentUris,
+            resolvedSubId = resolvedSubId,
+        )
+    }
+}
 
 /**
  * Parses persisted `sms_send_delay_seconds` values stored by Settings (`0` / `3` / `5` / `30` or
