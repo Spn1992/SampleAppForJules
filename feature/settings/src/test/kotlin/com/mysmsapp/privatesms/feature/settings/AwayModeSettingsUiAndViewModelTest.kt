@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -14,11 +15,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +29,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -34,6 +38,8 @@ import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
@@ -395,6 +401,7 @@ class AwayModeSettingsUiAndViewModelTest {
         awayModePreferencesStore: AwayModePreferencesStore,
         awayModeStatusNotifier: AwayModeStatusNotifier,
         activeSimProvider: ActiveSimProvider,
+        contactsResolver: ContactsResolver? = null,
     ): SettingsViewModel {
         val fakeSmsRoleController =
             object : SmsRoleController {
@@ -451,6 +458,7 @@ class AwayModeSettingsUiAndViewModelTest {
             activeSimProvider = activeSimProvider,
             awayModePreferencesStore = awayModePreferencesStore,
             awayModeStatusNotifier = awayModeStatusNotifier,
+            contactsResolver = contactsResolver,
             ioDispatcher = testDispatcher,
         )
     }
@@ -493,6 +501,229 @@ class AwayModeSettingsUiAndViewModelTest {
         override suspend fun deleteByKey(key: String) {
             state.value = state.value - key
         }
+    }
+
+    private class FakeContactsResolver(
+        var granted: Boolean = true,
+        private val uriResults: MutableMap<Uri, List<ContactSummary>> = mutableMapOf(),
+    ) : ContactsResolver {
+        override fun hasReadContactsPermission(): Boolean = granted
+
+        override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+        override fun searchContacts(
+            query: String,
+            limit: Int,
+        ): List<ContactSummary> = emptyList()
+
+        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> =
+            if (granted) uriResults[contactUri].orEmpty() else emptyList()
+    }
+
+    @Test
+    fun `away mode contact picker resolves single, multi-number, empty, null, unavailable, and permission fallback`() =
+        runTest(testDispatcher) {
+            val singleUri = Uri.parse("content://contacts/away-1")
+            val multiUri = Uri.parse("content://contacts/away-2")
+            val emptyUri = Uri.parse("content://contacts/away-3")
+            val resolver =
+                FakeContactsResolver(
+                    granted = true,
+                    uriResults =
+                        mutableMapOf(
+                            singleUri to
+                                listOf(
+                                    ContactSummary(
+                                        displayName = "Ananya",
+                                        phoneNumber = "+919876500001",
+                                        phoneTypeLabel = "Mobile",
+                                    ),
+                                ),
+                            multiUri to
+                                listOf(
+                                    ContactSummary(
+                                        displayName = "Rohan",
+                                        phoneNumber = "+919876500002",
+                                        phoneTypeLabel = "Mobile",
+                                    ),
+                                    ContactSummary(
+                                        displayName = "Rohan",
+                                        phoneNumber = "+919876500003",
+                                        phoneTypeLabel = "Work",
+                                    ),
+                                ),
+                            emptyUri to emptyList(),
+                        ),
+                )
+            val awayStore =
+                AwayModePreferencesStore(
+                    appMetadataDao = InMemoryAppMetadataDao(),
+                    isUserUnlocked = { true },
+                )
+            val emptySimProvider =
+                object : ActiveSimProvider {
+                    override fun hasReadPhoneStatePermission(): Boolean = false
+
+                    override fun getDefaultSmsSubscriptionId(): Int = -1
+
+                    override fun getActiveSims(): List<ActiveSimSlot> = emptyList()
+                }
+            val viewModel =
+                createSettingsViewModel(
+                    awayModePreferencesStore = awayStore,
+                    awayModeStatusNotifier = RecordingStatusNotifier(),
+                    activeSimProvider = emptySimProvider,
+                    contactsResolver = resolver,
+                )
+            advanceUntilIdle()
+
+            // Single-number contact emits picked exclusion event
+            viewModel.onPickedAwayModeExclusionContactUri(singleUri)
+            advanceUntilIdle()
+            val singleEvent = viewModel.uiState.value.awayModePickedExclusionEvent
+            assertNotNull(singleEvent)
+            assertEquals("+919876500001", singleEvent!!.phoneNumber)
+            viewModel.onAwayModePickedExclusionEventConsumed(singleEvent.id)
+            assertNull(viewModel.uiState.value.awayModePickedExclusionEvent)
+
+            // Null cancellation leaves state untouched
+            viewModel.onPickedAwayModeExclusionContactUri(null)
+            advanceUntilIdle()
+            assertNull(viewModel.uiState.value.awayModePickedExclusionEvent)
+            assertTrue(
+                viewModel.uiState.value.awayModeMultiNumberChoices
+                    .isEmpty(),
+            )
+
+            // Multi-number contact populates dialog choices and selection emits picked exclusion event
+            viewModel.onPickedAwayModeExclusionContactUri(multiUri)
+            advanceUntilIdle()
+            assertEquals(2, viewModel.uiState.value.awayModeMultiNumberChoices.size)
+            viewModel.onSelectAwayModeMultiNumberContact(viewModel.uiState.value.awayModeMultiNumberChoices[1])
+            assertTrue(
+                viewModel.uiState.value.awayModeMultiNumberChoices
+                    .isEmpty(),
+            )
+            assertEquals(
+                "+919876500003",
+                viewModel.uiState.value.awayModePickedExclusionEvent
+                    ?.phoneNumber,
+            )
+
+            // Empty-number contact surfaces polite error snackbar
+            viewModel.onPickedAwayModeExclusionContactUri(emptyUri)
+            advanceUntilIdle()
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            assertEquals(
+                context.getString(R.string.settings_auto_reply_contact_no_phone_number),
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
+
+            // Unavailable contacts app surfaces polite error snackbar
+            viewModel.onAwayModeContactPickerUnavailable()
+            assertEquals(
+                context.getString(R.string.settings_auto_reply_contact_picker_unavailable),
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
+
+            // Missing READ_CONTACTS falls back to permission request and auto-resolves on grant
+            resolver.granted = false
+            viewModel.onPickedAwayModeExclusionContactUri(singleUri)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.hasRequestedContactsPermission)
+            resolver.granted = true
+            viewModel.onContactsPermissionResult(granted = true)
+            advanceUntilIdle()
+            assertEquals(
+                "+919876500001",
+                viewModel.uiState.value.awayModePickedExclusionEvent
+                    ?.phoneNumber,
+            )
+        }
+
+    @Test
+    fun `away mode exclusion contact picker button has 48dp target, populates draft, and shows multi-number dialog`() {
+        var awayState by mutableStateOf(
+            AwayModeSettings(
+                isEnabled = true,
+                carrierCostAcknowledged = true,
+            ),
+        )
+        var pickedEvent by mutableStateOf<AwayModePickedExclusionEvent?>(null)
+        var multiChoices by mutableStateOf<List<ContactSummary>>(emptyList())
+        var pickClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsScreen(
+                    uiState =
+                        SettingsUiState(
+                            installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+                            isSmsRoleHeld = true,
+                            isNotificationsGranted = true,
+                            awayModeSettings = awayState,
+                            awayModeMultiNumberChoices = multiChoices,
+                            awayModePickedExclusionEvent = pickedEvent,
+                        ),
+                    onBackClick = {},
+                    onRestoreDefaultSmsClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onAddAwayModeDoNotReplyExclusion = { number ->
+                        awayState = awayState.copy(doNotReplyExclusions = awayState.doNotReplyExclusions + number)
+                    },
+                    onPickAwayModeExclusionContactClick = { pickClicks += 1 },
+                    onSelectAwayModeMultiNumberContact = { contact ->
+                        multiChoices = emptyList()
+                        pickedEvent = AwayModePickedExclusionEvent(id = 1L, phoneNumber = contact.phoneNumber)
+                    },
+                    onDismissAwayModeMultiNumberContactDialog = { multiChoices = emptyList() },
+                    onAwayModePickedExclusionEventConsumed = { id ->
+                        if (pickedEvent?.id == id) pickedEvent = null
+                    },
+                )
+            }
+        }
+
+        // Open Messaging -> Auto-Reply
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_REPLY).performClick()
+        composeRule.waitForIdle()
+
+        // Verify 48dp contact picker trailing button
+        composeRule
+            .scrollToSettingsTag(AwayModeTestTags.EXCLUSION_PICK_CONTACT_BUTTON)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, pickClicks)
+
+        // Open MultiNumberContactPickerDialog and select the second option
+        multiChoices =
+            listOf(
+                ContactSummary(displayName = "Meera", phoneNumber = "+919800099991", phoneTypeLabel = "Mobile"),
+                ContactSummary(displayName = "Meera", phoneNumber = "+919800099992", phoneTypeLabel = "Work"),
+            )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.MULTI_NUMBER_PICKER_DIALOG).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("${AwayModeTestTags.MULTI_NUMBER_PICKER_OPTION_PREFIX}_1")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Exclusion draft is populated for review and Add commits it
+        composeRule
+            .scrollToSettingsTag(AwayModeTestTags.EXCLUSION_INPUT)
+            .assertTextContains("+919800099992")
+        composeRule.scrollToSettingsTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("+919800099992"), awayState.doNotReplyExclusions)
     }
 }
 

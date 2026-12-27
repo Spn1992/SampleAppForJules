@@ -173,6 +173,7 @@ internal fun BlockRulesEmptyStateWithAllowlist(
     onTrustedSenderInputChanged: (String) -> Unit,
     onAddTrustedSender: () -> Unit,
     onRemoveTrustedSender: (String) -> Unit,
+    onPickTrustedSenderContactClick: () -> Unit = {},
     onToggleSystemBlocklistSync: (Boolean) -> Unit = {},
     onSyncSystemBlocklistNow: () -> Unit = {},
     actions: @Composable ColumnScope.() -> Unit,
@@ -194,6 +195,7 @@ internal fun BlockRulesEmptyStateWithAllowlist(
         onInputChanged = onTrustedSenderInputChanged,
         onAddClick = onAddTrustedSender,
         onRemoveClick = onRemoveTrustedSender,
+        onPickContactClick = onPickTrustedSenderContactClick,
     )
     SystemBlocklistSyncCard(
         isSyncEnabled = state.isSystemBlocklistSyncEnabled,

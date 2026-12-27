@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.net.Uri
 import android.telephony.SubscriptionManager
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
@@ -7,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistReadResult
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistUnavailableReason
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
@@ -78,6 +80,11 @@ data class PendingSenderBlockUndo(
 enum class BlockingTab {
     QUARANTINED,
     BLOCK_RULES,
+}
+
+enum class BlockingContactPickTarget {
+    SENDER_RULE,
+    TRUSTED_SENDER,
 }
 
 sealed interface BlockingContentState {
@@ -291,6 +298,8 @@ data class BlockingUiState(
     val isSystemBlocklistAvailable: Boolean = false,
     val systemBlocklistUnavailableReason: SystemBlocklistUnavailableReason? = null,
     val isSystemBlocklistSyncing: Boolean = false,
+    val multiNumberContactChoices: List<ContactSummary> = emptyList(),
+    val pendingContactsPermissionForContactPick: Boolean = false,
 ) {
     val activeSenderBlockUndo: PendingSenderBlockUndo?
         get() =
@@ -391,6 +400,8 @@ class BlockingViewModel(
     private var allRules: List<BlockRuleItem> = emptyList()
     private var allQuarantinedMessages: List<QuarantinedMessageItem> = emptyList()
     private var pendingUnknownSenderQuarantineMode: UnknownSenderQuarantineMode? = null
+    private var pendingContactPickTarget: BlockingContactPickTarget? = null
+    private var pendingContactUriAfterPermission: Pair<Uri, BlockingContactPickTarget>? = null
 
     init {
         val systemUnavailableReason = repository.systemBlocklistUnavailableReason()
@@ -930,9 +941,14 @@ class BlockingViewModel(
         if (granted) {
             val pendingMode = pendingUnknownSenderQuarantineMode
             pendingUnknownSenderQuarantineMode = null
+            val pendingPick = pendingContactUriAfterPermission
+            pendingContactUriAfterPermission = null
             clearContactsWarningBannerAndMarkGranted()
             if (pendingMode != null && pendingMode.isEnabled) {
                 persistUnknownSenderQuarantine(mode = pendingMode, hasContacts = true)
+            }
+            if (pendingPick != null) {
+                onPickedContactUri(pendingPick.first, pendingPick.second)
             }
         } else {
             _uiState.update { it.copy(isContactsPermissionGranted = false) }
@@ -947,26 +963,163 @@ class BlockingViewModel(
         if (effectiveGranted) {
             val pendingMode = pendingUnknownSenderQuarantineMode
             pendingUnknownSenderQuarantineMode = null
+            val pendingPick = pendingContactUriAfterPermission
+            pendingContactUriAfterPermission = null
             repository.notifyContactsPermissionChanged()
             clearContactsWarningBannerAndMarkGranted()
             if (pendingMode != null && pendingMode.isEnabled) {
                 persistUnknownSenderQuarantine(mode = pendingMode, hasContacts = true)
             }
+            if (pendingPick != null) {
+                onPickedContactUri(pendingPick.first, pendingPick.second)
+            }
         } else {
             pendingUnknownSenderQuarantineMode = null
+            val hadPendingContactPick = pendingContactUriAfterPermission != null
+            pendingContactUriAfterPermission = null
             _uiState.update {
                 it.copy(
                     isContactsPermissionGranted = false,
                     isContactsPermissionPermanentlyDenied = permanentlyDenied,
+                    pendingContactsPermissionForContactPick = false,
                     statusBannerMessage =
-                        "Contacts permission is required before unknown senders can be quarantined.",
+                        if (hadPendingContactPick) {
+                            "Selected contact has no phone number."
+                        } else {
+                            "Contacts permission is required before unknown senders can be quarantined."
+                        },
                     statusBannerRes =
                         BlockingTextResource.Plain(
-                            R.string.blocking_status_quarantine_unknown_contacts_needed,
+                            if (hadPendingContactPick) {
+                                R.string.blocking_contact_no_phone_number
+                            } else {
+                                R.string.blocking_status_quarantine_unknown_contacts_needed
+                            },
                         ),
                     statusBannerIsError = true,
                 )
             }
+        }
+    }
+
+    fun onPickedContactUri(
+        contactUri: Uri?,
+        target: BlockingContactPickTarget,
+    ) {
+        if (contactUri == null) return
+        viewModelScope.launch {
+            val matches =
+                withContext(ioDispatcher) {
+                    repository.resolveContactFromPickedUri(contactUri)
+                }
+            when {
+                matches.isEmpty() -> handleEmptyContactPickResult(contactUri, target)
+
+                matches.size == 1 -> {
+                    pendingContactPickTarget = null
+                    pendingContactUriAfterPermission = null
+                    _uiState.update { it.copy(multiNumberContactChoices = emptyList()) }
+                    applyPickedContactNumber(matches.first().phoneNumber, target)
+                }
+
+                else -> {
+                    pendingContactPickTarget = target
+                    pendingContactUriAfterPermission = null
+                    _uiState.update { it.copy(multiNumberContactChoices = matches) }
+                }
+            }
+        }
+    }
+
+    fun onSelectMultiNumberContact(contact: ContactSummary) {
+        val target = pendingContactPickTarget ?: return
+        pendingContactPickTarget = null
+        _uiState.update { it.copy(multiNumberContactChoices = emptyList()) }
+        applyPickedContactNumber(contact.phoneNumber, target)
+    }
+
+    fun onDismissMultiNumberContactDialog() {
+        pendingContactPickTarget = null
+        _uiState.update { it.copy(multiNumberContactChoices = emptyList()) }
+    }
+
+    fun onContactPickerUnavailable(target: BlockingContactPickTarget) {
+        publishContactPickError(
+            target = target,
+            fallbackMessage = "No contacts app found on this device.",
+            resId = R.string.blocking_contact_picker_unavailable,
+        )
+    }
+
+    fun onContactsPermissionForContactPickConsumed() {
+        _uiState.update { it.copy(pendingContactsPermissionForContactPick = false) }
+    }
+
+    private fun handleEmptyContactPickResult(
+        contactUri: Uri,
+        target: BlockingContactPickTarget,
+    ) {
+        if (!repository.hasContactsPermission()) {
+            pendingContactUriAfterPermission = contactUri to target
+            _uiState.update {
+                it.copy(
+                    isContactsPermissionGranted = false,
+                    pendingContactsPermissionForContactPick = true,
+                )
+            }
+            return
+        }
+        publishContactPickError(
+            target = target,
+            fallbackMessage = "Selected contact has no phone number.",
+            resId = R.string.blocking_contact_no_phone_number,
+        )
+    }
+
+    private fun applyPickedContactNumber(
+        phoneNumber: String,
+        target: BlockingContactPickTarget,
+    ) {
+        when (target) {
+            BlockingContactPickTarget.SENDER_RULE -> onDraftPatternChanged(phoneNumber)
+            BlockingContactPickTarget.TRUSTED_SENDER -> updateTrustedSenderInput(phoneNumber)
+        }
+    }
+
+    private fun publishContactPickError(
+        target: BlockingContactPickTarget,
+        fallbackMessage: String,
+        @StringRes resId: Int,
+    ) {
+        val textRes = BlockingTextResource.Plain(resId)
+        _uiState.update { current ->
+            val updatedOverlay =
+                if (target == BlockingContactPickTarget.SENDER_RULE && current.activeOverlay is BlockingOverlayState.AddRule) {
+                    current.activeOverlay.copy(
+                        draftError = fallbackMessage,
+                        draftErrorRes = textRes,
+                    )
+                } else {
+                    current.activeOverlay
+                }
+            current.copy(
+                activeOverlay = updatedOverlay,
+                trustedSenderInputError =
+                    if (target == BlockingContactPickTarget.TRUSTED_SENDER) {
+                        fallbackMessage
+                    } else {
+                        current.trustedSenderInputError
+                    },
+                trustedSenderInputErrorRes =
+                    if (target == BlockingContactPickTarget.TRUSTED_SENDER) {
+                        textRes
+                    } else {
+                        current.trustedSenderInputErrorRes
+                    },
+                statusBannerMessage = fallbackMessage,
+                statusBannerRes = textRes,
+                statusBannerIsError = true,
+            )
         }
     }
 
@@ -2214,9 +2367,17 @@ class BlockingViewModel(
         previewJob?.cancel()
         previewJob = null
         invalidateDraftPreviewSnapshot()
+        val clearMultiNumber = pendingContactPickTarget == BlockingContactPickTarget.SENDER_RULE
+        if (clearMultiNumber) {
+            pendingContactPickTarget = null
+        }
         _uiState.update { current ->
             if (current.activeOverlay is BlockingOverlayState.AddRule) {
-                current.copy(activeOverlay = BlockingOverlayState.None)
+                current.copy(
+                    activeOverlay = BlockingOverlayState.None,
+                    multiNumberContactChoices =
+                        if (clearMultiNumber) emptyList() else current.multiNumberContactChoices,
+                )
             } else {
                 current
             }

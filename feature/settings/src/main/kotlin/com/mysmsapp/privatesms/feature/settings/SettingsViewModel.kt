@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
@@ -54,6 +55,7 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -99,6 +101,11 @@ data class SettingsSnackbarEvent(
     val message: String,
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
+)
+
+data class AwayModePickedExclusionEvent(
+    val id: Long,
+    val phoneNumber: String,
 )
 
 data class SettingsUiState(
@@ -177,6 +184,8 @@ data class SettingsUiState(
     val inboxSortMode: InboxSortMode = InboxSortMode.DEFAULT,
     val awayModeSettings: AwayModeSettings = AwayModeSettings(),
     val awayModeReplyLog: List<AwayModeReplyLogEntry> = emptyList(),
+    val awayModeMultiNumberChoices: List<ContactSummary> = emptyList(),
+    val awayModePickedExclusionEvent: AwayModePickedExclusionEvent? = null,
 ) {
     val systemHealthChecklist: SystemHealthChecklistState
         get() =
@@ -542,6 +551,10 @@ class SettingsViewModel private constructor(
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     private val nextSnackbarEventId = AtomicLong(1L)
+    private val nextAwayModePickedExclusionEventId = AtomicLong(1L)
+
+    @Volatile
+    private var pendingAwayModeContactUriAfterPermission: Uri? = null
 
     @Volatile
     private var lastFailedQuickReplyMutation: (() -> Unit)? = null
@@ -1181,6 +1194,11 @@ class SettingsViewModel private constructor(
             refreshContactTitlesAfterGrant()
         } else if (effectiveGranted) {
             contactsResolver?.clearCache()
+        }
+        val pendingUri = pendingAwayModeContactUriAfterPermission
+        pendingAwayModeContactUriAfterPermission = null
+        if (effectiveGranted && pendingUri != null) {
+            onPickedAwayModeExclusionContactUri(pendingUri)
         }
     }
 
@@ -3631,6 +3649,93 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch(ioDispatcher) {
             awayModePreferencesStore?.removeDoNotReplyExclusion(entry)
+        }
+    }
+
+    fun onPickedAwayModeExclusionContactUri(contactUri: Uri?) {
+        if (contactUri == null) return
+        viewModelScope.launch {
+            val resolver = contactsResolver
+            val matches =
+                withContext(ioDispatcher) {
+                    resolver?.resolveContactFromPickedUri(contactUri).orEmpty()
+                }
+            when {
+                matches.isEmpty() -> {
+                    if (resolver != null && !resolver.hasReadContactsPermission()) {
+                        pendingAwayModeContactUriAfterPermission = contactUri
+                        onRequestContactsPermissionClicked()
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                awayModeMultiNumberChoices = emptyList(),
+                                snackbarEvent =
+                                    newSnackbarEvent(
+                                        context.getString(R.string.settings_auto_reply_contact_no_phone_number),
+                                    ),
+                            )
+                        }
+                    }
+                }
+
+                matches.size == 1 -> {
+                    pendingAwayModeContactUriAfterPermission = null
+                    val chosen = matches.first()
+                    _uiState.update {
+                        it.copy(
+                            awayModeMultiNumberChoices = emptyList(),
+                            awayModePickedExclusionEvent =
+                                AwayModePickedExclusionEvent(
+                                    id = nextAwayModePickedExclusionEventId.getAndIncrement(),
+                                    phoneNumber = chosen.phoneNumber,
+                                ),
+                        )
+                    }
+                }
+
+                else -> {
+                    pendingAwayModeContactUriAfterPermission = null
+                    _uiState.update { it.copy(awayModeMultiNumberChoices = matches) }
+                }
+            }
+        }
+    }
+
+    fun onSelectAwayModeMultiNumberContact(contact: ContactSummary) {
+        _uiState.update {
+            it.copy(
+                awayModeMultiNumberChoices = emptyList(),
+                awayModePickedExclusionEvent =
+                    AwayModePickedExclusionEvent(
+                        id = nextAwayModePickedExclusionEventId.getAndIncrement(),
+                        phoneNumber = contact.phoneNumber,
+                    ),
+            )
+        }
+    }
+
+    fun onDismissAwayModeMultiNumberContactDialog() {
+        _uiState.update { it.copy(awayModeMultiNumberChoices = emptyList()) }
+    }
+
+    fun onAwayModePickedExclusionEventConsumed(eventId: Long) {
+        _uiState.update { current ->
+            if (current.awayModePickedExclusionEvent?.id == eventId) {
+                current.copy(awayModePickedExclusionEvent = null)
+            } else {
+                current
+            }
+        }
+    }
+
+    fun onAwayModeContactPickerUnavailable() {
+        _uiState.update {
+            it.copy(
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_auto_reply_contact_picker_unavailable),
+                    ),
+            )
         }
     }
 

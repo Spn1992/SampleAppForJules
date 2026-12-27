@@ -3,9 +3,11 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -89,6 +91,7 @@ import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.MultiNumberContactPickerDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
@@ -118,6 +121,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.rememberBiometricAvailability
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeScheduleRule
@@ -533,6 +537,20 @@ fun SettingsRoute(
             viewModel.onContactsPermissionResult(granted)
         }
 
+    val pickAwayModeExclusionContactLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickContact(),
+        ) { contactUri: Uri? ->
+            viewModel.onPickedAwayModeExclusionContactUri(contactUri)
+        }
+    val launchAwayModeExclusionContactPicker: () -> Unit = {
+        try {
+            pickAwayModeExclusionContactLauncher.launch(null)
+        } catch (_: ActivityNotFoundException) {
+            viewModel.onAwayModeContactPickerUnavailable()
+        }
+    }
+
     LaunchedEffect(viewModel, context) {
         val resolvedVersionLabel = withContext(Dispatchers.IO) { resolveAppVersionLabel(context) }
         viewModel.onAppVersionResolved(resolvedVersionLabel)
@@ -794,6 +812,10 @@ fun SettingsRoute(
                 viewModel::onConfirmAwayModeCarrierCostAndEnableScheduleRule,
             onDeleteAwayModeScheduleRule = viewModel::onDeleteAwayModeScheduleRule,
             onClearAwayModeReplyLog = viewModel::onClearAwayModeReplyLog,
+            onPickAwayModeExclusionContactClick = launchAwayModeExclusionContactPicker,
+            onSelectAwayModeMultiNumberContact = viewModel::onSelectAwayModeMultiNumberContact,
+            onDismissAwayModeMultiNumberContactDialog = viewModel::onDismissAwayModeMultiNumberContactDialog,
+            onAwayModePickedExclusionEventConsumed = viewModel::onAwayModePickedExclusionEventConsumed,
             onSnackbarEventConsumed = viewModel::onSnackbarEventConsumed,
         )
 
@@ -977,6 +999,10 @@ fun SettingsScreen(
     onConfirmAwayModeCarrierCostAndEnableScheduleRule: (ruleId: String) -> Unit = {},
     onDeleteAwayModeScheduleRule: (ruleId: String) -> Unit = {},
     onClearAwayModeReplyLog: () -> Unit = {},
+    onPickAwayModeExclusionContactClick: () -> Unit = {},
+    onSelectAwayModeMultiNumberContact: (ContactSummary) -> Unit = {},
+    onDismissAwayModeMultiNumberContactDialog: () -> Unit = {},
+    onAwayModePickedExclusionEventConsumed: (Long) -> Unit = {},
     onSnackbarEventConsumed: (Long) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1662,6 +1688,9 @@ fun SettingsScreen(
                             onDeleteScheduleRule = onDeleteAwayModeScheduleRule,
                             onClearReplyLog = onClearAwayModeReplyLog,
                             onUnsavedChangesChanged = { hasUnsavedAwayModeChanges = it },
+                            pickedExclusionEvent = uiState.awayModePickedExclusionEvent,
+                            onPickExclusionContactClick = onPickAwayModeExclusionContactClick,
+                            onPickedExclusionEventConsumed = onAwayModePickedExclusionEventConsumed,
                         )
                     }
                 }
@@ -1813,6 +1842,21 @@ fun SettingsScreen(
             dialogTestTag = AwayModeTestTags.BACK_DISCARD_DIALOG,
             confirmTestTag = AwayModeTestTags.BACK_DISCARD_CONFIRM_BUTTON,
             dismissTestTag = AwayModeTestTags.BACK_DISCARD_KEEP_BUTTON,
+        )
+    }
+
+    if (uiState.awayModeMultiNumberChoices.isNotEmpty()) {
+        MultiNumberContactPickerDialog(
+            items = uiState.awayModeMultiNumberChoices,
+            contactDisplayName = uiState.awayModeMultiNumberChoices.first().displayName,
+            fallbackTitle = stringResource(R.string.settings_auto_reply_choose_phone_number_title),
+            cancelLabel = stringResource(R.string.settings_dialog_cancel),
+            primaryText = { it.phoneNumber },
+            secondaryText = { it.phoneTypeLabel },
+            onSelect = onSelectAwayModeMultiNumberContact,
+            onDismiss = onDismissAwayModeMultiNumberContactDialog,
+            dialogTestTag = AwayModeTestTags.MULTI_NUMBER_PICKER_DIALOG,
+            optionTestTagPrefix = AwayModeTestTags.MULTI_NUMBER_PICKER_OPTION_PREFIX,
         )
     }
 }
