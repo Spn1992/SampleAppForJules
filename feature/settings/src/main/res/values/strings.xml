@@ -1086,9 +1086,23 @@
     <string name="settings_auto_reply_subtitle">Send automatic offline SMS replies when driving, in a meeting, or on vacation.</string>
     <string name="settings_subscreen_auto_reply_summary_off">Off · Driving, Meeting &amp; Vacation presets</string>
     <string name="settings_subscreen_auto_reply_summary_on_format">Active · %1$s</string>
-    <string name="settings_auto_reply_enable_title">Away Mode auto-reply</string>
-    <string name="settings_auto_reply_enable_subtitle">Automatically sends one SMS reply per cooldown window to eligible incoming texts.</string>
-    <string name="settings_auto_reply_enable_switch_cd">Toggle Away Mode auto-reply</string>
+    <string name="settings_subscreen_auto_reply_summary_scheduled_format">Active (scheduled) · %1$s</string>
+    <string name="settings_subscreen_auto_reply_summary_paused_format">Schedule paused · Until %1$s</string>
+    <plurals name="settings_subscreen_auto_reply_summary_armed_count">
+        <item quantity="one">%1$d schedule armed</item>
+        <item quantity="other">%1$d schedules armed</item>
+    </plurals>
+    <string name="settings_auto_reply_enable_title">Manual Away Mode</string>
+    <string name="settings_auto_reply_enable_subtitle">Turn on immediate auto-replies now. Runs independently of recurring schedules and takes precedence while on.</string>
+    <string name="settings_auto_reply_enable_switch_cd">Toggle immediate manual Away Mode auto-reply</string>
+    <string name="settings_auto_reply_schedule_banner_active_title">Recurring schedule active</string>
+    <string name="settings_auto_reply_schedule_banner_active_body_format">%1$s is sending automatic replies until %2$s.</string>
+    <string name="settings_auto_reply_schedule_banner_active_cd_format">Recurring schedule active. %1$s is sending automatic replies until %2$s.</string>
+    <string name="settings_auto_reply_schedule_banner_paused_title">Recurring schedule paused</string>
+    <string name="settings_auto_reply_schedule_banner_paused_body_format">%1$s is paused and will resume at %2$s.</string>
+    <string name="settings_auto_reply_schedule_banner_paused_generic_body_format">Recurring schedules are paused until %1$s.</string>
+    <string name="settings_auto_reply_schedule_banner_paused_cd_format">Recurring schedule paused. %1$s is paused and will resume at %2$s.</string>
+    <string name="settings_auto_reply_schedule_banner_paused_generic_cd_format">Recurring schedule paused. Recurring schedules are paused until %1$s.</string>
     <string name="settings_auto_reply_cost_notice">Carrier SMS rates may apply for each automatic reply sent from your SIM.</string>
     <string name="settings_auto_reply_cost_dialog_title">Confirm carrier SMS rates</string>
     <string name="settings_auto_reply_cost_dialog_body">Away Mode sends real SMS messages through your mobile carrier to eligible incoming texts. Standard carrier SMS rates or plan limits may apply. Replies never go to short codes, OTPs, bank headers, blocked or quarantined senders, self numbers, or group MMS.</string>

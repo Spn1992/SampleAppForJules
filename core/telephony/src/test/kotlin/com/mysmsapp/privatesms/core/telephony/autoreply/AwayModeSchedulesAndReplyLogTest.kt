@@ -569,6 +569,91 @@ class AwayModeSchedulesAndReplyLogTest {
             assertEquals(listOf(mondayAt0945), expirationScheduler.scheduledExpiries)
         }
 
+    @Test
+    fun `resolveStatus distinguishes manual active, scheduled active, schedule paused, schedules armed, and off`() {
+        val utc = ZoneId.of("UTC")
+        val mondayAt0830 = ZonedDateTime.of(2026, 5, 18, 8, 30, 0, 0, utc).toInstant().toEpochMilli()
+        val mondayAt0945 = ZonedDateTime.of(2026, 5, 18, 9, 45, 0, 0, utc).toInstant().toEpochMilli()
+        val mondayAt1100 = ZonedDateTime.of(2026, 5, 18, 11, 0, 0, 0, utc).toInstant().toEpochMilli()
+
+        val morningRule =
+            AwayModeScheduleRule(
+                id = "commute",
+                label = "Morning Drive",
+                enabled = true,
+                activeDays = setOf(DayOfWeek.MONDAY),
+                startMinutesOfDay = 8 * 60,
+                endMinutesOfDay = 9 * 60 + 45,
+                preset = AwayModePreset.DRIVING,
+            )
+        val disabledRule =
+            AwayModeScheduleRule(
+                id = "disabled",
+                label = "Disabled Rule",
+                enabled = false,
+                activeDays = DayOfWeek.entries.toSet(),
+                startMinutesOfDay = 0,
+                endMinutesOfDay = 0,
+                preset = AwayModePreset.MEETING,
+            )
+
+        // 1. Manual active takes precedence over an active recurring schedule
+        val manualSettings =
+            AwayModeSettings(
+                isEnabled = true,
+                activePreset = AwayModePreset.VACATION,
+                expiresAtEpochMillis = mondayAt1100,
+                scheduleRules = listOf(morningRule),
+            )
+        assertEquals(
+            AwayModeStatus.ManualActive(preset = AwayModePreset.VACATION, expiresAtEpochMillis = mondayAt1100),
+            manualSettings.resolveStatus(nowEpochMillis = mondayAt0830, zoneId = utc),
+        )
+
+        // 2. Scheduled active when manual is off (or expired) and inside rule window
+        val scheduledSettings =
+            AwayModeSettings(
+                isEnabled = false,
+                scheduleRules = listOf(morningRule, disabledRule),
+            )
+        assertEquals(
+            AwayModeStatus.ScheduledActive(rule = morningRule, windowEndsAtEpochMillis = mondayAt0945),
+            scheduledSettings.resolveStatus(nowEpochMillis = mondayAt0830, zoneId = utc),
+        )
+        val expiredManualWithActiveSchedule =
+            manualSettings.copy(expiresAtEpochMillis = mondayAt0830)
+        assertEquals(
+            AwayModeStatus.ScheduledActive(rule = morningRule, windowEndsAtEpochMillis = mondayAt0945),
+            expiredManualWithActiveSchedule.resolveStatus(nowEpochMillis = mondayAt0830, zoneId = utc),
+        )
+
+        // 3. Schedule paused when pausedUntil is in the future
+        val pausedSettings =
+            scheduledSettings.copy(schedulePausedUntilEpochMillis = mondayAt0945)
+        assertEquals(
+            AwayModeStatus.SchedulePaused(rule = morningRule, pausedUntilEpochMillis = mondayAt0945),
+            pausedSettings.resolveStatus(nowEpochMillis = mondayAt0830, zoneId = utc),
+        )
+
+        // 4. Schedules armed when enabled rules exist outside their active window
+        assertEquals(
+            AwayModeStatus.SchedulesArmed(enabledCount = 1),
+            scheduledSettings.resolveStatus(nowEpochMillis = mondayAt1100, zoneId = utc),
+        )
+
+        // 5. Off when manual is off and no rules are enabled (even if disabled rules exist)
+        val offSettings =
+            AwayModeSettings(
+                isEnabled = false,
+                scheduleRules = listOf(disabledRule),
+                schedulePausedUntilEpochMillis = mondayAt0945,
+            )
+        assertEquals(
+            AwayModeStatus.Off,
+            offSettings.resolveStatus(nowEpochMillis = mondayAt0830, zoneId = utc),
+        )
+    }
+
     private fun createEvaluator(
         clockMillis: () -> Long,
         zoneIdProvider: () -> ZoneId,
