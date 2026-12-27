@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.telephony.autoreply
 
 import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.model.WeeklyTimeWindow
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import java.time.DayOfWeek
@@ -74,35 +75,27 @@ data class AwayModeScheduleRule(
     val endMinutesOfDay: Int = DEFAULT_END_MINUTES,
     val preset: AwayModePreset = AwayModePreset.DRIVING,
 ) {
+    private val timeWindow: WeeklyTimeWindow
+        get() =
+            WeeklyTimeWindow(
+                startMinutesOfDay = startMinutesOfDay,
+                endMinutesOfDay = endMinutesOfDay,
+                activeDays = activeDays,
+            )
+
     val normalizedStartMinutes: Int
-        get() = normalizeMinutesOfDay(startMinutesOfDay)
+        get() = timeWindow.normalizedStartMinutes
 
     val normalizedEndMinutes: Int
-        get() = normalizeMinutesOfDay(endMinutesOfDay)
+        get() = timeWindow.normalizedEndMinutes
 
     val crossesMidnight: Boolean
-        get() = normalizedStartMinutes > normalizedEndMinutes
+        get() = timeWindow.crossesMidnight
 
     fun isActiveAt(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Boolean {
-        if (!enabled || activeDays.isEmpty()) return false
-        val zoned = Instant.ofEpochMilli(epochMillis).atZone(zoneId)
-        val dayOfWeek = zoned.dayOfWeek
-        val minuteOfDay = zoned.hour * MINUTES_PER_HOUR + zoned.minute
-        val start = normalizedStartMinutes
-        val end = normalizedEndMinutes
-        return when {
-            start == end -> dayOfWeek in activeDays
-            start < end -> dayOfWeek in activeDays && minuteOfDay in start until end
-            else -> {
-                val inEveningSegment = minuteOfDay >= start && dayOfWeek in activeDays
-                val inMorningRolloverSegment = minuteOfDay < end && dayOfWeek.minus(1) in activeDays
-                inEveningSegment || inMorningRolloverSegment
-            }
-        }
-    }
+    ): Boolean = enabled && timeWindow.isActiveAt(epochMillis = epochMillis, zoneId = zoneId)
 
     fun currentWindowEndEpochMillis(
         epochMillis: Long,
@@ -137,8 +130,8 @@ data class AwayModeScheduleRule(
     }
 
     companion object {
-        const val MINUTES_PER_HOUR: Int = 60
-        const val MINUTES_PER_DAY: Int = 24 * MINUTES_PER_HOUR
+        const val MINUTES_PER_HOUR: Int = WeeklyTimeWindow.MINUTES_PER_HOUR
+        const val MINUTES_PER_DAY: Int = WeeklyTimeWindow.MINUTES_PER_DAY
         const val DEFAULT_START_MINUTES: Int = 8 * MINUTES_PER_HOUR
         const val DEFAULT_END_MINUTES: Int = 9 * MINUTES_PER_HOUR
 
@@ -151,26 +144,15 @@ data class AwayModeScheduleRule(
                 DayOfWeek.FRIDAY,
             )
 
-        fun normalizeMinutesOfDay(minutes: Int): Int {
-            val mod = minutes % MINUTES_PER_DAY
-            return if (mod < 0) mod + MINUTES_PER_DAY else mod
-        }
+        fun normalizeMinutesOfDay(minutes: Int): Int = WeeklyTimeWindow.normalizeMinutesOfDay(minutes)
 
-        fun serializeDays(days: Set<DayOfWeek>): String =
-            DayOfWeek.entries
-                .filter { it in days }
-                .joinToString(separator = ",") { it.name }
+        fun serializeDays(days: Set<DayOfWeek>): String = WeeklyTimeWindow.serializeDays(days)
 
-        fun parseDays(raw: String?): Set<DayOfWeek> {
-            val trimmed = raw?.trim().orEmpty()
-            if (trimmed.isEmpty()) return emptySet()
-            return trimmed
-                .split(',')
-                .mapNotNull { token ->
-                    val normalized = token.trim().uppercase(Locale.ROOT)
-                    DayOfWeek.entries.firstOrNull { it.name == normalized }
-                }.toSet()
-        }
+        fun parseDays(raw: String?): Set<DayOfWeek> =
+            WeeklyTimeWindow.parseDays(
+                raw = raw,
+                defaultWhenNull = emptySet(),
+            )
     }
 }
 
