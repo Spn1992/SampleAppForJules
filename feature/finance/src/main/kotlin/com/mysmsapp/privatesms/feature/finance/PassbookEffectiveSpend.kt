@@ -42,6 +42,37 @@ fun effectiveSpendPaise(
 }
 
 /**
+ * Pure effective-spend helper in deterministic integer INR paise.
+ *
+ * - For native INR transactions, delegates directly to [effectiveSpendPaise] with zero overhead.
+ * - For non-INR transactions, resolves the transaction's INR value via [PassbookOfflineFxResolver]
+ *   (per-transaction override first, then configured currency table rate, else `0L` unconverted).
+ * - Scales personal share and linked refund deductions proportionally against the resolved INR
+ *   amount using exact integer [BigInteger] arithmetic.
+ */
+fun effectiveSpendInrPaise(
+    transaction: FinancialTransaction,
+    annotation: TransactionAnnotation?,
+    linkedRefundPaise: Long = 0L,
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+): Long {
+    val rawEffectiveSpend = effectiveSpendPaise(transaction, annotation, linkedRefundPaise)
+    if (rawEffectiveSpend <= 0L) return 0L
+    if (transaction.isInr) return rawEffectiveSpend
+    val resolvedInrPaise =
+        PassbookOfflineFxResolver.resolveInrPaise(
+            transaction = transaction,
+            annotation = annotation,
+            offlineFxRates = offlineFxRates,
+        ) ?: return 0L
+    return PassbookOfflineFxResolver.scaleForeignPortionToInrPaise(
+        portionMinorUnits = rawEffectiveSpend,
+        totalMinorUnits = transaction.amountPaise,
+        resolvedInrPaise = resolvedInrPaise,
+    )
+}
+
+/**
  * Resolves exact integer paise category allocations for [transaction], guaranteeing that the sum
  * of returned [PassbookCategoryAllocation.amountPaise] values always equals [effectiveSpendPaise].
  *
@@ -61,8 +92,41 @@ fun resolveCategoryAllocationsPaise(
     fallbackCategory: PassbookResolvedCategory,
     customCategoriesById: Map<String, PassbookCustomCategory> = emptyMap(),
     linkedRefundPaise: Long = 0L,
+): List<PassbookCategoryAllocation> =
+    allocateCategorySplitsToTargetPaise(
+        targetPaise = effectiveSpendPaise(transaction, annotation, linkedRefundPaise),
+        annotation = annotation,
+        fallbackCategory = fallbackCategory,
+        customCategoriesById = customCategoriesById,
+    )
+
+/**
+ * Resolves exact integer INR paise category allocations for [transaction] using
+ * [effectiveSpendInrPaise], guaranteeing exact paise conservation across all category split legs
+ * for both INR and converted non-INR transactions.
+ */
+@Suppress("LongParameterList")
+fun resolveCategoryAllocationsInrPaise(
+    transaction: FinancialTransaction,
+    annotation: TransactionAnnotation?,
+    fallbackCategory: PassbookResolvedCategory,
+    customCategoriesById: Map<String, PassbookCustomCategory> = emptyMap(),
+    linkedRefundPaise: Long = 0L,
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+): List<PassbookCategoryAllocation> =
+    allocateCategorySplitsToTargetPaise(
+        targetPaise = effectiveSpendInrPaise(transaction, annotation, linkedRefundPaise, offlineFxRates),
+        annotation = annotation,
+        fallbackCategory = fallbackCategory,
+        customCategoriesById = customCategoriesById,
+    )
+
+private fun allocateCategorySplitsToTargetPaise(
+    targetPaise: Long,
+    annotation: TransactionAnnotation?,
+    fallbackCategory: PassbookResolvedCategory,
+    customCategoriesById: Map<String, PassbookCustomCategory>,
 ): List<PassbookCategoryAllocation> {
-    val targetPaise = effectiveSpendPaise(transaction, annotation, linkedRefundPaise)
     if (targetPaise <= 0L) return emptyList()
     val rawSplits = annotation?.categorySplits.orEmpty().filter { it.amountPaise > 0L }
     if (rawSplits.isEmpty()) {

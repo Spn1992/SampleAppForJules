@@ -55,6 +55,7 @@ object PassbookBudgetAlertEvaluationSupport {
             RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS,
             RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS,
             RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS,
+            RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES,
         )
 
     private val BUDGET_EVALUATION_METADATA_KEYS_WITH_CYCLE_START: List<String> =
@@ -182,6 +183,7 @@ object PassbookBudgetAlertEvaluationSupport {
                             financialMonthStartDay = resolvedStartDay,
                             zoneId = zoneId,
                             loadedWindowBounds = earliestBounds.first to effectiveBounds.first,
+                            offlineFxRates = localMeta.offlineFxRates,
                         ),
                     )
                 } else {
@@ -247,7 +249,7 @@ object PassbookBudgetAlertEvaluationSupport {
     ): List<FinancialTransaction> =
         buildList {
             for (txn in monthTransactions) {
-                if (txn.isInr && txn.occurredAtEpochMillis in window && txn.accountId !in hiddenAccountIds) {
+                if (txn.occurredAtEpochMillis in window && txn.accountId !in hiddenAccountIds) {
                     add(txn)
                 }
             }
@@ -255,7 +257,7 @@ object PassbookBudgetAlertEvaluationSupport {
                 for (expense in manualExpenses) {
                     if (expense.occurredAtEpochMillis in window) {
                         val txn = expense.toFinancialTransaction()
-                        if (txn.isInr && txn.accountId !in hiddenAccountIds) {
+                        if (txn.accountId !in hiddenAccountIds) {
                             add(txn)
                         }
                     }
@@ -314,12 +316,13 @@ object PassbookBudgetAlertEvaluationSupport {
                 )
             val fallbackCategory = resolvePassbookCategory(resolvedKey, customCategoriesById)
             val allocations =
-                resolveCategoryAllocationsPaise(
+                resolveCategoryAllocationsInrPaise(
                     transaction = txn,
                     annotation = localMeta.annotations[txn.id],
                     fallbackCategory = fallbackCategory,
                     customCategoriesById = customCategoriesById,
                     linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
+                    offlineFxRates = localMeta.offlineFxRates,
                 )
             var txnEffectiveSpend = 0L
             for (allocation in allocations) {

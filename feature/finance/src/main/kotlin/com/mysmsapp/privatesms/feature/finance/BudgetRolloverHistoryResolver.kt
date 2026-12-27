@@ -57,6 +57,7 @@ data class RolloverHistoryResolutionInput(
     val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     val zoneId: ZoneId = ZoneId.systemDefault(),
     val loadedWindowBounds: Pair<Long, Long>? = null,
+    val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 )
 
 /**
@@ -237,6 +238,7 @@ object BudgetRolloverHistoryResolver {
                 financialMonthStartDay = normalizedStartDay,
                 zoneId = input.zoneId,
                 includeZeroSpendMonths = false,
+                offlineFxRates = input.offlineFxRates,
             )
 
         return RolloverHistoryResult(
@@ -275,7 +277,7 @@ object BudgetRolloverHistoryResolver {
         val seenIds = HashSet<String>(transactions.size + manualCashExpenses.size)
         return buildList(transactions.size + manualCashExpenses.size) {
             for (txn in transactions) {
-                if (txn.isInr && txn.accountId !in hiddenAccountIds && seenIds.add(txn.id)) {
+                if (txn.accountId !in hiddenAccountIds && seenIds.add(txn.id)) {
                     add(txn)
                 }
             }
@@ -283,7 +285,7 @@ object BudgetRolloverHistoryResolver {
                 for (expense in manualCashExpenses) {
                     if (seenIds.add(expense.id)) {
                         val txn = expense.toFinancialTransaction()
-                        if (txn.isInr && txn.accountId !in hiddenAccountIds) {
+                        if (txn.accountId !in hiddenAccountIds) {
                             add(txn)
                         }
                     }

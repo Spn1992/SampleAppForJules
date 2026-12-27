@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.PassbookCashWalletOpeningBalanceWireRe
 import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookOfflineFxRateWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 
@@ -18,6 +19,7 @@ internal enum class PassbookMetadataDomain {
     REFUND_LINKS,
     FINANCIAL_MONTH_START_DAY,
     CASH_WALLET_OPENING_BALANCE,
+    OFFLINE_FX_RATES,
 }
 
 internal data class PersistedPassbookLocalMetadata(
@@ -28,6 +30,7 @@ internal data class PersistedPassbookLocalMetadata(
     val refundLinks: List<RefundLink> = emptyList(),
     val financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
     val cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
+    val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ) {
     companion object {
         val EMPTY: PersistedPassbookLocalMetadata =
@@ -39,6 +42,7 @@ internal data class PersistedPassbookLocalMetadata(
                 refundLinks = emptyList(),
                 financialMonthStartDay = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
                 cashWalletOpeningBalance = null,
+                offlineFxRates = emptyMap(),
             )
     }
 }
@@ -87,6 +91,7 @@ internal object PassbookLocalMetadataCodec {
                 refundLinks = existing.refundLinks,
                 financialMonthStartDay = existing.financialMonthStartDay,
                 cashWalletOpeningBalance = existing.cashWalletOpeningBalance,
+                offlineFxRates = existing.offlineFxRates,
                 nowMillis = nowMillis,
             )
         }
@@ -135,6 +140,10 @@ internal object PassbookLocalMetadataCodec {
                 } else {
                     PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY
                 },
+            offlineFxRates =
+                decodeOfflineFxRates(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES],
+                ),
         )
 
     fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookLocalMetadata =
@@ -184,6 +193,10 @@ internal object PassbookLocalMetadataCodec {
                 decodeCashWalletOpeningBalance(
                     valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE],
                 ),
+            offlineFxRates =
+                decodeOfflineFxRates(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES],
+                ),
         )
     }
 
@@ -197,6 +210,7 @@ internal object PassbookLocalMetadataCodec {
         refundLinks: List<RefundLink> = emptyList(),
         financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
         cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
+        offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
         nowMillis: Long,
     ) {
         writeDomains(
@@ -210,6 +224,7 @@ internal object PassbookLocalMetadataCodec {
                     refundLinks = refundLinks,
                     financialMonthStartDay = financialMonthStartDay,
                     cashWalletOpeningBalance = cashWalletOpeningBalance,
+                    offlineFxRates = offlineFxRates,
                 ),
             domains = PassbookMetadataDomain.entries.toSet(),
             nowMillis = nowMillis,
@@ -259,6 +274,7 @@ internal object PassbookLocalMetadataCodec {
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES)
     }
 
     private fun encodeDomain(
@@ -284,7 +300,33 @@ internal object PassbookLocalMetadataCodec {
             PassbookMetadataDomain.CASH_WALLET_OPENING_BALANCE ->
                 RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE to
                     encodeCashWalletOpeningBalance(snapshot.cashWalletOpeningBalance)
+            PassbookMetadataDomain.OFFLINE_FX_RATES ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES to
+                    encodeOfflineFxRates(snapshot.offlineFxRates)
         }
+
+    fun encodeOfflineFxRates(rates: Map<String, OfflineFxRate>): String =
+        PassbookLocalMetadataJsonCodec.encodeOfflineFxRates(
+            rates.values.map { rate ->
+                PassbookOfflineFxRateWireRecord(
+                    currencyCode = rate.currencyCode,
+                    rateMicroInrPerUnit = rate.rateMicroInrPerUnit,
+                    updatedAtEpochMillis = rate.updatedAtEpochMillis,
+                )
+            },
+        )
+
+    fun decodeOfflineFxRates(rawJson: String?): Map<String, OfflineFxRate> =
+        PassbookLocalMetadataJsonCodec
+            .decodeOfflineFxRates(rawJson)
+            .associateTo(LinkedHashMap()) { wire ->
+                wire.currencyCode to
+                    OfflineFxRate(
+                        currencyCode = wire.currencyCode,
+                        rateMicroInrPerUnit = wire.rateMicroInrPerUnit,
+                        updatedAtEpochMillis = wire.updatedAtEpochMillis,
+                    )
+            }
 
     fun encodeCashWalletOpeningBalance(openingBalance: CashWalletOpeningBalance?): String =
         PassbookLocalMetadataJsonCodec.encodeCashWalletOpeningBalance(
@@ -362,6 +404,7 @@ internal object PassbookLocalMetadataCodec {
                                 note = split.note,
                             )
                         },
+                    billedInrOverridePaise = item.billedInrOverridePaise,
                 )
             },
         )
@@ -388,6 +431,7 @@ internal object PassbookLocalMetadataCodec {
                                     note = split.note,
                                 )
                             },
+                        billedInrOverridePaise = wire.billedInrOverridePaise,
                     )
             }
 

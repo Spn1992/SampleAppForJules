@@ -1192,6 +1192,8 @@ internal fun PassbookManageAccountsSheet(
     onSetManualAccountHidden: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteManualAccount: (String) -> Unit = {},
     initialAddManualAccount: Boolean = false,
+    offlineFxRateCount: Int = 0,
+    onOpenOfflineFxRates: (() -> Unit)? = null,
 ) {
     val allEntries =
         remember(visibleAccounts, hiddenAccounts) {
@@ -1567,6 +1569,46 @@ internal fun PassbookManageAccountsSheet(
                 onRequestDelete = { pendingDeleteManualAccount = it },
                 modifier = Modifier.bringIntoViewRequester(manualSectionBringIntoViewRequester),
             )
+
+            if (onOpenOfflineFxRates != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.passbook_manage_offline_fx_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text =
+                                if (offlineFxRateCount > 0) {
+                                    stringResource(R.string.passbook_manage_offline_fx_count_subtitle, offlineFxRateCount)
+                                } else {
+                                    stringResource(R.string.passbook_manage_offline_fx_empty_subtitle)
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = onOpenOfflineFxRates,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookOfflineFxTestTags.MANAGE_ENTRY_BUTTON),
+                    ) {
+                        Text(text = stringResource(R.string.passbook_manage_offline_fx_action))
+                    }
+                }
+            }
 
             Button(
                 onClick = requestDismiss,

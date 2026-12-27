@@ -190,6 +190,7 @@ internal data class PassbookAnalyticsInputKey(
     val cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
     val forecastToday: LocalDate? = null,
     val calendarInputKey: PassbookCalendarAnalyticsInputKey? = null,
+    val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 )
 
 @Suppress("LargeClass", "TooManyFunctions")
@@ -214,6 +215,7 @@ class PassbookDerivedCache {
         val settledIncomeCount: Int = 0,
         val netCashflowPaise: Long = totalIncomePaise - netSpendPaise,
         val foreignCurrencySpendByCode: Map<String, Long> = emptyMap(),
+        val convertedForeignCurrencySpendByCode: Map<String, Long> = emptyMap(),
     )
 
     internal data class PeriodTotalsKey(
@@ -223,6 +225,7 @@ class PassbookDerivedCache {
         val refundLinks: List<RefundLink> = emptyList(),
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         val excludedIncomeSmsIds: Set<String> = emptySet(),
+        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     )
 
     private data class CategoryCacheEntry(
@@ -285,6 +288,7 @@ class PassbookDerivedCache {
         val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
         val processedManualOccurrenceKeys: Set<String> = emptySet(),
         val persistedAvailableYearMonths: List<YearMonth>,
+        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     )
 
     private data class CalendarBaseIndexResult(
@@ -316,6 +320,7 @@ class PassbookDerivedCache {
         val refundLinks: List<RefundLink> = emptyList(),
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         val periodBounds: Pair<Long, Long>? = null,
+        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     )
 
     private data class CategoryTotalsResult(
@@ -341,6 +346,7 @@ class PassbookDerivedCache {
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         val hiddenAccountIds: Set<String> = emptySet(),
         val loadedLedgerWindowBounds: Pair<Long, Long>? = null,
+        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     )
 
     private data class BudgetSummaryResult(
@@ -363,6 +369,7 @@ class PassbookDerivedCache {
         val selectedYearMonth: YearMonth?,
         val hiddenAccountIds: Set<String>,
         val loadedLedgerWindowBounds: Pair<Long, Long>?,
+        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     )
 
     private data class HistoricalBudgetSpendResult(
@@ -379,6 +386,7 @@ class PassbookDerivedCache {
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         val selectedYearMonth: YearMonth? = null,
         val periodBounds: Pair<Long, Long>? = null,
+        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     )
 
     internal data class CashflowTrendKey(
@@ -404,6 +412,7 @@ class PassbookDerivedCache {
         val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
         val processedManualOccurrenceKeys: Set<String> = emptySet(),
         val financialMonthStartDay: Int,
+        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     )
 
     internal data class RecurringBillsKey(
@@ -901,17 +910,22 @@ class PassbookDerivedCache {
                 refundLinks = state.refundLinks,
                 financialMonthStartDay = normalizedStartDay,
                 excludedIncomeSmsIds = excludedIncomeSmsIds,
+                offlineFxRates = state.offlineFxRates,
             )
         cachedPeriodTotals?.takeIf { it.key == key }?.let { return it }
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
         val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
         val hasSpendModifyingAnnotations =
-            state.transactionAnnotations.values.any { it.excludedFromSpend || it.personalSharePaise != null }
+            state.transactionAnnotations.values.any {
+                it.excludedFromSpend || it.personalSharePaise != null || it.billedInrOverridePaise != null
+            }
         val hasRefundLinks = refundTotalsByDebitId.isNotEmpty()
+        val hasOfflineFxRates = state.offlineFxRates.isNotEmpty()
         val isCalendarMonthScope =
             state.periodScope is PassbookPeriodScope.Month &&
                 normalizedStartDay == SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY
-        if (isCalendarMonthScope && !hasSpendModifyingAnnotations && !hasRefundLinks) {
+        val hasLocalSpendModifiers = hasSpendModifyingAnnotations || hasRefundLinks || hasOfflineFxRates
+        if (isCalendarMonthScope && !hasLocalSpendModifiers) {
             return computeUnmodifiedMonthPeriodTotals(
                 key = key,
                 summary = state.summary,
@@ -931,28 +945,67 @@ class PassbookDerivedCache {
         var directPaise = 0L
         var manualCashPaise = 0L
         val foreignSpendAccumulator = LinkedHashMap<String, Long>()
+        val convertedForeignSpendAccumulator = LinkedHashMap<String, Long>()
         for (txn in state.summary.settledActivity) {
             if (bounds != null && txn.occurredAtEpochMillis !in bounds.first until bounds.second) continue
-            if (!txn.isInr) {
-                val effectiveForeignSpend =
-                    effectiveSpendPaise(txn, state.transactionAnnotations[txn.id], refundTotalsByDebitId[txn.id] ?: 0L)
-                if (effectiveForeignSpend > 0L) {
-                    val code = txn.currencyCode
-                    foreignSpendAccumulator[code] = (foreignSpendAccumulator[code] ?: 0L) + effectiveForeignSpend
+            val annotation = state.transactionAnnotations[txn.id]
+            val linkedRefund = refundTotalsByDebitId[txn.id] ?: 0L
+            if (txn.state == FinancialTransactionState.INTERNAL_TRANSFER) {
+                val transferInr =
+                    PassbookOfflineFxResolver.resolveInrPaise(
+                        transaction = txn,
+                        annotation = annotation,
+                        offlineFxRates = state.offlineFxRates,
+                    )
+                if (transferInr != null) {
+                    excludedTransfers += transferInr
                 }
                 continue
             }
-            if (txn.state == FinancialTransactionState.INTERNAL_TRANSFER) {
-                excludedTransfers += txn.amountPaise
-                continue
-            }
             if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds, linkedRefundCreditIds)) {
-                totalIncome += txn.amountPaise
-                incomeCount += 1
+                val incomeInr =
+                    PassbookOfflineFxResolver.resolveInrPaise(
+                        transaction = txn,
+                        annotation = annotation,
+                        offlineFxRates = state.offlineFxRates,
+                    )
+                if (incomeInr != null && incomeInr > 0L) {
+                    totalIncome += incomeInr
+                    incomeCount += 1
+                }
                 continue
             }
-            val effectiveSpend =
-                effectiveSpendPaise(txn, state.transactionAnnotations[txn.id], refundTotalsByDebitId[txn.id] ?: 0L)
+            if (!txn.isInr) {
+                val effectiveForeignSpend = effectiveSpendPaise(txn, annotation, linkedRefund)
+                if (effectiveForeignSpend <= 0L) continue
+                val effectiveInrSpend =
+                    effectiveSpendInrPaise(
+                        transaction = txn,
+                        annotation = annotation,
+                        linkedRefundPaise = linkedRefund,
+                        offlineFxRates = state.offlineFxRates,
+                    )
+                val code = txn.currencyCode
+                if (effectiveInrSpend <= 0L) {
+                    foreignSpendAccumulator[code] = (foreignSpendAccumulator[code] ?: 0L) + effectiveForeignSpend
+                    continue
+                }
+                netSpend += effectiveInrSpend
+                expenseCount += 1
+                if (isManualCashTransaction(txn)) {
+                    manualCashPaise += effectiveInrSpend
+                } else if (txn.isAutoPayMatched) {
+                    autoPayPaise += effectiveInrSpend
+                } else if (txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND) {
+                    ruPayPaise += effectiveInrSpend
+                } else {
+                    directPaise += effectiveInrSpend
+                }
+                convertedForeignSpendAccumulator[code] =
+                    (convertedForeignSpendAccumulator[code] ?: 0L) + effectiveForeignSpend
+                continue
+            }
+            val effectiveSpend = effectiveSpendPaise(txn, annotation, linkedRefund)
             if (effectiveSpend <= 0L) continue
             netSpend += effectiveSpend
             expenseCount += 1
@@ -991,6 +1044,7 @@ class PassbookDerivedCache {
             settledIncomeCount = incomeCount,
             netCashflowPaise = totalIncome - netSpend,
             foreignCurrencySpendByCode = sortForeignCurrencySpend(foreignSpendAccumulator),
+            convertedForeignCurrencySpendByCode = sortForeignCurrencySpend(convertedForeignSpendAccumulator),
         ).also { cachedPeriodTotals = it }
     }
 
@@ -1182,6 +1236,7 @@ class PassbookDerivedCache {
             manualRecurringTemplates = state.manualRecurringTemplates,
             processedManualOccurrenceKeys = state.manualRecurringOccurrences.keys,
             persistedAvailableYearMonths = state.persistedAvailableYearMonths,
+            offlineFxRates = state.offlineFxRates,
         )
 
     private fun buildCalendarMonthKey(state: PassbookUiState): CalendarMonthKey =
@@ -1222,6 +1277,7 @@ class PassbookDerivedCache {
                 manualRecurringTemplates = state.manualRecurringTemplates,
                 processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
                 referenceTimeMillis = state.referenceTimeMillis,
+                offlineFxRates = state.offlineFxRates,
             )
         cachedCalendarBaseIndex = CalendarBaseIndexResult(key = key, index = computed)
         return computed
@@ -1278,6 +1334,7 @@ class PassbookDerivedCache {
             refundLinks = state.refundLinks,
             financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
             periodBounds = periodBounds,
+            offlineFxRates = state.offlineFxRates,
         )
 
     private fun buildSpendAnalyticsKey(state: PassbookUiState): SpendAnalyticsKey {
@@ -1294,6 +1351,7 @@ class PassbookDerivedCache {
             financialMonthStartDay = normalizedStartDay,
             selectedYearMonth = meta.selectedYearMonth,
             periodBounds = periodBounds,
+            offlineFxRates = state.offlineFxRates,
         )
     }
 
@@ -1327,6 +1385,7 @@ class PassbookDerivedCache {
                 annotations = state.transactionAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
                 customCategories = key.customCategories,
+                offlineFxRates = state.offlineFxRates,
             )
         return CategoryTotalsResult(
             key = key,
@@ -1371,6 +1430,7 @@ class PassbookDerivedCache {
                 financialMonthStartDay = normalizedStartDay,
                 hiddenAccountIds = state.hiddenAccountIds,
                 loadedLedgerWindowBounds = state.loadedLedgerWindowBounds,
+                offlineFxRates = state.offlineFxRates,
             )
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
         budgetSummaryComputeCount.incrementAndGet()
@@ -1425,6 +1485,7 @@ class PassbookDerivedCache {
                 selectedAccountId = state.selectedAccountId,
                 annotations = state.transactionAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
+                offlineFxRates = state.offlineFxRates,
             )
         val merchantDisplayNames =
             buildMap {
@@ -1479,6 +1540,7 @@ class PassbookDerivedCache {
                 selectedYearMonth = activeYm,
                 hiddenAccountIds = state.hiddenAccountIds,
                 loadedLedgerWindowBounds = state.loadedLedgerWindowBounds,
+                offlineFxRates = state.offlineFxRates,
             )
         cachedHistoricalBudgetSpend?.takeIf { it.key == key }?.let { return it.history }
         historicalBudgetSpendComputeCount.incrementAndGet()
@@ -1501,6 +1563,7 @@ class PassbookDerivedCache {
                     refundLinks = state.refundLinks,
                     financialMonthStartDay = normalizedStartDay,
                     loadedWindowBounds = state.loadedLedgerWindowBounds,
+                    offlineFxRates = state.offlineFxRates,
                 ),
             )
         cachedHistoricalBudgetSpend = HistoricalBudgetSpendResult(key = key, history = computed)
@@ -1618,6 +1681,7 @@ class PassbookDerivedCache {
                 selectedAccountId = state.selectedAccountId,
                 annotations = state.transactionAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
+                offlineFxRates = state.offlineFxRates,
             )
         cachedTopMerchantSpends = TopMerchantSpendsResult(key = key, items = computed)
         return computed
@@ -1635,6 +1699,7 @@ class PassbookDerivedCache {
                 selectedAccountId = state.selectedAccountId,
                 annotations = state.transactionAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
+                offlineFxRates = state.offlineFxRates,
             )
         cachedTagSpendBreakdown = TagSpendBreakdownResult(key = key, items = computed)
         return computed
@@ -1654,6 +1719,7 @@ class PassbookDerivedCache {
                     annotations = state.transactionAnnotations,
                     refundTotalsByDebitId = refundTotalsByDebitId,
                     financialMonthStartDay = key.financialMonthStartDay,
+                    offlineFxRates = state.offlineFxRates,
                 )
             } else {
                 PassbookAnalyticsCalculator.computeSpendTrend(
@@ -1664,6 +1730,7 @@ class PassbookDerivedCache {
                     periodBounds = key.periodBounds,
                     annotations = state.transactionAnnotations,
                     refundTotalsByDebitId = refundTotalsByDebitId,
+                    offlineFxRates = state.offlineFxRates,
                 )
             }
         cachedSpendTrendComparison = SpendTrendResult(key = key, comparison = computed)
@@ -1689,6 +1756,7 @@ class PassbookDerivedCache {
                     refundTotalsByDebitId = refundTotalsByDebitId,
                     linkedRefundTransactionIds = linkedRefundCreditIds,
                     financialMonthStartDay = spendKey.financialMonthStartDay,
+                    offlineFxRates = state.offlineFxRates,
                 )
             } else {
                 PassbookAnalyticsCalculator.computeCashflowTrend(
@@ -1701,6 +1769,7 @@ class PassbookDerivedCache {
                     excludedIncomeSmsIds = excludedIncomeSmsIds,
                     refundTotalsByDebitId = refundTotalsByDebitId,
                     linkedRefundTransactionIds = linkedRefundCreditIds,
+                    offlineFxRates = state.offlineFxRates,
                 )
             }
         cachedCashflowTrendSummary = CashflowTrendResult(key = key, summary = computed)
@@ -1729,6 +1798,7 @@ class PassbookDerivedCache {
             manualRecurringTemplates = state.manualRecurringTemplates,
             processedManualOccurrenceKeys = state.manualRecurringOccurrences.keys,
             financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
+            offlineFxRates = state.offlineFxRates,
         )
 
     internal fun forwardCashflowSummary(state: PassbookUiState): PassbookForwardCashflowSummary {
@@ -1754,6 +1824,7 @@ class PassbookDerivedCache {
                 processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
                 referenceTimeMillis = state.referenceTimeMillis,
                 customCategories = state.customCategories,
+                offlineFxRates = state.offlineFxRates,
             )
         val computed =
             PassbookForwardCashflowCalculator.computeForecast(
@@ -1770,6 +1841,8 @@ class PassbookDerivedCache {
                     referenceTimeMillis = state.referenceTimeMillis,
                     manualRecurringTemplates = state.manualRecurringTemplates,
                     processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
+                    offlineFxRates = state.offlineFxRates,
+                    transactionAnnotations = state.transactionAnnotations,
                 ),
             )
         cachedForwardCashflowSummary = ForwardCashflowResult(key = key, summary = computed)
@@ -1832,6 +1905,7 @@ class PassbookDerivedCache {
                 processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
                 referenceTimeMillis = state.referenceTimeMillis,
                 customCategories = state.customCategories,
+                offlineFxRates = state.offlineFxRates,
             )
         val horizon =
             PassbookForwardCashflowCalculator
@@ -1849,6 +1923,8 @@ class PassbookDerivedCache {
                         referenceTimeMillis = state.referenceTimeMillis,
                         manualRecurringTemplates = state.manualRecurringTemplates,
                         processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
+                        offlineFxRates = state.offlineFxRates,
+                        transactionAnnotations = state.transactionAnnotations,
                     ),
                 ).billsOnly30d
         return Passbook30dObligationsSummary.fromHorizon(horizon)
@@ -1956,6 +2032,7 @@ class PassbookDerivedCache {
                 processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
                 referenceTimeMillis = state.referenceTimeMillis,
                 customCategories = state.customCategories,
+                offlineFxRates = state.offlineFxRates,
             )
         cachedRecurringBillsSummary = RecurringBillsResult(key = key, summary = computed)
         return computed
@@ -2406,6 +2483,7 @@ data class PassbookUiState(
     val dueManualRecurringOccurrences: List<DueManualRecurringOccurrence> = emptyList(),
     val manualCashExpenses: List<ManualCashExpense> = emptyList(),
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+    val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     val refundLinks: List<RefundLink> = emptyList(),
     val hiddenAccountIds: Set<String> = emptySet(),
     val hiddenAccounts: List<FinancialAccountRef> = emptyList(),
@@ -2569,6 +2647,9 @@ data class PassbookUiState(
     val activePeriodForeignCurrencySpendByCode: Map<String, Long>
         get() = derivedCache.periodTotals(this).foreignCurrencySpendByCode
 
+    val activePeriodConvertedForeignCurrencySpendByCode: Map<String, Long>
+        get() = derivedCache.periodTotals(this).convertedForeignCurrencySpendByCode
+
     val availableCurrencyCodes: List<String>
         get() = derivedCache.availableCurrencyCodes(summary)
 
@@ -2725,6 +2806,7 @@ data class PassbookUiState(
             customCategories = customCategories,
             transactionAnnotations = transactionAnnotations,
             refundLinks = refundLinks,
+            offlineFxRates = offlineFxRates,
             financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay),
             persistedAvailableYearMonths = persistedAvailableYearMonths,
             excludedIncomeSmsIds = if (isFinanceLocked) emptySet() else derivedCache.excludedIncomeSmsIds(this),
@@ -3045,6 +3127,7 @@ class PassbookViewModel(
                     netWorthSnapshots = netWorthStore.snapshots.value,
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
+                    offlineFxRates = localMetadataStore.offlineFxRates.value,
                     refundLinks = localMetadataStore.refundLinks.value,
                     hiddenAccountIds = initialHiddenAccountIds,
                     hiddenAccounts = hiddenAccounts,
@@ -3439,6 +3522,7 @@ class PassbookViewModel(
                 }
             }
         }
+        observeOfflineFxRates()
         viewModelScope.launch {
             localMetadataStore.accountNicknames.collect { nicknames ->
                 _uiState.update { current ->
@@ -3462,6 +3546,16 @@ class PassbookViewModel(
                     } else {
                         current.copy(financialMonthStartDay = normalized)
                     }
+                }
+            }
+        }
+    }
+
+    private fun observeOfflineFxRates() {
+        viewModelScope.launch {
+            localMetadataStore.offlineFxRates.collect { rates ->
+                _uiState.update { current ->
+                    if (current.offlineFxRates == rates) current else current.copy(offlineFxRates = rates)
                 }
             }
         }
@@ -5383,6 +5477,7 @@ class PassbookViewModel(
         excludedFromSpend: Boolean = false,
         personalSharePaise: Long? = null,
         categorySplits: List<TransactionCategorySplit> = emptyList(),
+        billedInrOverridePaise: Long? = localMetadataStore.annotations.value[transactionId]?.billedInrOverridePaise,
     ) {
         localMetadataStore.setAnnotation(
             transactionId = transactionId,
@@ -5392,6 +5487,36 @@ class PassbookViewModel(
             personalSharePaise = personalSharePaise,
             categorySplits = categorySplits,
         )
+        if (billedInrOverridePaise != localMetadataStore.annotations.value[transactionId]?.billedInrOverridePaise) {
+            localMetadataStore.setBilledInrOverride(
+                transactionId = transactionId,
+                billedInrOverridePaise = billedInrOverridePaise,
+            )
+        }
+    }
+
+    fun setTransactionBilledInrOverride(
+        transactionId: String,
+        billedInrOverridePaise: Long?,
+    ) {
+        localMetadataStore.setBilledInrOverride(
+            transactionId = transactionId,
+            billedInrOverridePaise = billedInrOverridePaise,
+        )
+    }
+
+    fun setOfflineFxRate(
+        currencyCode: String,
+        rateMicroInrPerUnit: Long,
+    ) {
+        localMetadataStore.setOfflineFxRate(
+            currencyCode = currencyCode,
+            rateMicroInrPerUnit = rateMicroInrPerUnit,
+        )
+    }
+
+    fun removeOfflineFxRate(currencyCode: String) {
+        localMetadataStore.removeOfflineFxRate(currencyCode = currencyCode)
     }
 
     fun setAccountHidden(

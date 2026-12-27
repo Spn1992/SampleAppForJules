@@ -140,10 +140,15 @@ private data class SettledDebitSample(
     val effectiveSpendPaise: Long,
 )
 
+private data class OpenMandateSample(
+    val txn: FinancialTransaction,
+    val amountInrPaise: Long,
+)
+
 private data class MerchantCommitmentInputs(
     val merchantKey: String,
     val settledDebits: List<SettledDebitSample>,
-    val openMandates: List<FinancialTransaction>,
+    val openMandates: List<OpenMandateSample>,
 )
 
 /**
@@ -176,6 +181,7 @@ object PassbookRecurringCommitmentsEngine {
         processedOccurrenceKeys: Set<String> = emptySet(),
         referenceTimeMillis: Long = System.currentTimeMillis(),
         customCategories: List<PassbookCustomCategory> = emptyList(),
+        offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     ): PassbookRecurringBillsSummary {
         val inputsByMerchant =
             collectMerchantInputs(
@@ -183,6 +189,7 @@ object PassbookRecurringCommitmentsEngine {
                 selectedAccountId = selectedAccountId,
                 annotations = annotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
+                offlineFxRates = offlineFxRates,
             )
         val cadenceEpochsByMerchant = groupCadenceHistoryByMerchant(cadenceHistory, selectedAccountId)
 
@@ -358,25 +365,37 @@ object PassbookRecurringCommitmentsEngine {
         selectedAccountId: String?,
         annotations: Map<String, TransactionAnnotation>,
         refundTotalsByDebitId: Map<String, Long>,
+        offlineFxRates: Map<String, OfflineFxRate>,
     ): Map<String, MerchantCommitmentInputs> {
         val debitsByKey = LinkedHashMap<String, MutableList<SettledDebitSample>>()
-        val mandatesByKey = LinkedHashMap<String, MutableList<FinancialTransaction>>()
+        val mandatesByKey = LinkedHashMap<String, MutableList<OpenMandateSample>>()
 
         summary.settledActivity.forEach { txn ->
-            if (!txn.isInr) return@forEach
             if (selectedAccountId != null && txn.accountId != selectedAccountId) return@forEach
-            val spend = effectiveSpendPaise(txn, annotations[txn.id], refundTotalsByDebitId[txn.id] ?: 0L)
+            val spend =
+                effectiveSpendInrPaise(
+                    transaction = txn,
+                    annotation = annotations[txn.id],
+                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
+                    offlineFxRates = offlineFxRates,
+                )
             if (spend <= 0L) return@forEach
             val key = resolveMerchantKey(txn)
             debitsByKey.getOrPut(key) { mutableListOf() }.add(SettledDebitSample(txn, spend))
         }
 
         summary.openUpcomingMandates.forEach { mandate ->
-            if (!mandate.isInr) return@forEach
             if (mandate.mandateStatus != MandateLifecycleStatus.OPEN || mandate.amountPaise <= 0L) return@forEach
             if (selectedAccountId != null && mandate.accountId != selectedAccountId) return@forEach
+            val amountInrPaise =
+                PassbookOfflineFxResolver.resolveInrPaise(
+                    transaction = mandate,
+                    annotation = annotations[mandate.id],
+                    offlineFxRates = offlineFxRates,
+                ) ?: return@forEach
+            if (amountInrPaise <= 0L) return@forEach
             val key = resolveMerchantKey(mandate)
-            mandatesByKey.getOrPut(key) { mutableListOf() }.add(mandate)
+            mandatesByKey.getOrPut(key) { mutableListOf() }.add(OpenMandateSample(mandate, amountInrPaise))
         }
 
         val allKeys = LinkedHashSet<String>()
@@ -389,7 +408,7 @@ object PassbookRecurringCommitmentsEngine {
                 settledDebits = debitsByKey[key].orEmpty().sortedBy { it.txn.occurredAtEpochMillis },
                 openMandates =
                     mandatesByKey[key].orEmpty().sortedBy {
-                        it.scheduledDebitEpochMillis ?: it.occurredAtEpochMillis
+                        it.txn.scheduledDebitEpochMillis ?: it.txn.occurredAtEpochMillis
                     },
             )
         }
@@ -435,7 +454,7 @@ object PassbookRecurringCommitmentsEngine {
     ): PassbookRecurringBillItem? {
         val latestSettled = input.settledDebits.lastOrNull()
         val matchingMandate = findOpenMandateForPeriod(input.openMandates, periodBounds)
-        val anchorTxn = latestSettled?.txn ?: matchingMandate ?: return null
+        val anchorTxn = latestSettled?.txn ?: matchingMandate?.txn ?: return null
         val resolvedCategory = categorizer(anchorTxn)
         val builtInCategory = resolvedCategory.builtIn ?: PassbookExpenseCategory.OTHER
 
@@ -495,7 +514,7 @@ object PassbookRecurringCommitmentsEngine {
                 ?: PassbookCommitmentKind.fromCategory(builtInCategory, hasAutoPay)
 
         val openMandateTimestamp =
-            matchingMandate?.let { it.scheduledDebitEpochMillis ?: it.occurredAtEpochMillis }
+            matchingMandate?.txn?.let { it.scheduledDebitEpochMillis ?: it.occurredAtEpochMillis }
         val projectedNextMillis =
             projectNextDebitEpochMillis(
                 lastDebitEpochMillis = latestSettled?.txn?.occurredAtEpochMillis,
@@ -534,10 +553,11 @@ object PassbookRecurringCommitmentsEngine {
 
         val latestCycleAmountPaise =
             when {
-                status == PassbookRecurringBillStatus.UPCOMING && matchingMandate != null -> matchingMandate.amountPaise
+                status == PassbookRecurringBillStatus.UPCOMING && matchingMandate != null ->
+                    matchingMandate.amountInrPaise
                 settledInPeriod.isNotEmpty() -> settledInPeriod.last().effectiveSpendPaise
                 latestSettled != null -> latestSettled.effectiveSpendPaise
-                else -> matchingMandate?.amountPaise ?: 0L
+                else -> matchingMandate?.amountInrPaise ?: 0L
             }
 
         val previousAmountPaise =
@@ -583,13 +603,13 @@ object PassbookRecurringCommitmentsEngine {
     }
 
     private fun findOpenMandateForPeriod(
-        openMandates: List<FinancialTransaction>,
+        openMandates: List<OpenMandateSample>,
         periodBounds: Pair<Long, Long>?,
-    ): FinancialTransaction? {
+    ): OpenMandateSample? {
         if (openMandates.isEmpty()) return null
         if (periodBounds == null) return openMandates.first()
         return openMandates.firstOrNull { mandate ->
-            val ts = mandate.scheduledDebitEpochMillis ?: mandate.occurredAtEpochMillis
+            val ts = mandate.txn.scheduledDebitEpochMillis ?: mandate.txn.occurredAtEpochMillis
             ts in periodBounds.first until periodBounds.second
         }
     }

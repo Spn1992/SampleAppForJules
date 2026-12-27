@@ -102,6 +102,7 @@ data class TransactionAnnotation(
     val excludedFromSpend: Boolean = false,
     val personalSharePaise: Long? = null,
     val categorySplits: List<TransactionCategorySplit> = emptyList(),
+    val billedInrOverridePaise: Long? = null,
 ) {
     val isEmpty: Boolean
         get() =
@@ -109,7 +110,8 @@ data class TransactionAnnotation(
                 tags.isEmpty() &&
                 !excludedFromSpend &&
                 personalSharePaise == null &&
-                categorySplits.isEmpty()
+                categorySplits.isEmpty() &&
+                billedInrOverridePaise == null
 }
 
 fun isManualCashTransaction(txn: FinancialTransaction): Boolean = txn.id.startsWith(MANUAL_CASH_ID_PREFIX)
@@ -151,9 +153,12 @@ internal const val MAX_ACCOUNT_NICKNAME_LENGTH: Int = 48
 
 internal fun normalizeAccountNickname(raw: String): String = raw.trim().take(MAX_ACCOUNT_NICKNAME_LENGTH).trim()
 
+private val EMPTY_OFFLINE_FX_RATES_FLOW: StateFlow<Map<String, OfflineFxRate>> =
+    MutableStateFlow(emptyMap<String, OfflineFxRate>()).asStateFlow()
+
 /**
  * Local-only persistence for manual cash expenses, per-transaction personal notes/tags,
- * hidden account IDs, and custom bank account nicknames.
+ * hidden account IDs, custom bank account nicknames, and offline FX exchange rates.
  */
 interface PassbookLocalMetadataStore {
     val manualCashExpenses: StateFlow<List<ManualCashExpense>>
@@ -163,6 +168,8 @@ interface PassbookLocalMetadataStore {
     val refundLinks: StateFlow<List<RefundLink>>
     val financialMonthStartDay: StateFlow<Int>
     val cashWalletOpeningBalance: StateFlow<CashWalletOpeningBalance?>
+    val offlineFxRates: StateFlow<Map<String, OfflineFxRate>>
+        get() = EMPTY_OFFLINE_FX_RATES_FLOW
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
@@ -182,6 +189,11 @@ interface PassbookLocalMetadataStore {
         categorySplits: List<TransactionCategorySplit> = emptyList(),
     )
 
+    fun setBilledInrOverride(
+        transactionId: String,
+        billedInrOverridePaise: Long?,
+    ) {}
+
     fun setAnnotations(annotations: Map<String, TransactionAnnotation>) {
         annotations.forEach { (transactionId, annotation) ->
             setAnnotation(
@@ -192,6 +204,9 @@ interface PassbookLocalMetadataStore {
                 personalSharePaise = annotation.personalSharePaise,
                 categorySplits = annotation.categorySplits,
             )
+            if (annotation.billedInrOverridePaise != null) {
+                setBilledInrOverride(transactionId, annotation.billedInrOverridePaise)
+            }
         }
     }
 
@@ -245,6 +260,13 @@ interface PassbookLocalMetadataStore {
 
     fun clearCashWalletOpeningBalance()
 
+    fun setOfflineFxRate(
+        currencyCode: String,
+        rateMicroInrPerUnit: Long,
+    ) = Unit
+
+    fun removeOfflineFxRate(currencyCode: String) = Unit
+
     fun clearAll()
 }
 
@@ -257,6 +279,7 @@ class InMemoryPassbookLocalMetadataStore(
     initialRefundLinks: List<RefundLink> = emptyList(),
     initialFinancialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
     initialCashWalletOpeningBalance: CashWalletOpeningBalance? = null,
+    initialOfflineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookLocalMetadataStore {
     private val _manualCashExpenses = MutableStateFlow(initialManualExpenses)
@@ -285,6 +308,10 @@ class InMemoryPassbookLocalMetadataStore(
         MutableStateFlow(sanitizeCashWalletOpeningBalance(initialCashWalletOpeningBalance))
     override val cashWalletOpeningBalance: StateFlow<CashWalletOpeningBalance?> =
         _cashWalletOpeningBalance.asStateFlow()
+
+    private val _offlineFxRates: MutableStateFlow<Map<String, OfflineFxRate>> =
+        MutableStateFlow(normalizeOfflineFxRatesMap(initialOfflineFxRates))
+    override val offlineFxRates: StateFlow<Map<String, OfflineFxRate>> = _offlineFxRates.asStateFlow()
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
@@ -332,6 +359,7 @@ class InMemoryPassbookLocalMetadataStore(
         val normalizedSplits = if (excludedFromSpend) emptyList() else normalizeCategorySplits(categorySplits)
         val now = clockMillis()
         _annotations.update { current ->
+            val preservedBilledInrOverride = current[transactionId]?.billedInrOverridePaise
             val candidate =
                 TransactionAnnotation(
                     transactionId = transactionId,
@@ -341,6 +369,7 @@ class InMemoryPassbookLocalMetadataStore(
                     excludedFromSpend = excludedFromSpend,
                     personalSharePaise = normalizedPersonalShare,
                     categorySplits = normalizedSplits,
+                    billedInrOverridePaise = preservedBilledInrOverride,
                 )
             if (candidate.isEmpty) {
                 current - transactionId
@@ -361,6 +390,34 @@ class InMemoryPassbookLocalMetadataStore(
                         item
                     }
                 }
+            }
+        }
+    }
+
+    override fun setBilledInrOverride(
+        transactionId: String,
+        billedInrOverridePaise: Long?,
+    ) {
+        if (transactionId.isBlank()) return
+        val normalizedOverride = billedInrOverridePaise?.takeIf { it > 0L }
+        val now = clockMillis()
+        _annotations.update { current ->
+            val existing = current[transactionId]
+            val candidate =
+                TransactionAnnotation(
+                    transactionId = transactionId,
+                    note = existing?.note.orEmpty(),
+                    tags = existing?.tags.orEmpty(),
+                    updatedAtEpochMillis = now,
+                    excludedFromSpend = existing?.excludedFromSpend == true,
+                    personalSharePaise = existing?.personalSharePaise,
+                    categorySplits = existing?.categorySplits.orEmpty(),
+                    billedInrOverridePaise = normalizedOverride,
+                )
+            if (candidate.isEmpty) {
+                current - transactionId
+            } else {
+                current + (transactionId to candidate)
             }
         }
     }
@@ -429,6 +486,7 @@ class InMemoryPassbookLocalMetadataStore(
                         excludedFromSpend = nextExcluded,
                         personalSharePaise = if (nextExcluded) null else existing?.personalSharePaise?.takeIf { it > 0L },
                         categorySplits = if (nextExcluded) emptyList() else existing?.categorySplits.orEmpty(),
+                        billedInrOverridePaise = existing?.billedInrOverridePaise?.takeIf { it > 0L },
                     )
                 if (candidate.isEmpty) {
                     next.remove(txnId)
@@ -557,6 +615,21 @@ class InMemoryPassbookLocalMetadataStore(
         _cashWalletOpeningBalance.value = null
     }
 
+    override fun setOfflineFxRate(
+        currencyCode: String,
+        rateMicroInrPerUnit: Long,
+    ) {
+        val sanitized = sanitizeOfflineFxRate(currencyCode, rateMicroInrPerUnit, clockMillis()) ?: return
+        _offlineFxRates.update { current ->
+            normalizeOfflineFxRatesMap(current + (sanitized.currencyCode to sanitized))
+        }
+    }
+
+    override fun removeOfflineFxRate(currencyCode: String) {
+        val code = PassbookOfflineFxResolver.normalizeCurrencyCode(currencyCode) ?: return
+        _offlineFxRates.update { current -> current - code }
+    }
+
     override fun clearAll() {
         _manualCashExpenses.value = emptyList()
         _annotations.value = emptyMap()
@@ -565,6 +638,7 @@ class InMemoryPassbookLocalMetadataStore(
         _refundLinks.value = emptyList()
         _financialMonthStartDay.value = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY
         _cashWalletOpeningBalance.value = null
+        _offlineFxRates.value = emptyMap()
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -642,6 +716,9 @@ class RoomPassbookLocalMetadataStore(
     override val cashWalletOpeningBalance: StateFlow<CashWalletOpeningBalance?> =
         _cashWalletOpeningBalance.asStateFlow()
 
+    private val _offlineFxRates = MutableStateFlow<Map<String, OfflineFxRate>>(emptyMap())
+    override val offlineFxRates: StateFlow<Map<String, OfflineFxRate>> = _offlineFxRates.asStateFlow()
+
     private val coordinator =
         PassbookRoomStoreCoordinator(
             ioDispatcher = ioDispatcher,
@@ -715,6 +792,7 @@ class RoomPassbookLocalMetadataStore(
         val normalizedTags = normalizeTagList(tags)
         val normalizedPersonalShare = if (excludedFromSpend) null else personalSharePaise?.takeIf { it > 0L }
         val normalizedSplits = if (excludedFromSpend) emptyList() else normalizeCategorySplits(categorySplits)
+        val preservedBilledInrOverride = _annotations.value[transactionId]?.billedInrOverridePaise
         dispatchMutation(
             MutationCommand.SetAnnotation(
                 transactionId = transactionId,
@@ -723,6 +801,28 @@ class RoomPassbookLocalMetadataStore(
                 excludedFromSpend = excludedFromSpend,
                 personalSharePaise = normalizedPersonalShare,
                 categorySplits = normalizedSplits,
+                billedInrOverridePaise = preservedBilledInrOverride,
+                updatedAtEpochMillis = clockMillis(),
+            ),
+        )
+    }
+
+    override fun setBilledInrOverride(
+        transactionId: String,
+        billedInrOverridePaise: Long?,
+    ) {
+        if (transactionId.isBlank()) return
+        val existing = _annotations.value[transactionId]
+        val normalizedOverride = billedInrOverridePaise?.takeIf { it > 0L }
+        dispatchMutation(
+            MutationCommand.SetAnnotation(
+                transactionId = transactionId,
+                note = existing?.note.orEmpty(),
+                tags = existing?.tags.orEmpty(),
+                excludedFromSpend = existing?.excludedFromSpend == true,
+                personalSharePaise = existing?.personalSharePaise,
+                categorySplits = existing?.categorySplits.orEmpty(),
+                billedInrOverridePaise = normalizedOverride,
                 updatedAtEpochMillis = clockMillis(),
             ),
         )
@@ -843,6 +943,19 @@ class RoomPassbookLocalMetadataStore(
 
     override fun clearCashWalletOpeningBalance() {
         dispatchMutation(MutationCommand.SetCashWalletOpeningBalance(openingBalance = null))
+    }
+
+    override fun setOfflineFxRate(
+        currencyCode: String,
+        rateMicroInrPerUnit: Long,
+    ) {
+        val sanitized = sanitizeOfflineFxRate(currencyCode, rateMicroInrPerUnit, clockMillis()) ?: return
+        dispatchMutation(MutationCommand.SetOfflineFxRate(sanitized))
+    }
+
+    override fun removeOfflineFxRate(currencyCode: String) {
+        val code = PassbookOfflineFxResolver.normalizeCurrencyCode(currencyCode) ?: return
+        dispatchMutation(MutationCommand.RemoveOfflineFxRate(code))
     }
 
     override fun clearAll() {
@@ -968,6 +1081,7 @@ class RoomPassbookLocalMetadataStore(
             refundLinks = _refundLinks.value,
             financialMonthStartDay = _financialMonthStartDay.value,
             cashWalletOpeningBalance = _cashWalletOpeningBalance.value,
+            offlineFxRates = _offlineFxRates.value,
         )
 
     private fun publishSnapshotLocked(snapshot: PersistedPassbookLocalMetadata) {
@@ -978,6 +1092,7 @@ class RoomPassbookLocalMetadataStore(
         _refundLinks.value = snapshot.refundLinks
         _financialMonthStartDay.value = snapshot.financialMonthStartDay
         _cashWalletOpeningBalance.value = snapshot.cashWalletOpeningBalance
+        _offlineFxRates.value = snapshot.offlineFxRates
     }
 
     private fun publishDirtyDomainsLocked(
@@ -1004,6 +1119,9 @@ class RoomPassbookLocalMetadataStore(
         }
         if (PassbookMetadataDomain.CASH_WALLET_OPENING_BALANCE in domains) {
             _cashWalletOpeningBalance.value = snapshot.cashWalletOpeningBalance
+        }
+        if (PassbookMetadataDomain.OFFLINE_FX_RATES in domains) {
+            _offlineFxRates.value = snapshot.offlineFxRates
         }
     }
 
@@ -1038,6 +1156,7 @@ class RoomPassbookLocalMetadataStore(
             val excludedFromSpend: Boolean,
             val personalSharePaise: Long?,
             val categorySplits: List<TransactionCategorySplit>,
+            val billedInrOverridePaise: Long?,
             val updatedAtEpochMillis: Long,
         ) : MutationCommand
 
@@ -1092,6 +1211,14 @@ class RoomPassbookLocalMetadataStore(
             val openingBalance: CashWalletOpeningBalance?,
         ) : MutationCommand
 
+        data class SetOfflineFxRate(
+            val rate: OfflineFxRate,
+        ) : MutationCommand
+
+        data class RemoveOfflineFxRate(
+            val currencyCode: String,
+        ) : MutationCommand
+
         data object ClearAll : MutationCommand
     }
 
@@ -1117,6 +1244,8 @@ class RoomPassbookLocalMetadataStore(
             is MutationCommand.SetFinancialMonthStartDay -> applySetFinancialMonthStartDay(state, command.startDay)
             is MutationCommand.SetCashWalletOpeningBalance ->
                 applySetCashWalletOpeningBalance(state, command.openingBalance)
+            is MutationCommand.SetOfflineFxRate -> applySetOfflineFxRate(state, command.rate)
+            is MutationCommand.RemoveOfflineFxRate -> applyRemoveOfflineFxRate(state, command.currencyCode)
             MutationCommand.ClearAll -> AppliedMutation(PersistedPassbookLocalMetadata.EMPTY, emptySet())
         }
 
@@ -1205,6 +1334,7 @@ class RoomPassbookLocalMetadataStore(
                 excludedFromSpend = command.excludedFromSpend,
                 personalSharePaise = command.personalSharePaise,
                 categorySplits = command.categorySplits,
+                billedInrOverridePaise = command.billedInrOverridePaise,
             )
         val nextAnnotations =
             if (candidate.isEmpty) {
@@ -1425,6 +1555,34 @@ class RoomPassbookLocalMetadataStore(
         return AppliedMutation(state.copy(cashWalletOpeningBalance = openingBalance), dirty)
     }
 
+    private fun applySetOfflineFxRate(
+        state: PersistedPassbookLocalMetadata,
+        rate: OfflineFxRate,
+    ): AppliedMutation {
+        val nextRates = normalizeOfflineFxRatesMap(state.offlineFxRates + (rate.currencyCode to rate))
+        val dirty =
+            if (nextRates != state.offlineFxRates) {
+                setOf(PassbookMetadataDomain.OFFLINE_FX_RATES)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(offlineFxRates = nextRates), dirty)
+    }
+
+    private fun applyRemoveOfflineFxRate(
+        state: PersistedPassbookLocalMetadata,
+        currencyCode: String,
+    ): AppliedMutation {
+        val nextRates = state.offlineFxRates - currencyCode
+        val dirty =
+            if (nextRates != state.offlineFxRates) {
+                setOf(PassbookMetadataDomain.OFFLINE_FX_RATES)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(offlineFxRates = nextRates), dirty)
+    }
+
     companion object {
         const val LEGACY_PREFS_NAME: String = "passbook_local_metadata"
         internal const val LEGACY_KEY_MANUAL_EXPENSES: String = "manual_cash_expenses_json"
@@ -1442,6 +1600,8 @@ class RoomPassbookLocalMetadataStore(
             PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
         internal const val METADATA_KEY_CASH_WALLET_OPENING_BALANCE: String =
             PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
+        internal const val METADATA_KEY_OFFLINE_FX_RATES: String =
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_OFFLINE_FX_RATES
 
         internal val OBSERVED_METADATA_KEYS: List<String> =
             listOf(
@@ -1452,6 +1612,7 @@ class RoomPassbookLocalMetadataStore(
                 METADATA_KEY_REFUND_LINKS,
                 METADATA_KEY_FINANCIAL_MONTH_START_DAY,
                 METADATA_KEY_CASH_WALLET_OPENING_BALANCE,
+                METADATA_KEY_OFFLINE_FX_RATES,
             )
     }
 }
@@ -1485,6 +1646,7 @@ private fun computeBatchUpdatedAnnotations(
                 excludedFromSpend = nextExcluded,
                 personalSharePaise = if (nextExcluded) null else existing?.personalSharePaise?.takeIf { it > 0L },
                 categorySplits = if (nextExcluded) emptyList() else existing?.categorySplits.orEmpty(),
+                billedInrOverridePaise = existing?.billedInrOverridePaise?.takeIf { it > 0L },
             )
         if (candidate.isEmpty) {
             nextAnnotations.remove(txnId)
@@ -1529,6 +1691,7 @@ private fun normalizeAnnotationBatch(
             if (raw.excludedFromSpend) null else raw.personalSharePaise?.takeIf { it > 0L }
         val normalizedSplits =
             if (raw.excludedFromSpend) emptyList() else normalizeCategorySplits(raw.categorySplits)
+        val normalizedBilledInrOverride = raw.billedInrOverridePaise?.takeIf { it > 0L }
         val candidate =
             TransactionAnnotation(
                 transactionId = txnId,
@@ -1538,6 +1701,7 @@ private fun normalizeAnnotationBatch(
                 excludedFromSpend = raw.excludedFromSpend,
                 personalSharePaise = normalizedPersonalShare,
                 categorySplits = normalizedSplits,
+                billedInrOverridePaise = normalizedBilledInrOverride,
             )
         normalized[txnId] = if (candidate.isEmpty) null else candidate
     }
@@ -1680,6 +1844,37 @@ internal fun sanitizeCashWalletOpeningBalance(openingBalance: CashWalletOpeningB
 internal fun normalizeTagList(tags: List<String>): List<String> =
     com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
         .normalizeTagList(tags)
+
+internal fun sanitizeOfflineFxRate(
+    currencyCode: String,
+    rateMicroInrPerUnit: Long,
+    nowMillis: Long,
+): OfflineFxRate? {
+    val normalizedCode = PassbookOfflineFxResolver.normalizeCurrencyCode(currencyCode) ?: return null
+    if (rateMicroInrPerUnit <= 0L) return null
+    return OfflineFxRate(
+        currencyCode = normalizedCode,
+        rateMicroInrPerUnit = rateMicroInrPerUnit,
+        updatedAtEpochMillis = nowMillis.coerceAtLeast(0L),
+    )
+}
+
+internal fun normalizeOfflineFxRatesMap(rates: Map<String, OfflineFxRate>): Map<String, OfflineFxRate> {
+    if (rates.isEmpty()) return emptyMap()
+    val result = LinkedHashMap<String, OfflineFxRate>(rates.size)
+    rates.values
+        .mapNotNull { rate ->
+            sanitizeOfflineFxRate(
+                currencyCode = rate.currencyCode,
+                rateMicroInrPerUnit = rate.rateMicroInrPerUnit,
+                nowMillis = rate.updatedAtEpochMillis,
+            )
+        }.sortedBy { it.currencyCode }
+        .forEach { sanitized ->
+            result[sanitized.currencyCode] = sanitized
+        }
+    return result
+}
 
 internal fun normalizeAccountNicknames(nicknames: Map<String, String>): Map<String, String> {
     if (nicknames.isEmpty()) return emptyMap()

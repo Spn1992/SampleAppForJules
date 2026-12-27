@@ -1129,4 +1129,40 @@
     <string name="passbook_manual_recurring_income_row_detail">%1$s · %2$s</string>
     <string name="passbook_calendar_bill_source_manual_recurring">Manual recurring</string>
     <string name="passbook_manual_recurring_badge">Manual</string>
+
+    <!-- Offline FX rates and per-transaction INR overrides -->
+    <string name="passbook_foreign_spend_excluded_note">Excluded from INR totals until an offline rate or billed INR override is set.</string>
+    <string name="passbook_foreign_spend_set_rate_action">Set offline rate</string>
+    <string name="passbook_foreign_spend_converted_summary">Foreign spend included in INR totals via offline rates.</string>
+    <string name="passbook_foreign_spend_edit_rates_action">Edit rates</string>
+    <string name="passbook_manage_offline_fx_title">Offline exchange rates</string>
+    <string name="passbook_manage_offline_fx_empty_subtitle">Set manual INR rates for foreign currencies (100% offline)</string>
+    <string name="passbook_manage_offline_fx_count_subtitle">%1$d offline rates saved</string>
+    <string name="passbook_manage_offline_fx_action">Manage</string>
+    <string name="passbook_offline_fx_sheet_title">Offline exchange rates</string>
+    <string name="passbook_offline_fx_sheet_subtitle">Convert foreign currency spend into INR analytics and budgets locally without internet. Original transaction amounts stay unchanged.</string>
+    <string name="passbook_offline_fx_detected_label">Unconfigured currencies in passbook</string>
+    <string name="passbook_offline_fx_currency_label">Currency code (ISO, e.g. USD)</string>
+    <string name="passbook_offline_fx_rate_label">INR per 1 %1$s</string>
+    <string name="passbook_offline_fx_rate_label_generic">INR per 1 unit</string>
+    <string name="passbook_offline_fx_rate_placeholder">e.g. 84.50</string>
+    <string name="passbook_offline_fx_preview">Preview: %1$s = %2$s</string>
+    <string name="passbook_offline_fx_error_currency">Enter a valid 3-letter foreign currency code (not INR).</string>
+    <string name="passbook_offline_fx_error_rate">Enter a positive INR rate (up to 6 decimals).</string>
+    <string name="passbook_offline_fx_save_rate">Save rate</string>
+    <string name="passbook_offline_fx_saved_section_title">Saved offline rates</string>
+    <string name="passbook_offline_fx_empty_list">No offline exchange rates saved yet. Foreign spend remains excluded from INR totals until you add a rate or per-transaction INR override.</string>
+    <string name="passbook_offline_fx_row_rate">1 %1$s = ₹%2$s</string>
+    <string name="passbook_offline_fx_row_updated">Updated %1$s</string>
+    <string name="passbook_offline_fx_edit_action">Edit</string>
+    <string name="passbook_offline_fx_remove_action">Remove</string>
+    <string name="passbook_detail_foreign_inr_title">INR conversion (offline)</string>
+    <string name="passbook_detail_foreign_inr_status_override">Included in INR totals using billed INR override (%1$s).</string>
+    <string name="passbook_detail_foreign_inr_status_rate">Included in INR totals at 1 %1$s = ₹%2$s (%3$s).</string>
+    <string name="passbook_detail_foreign_inr_status_unconverted">Excluded from INR totals. Set an exact billed INR override below or configure an offline %1$s rate.</string>
+    <string name="passbook_detail_billed_inr_override_label">Billed INR amount (optional override)</string>
+    <string name="passbook_detail_billed_inr_override_placeholder">Enter exact billed INR</string>
+    <string name="passbook_detail_billed_inr_override_error">Enter a positive INR amount or leave blank.</string>
+    <string name="passbook_detail_billed_inr_override_clear">Clear override</string>
+    <string name="passbook_detail_set_fx_rate_action">Set %1$s rate</string>
 </resources>

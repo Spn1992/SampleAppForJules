@@ -396,6 +396,7 @@ object PassbookActivityCalendarCalculator {
         manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
         processedOccurrenceKeys: Set<String> = emptySet(),
         referenceTimeMillis: Long = System.currentTimeMillis(),
+        offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     ): PassbookCalendarBaseIndex {
         val bucketsByDate =
             aggregateTransactionsByDate(
@@ -408,6 +409,7 @@ object PassbookActivityCalendarCalculator {
                         linkedRefundCreditIds = linkedRefundCreditIds,
                         selectedCategoryKey = selectedCategoryKey,
                         customCategoriesById = customCategoriesById,
+                        offlineFxRates = offlineFxRates,
                     ),
                 zoneId = zoneId,
             )
@@ -537,6 +539,7 @@ object PassbookActivityCalendarCalculator {
         val linkedRefundCreditIds: Set<String>,
         val selectedCategoryKey: PassbookCategoryKey? = null,
         val customCategoriesById: Map<String, PassbookCustomCategory> = emptyMap(),
+        val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     )
 
     private fun resolveTransactionCalendarSpend(
@@ -567,6 +570,36 @@ object PassbookActivityCalendarCalculator {
         }
     }
 
+    private fun resolveTransactionCalendarSpendInr(
+        txn: FinancialTransaction,
+        context: SpendAggregationContext,
+    ): Long {
+        val annotation = context.annotations[txn.id]
+        val linkedRefundPaise = context.refundTotalsByDebitId[txn.id] ?: 0L
+        val selectedCategoryKey = context.selectedCategoryKey
+        val hasPositiveSplits =
+            selectedCategoryKey != null &&
+                annotation?.categorySplits?.any { it.amountPaise > 0L } == true
+        if (!hasPositiveSplits) {
+            return effectiveSpendInrPaise(
+                transaction = txn,
+                annotation = annotation,
+                linkedRefundPaise = linkedRefundPaise,
+                offlineFxRates = context.offlineFxRates,
+            )
+        }
+        return resolveCategoryAllocationsInrPaise(
+            transaction = txn,
+            annotation = annotation,
+            fallbackCategory = PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategory.OTHER),
+            customCategoriesById = context.customCategoriesById,
+            linkedRefundPaise = linkedRefundPaise,
+            offlineFxRates = context.offlineFxRates,
+        ).sumOf { allocation ->
+            if (allocation.categoryKey == selectedCategoryKey) allocation.amountPaise else 0L
+        }
+    }
+
     private fun aggregateTransactionsByDate(
         transactions: List<FinancialTransaction>,
         context: SpendAggregationContext,
@@ -579,21 +612,40 @@ object PassbookActivityCalendarCalculator {
             bucket.transactionCount += 1
             if (countsTowardPassbookIncome(txn, context.excludedIncomeSmsIds, context.linkedRefundCreditIds)) {
                 bucket.hasCredit = true
-                if (txn.isInr) {
-                    bucket.incomePaise += txn.amountPaise
+                val resolvedIncome =
+                    PassbookOfflineFxResolver.resolveInrPaise(
+                        transaction = txn,
+                        annotation = context.annotations[txn.id],
+                        offlineFxRates = context.offlineFxRates,
+                    )
+                if (resolvedIncome != null && resolvedIncome > 0L) {
+                    bucket.incomePaise += resolvedIncome
                 }
             }
             val effectiveSpend = resolveTransactionCalendarSpend(txn, context)
             if (effectiveSpend > 0L) {
-                if (txn.isInr) {
-                    bucket.inrNetSpendPaise += effectiveSpend
-                } else {
-                    val code = InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode)
-                    bucket.foreignSpendByCode[code] = (bucket.foreignSpendByCode[code] ?: 0L) + effectiveSpend
-                }
+                recordSpendIntoBucket(txn, effectiveSpend, context, bucket)
             }
         }
         return buckets.mapValues { (_, bucket) -> bucket.toImmutable() }
+    }
+
+    private fun recordSpendIntoBucket(
+        txn: FinancialTransaction,
+        effectiveSpend: Long,
+        context: SpendAggregationContext,
+        bucket: MutableDayBucket,
+    ) {
+        if (txn.isInr) {
+            bucket.inrNetSpendPaise += effectiveSpend
+            return
+        }
+        val code = InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode)
+        bucket.foreignSpendByCode[code] = (bucket.foreignSpendByCode[code] ?: 0L) + effectiveSpend
+        val inrSpend = resolveTransactionCalendarSpendInr(txn, context)
+        if (inrSpend > 0L) {
+            bucket.inrNetSpendPaise += inrSpend
+        }
     }
 
     private fun resolveDisplaySpend(

@@ -310,6 +310,9 @@ fun PassbookScreen(
         (DueManualRecurringOccurrence, ManualCashExpense, PassbookCategoryKey?) -> Unit
     )? = null,
     onSkipDueManualRecurringOccurrence: ((DueManualRecurringOccurrence) -> Unit)? = null,
+    onSaveOfflineFxRate: ((String, Long) -> Unit)? = null,
+    onRemoveOfflineFxRate: ((String) -> Unit)? = null,
+    onSaveTransactionBilledInrOverride: ((String, Long?) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -742,6 +745,30 @@ fun PassbookScreen(
                     debitTransactionId = debitTxnId,
                 )
         }
+    val effectiveOnSaveOfflineFxRate: (String, Long) -> Unit =
+        onSaveOfflineFxRate ?: { currencyCode, rateMicroInrPerUnit ->
+            PassbookLocalMetadataStoreRegistry
+                .getOrCreate(context)
+                .setOfflineFxRate(
+                    currencyCode = currencyCode,
+                    rateMicroInrPerUnit = rateMicroInrPerUnit,
+                )
+        }
+    val effectiveOnRemoveOfflineFxRate: (String) -> Unit =
+        onRemoveOfflineFxRate ?: { currencyCode ->
+            PassbookLocalMetadataStoreRegistry
+                .getOrCreate(context)
+                .removeOfflineFxRate(currencyCode = currencyCode)
+        }
+    val effectiveOnSaveTransactionBilledInrOverride: (String, Long?) -> Unit =
+        onSaveTransactionBilledInrOverride ?: { txnId, billedInrOverridePaise ->
+            PassbookLocalMetadataStoreRegistry
+                .getOrCreate(context)
+                .setBilledInrOverride(
+                    transactionId = txnId,
+                    billedInrOverridePaise = billedInrOverridePaise,
+                )
+        }
     var showBudgetEditor by remember { mutableStateOf(false) }
     var budgetEditorInitialCategoryKey by remember { mutableStateOf<PassbookCategoryKey?>(null) }
     var budgetEditorInitialMerchantKey by remember { mutableStateOf<String?>(null) }
@@ -752,6 +779,8 @@ fun PassbookScreen(
     var showManageAccountsSheet by remember { mutableStateOf(false) }
     var openManageAccountsInCashEditMode by remember { mutableStateOf(false) }
     var openManageAccountsInManualAddMode by remember { mutableStateOf(false) }
+    var showOfflineFxRatesSheet by remember { mutableStateOf(false) }
+    var offlineFxInitialCurrencyCode by remember { mutableStateOf<String?>(null) }
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var pendingExportFormat by remember { mutableStateOf<PassbookExportFormat?>(null) }
@@ -1758,6 +1787,8 @@ fun PassbookScreen(
                                                     },
                                                     selectedAccountDisplayName = selectedAccountDisplayName,
                                                     foreignCurrencySpendByCode = effectiveState.activePeriodForeignCurrencySpendByCode,
+                                                    convertedForeignCurrencySpendByCode =
+                                                        effectiveState.activePeriodConvertedForeignCurrencySpendByCode,
                                                     selectedCurrencyCode = effectiveState.selectedCurrencyCode,
                                                     onToggleCurrencyFilter = { code ->
                                                         val wasSelected =
@@ -1766,6 +1797,10 @@ fun PassbookScreen(
                                                         if (!wasSelected && onToggleCurrencyFilter != null) {
                                                             navigateToActivityTab()
                                                         }
+                                                    },
+                                                    onOpenOfflineFxRates = { code ->
+                                                        offlineFxInitialCurrencyCode = code
+                                                        showOfflineFxRatesSheet = true
                                                     },
                                                 )
                                             }
@@ -2750,6 +2785,31 @@ fun PassbookScreen(
                 onSetManualAccountHidden = effectiveOnSetManualAccountHidden,
                 onDeleteManualAccount = effectiveOnDeleteManualAccount,
                 initialAddManualAccount = openManageAccountsInManualAddMode,
+                offlineFxRateCount = effectiveState.offlineFxRates.size,
+                onOpenOfflineFxRates = {
+                    showManageAccountsSheet = false
+                    openManageAccountsInCashEditMode = false
+                    openManageAccountsInManualAddMode = false
+                    offlineFxInitialCurrencyCode = null
+                    showOfflineFxRatesSheet = true
+                },
+            )
+        }
+
+        if (showOfflineFxRatesSheet && !state.isFinanceLocked) {
+            PassbookOfflineFxRatesSheet(
+                offlineFxRates = effectiveState.offlineFxRates,
+                detectedForeignCurrencies =
+                    effectiveState.availableCurrencyCodes.filterNot {
+                        it == InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+                    },
+                initialCurrencyCode = offlineFxInitialCurrencyCode,
+                onSaveRate = effectiveOnSaveOfflineFxRate,
+                onRemoveRate = effectiveOnRemoveOfflineFxRate,
+                onDismiss = {
+                    showOfflineFxRatesSheet = false
+                    offlineFxInitialCurrencyCode = null
+                },
             )
         }
 
@@ -2839,6 +2899,14 @@ fun PassbookScreen(
                         personalSharePaise,
                         categorySplits,
                     )
+                },
+                offlineFxRates = effectiveState.offlineFxRates,
+                onSaveBilledInrOverride = { billedInrOverridePaise ->
+                    effectiveOnSaveTransactionBilledInrOverride(selectedTxn.id, billedInrOverridePaise)
+                },
+                onOpenOfflineFxRates = { currencyCode ->
+                    offlineFxInitialCurrencyCode = currencyCode
+                    showOfflineFxRatesSheet = true
                 },
                 onEditManualCash =
                     selectedManualExpense?.let { _ ->
@@ -3762,8 +3830,10 @@ private fun NetSpendHeroCard(
     onOpenBudgetEditor: () -> Unit = {},
     selectedAccountDisplayName: String? = null,
     foreignCurrencySpendByCode: Map<String, Long> = emptyMap(),
+    convertedForeignCurrencySpendByCode: Map<String, Long> = emptyMap(),
     selectedCurrencyCode: String? = null,
     onToggleCurrencyFilter: (String) -> Unit = {},
+    onOpenOfflineFxRates: (String?) -> Unit = {},
 ) {
     val periodLabel =
         activePeriodLabel(
@@ -3839,12 +3909,14 @@ private fun NetSpendHeroCard(
                 NetSpendBreakdownSection(buckets = buckets)
             }
 
-            if (foreignCurrencySpendByCode.isNotEmpty()) {
+            if (foreignCurrencySpendByCode.isNotEmpty() || convertedForeignCurrencySpendByCode.isNotEmpty()) {
                 ForeignCurrencySpendStrip(
                     foreignCurrencySpendByCode = foreignCurrencySpendByCode,
+                    convertedForeignCurrencySpendByCode = convertedForeignCurrencySpendByCode,
                     hideBalances = hideBalances,
                     selectedCurrencyCode = selectedCurrencyCode,
                     onToggleCurrencyFilter = onToggleCurrencyFilter,
+                    onOpenOfflineFxRates = onOpenOfflineFxRates,
                 )
             }
 
@@ -3866,9 +3938,11 @@ private fun NetSpendHeroCard(
 @Composable
 private fun ForeignCurrencySpendStrip(
     foreignCurrencySpendByCode: Map<String, Long>,
+    convertedForeignCurrencySpendByCode: Map<String, Long> = emptyMap(),
     hideBalances: Boolean,
     selectedCurrencyCode: String?,
     onToggleCurrencyFilter: (String) -> Unit,
+    onOpenOfflineFxRates: (String?) -> Unit = {},
 ) {
     Column(
         modifier =
@@ -3878,36 +3952,86 @@ private fun ForeignCurrencySpendStrip(
                 .testTag("foreign_currency_spend_strip"),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            text = stringResource(R.string.passbook_foreign_spend_strip_title),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            foreignCurrencySpendByCode.forEach { (code, minorUnits) ->
-                val amountDisplay =
-                    passbookMaskedAmountDisplay(
-                        paise = minorUnits,
-                        hideBalances = hideBalances,
-                        currencyCode = code,
-                    )
-                val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
-                val pillCd = stringResource(R.string.passbook_foreign_spend_pill_cd, code, amountDisplay.spokenText)
-                PrivateSmsFilterChip(
-                    selected = isSelected,
-                    onClick = { onToggleCurrencyFilter(code) },
-                    label = { Text("$code · ${amountDisplay.visualText}") },
+        if (foreignCurrencySpendByCode.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_foreign_spend_strip_title),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(
+                    onClick = { onOpenOfflineFxRates(foreignCurrencySpendByCode.keys.firstOrNull()) },
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .semantics {
-                                contentDescription = pillCd
-                            }.testTag("foreign_currency_spend_pill_$code"),
+                            .testTag(PassbookOfflineFxTestTags.STRIP_MANAGE_BUTTON),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_foreign_spend_set_rate_action),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.passbook_foreign_spend_excluded_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                foreignCurrencySpendByCode.forEach { (code, minorUnits) ->
+                    val amountDisplay =
+                        passbookMaskedAmountDisplay(
+                            paise = minorUnits,
+                            hideBalances = hideBalances,
+                            currencyCode = code,
+                        )
+                    val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
+                    val pillCd = stringResource(R.string.passbook_foreign_spend_pill_cd, code, amountDisplay.spokenText)
+                    PrivateSmsFilterChip(
+                        selected = isSelected,
+                        onClick = { onToggleCurrencyFilter(code) },
+                        label = { Text("$code · ${amountDisplay.visualText}") },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = pillCd
+                                }.testTag("foreign_currency_spend_pill_$code"),
+                    )
+                }
+            }
+        } else if (convertedForeignCurrencySpendByCode.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_foreign_spend_converted_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
+                TextButton(
+                    onClick = { onOpenOfflineFxRates(null) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookOfflineFxTestTags.STRIP_MANAGE_BUTTON),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_foreign_spend_edit_rates_action),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
         }
     }
@@ -4597,6 +4721,9 @@ private fun TransactionDetailOverlay(
     onSaveCategorySplitsAnnotation: (
         (String, List<String>, Boolean, Long?, List<TransactionCategorySplit>) -> Unit
     )? = null,
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    onSaveBilledInrOverride: ((Long?) -> Unit)? = null,
+    onOpenOfflineFxRates: ((String) -> Unit)? = null,
     onEditManualCash: ((ManualCashExpense) -> Unit)? = null,
     onDeleteManualCash: (() -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -4668,6 +4795,19 @@ private fun TransactionDetailOverlay(
             }
         }
     val isSmsTransaction = manualCashExpense == null
+    val initialBilledInrOverride: Long? =
+        if (!transaction.isInr) {
+            annotation?.billedInrOverridePaise?.takeIf { it > 0L }
+        } else {
+            null
+        }
+    val billedInrOverrideState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = initialBilledInrOverride,
+            hideBalances = hideBalances,
+            transaction.id,
+            initialBilledInrOverride,
+        )
     val amountOverrideState =
         rememberPassbookPrivacyAmountState(
             savedPaise = transaction.amountPaise,
@@ -4683,8 +4823,9 @@ private fun TransactionDetailOverlay(
     ) {
         mutableStateOf(false)
     }
-    LaunchedEffect(personalShareState, amountOverrideState, splitDraftLegs.size, isSheetRevealed) {
+    LaunchedEffect(personalShareState, billedInrOverrideState, amountOverrideState, splitDraftLegs.size, isSheetRevealed) {
         personalShareState.syncRevealState(isSheetRevealed)
+        billedInrOverrideState.syncRevealState(isSheetRevealed)
         amountOverrideState.syncRevealState(isSheetRevealed)
         splitDraftLegs.forEach { leg -> leg.amountState.syncRevealState(isSheetRevealed) }
     }
@@ -4825,6 +4966,21 @@ private fun TransactionDetailOverlay(
         applyToMerchant &&
             effectiveMerchantRuleKey.isNotEmpty() &&
             selectedCategoryKeyOverride != null
+    val billedInrOverrideResolution =
+        if (transaction.isInr) {
+            PassbookOptionalAmountResolution.Valid(null)
+        } else {
+            billedInrOverrideState.resolveOptionalPaise()
+        }
+    val parsedBilledInrOverridePaise: Long? =
+        (billedInrOverrideResolution as? PassbookOptionalAmountResolution.Valid)?.paise
+    val billedInrOverrideError: String? =
+        if (!transaction.isInr && billedInrOverrideResolution == PassbookOptionalAmountResolution.Invalid) {
+            stringResource(R.string.passbook_detail_billed_inr_override_error)
+        } else {
+            null
+        }
+    val billedInrOverrideChanged = !transaction.isInr && parsedBilledInrOverridePaise != initialBilledInrOverride
     val annotationChanged =
         noteInput.trim() != initialNote.trim() ||
             parsedTags != initialTags ||
@@ -4839,9 +4995,18 @@ private fun TransactionDetailOverlay(
         selectedState != transaction.state ||
             merchantInput.trim() != transaction.merchantDisplayName.trim() ||
             amountOverrideChanged
-    val canSaveDetailChanges = personalShareError == null && amountOverrideError == null && splitValidation.isValid
+    val canSaveDetailChanges =
+        personalShareError == null &&
+            amountOverrideError == null &&
+            billedInrOverrideError == null &&
+            splitValidation.isValid
     val hasUnsavedChanges =
-        categoryChanged || merchantRuleChanged || annotationChanged || overrideChanged || !canSaveDetailChanges
+        categoryChanged ||
+            merchantRuleChanged ||
+            annotationChanged ||
+            billedInrOverrideChanged ||
+            overrideChanged ||
+            !canSaveDetailChanges
     val unsavedValidationIssues =
         buildList {
             when (splitValidation.error) {
@@ -4891,6 +5056,9 @@ private fun TransactionDetailOverlay(
                 } else {
                     onSaveAnnotation(noteInput, parsedTags)
                 }
+            }
+            if (billedInrOverrideChanged) {
+                onSaveBilledInrOverride?.invoke(parsedBilledInrOverridePaise)
             }
             if (overrideChanged) {
                 if (onSaveOverrideWithAmount != null) {
@@ -5038,6 +5206,19 @@ private fun TransactionDetailOverlay(
                         direction = manualCashExpense.direction,
                         requestEditManualCash = requestEditManualCash,
                         onDeleteManualCash = onDeleteManualCash,
+                    )
+                }
+
+                if (!transaction.isInr) {
+                    TransactionDetailForeignInrCard(
+                        transaction = transaction,
+                        offlineFxRates = offlineFxRates,
+                        billedInrOverrideState = billedInrOverrideState,
+                        parsedBilledInrOverridePaise = parsedBilledInrOverridePaise,
+                        billedInrOverrideError = billedInrOverrideError,
+                        isEffectivelyMasked = isEffectivelyMasked,
+                        onClearOverride = { billedInrOverrideState.onValueChange("") },
+                        onOpenOfflineFxRates = { code -> onOpenOfflineFxRates?.invoke(code) },
                     )
                 }
 
