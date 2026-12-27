@@ -434,6 +434,8 @@ class ConversationActionBridge(
     val onDismissQuickReplyError: (() -> Unit)? = null,
     val onSelectConversationSignatureOverride: ((ConversationSignatureOverride) -> Unit)? = null,
     val onMarkThreadAsUnread: (() -> Unit)? = null,
+    val onViewFailedMessage: (() -> Unit)? = null,
+    val onRetryAllFailedMessages: (() -> Unit)? = null,
 )
 
 data class SubjectRemovalUndoEvent(
@@ -544,6 +546,7 @@ data class ConversationMoveUiState(
     val dateJumpStatusMessage: String? = null,
     val isDateJumpLoadCapped: Boolean = false,
     val highlightJumpNonce: Int = 0,
+    val failedSendSummary: FailedSendSummaryUiState = FailedSendSummaryUiState(),
     val actionBridge: ConversationActionBridge? = null,
 ) {
     val activeSignature: String?
@@ -2859,6 +2862,16 @@ fun ConversationMoveRuleScreen(
                     )
                 }
             }
+
+            ConversationFailedSendBannerHost(
+                state = state,
+                onRetryFailedMessage = onRetryFailedMessage,
+                onHighlightLocalFailedMessage = { targetId ->
+                    localGalleryHighlightedMessageId = null
+                    localDateHighlightedMessageId = targetId
+                    highlightJumpNonce += 1
+                },
+            )
 
             effectivePinnedMessage?.let { pinned ->
                 ConversationPinnedMessageBanner(

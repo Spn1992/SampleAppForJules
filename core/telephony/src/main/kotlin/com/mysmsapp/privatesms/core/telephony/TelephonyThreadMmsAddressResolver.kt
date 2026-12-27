@@ -40,6 +40,7 @@ internal fun buildMmsHeaderSelection(
     minTimestampEpochMs: Long? = null,
     pendingOnly: Boolean,
     excludeDrafts: Boolean = false,
+    failedOnly: Boolean = false,
 ): Pair<String?, Array<String>?> {
     val clauses = ArrayList<String>(6)
     val args = ArrayList<String>(10)
@@ -50,6 +51,10 @@ internal fun buildMmsHeaderSelection(
     if (excludeDrafts) {
         clauses += "${Telephony.Mms.MESSAGE_BOX} != ?"
         args += Telephony.Mms.MESSAGE_BOX_DRAFTS.toString()
+    }
+    if (failedOnly) {
+        clauses += "${Telephony.Mms.MESSAGE_BOX} = ?"
+        args += Telephony.Mms.MESSAGE_BOX_FAILED.toString()
     }
     if (pendingOnly) {
         clauses +=
