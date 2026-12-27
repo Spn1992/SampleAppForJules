@@ -7,16 +7,23 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,11 +35,27 @@ import javax.inject.Singleton
  */
 @Singleton
 @Suppress("TooManyFunctions")
-class AwayModePreferencesStore constructor(
+class AwayModePreferencesStore private constructor(
     private val appMetadataDao: AppMetadataDao,
-    private val isUserUnlocked: () -> Boolean = { true },
+    private val isUserUnlocked: () -> Boolean,
+    private val settingsParser: (Map<String, String>) -> AwayModeSettings,
 ) {
     private val replyLogMutex = Mutex()
+    private val settingsCache =
+        AwayModeSettingsCache(
+            appMetadataDao = appMetadataDao,
+            isUserUnlocked = ::isUserUnlockedSafely,
+            settingsParser = settingsParser,
+        )
+
+    constructor(
+        appMetadataDao: AppMetadataDao,
+        isUserUnlocked: () -> Boolean = { true },
+    ) : this(
+        appMetadataDao = appMetadataDao,
+        isUserUnlocked = isUserUnlocked,
+        settingsParser = Companion::parseSettings,
+    )
 
     @Inject
     constructor(
@@ -41,6 +64,18 @@ class AwayModePreferencesStore constructor(
     ) : this(
         appMetadataDao = appMetadataDao,
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
+        settingsParser = Companion::parseSettings,
+    )
+
+    internal constructor(
+        appMetadataDao: AppMetadataDao,
+        isUserUnlocked: () -> Boolean = { true },
+        settingsParser: (Map<String, String>) -> AwayModeSettings,
+        @Suppress("UNUSED_PARAMETER") parserTestMarker: Int = 0,
+    ) : this(
+        appMetadataDao = appMetadataDao,
+        isUserUnlocked = isUserUnlocked,
+        settingsParser = settingsParser,
     )
 
     fun observeSettings(): Flow<AwayModeSettings> =
@@ -50,7 +85,7 @@ class AwayModePreferencesStore constructor(
                 if (!isUserUnlockedSafely()) {
                     AwayModeSettings()
                 } else {
-                    parseSettings(rows.associateBy({ it.metadataKey }, { it.metadataValue }))
+                    settingsParser(rows.associateBy({ it.metadataKey }, { it.metadataValue }))
                 }
             }.catch { throwable ->
                 if (throwable is CancellationException) throw throwable
@@ -59,15 +94,11 @@ class AwayModePreferencesStore constructor(
 
     suspend fun loadSettings(): AwayModeSettings {
         if (!isUserUnlockedSafely()) return AwayModeSettings()
-        val valuesByKey =
-            runCatching {
-                appMetadataDao
-                    .getByKeys(AwayModeMetadataKeys.ALL_SETTING_KEYS)
-                    .associateBy({ it.metadataKey }, { it.metadataValue })
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-            }.getOrDefault(emptyMap())
-        return parseSettings(valuesByKey)
+        return settingsCache.getOrLoad()
+    }
+
+    internal fun clearSettingsCache() {
+        settingsCache.clear()
     }
 
     suspend fun setEnabled(
@@ -75,21 +106,29 @@ class AwayModePreferencesStore constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ) {
         if (!isUserUnlockedSafely()) return
-        appMetadataDao.upsertValue(
-            key = AwayModeMetadataKeys.KEY_ENABLED,
-            value = enabled.toString(),
-            nowMillis = nowMillis,
-        )
+        try {
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_ENABLED,
+                value = enabled.toString(),
+                nowMillis = nowMillis,
+            )
+        } finally {
+            settingsCache.clear()
+        }
     }
 
     suspend fun deactivateAwayMode(nowMillis: Long = System.currentTimeMillis()) {
         if (!isUserUnlockedSafely()) return
-        appMetadataDao.upsertValue(
-            key = AwayModeMetadataKeys.KEY_ENABLED,
-            value = false.toString(),
-            nowMillis = nowMillis,
-        )
-        appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS)
+        try {
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_ENABLED,
+                value = false.toString(),
+                nowMillis = nowMillis,
+            )
+            appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS)
+        } finally {
+            settingsCache.clear()
+        }
     }
 
     suspend fun pauseCurrentScheduledWindowOrDeactivate(
@@ -114,14 +153,18 @@ class AwayModePreferencesStore constructor(
     ) {
         if (!isUserUnlockedSafely()) return
         val sanitized = sanitizeScheduleRules(rules)
-        if (sanitized.isEmpty()) {
-            appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_SCHEDULE_RULES)
-        } else {
-            appMetadataDao.upsertValue(
-                key = AwayModeMetadataKeys.KEY_SCHEDULE_RULES,
-                value = encodeScheduleRules(sanitized),
-                nowMillis = nowMillis,
-            )
+        try {
+            if (sanitized.isEmpty()) {
+                appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_SCHEDULE_RULES)
+            } else {
+                appMetadataDao.upsertValue(
+                    key = AwayModeMetadataKeys.KEY_SCHEDULE_RULES,
+                    value = encodeScheduleRules(sanitized),
+                    nowMillis = nowMillis,
+                )
+            }
+        } finally {
+            settingsCache.clear()
         }
     }
 
@@ -180,14 +223,18 @@ class AwayModePreferencesStore constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ) {
         if (!isUserUnlockedSafely()) return
-        if (pausedUntilEpochMillis == null || pausedUntilEpochMillis <= 0L) {
-            appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS)
-        } else {
-            appMetadataDao.upsertValue(
-                key = AwayModeMetadataKeys.KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS,
-                value = pausedUntilEpochMillis.toString(),
-                nowMillis = nowMillis,
-            )
+        try {
+            if (pausedUntilEpochMillis == null || pausedUntilEpochMillis <= 0L) {
+                appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS)
+            } else {
+                appMetadataDao.upsertValue(
+                    key = AwayModeMetadataKeys.KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS,
+                    value = pausedUntilEpochMillis.toString(),
+                    nowMillis = nowMillis,
+                )
+            }
+        } finally {
+            settingsCache.clear()
         }
     }
 
@@ -196,11 +243,15 @@ class AwayModePreferencesStore constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ) {
         if (!isUserUnlockedSafely()) return
-        appMetadataDao.upsertValue(
-            key = AwayModeMetadataKeys.KEY_ACTIVE_PRESET,
-            value = preset.storageKey,
-            nowMillis = nowMillis,
-        )
+        try {
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_ACTIVE_PRESET,
+                value = preset.storageKey,
+                nowMillis = nowMillis,
+            )
+        } finally {
+            settingsCache.clear()
+        }
     }
 
     suspend fun setPresetMessage(
@@ -211,14 +262,18 @@ class AwayModePreferencesStore constructor(
         if (!isUserUnlockedSafely()) return
         val key = AwayModeMetadataKeys.presetMessageKey(preset)
         val cleaned = message.trim().take(AwayModeSettings.MAX_REPLY_MESSAGE_LENGTH)
-        if (cleaned.isEmpty() || cleaned == preset.defaultReplyText) {
-            appMetadataDao.deleteByKey(key)
-        } else {
-            appMetadataDao.upsertValue(
-                key = key,
-                value = cleaned,
-                nowMillis = nowMillis,
-            )
+        try {
+            if (cleaned.isEmpty() || cleaned == preset.defaultReplyText) {
+                appMetadataDao.deleteByKey(key)
+            } else {
+                appMetadataDao.upsertValue(
+                    key = key,
+                    value = cleaned,
+                    nowMillis = nowMillis,
+                )
+            }
+        } finally {
+            settingsCache.clear()
         }
     }
 
@@ -227,11 +282,15 @@ class AwayModePreferencesStore constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ) {
         if (!isUserUnlockedSafely()) return
-        appMetadataDao.upsertValue(
-            key = AwayModeMetadataKeys.KEY_AUDIENCE_SCOPE,
-            value = scope.storageKey,
-            nowMillis = nowMillis,
-        )
+        try {
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_AUDIENCE_SCOPE,
+                value = scope.storageKey,
+                nowMillis = nowMillis,
+            )
+        } finally {
+            settingsCache.clear()
+        }
     }
 
     suspend fun setDoNotReplyExclusions(
@@ -240,14 +299,18 @@ class AwayModePreferencesStore constructor(
     ) {
         if (!isUserUnlockedSafely()) return
         val sanitized = sanitizeExclusionList(exclusions)
-        if (sanitized.isEmpty()) {
-            appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS)
-        } else {
-            appMetadataDao.upsertValue(
-                key = AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS,
-                value = sanitized.joinToString(separator = "\n"),
-                nowMillis = nowMillis,
-            )
+        try {
+            if (sanitized.isEmpty()) {
+                appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS)
+            } else {
+                appMetadataDao.upsertValue(
+                    key = AwayModeMetadataKeys.KEY_DO_NOT_REPLY_EXCLUSIONS,
+                    value = sanitized.joinToString(separator = "\n"),
+                    nowMillis = nowMillis,
+                )
+            }
+        } finally {
+            settingsCache.clear()
         }
     }
 
@@ -278,11 +341,15 @@ class AwayModePreferencesStore constructor(
     ) {
         if (!isUserUnlockedSafely()) return
         val clamped = AwayModeSettings.clampCooldownMinutes(minutes)
-        appMetadataDao.upsertValue(
-            key = AwayModeMetadataKeys.KEY_COOLDOWN_MINUTES,
-            value = clamped.toString(),
-            nowMillis = nowMillis,
-        )
+        try {
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_COOLDOWN_MINUTES,
+                value = clamped.toString(),
+                nowMillis = nowMillis,
+            )
+        } finally {
+            settingsCache.clear()
+        }
     }
 
     suspend fun setPauseWhileRoaming(
@@ -290,11 +357,15 @@ class AwayModePreferencesStore constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ) {
         if (!isUserUnlockedSafely()) return
-        appMetadataDao.upsertValue(
-            key = AwayModeMetadataKeys.KEY_PAUSE_WHILE_ROAMING,
-            value = enabled.toString(),
-            nowMillis = nowMillis,
-        )
+        try {
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_PAUSE_WHILE_ROAMING,
+                value = enabled.toString(),
+                nowMillis = nowMillis,
+            )
+        } finally {
+            settingsCache.clear()
+        }
     }
 
     suspend fun setCarrierCostAcknowledged(
@@ -302,11 +373,15 @@ class AwayModePreferencesStore constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ) {
         if (!isUserUnlockedSafely()) return
-        appMetadataDao.upsertValue(
-            key = AwayModeMetadataKeys.KEY_CARRIER_COST_ACKNOWLEDGED,
-            value = acknowledged.toString(),
-            nowMillis = nowMillis,
-        )
+        try {
+            appMetadataDao.upsertValue(
+                key = AwayModeMetadataKeys.KEY_CARRIER_COST_ACKNOWLEDGED,
+                value = acknowledged.toString(),
+                nowMillis = nowMillis,
+            )
+        } finally {
+            settingsCache.clear()
+        }
     }
 
     suspend fun setExpiresAtEpochMillis(
@@ -314,14 +389,18 @@ class AwayModePreferencesStore constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ) {
         if (!isUserUnlockedSafely()) return
-        if (expiresAtEpochMillis == null || expiresAtEpochMillis <= 0L) {
-            appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS)
-        } else {
-            appMetadataDao.upsertValue(
-                key = AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS,
-                value = expiresAtEpochMillis.toString(),
-                nowMillis = nowMillis,
-            )
+        try {
+            if (expiresAtEpochMillis == null || expiresAtEpochMillis <= 0L) {
+                appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS)
+            } else {
+                appMetadataDao.upsertValue(
+                    key = AwayModeMetadataKeys.KEY_EXPIRES_AT_EPOCH_MS,
+                    value = expiresAtEpochMillis.toString(),
+                    nowMillis = nowMillis,
+                )
+            }
+        } finally {
+            settingsCache.clear()
         }
     }
 
@@ -338,14 +417,18 @@ class AwayModePreferencesStore constructor(
         } else {
             updatedDisabled.add(subscriptionId)
         }
-        if (updatedDisabled.isEmpty()) {
-            appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS)
-        } else {
-            appMetadataDao.upsertValue(
-                key = AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS,
-                value = updatedDisabled.sorted().joinToString(separator = ","),
-                nowMillis = nowMillis,
-            )
+        try {
+            if (updatedDisabled.isEmpty()) {
+                appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS)
+            } else {
+                appMetadataDao.upsertValue(
+                    key = AwayModeMetadataKeys.KEY_DISABLED_SUB_IDS,
+                    value = updatedDisabled.sorted().joinToString(separator = ","),
+                    nowMillis = nowMillis,
+                )
+            }
+        } finally {
+            settingsCache.clear()
         }
     }
 
@@ -652,5 +735,113 @@ class AwayModePreferencesStore constructor(
             rawValue: String?,
             defaultValue: Boolean,
         ): Boolean = rawValue?.trim()?.lowercase(Locale.ROOT)?.toBooleanStrictOrNull() ?: defaultValue
+    }
+}
+
+private class AwayModeSettingsCache(
+    private val appMetadataDao: AppMetadataDao,
+    private val isUserUnlocked: () -> Boolean,
+    private val settingsParser: (Map<String, String>) -> AwayModeSettings,
+) {
+    private data class CachedAwayModeSettings(
+        val valuesByKey: Map<String, String>,
+        val settings: AwayModeSettings,
+    )
+
+    private val stateLock = Any()
+    private val loadMutex = Mutex()
+    private val cachedSettings = AtomicReference<CachedAwayModeSettings?>(null)
+    private val observerJob = AtomicReference<Job?>(null)
+    private val observerScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> })
+    private var cacheGeneration: Long = 0L
+
+    suspend fun getOrLoad(): AwayModeSettings {
+        cachedSettings.get()?.let { return it.settings }
+        return loadMutex.withLock {
+            if (!isUserUnlocked()) return@withLock AwayModeSettings()
+            cachedSettings.get()?.let { return@withLock it.settings }
+            val loadGeneration = synchronized(stateLock) { cacheGeneration }
+            val rowsResult =
+                runCatching {
+                    appMetadataDao.getByKeys(AwayModeMetadataKeys.ALL_SETTING_KEYS)
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }
+            val rows =
+                rowsResult.getOrElse {
+                    clear()
+                    return@withLock AwayModeSettings()
+                }
+            val valuesByKey = rows.associateBy({ it.metadataKey }, { it.metadataValue })
+            val parsed = settingsParser(valuesByKey)
+            synchronized(stateLock) {
+                if (cacheGeneration == loadGeneration && isUserUnlocked()) {
+                    cachedSettings.set(CachedAwayModeSettings(valuesByKey = valuesByKey, settings = parsed))
+                    ensureObserverLocked(observerGeneration = loadGeneration)
+                }
+            }
+            parsed
+        }
+    }
+
+    fun clear() {
+        synchronized(stateLock) {
+            cacheGeneration++
+            cachedSettings.set(null)
+            observerJob.getAndSet(null)?.cancel()
+        }
+    }
+
+    private fun clearIfGeneration(expectedGeneration: Long) {
+        synchronized(stateLock) {
+            if (cacheGeneration == expectedGeneration) {
+                cacheGeneration++
+                cachedSettings.set(null)
+                observerJob.getAndSet(null)?.cancel()
+            }
+        }
+    }
+
+    private fun ensureObserverLocked(observerGeneration: Long) {
+        val existing = observerJob.get()
+        if (existing != null && existing.isActive) return
+        val job =
+            observerScope.launch {
+                val collectResult =
+                    runCatching {
+                        appMetadataDao.observeByKeys(AwayModeMetadataKeys.ALL_SETTING_KEYS).collect { rows ->
+                            if (synchronized(stateLock) { cacheGeneration != observerGeneration }) {
+                                return@collect
+                            }
+                            if (!isUserUnlocked()) {
+                                clearIfGeneration(observerGeneration)
+                                return@collect
+                            }
+                            val valuesByKey = rows.associateBy({ it.metadataKey }, { it.metadataValue })
+                            val current = cachedSettings.get()
+                            if (current != null && current.valuesByKey == valuesByKey) {
+                                return@collect
+                            }
+                            val parsed = settingsParser(valuesByKey)
+                            synchronized(stateLock) {
+                                if (cacheGeneration == observerGeneration && isUserUnlocked()) {
+                                    cachedSettings.set(
+                                        CachedAwayModeSettings(
+                                            valuesByKey = valuesByKey,
+                                            settings = parsed,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }
+                if (collectResult.isFailure) {
+                    clearIfGeneration(observerGeneration)
+                }
+            }
+        observerJob.getAndSet(job)?.cancel()
     }
 }

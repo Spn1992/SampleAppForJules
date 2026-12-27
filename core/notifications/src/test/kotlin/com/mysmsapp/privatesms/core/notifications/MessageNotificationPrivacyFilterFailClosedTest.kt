@@ -210,4 +210,46 @@ class MessageNotificationPrivacyFilterFailClosedTest {
                 db.close()
             }
         }
+
+    @Test
+    fun `checksBlockRules reflects whether a BlockRuleMatcher or BlockRuleDao is configured`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        try {
+            val vaultOnlyFilter = MessageNotificationPrivacyFilter(db.vaultTrashDao())
+            assertFalse(vaultOnlyFilter.checksBlockRules)
+
+            val nullBlockDaoFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = db.vaultTrashDao(),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    blockRuleDao = null,
+                )
+            assertFalse(nullBlockDaoFilter.checksBlockRules)
+
+            val blockDaoFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = db.vaultTrashDao(),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    blockRuleDao = db.blockRuleDao(),
+                )
+            assertTrue(blockDaoFilter.checksBlockRules)
+
+            val blockMatcherFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = db.vaultTrashDao(),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    blockRuleMatcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()),
+                )
+            assertTrue(blockMatcherFilter.checksBlockRules)
+        } finally {
+            db.close()
+        }
+    }
 }

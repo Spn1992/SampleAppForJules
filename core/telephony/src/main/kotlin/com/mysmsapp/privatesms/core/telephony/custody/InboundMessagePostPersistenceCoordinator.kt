@@ -333,21 +333,21 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                 matchTrai1909CarrierAckSafelySuspend(request)
             }
             val isQuarantined = quarantineUnknownSenderIfNeededSuspend(request)
-            val allowNotification =
-                !isQuarantined &&
-                    shouldPostInboundNotificationSuspend(
-                        threadId = request.threadId,
-                        senderAddress = request.senderAddress,
-                        messageUri = request.messageUri,
-                        messageBody = request.previewText,
-                    )
-            if (allowNotification) {
+            val notificationGate =
+                if (isQuarantined) {
+                    InboundNotificationGateResult(allowNotification = false)
+                } else {
+                    shouldPostInboundNotificationSuspend(request)
+                }
+            if (notificationGate.allowNotification) {
                 val dispatchResult = dispatchInboundNotificationSuspend(request)
                 if (request is InboundSmsPostPersistenceRequest) {
                     evaluateAwayModeAutoReplySuspend(
                         request = request,
                         isSavedContact = dispatchResult.isSavedContact,
                         evaluation = dispatchResult.evaluation,
+                        vaultPreVerified = notificationGate.vaultPreVerified,
+                        blocklistPreVerified = notificationGate.blocklistPreVerified,
                     )
                 }
             } else if (!isQuarantined) {
@@ -445,22 +445,35 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         return true
     }
 
+    private data class InboundNotificationGateResult(
+        val allowNotification: Boolean,
+        val vaultPreVerified: Boolean = false,
+        val blocklistPreVerified: Boolean = false,
+    )
+
     @Suppress("ReturnCount")
-    private suspend fun shouldPostInboundNotificationSuspend(
-        threadId: Long?,
-        senderAddress: String?,
-        messageUri: Uri,
-        messageBody: String?,
-    ): Boolean {
+    private suspend fun shouldPostInboundNotificationSuspend(request: InboundPostPersistenceRequest): InboundNotificationGateResult {
+        val threadId = request.threadId
+        val senderAddress = request.senderAddress
+        val messageUri = request.messageUri
+        val messageBody = request.previewText
         notificationAllowPredicate?.let { predicate ->
             if (isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)) {
-                return false
+                return InboundNotificationGateResult(allowNotification = false)
             }
-            return runCatchingNonCancellation {
-                predicate(threadId, senderAddress, messageUri.toString())
-            }.getOrDefault(false)
+            val permitted =
+                runCatchingNonCancellation {
+                    predicate(threadId, senderAddress, messageUri.toString())
+                }.getOrDefault(false)
+            return InboundNotificationGateResult(
+                allowNotification = permitted,
+                vaultPreVerified = false,
+                blocklistPreVerified = false,
+            )
         }
-        val filter = resolvePrivacyFilterSafely(notificationPrivacyFilterProvider, isUserUnlocked) ?: return false
+        val filter =
+            resolvePrivacyFilterSafely(notificationPrivacyFilterProvider, isUserUnlocked)
+                ?: return InboundNotificationGateResult(allowNotification = false)
         val permitted =
             runCatchingNonCancellation {
                 filter.shouldPostIncomingNotification(
@@ -470,9 +483,16 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                     messageBody = messageBody,
                 )
             }.getOrDefault(false)
-        if (!permitted) return false
-        return filter.checksTriageMuteState ||
-            !isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)
+        if (!permitted) return InboundNotificationGateResult(allowNotification = false)
+        val mutePermitted =
+            filter.checksTriageMuteState ||
+                !isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)
+        if (!mutePermitted) return InboundNotificationGateResult(allowNotification = false)
+        return InboundNotificationGateResult(
+            allowNotification = true,
+            vaultPreVerified = true,
+            blocklistPreVerified = filter.checksBlockRules,
+        )
     }
 
     private data class NotificationDispatchContext(
@@ -538,6 +558,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         request: InboundSmsPostPersistenceRequest,
         isSavedContact: Boolean,
         evaluation: InboundSmsSafetyEvaluation,
+        vaultPreVerified: Boolean,
+        blocklistPreVerified: Boolean,
     ) {
         val evaluator =
             awayModeAutoReplyEvaluatorProvider
@@ -558,6 +580,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                     isMuted = false,
                     category = evaluation.category,
                     isScamFlagged = evaluation.isScamFlagged,
+                    vaultPreVerified = vaultPreVerified,
+                    blocklistPreVerified = blocklistPreVerified,
                 ),
             )
         }
