@@ -289,6 +289,46 @@ internal object OffersUiStateMapper : OffersStateMapper {
         selectedOfferId: String?,
     ): OfferCardItem? = selectedOfferId?.let { snapshot.findById(it) }
 
+    internal fun nextClockBoundaryMillis(
+        entities: List<ExtractedOfferEntity>,
+        nowMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long? {
+        var earliestBoundary: Long = Long.MAX_VALUE
+        var hasFutureExpiry = false
+
+        for (entity in entities) {
+            if (entity.status != ExtractedOfferStatus.ACTIVE && entity.status != ExtractedOfferStatus.USED) {
+                continue
+            }
+            val expiry = entity.expiryEpochMillis ?: continue
+            if (expiry <= nowMillis) continue
+
+            hasFutureExpiry = true
+            earliestBoundary = minOf(earliestBoundary, expiry)
+
+            val expiringSoonEntry = expiry - EXPIRING_SOON_WINDOW_MILLIS
+            if (expiringSoonEntry > nowMillis) {
+                earliestBoundary = minOf(earliestBoundary, expiringSoonEntry)
+            }
+        }
+
+        if (!hasFutureExpiry) return null
+
+        val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
+        val nextMidnightMillis =
+            nowDate
+                .plusDays(1)
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        if (nextMidnightMillis > nowMillis) {
+            earliestBoundary = minOf(earliestBoundary, nextMidnightMillis)
+        }
+
+        return earliestBoundary.takeIf { it != Long.MAX_VALUE }
+    }
+
     internal fun expiryDateFormatter(locale: Locale): DateTimeFormatter =
         expiryDateFormatters.computeIfAbsent(locale) { targetLocale ->
             DateTimeFormatter.ofPattern(EXPIRY_DATE_PATTERN, targetLocale)

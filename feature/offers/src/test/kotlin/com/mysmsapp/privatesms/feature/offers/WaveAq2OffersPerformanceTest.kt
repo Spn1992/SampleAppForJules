@@ -11,13 +11,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -192,6 +196,117 @@ class WaveAq2OffersPerformanceTest {
 
             collectJob.cancel()
         }
+
+    @Test
+    fun idleThirtyMinutesWithoutBoundaryCrossing_doesNotRemapEntities() =
+        runTest(mainDispatcher) {
+            val dao = FakeExtractedOfferDao(sampleEntities())
+            val spyMapper = CountingOffersStateMapper()
+            val viewModel =
+                OffersViewModel(
+                    extractedOfferDao = dao,
+                    clockMillis = { baseNowMillis + testScheduler.currentTime },
+                    zoneId = { istZone },
+                    computationDispatcher = mainDispatcher,
+                    mapper = spyMapper,
+                )
+
+            val collectJob = launch { viewModel.uiState.collect {} }
+            runCurrent()
+            assertEquals(1, spyMapper.mapEntitiesCount.get())
+            assertEquals(2, viewModel.uiState.value.activeCount)
+
+            // Advance virtual time by 30 minutes with no expiry/72h/midnight boundary crossed.
+            // Unconditional 60-second polling would have triggered 31 mapEntities calls.
+            advanceTimeBy(30L * 60L * 1_000L)
+            runCurrent()
+            assertEquals(1, spyMapper.mapEntitiesCount.get())
+
+            collectJob.cancel()
+        }
+
+    @Test
+    fun boundaryDrivenScheduler_updatesUiStateAt72HourMidnightAndExactExpiryWithoutManualRefresh() =
+        runTest(mainDispatcher) {
+            val startMillis = istDecemberMillis(day = 16, hour = 14)
+            val expiryMillis = istDecemberMillis(day = 19, hour = 18) // 76 hours after startMillis
+            val offer = sampleEntity("offer-boundary", "Myntra", "BOUNDARY20", expiryMillis, ExtractedOfferStatus.ACTIVE)
+            val spyMapper = CountingOffersStateMapper()
+            val viewModel =
+                OffersViewModel(
+                    extractedOfferDao = FakeExtractedOfferDao(listOf(offer)),
+                    clockMillis = { startMillis + testScheduler.currentTime },
+                    zoneId = { istZone },
+                    computationDispatcher = mainDispatcher,
+                    mapper = spyMapper,
+                )
+
+            val collectJob = launch { viewModel.uiState.collect {} }
+            runCurrent()
+            val initialOffer =
+                viewModel.uiState.value.visibleOffers
+                    .single()
+            assertEquals(1, spyMapper.mapEntitiesCount.get())
+            assertEquals(0, viewModel.uiState.value.expiringSoonCount)
+            assertFalse(initialOffer.isExpiringSoon)
+            assertEquals("3 days left", initialOffer.expiryLabel)
+
+            // 1. Advance 4h to exact 72-hour expiring-soon boundary (Dec 16 18:00 IST)
+            advanceTimeBy(4L * 3_600_000L)
+            runCurrent()
+            assertEquals(2, spyMapper.mapEntitiesCount.get())
+            assertEquals(1, viewModel.uiState.value.expiringSoonCount)
+            assertTrue(
+                viewModel.uiState.value.visibleOffers
+                    .single()
+                    .isExpiringSoon,
+            )
+
+            // 2. Advance 6h to local midnight (Dec 17 00:00 IST)
+            advanceTimeBy(6L * 3_600_000L)
+            runCurrent()
+            assertEquals(3, spyMapper.mapEntitiesCount.get())
+            assertEquals(
+                "2 days left",
+                viewModel.uiState.value.visibleOffers
+                    .single()
+                    .expiryLabel,
+            )
+
+            // 3. Advance 48h across Dec 18 00:00 and Dec 19 00:00 midnights -> "Expires tonight"
+            advanceTimeBy(48L * 3_600_000L)
+            runCurrent()
+            val featuredTonight = viewModel.uiState.value.expiringTonightFeatured
+            assertEquals(5, spyMapper.mapEntitiesCount.get())
+            assertNotNull(featuredTonight)
+            assertEquals("Expires tonight", featuredTonight?.expiryLabel)
+
+            // 4. Advance 18h to exact expiry timestamp (Dec 19 18:00 IST)
+            advanceTimeBy(18L * 3_600_000L)
+            runCurrent()
+            assertEquals(6, spyMapper.mapEntitiesCount.get())
+            assertEquals(0, viewModel.uiState.value.activeCount)
+            assertEquals(1, viewModel.uiState.value.expiredCount)
+            assertNull(viewModel.uiState.value.expiringTonightFeatured)
+
+            // 5. No future boundaries remain: advancing another 48h causes zero remaps
+            advanceTimeBy(48L * 3_600_000L)
+            runCurrent()
+            assertEquals(6, spyMapper.mapEntitiesCount.get())
+
+            collectJob.cancel()
+        }
+
+    private fun istDecemberMillis(
+        day: Int,
+        hour: Int,
+    ): Long =
+        LocalDate
+            .of(2026, 12, day)
+            .atTime(hour, 0)
+            .atZone(istZone)
+            .toInstant()
+            .toEpochMilli()
 
     private fun createTestViewModel(
         dao: ExtractedOfferDao,
