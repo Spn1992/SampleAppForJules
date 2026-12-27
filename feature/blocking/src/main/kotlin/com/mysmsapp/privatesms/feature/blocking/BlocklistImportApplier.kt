@@ -30,16 +30,9 @@ internal class BlocklistImportApplier(
         var appliedTrusted = 0
         val executeMerge: suspend () -> Unit = {
             val existingRules = blockRuleDao.getAllRules()
-            val existingKeys = existingRules.mapTo(HashSet(existingRules.size)) { it.ruleType to it.normalizedPattern }
-            val newRuleEntities = mutableListOf<BlockRuleEntity>()
-            for (candidate in parsed.rules) {
-                if (candidate.dedupKey in existingKeys) {
-                    existingDuplicateRules++
-                } else {
-                    existingKeys.add(candidate.dedupKey)
-                    newRuleEntities.add(candidate.toEntity(nowEpochMillis))
-                }
-            }
+            val (newRuleEntities, duplicateCount) =
+                selectNewMergeEntities(parsed, existingRules, nowEpochMillis)
+            existingDuplicateRules = duplicateCount
             if (newRuleEntities.isNotEmpty()) {
                 blockRuleDao.upsertRules(newRuleEntities)
             }
@@ -64,6 +57,51 @@ internal class BlocklistImportApplier(
             duplicateCount = parsed.inFileDuplicateCount + existingDuplicateRules + existingDuplicateTrusted,
             skippedInvalidCount = parsed.skippedInvalidCount,
         )
+    }
+
+    private fun selectNewMergeEntities(
+        parsed: ParsedBlocklistImport,
+        existingRules: List<BlockRuleEntity>,
+        nowEpochMillis: Long,
+    ): Pair<List<BlockRuleEntity>, Int> {
+        val existingKeys = existingRules.mapTo(HashSet(existingRules.size)) { it.ruleType to it.normalizedPattern }
+        val existingSenderDedupKeys = collectMergeSenderDedupKeys(parsed.format, existingRules)
+        val newRuleEntities = mutableListOf<BlockRuleEntity>()
+        var duplicateCount = 0
+        for (candidate in parsed.rules) {
+            val candidateSenderKeys =
+                if (existingSenderDedupKeys != null && candidate.kind == BlockingRuleKind.SENDER) {
+                    SystemBlocklistSyncHelper.extractSenderDedupKeys(candidate.displayPattern)
+                } else {
+                    emptySet()
+                }
+            val isDuplicate =
+                candidate.dedupKey in existingKeys ||
+                    (existingSenderDedupKeys != null && candidateSenderKeys.any { it in existingSenderDedupKeys })
+            if (isDuplicate) {
+                duplicateCount++
+            } else {
+                existingKeys.add(candidate.dedupKey)
+                existingSenderDedupKeys?.addAll(candidateSenderKeys)
+                newRuleEntities.add(candidate.toEntity(nowEpochMillis))
+            }
+        }
+        return newRuleEntities to duplicateCount
+    }
+
+    private fun collectMergeSenderDedupKeys(
+        format: BlocklistImportFormat,
+        existingRules: List<BlockRuleEntity>,
+    ): HashSet<String>? {
+        if (format != BlocklistImportFormat.SYSTEM_BLOCKLIST) return null
+        val keys = HashSet<String>()
+        for (rule in existingRules) {
+            if (rule.ruleType == BlockingRuleKind.SENDER.storageType) {
+                keys.addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.pattern))
+                keys.addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.normalizedPattern))
+            }
+        }
+        return keys
     }
 
     private suspend fun applyReplace(

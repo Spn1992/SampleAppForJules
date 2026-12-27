@@ -388,7 +388,12 @@ class WaveN733VisibleObligationsCacheTest {
             assertEquals(countBeforeMainRead, filteredState.derivedCache.visibleAccounts30dObligationsComputeCount.get())
             assertEquals(
                 filteredState.precomputedAnalytics?.visibleAccounts30dObligations,
-                liquid.upcoming30dObligationsPaise to liquid.upcoming30dObligationCount,
+                Passbook30dObligationsSummary(
+                    totalObligationsPaise = liquid.upcoming30dObligationsPaise,
+                    totalObligationCount = liquid.upcoming30dObligationCount,
+                    overdueBillsPaise = liquid.overdueBillsPaise,
+                    overdueBillCount = liquid.overdueBillCount,
+                ),
             )
 
             vm.selectTab(PassbookTab.BUDGETS_AND_BILLS)
@@ -434,16 +439,22 @@ class WaveN733VisibleObligationsCacheTest {
         assertEquals(1, unlocked.derivedCache.visibleAccounts30dObligationsComputeCount.get())
 
         val locked = unlocked.copy(isFinanceLocked = true)
-        assertEquals(0L to 0, locked.derivedCache.visibleAccounts30dObligations(locked))
+        assertEquals(Passbook30dObligationsSummary.EMPTY, locked.derivedCache.visibleAccounts30dObligations(locked))
         assertEquals(0L, locked.liquidPositionSummary.upcoming30dObligationsPaise)
         assertEquals(0, locked.liquidPositionSummary.upcoming30dObligationCount)
+        assertEquals(0L, locked.liquidPositionSummary.overdueBillsPaise)
+        assertEquals(0, locked.liquidPositionSummary.overdueBillCount)
         assertNull(locked.derivedCache.precomputeAnalytics(locked).visibleAccounts30dObligations)
         assertEquals(1, locked.derivedCache.visibleAccounts30dObligationsComputeCount.get())
         assertFalse(
             locked.derivedCache.isVisibleAccounts30dObligationsSnapshotValid(
                 locked,
-                unlocked.liquidPositionSummary.upcoming30dObligationsPaise to
-                    unlocked.liquidPositionSummary.upcoming30dObligationCount,
+                Passbook30dObligationsSummary(
+                    totalObligationsPaise = unlocked.liquidPositionSummary.upcoming30dObligationsPaise,
+                    totalObligationCount = unlocked.liquidPositionSummary.upcoming30dObligationCount,
+                    overdueBillsPaise = unlocked.liquidPositionSummary.overdueBillsPaise,
+                    overdueBillCount = unlocked.liquidPositionSummary.overdueBillCount,
+                ),
             ),
         )
     }

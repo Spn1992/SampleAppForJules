@@ -79,6 +79,7 @@ object PassbookAnalyticsTestTags {
     const val CASHFLOW_FORECAST_NET_TOTAL = "passbook_cashflow_forecast_net_total"
     const val CASHFLOW_FORECAST_ENDING_BALANCE = "passbook_cashflow_forecast_ending_balance"
     const val CASHFLOW_FORECAST_SHORTFALL_INDICATOR = "passbook_cashflow_forecast_shortfall_indicator"
+    const val CASHFLOW_FORECAST_OVERDUE_ROW = "passbook_cashflow_forecast_overdue_row"
     const val CASHFLOW_FORECAST_EMPTY = "passbook_cashflow_forecast_empty"
     const val CASHFLOW_FORECAST_BILLS_SECTION = "passbook_cashflow_forecast_bills_section"
     const val CASHFLOW_FORECAST_BILLS_EXPAND_TOGGLE = "passbook_cashflow_forecast_bills_expand_toggle"

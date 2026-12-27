@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import java.math.BigDecimal
@@ -322,16 +323,11 @@ object PassbookBudgetCalculator {
         )
     }
 
-    fun formatFallbackMerchantDisplayName(normalizedKey: String): String =
-        PassbookMonthlyBudgetEntity
-            .normalizeMerchantKey(normalizedKey)
-            .split(' ')
-            .filter { it.isNotEmpty() }
-            .joinToString(" ") { word ->
-                word.replaceFirstChar { ch ->
-                    if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
-                }
-            }
+    fun formatFallbackMerchantDisplayName(normalizedKey: String): String {
+        val canonical = PassbookMonthlyBudgetEntity.normalizeMerchantKey(normalizedKey)
+        if (canonical.isEmpty()) return ""
+        return MerchantNormalizer.toDisplayTitle(canonical)
+    }
 
     @Suppress("LongParameterList", "LongMethod")
     fun computeSummaryByCategoryKey(
@@ -488,7 +484,12 @@ object PassbookBudgetCalculator {
         if (!config.rolloverPolicy.isEnabled) return 0L
         if (loadedLookbackMonths != null && loadedLookbackMonths.isEmpty()) return 0L
         val activeYm = parseYearMonthOrNull(activeYearMonth) ?: return 0L
-        val scopeBudgets = allBudgets.filter { it.scopeKey == config.scopeKey && it.limitPaise > 0L }
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(config.scopeKey)
+        val scopeBudgets =
+            allBudgets.filter {
+                PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey &&
+                    it.limitPaise > 0L
+            }
         val recurring = scopeBudgets.lastOrNull { it.yearMonth.isBlank() }
         val overridesByYm =
             scopeBudgets
@@ -527,7 +528,7 @@ object PassbookBudgetCalculator {
                             } else {
                                 config.rolloverPolicy
                             }
-                    val cycleSpend = historicalSpendByYearMonth[ymStr]?.spendForScope(config.scopeKey) ?: 0L
+                    val cycleSpend = historicalSpendByYearMonth[ymStr]?.spendForScope(canonicalScopeKey) ?: 0L
                     val endBalance = (cycleConfig.limitPaise + runningCarry) - cycleSpend
                     when (effectivePolicy) {
                         BudgetRolloverPolicy.NONE -> 0L
@@ -563,10 +564,13 @@ object PassbookBudgetCalculator {
         val monthSpecific = LinkedHashMap<String, PassbookBudgetConfig>()
         for (budget in budgets) {
             if (budget.limitPaise <= 0L) continue
+            val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(budget.scopeKey)
+            val canonicalBudget =
+                if (canonicalScopeKey == budget.scopeKey) budget else budget.copy(scopeKey = canonicalScopeKey)
             if (budget.yearMonth.isBlank()) {
-                recurring[budget.scopeKey] = budget
+                recurring[canonicalScopeKey] = canonicalBudget
             } else if (activeYearMonth.isNotBlank() && budget.yearMonth == activeYearMonth) {
-                monthSpecific[budget.scopeKey] = budget
+                monthSpecific[canonicalScopeKey] = canonicalBudget
             }
         }
         val merged = LinkedHashMap<String, PassbookBudgetConfig>(recurring)

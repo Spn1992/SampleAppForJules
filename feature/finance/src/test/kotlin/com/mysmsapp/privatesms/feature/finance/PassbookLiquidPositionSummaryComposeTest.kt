@@ -357,4 +357,122 @@ class PassbookLiquidPositionSummaryComposeTest {
             assertTextWrapsWithoutEllipsis(node, tag)
         }
     }
+
+    @Test
+    fun safeToSpendRowSurfacesOverdueBillsSubtitleShortfallAndMasksCleanly() {
+        val summary =
+            PassbookLiquidPositionSummary(
+                totalLiquidBalancePaise = 5_000_000L,
+                totalCardDuesPaise = 2_000_000L,
+                netLiquidPositionPaise = 3_000_000L,
+                reportingLiquidAccountCount = 1,
+                totalLiquidAccountCount = 1,
+                reportingCardDueCount = 1,
+                oldestBalanceSmsTimestampMillis = utcEpoch(2026, 12, 4),
+                upcoming30dObligationsPaise = 2_000_000L,
+                upcoming30dObligationCount = 1,
+                overdueBillsPaise = 2_000_000L,
+                overdueBillCount = 1,
+                safeToSpend30dPaise = 3_000_000L,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                LiquidPositionSummaryCard(
+                    summary = summary,
+                    hideBalances = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.NET_POSITION_VALUE, useUnmergedTree = true)
+            .assertTextEquals("₹30,000")
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_VALUE, useUnmergedTree = true)
+            .assertTextEquals("₹30,000")
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_BILLS_SUBTITLE, useUnmergedTree = true)
+            .assertTextEquals("After ₹20,000 in overdue bills")
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_SHORTFALL_BADGE, useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun safeToSpendRowShowsCombinedOverdueAndUpcomingSubtitleAndMasksTalkBackWithoutBullets() {
+        val summary =
+            PassbookLiquidPositionSummary(
+                totalLiquidBalancePaise = 1_500_000L,
+                totalCardDuesPaise = 1_200_000L,
+                netLiquidPositionPaise = 300_000L,
+                reportingLiquidAccountCount = 1,
+                totalLiquidAccountCount = 1,
+                reportingCardDueCount = 1,
+                oldestBalanceSmsTimestampMillis = utcEpoch(2026, 12, 4),
+                upcoming30dObligationsPaise = 2_000_000L,
+                upcoming30dObligationCount = 2,
+                overdueBillsPaise = 1_200_000L,
+                overdueBillCount = 1,
+                safeToSpend30dPaise = -500_000L,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                LiquidPositionSummaryCard(
+                    summary = summary,
+                    hideBalances = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_BILLS_SUBTITLE, useUnmergedTree = true)
+            .assertTextEquals("After ₹20,000 in bills (incl. ₹12,000 overdue)")
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_SHORTFALL_BADGE, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Shortfall · Overdue and upcoming bills exceed liquid cash")
+    }
+
+    @Test
+    fun safeToSpendOverdueRowMasksVisualAndSpokenSemanticsWithoutBullets() {
+        val summary =
+            PassbookLiquidPositionSummary(
+                totalLiquidBalancePaise = 1_500_000L,
+                totalCardDuesPaise = 1_200_000L,
+                netLiquidPositionPaise = 300_000L,
+                reportingLiquidAccountCount = 1,
+                totalLiquidAccountCount = 1,
+                reportingCardDueCount = 1,
+                oldestBalanceSmsTimestampMillis = utcEpoch(2026, 12, 4),
+                upcoming30dObligationsPaise = 2_000_000L,
+                upcoming30dObligationCount = 2,
+                overdueBillsPaise = 1_200_000L,
+                overdueBillCount = 1,
+                safeToSpend30dPaise = -500_000L,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                LiquidPositionSummaryCard(
+                    summary = summary,
+                    hideBalances = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_BILLS_SUBTITLE, useUnmergedTree = true)
+            .assertTextEquals("After ₹••••• in bills (incl. ₹••••• overdue)")
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_SHORTFALL_BADGE, useUnmergedTree = true)
+            .assertDoesNotExist()
+        val roots = composeRule.onAllNodes(isRoot(), useUnmergedTree = false).fetchSemanticsNodes()
+        val violations = roots.flatMap { collectSpokenBulletViolations(it) }
+        assertTrue("Expected zero spoken bullet violations, got: $violations", violations.isEmpty())
+    }
 }

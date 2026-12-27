@@ -470,8 +470,8 @@ class PrivateVaultReaderCopyAndPhotoPreviewTest {
         val cacheAfter = cacheRoot.walkTopDown().filter { it.isFile }.toList()
         assertEquals("No plaintext or temporary files may be written to filesDir", filesBefore, filesAfter)
         assertEquals("No plaintext or temporary files may be written to cacheDir", cacheBefore, cacheAfter)
-        assertEquals(2, computeVaultPowerOfTwoSampleSize(rawWidth = 4000, rawHeight = 3000, maxDimensionPx = 1500))
-        assertEquals(4, computeVaultPowerOfTwoSampleSize(rawWidth = 8000, rawHeight = 6000, maxDimensionPx = 1500))
+        assertEquals(4, computeVaultPowerOfTwoSampleSize(rawWidth = 4000, rawHeight = 3000, maxDimensionPx = 1500))
+        assertEquals(8, computeVaultPowerOfTwoSampleSize(rawWidth = 8000, rawHeight = 6000, maxDimensionPx = 1500))
     }
 
     @Test

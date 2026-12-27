@@ -53,7 +53,7 @@ private data class RoleResultSnapshot(
 )
 
 @HiltViewModel
-@Suppress("TooManyFunctions", "LongParameterList")
+@Suppress("TooManyFunctions", "LongParameterList", "LargeClass")
 class OnboardingViewModel private constructor(
     private val installSourceDetector: InstallSourceDetector,
     private val smsRoleController: SmsRoleController,
@@ -62,6 +62,7 @@ class OnboardingViewModel private constructor(
     private val contactsResolver: ContactsResolver?,
     private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
     private val quickSetupPreferencesStore: OnboardingQuickSetupPreferencesStore,
+    private val systemBlocklistImporter: OnboardingSystemBlocklistImporter,
     private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     @Inject
@@ -73,6 +74,7 @@ class OnboardingViewModel private constructor(
         contactsResolver: ContactsResolver,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
         quickSetupPreferencesStore: OnboardingQuickSetupPreferencesStore,
+        systemBlocklistImporter: OnboardingSystemBlocklistImporter,
         dispatcherProvider: DispatcherProvider,
     ) : this(
         installSourceDetector = installSourceDetector,
@@ -82,6 +84,7 @@ class OnboardingViewModel private constructor(
         contactsResolver = contactsResolver,
         telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
         quickSetupPreferencesStore = quickSetupPreferencesStore,
+        systemBlocklistImporter = systemBlocklistImporter,
         ioDispatcher = dispatcherProvider.io,
     )
 
@@ -94,6 +97,7 @@ class OnboardingViewModel private constructor(
         telephonySyncReconciler: TelephonySyncReconciler? = null,
         quickSetupPreferencesStore: OnboardingQuickSetupPreferencesStore = InMemoryOnboardingQuickSetupPreferencesStore(),
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        systemBlocklistImporter: OnboardingSystemBlocklistImporter = NoOpOnboardingSystemBlocklistImporter,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -102,6 +106,7 @@ class OnboardingViewModel private constructor(
         contactsResolver = contactsResolver,
         telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
         quickSetupPreferencesStore = quickSetupPreferencesStore,
+        systemBlocklistImporter = systemBlocklistImporter,
         ioDispatcher = ioDispatcher,
     )
 
@@ -610,6 +615,103 @@ class OnboardingViewModel private constructor(
         }
     }
 
+    fun onImportSystemBlocklistClicked() {
+        val currentImport = _uiState.value.systemBlocklistImport
+        if (currentImport.isImporting || !_uiState.value.isSmsRoleHeld) return
+        _uiState.update { current ->
+            current.copy(
+                systemBlocklistImport =
+                    current.systemBlocklistImport.copy(
+                        isImporting = true,
+                        isUnavailable = false,
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            val result =
+                withContext(ioDispatcher) {
+                    systemBlocklistImporter.importSystemBlockedNumbers()
+                }
+            when (result) {
+                is OnboardingSystemBlocklistImportResult.Imported -> {
+                    _uiState.update { current ->
+                        current.copy(
+                            systemBlocklistImport =
+                                current.systemBlocklistImport.copy(
+                                    importableCount = 0,
+                                    isImporting = false,
+                                    importedCount = result.importedCount,
+                                    isUnavailable = false,
+                                ),
+                            statusAnnouncement =
+                                OnboardingUiText.PluralResource(
+                                    R.plurals.onboarding_quick_setup_system_blocklist_imported,
+                                    result.importedCount,
+                                ),
+                        )
+                    }
+                }
+
+                OnboardingSystemBlocklistImportResult.Unavailable,
+                OnboardingSystemBlocklistImportResult.Failed,
+                -> {
+                    _uiState.update { current ->
+                        current.copy(
+                            systemBlocklistImport =
+                                current.systemBlocklistImport.copy(
+                                    importableCount = 0,
+                                    isImporting = false,
+                                    isUnavailable = true,
+                                ),
+                            statusAnnouncement =
+                                OnboardingUiText.Resource(
+                                    R.string.onboarding_quick_setup_system_blocklist_unavailable,
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onDismissSystemBlocklistImportClicked() {
+        _uiState.update { current ->
+            current.copy(
+                systemBlocklistImport = current.systemBlocklistImport.copy(isDismissed = true),
+            )
+        }
+    }
+
+    private fun refreshQuickSetupSystemBlocklistStatus() {
+        if (!_uiState.value.isSmsRoleHeld) return
+        if (_uiState.value.systemBlocklistImport.isDismissed || _uiState.value.systemBlocklistImport.importedCount != null) {
+            return
+        }
+        viewModelScope.launch {
+            val status =
+                withContext(ioDispatcher) {
+                    if (!smsRoleController.isSmsRoleHeld()) {
+                        OnboardingSystemBlocklistStatus(available = false, importableCount = 0)
+                    } else {
+                        systemBlocklistImporter.inspectImportableNumbers()
+                    }
+                }
+            _uiState.update { current ->
+                if (current.systemBlocklistImport.isDismissed || current.systemBlocklistImport.importedCount != null) {
+                    current
+                } else {
+                    current.copy(
+                        systemBlocklistImport =
+                            current.systemBlocklistImport.copy(
+                                importableCount = if (status.available) status.importableCount else 0,
+                                isUnavailable = !status.available,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
     private fun advanceToQuickSetupStep() {
         _uiState.update {
             it.copy(
@@ -617,6 +719,7 @@ class OnboardingViewModel private constructor(
                 statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_optional_quick_setup),
             )
         }
+        refreshQuickSetupSystemBlocklistStatus()
     }
 
     private fun advanceAfterNotificationsStep() {

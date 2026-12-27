@@ -278,4 +278,72 @@ class PassbookLiquidPositionSummaryTest {
         assertEquals(2, result.totalLiquidAccountCount)
         assertEquals(baseTs, result.oldestBalanceSmsTimestampMillis)
     }
+
+    @Test
+    fun uiStateLiquidPositionSummaryTracksOverdueCardBills() {
+        val refTs = utcEpoch(2026, 12, 5)
+        val accounts =
+            listOf(
+                account("bank_hdfc", AccountKind.BANK_ACCOUNT, "4321", 5_000_000L, utcEpoch(2026, 12, 4)),
+                account("card_overdue", AccountKind.CREDIT_CARD, "9012", null, utcEpoch(2026, 12, 1)),
+                account("card_hidden", AccountKind.CREDIT_CARD, "8888", null, utcEpoch(2026, 12, 1)),
+            )
+        val dues =
+            mapOf(
+                "card_overdue" to
+                    CardBillDueSummary(
+                        accountId = "card_overdue",
+                        reminderId = "rem_overdue",
+                        totalDuePaise = 2_000_000L,
+                        dueEpochMillis = utcEpoch(2026, 12, 2),
+                        providerName = "HDFC Card",
+                        maskedLast4 = "9012",
+                    ),
+                "card_hidden" to
+                    CardBillDueSummary(
+                        accountId = "card_hidden",
+                        reminderId = "rem_hidden",
+                        totalDuePaise = 4_000_000L,
+                        dueEpochMillis = utcEpoch(2026, 12, 1),
+                        providerName = "Hidden Card",
+                        maskedLast4 = "8888",
+                    ),
+            )
+
+        val uiState =
+            PassbookUiState(
+                messages = emptyList(),
+                summary = emptySummary(accounts),
+                hiddenAccountIds = setOf("card_hidden"),
+                cardBillDueByAccountId = dues,
+                referenceTimeMillis = refTs,
+            )
+        val summary = uiState.liquidPositionSummary
+
+        assertEquals(3_000_000L, summary.netLiquidPositionPaise)
+        assertEquals(3_000_000L, summary.safeToSpend30dPaise)
+        assertEquals(2_000_000L, summary.upcoming30dObligationsPaise)
+        assertEquals(1, summary.upcoming30dObligationCount)
+        assertEquals(2_000_000L, summary.overdueBillsPaise)
+        assertEquals(1, summary.overdueBillCount)
+        assertFalse(summary.hasSafeToSpendShortfall)
+    }
+
+    @Test
+    fun computeLiquidPositionSummaryFlagsOverdueShortfall() {
+        val shortfallSummary =
+            computeLiquidPositionSummary(
+                accounts = listOf(account("bank_low", AccountKind.BANK_ACCOUNT, "1111", 1_000_000L, utcEpoch(2026, 12, 4))),
+                hiddenAccountIds = emptySet(),
+                cardBillDueByAccountId = emptyMap(),
+                upcoming30dObligationsPaise = 0L,
+                upcoming30dObligationCount = 0,
+                overdueBillsPaise = 1_500_000L,
+                overdueBillCount = 1,
+            )
+        assertEquals(1_500_000L, shortfallSummary.upcoming30dObligationsPaise)
+        assertEquals(1_500_000L, shortfallSummary.overdueBillsPaise)
+        assertEquals(-500_000L, shortfallSummary.safeToSpend30dPaise)
+        assertTrue(shortfallSummary.hasSafeToSpendShortfall)
+    }
 }
