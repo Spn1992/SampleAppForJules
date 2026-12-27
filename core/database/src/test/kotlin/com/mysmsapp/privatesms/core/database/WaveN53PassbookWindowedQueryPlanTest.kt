@@ -399,6 +399,110 @@ class WaveN53PassbookWindowedQueryPlanTest {
             )
         }
 
+    @Test
+    fun `EXPLAIN QUERY PLAN for CSV distinct months CTE uses index-skip SEARCH without temp B-tree or full scan`() =
+        runTest {
+            seedSampleCsvTransactions(db.passbookCsvImportDao())
+            val sqliteDb = db.openHelper.writableDatabase
+
+            val plan = explainQueryPlan(sqliteDb, CSV_DISTINCT_MONTHS_CTE_SQL)
+            assertTrue(
+                "Expected SEARCH on $CSV_OCCURRED_AT_INDEX in: $plan",
+                plan.contains("SEARCH ") && plan.contains(CSV_OCCURRED_AT_INDEX),
+            )
+            assertFalse(
+                "Must not use temp B-tree for DISTINCT: $plan",
+                plan.contains("USE TEMP B-TREE FOR DISTINCT"),
+            )
+            assertFalse(
+                "Must not use temp B-tree for ORDER BY: $plan",
+                plan.contains("USE TEMP B-TREE FOR ORDER BY"),
+            )
+            assertFalse(
+                "Must not full-scan imported_financial_transactions: $plan",
+                plan.contains("SCAN imported_financial_transactions"),
+            )
+        }
+
+    @Test
+    fun `CSV distinct months CTE handles empty table, duplicate timestamps, leap-year, year rollover, and IST boundaries`() =
+        runTest {
+            val csvDao = db.passbookCsvImportDao()
+            assertTrue(csvDao.observeDistinctTransactionYearMonths().first().isEmpty())
+
+            val leapFebEndIst = Instant.parse("2024-02-29T18:29:59.999Z").toEpochMilli() // 2024-02-29 23:59:59.999 IST
+            val leapMarStartIst = Instant.parse("2024-02-29T18:30:00.000Z").toEpochMilli() // 2024-03-01 00:00:00.000 IST
+            val dupMayTimestamp = Instant.parse("2024-05-15T12:00:00.000Z").toEpochMilli()
+            val yearEndIst = Instant.parse("2024-12-31T18:29:59.999Z").toEpochMilli() // 2024-12-31 23:59:59.999 IST
+            val yearRolloverIst = Instant.parse("2024-12-31T18:30:00.000Z").toEpochMilli() // 2025-01-01 00:00:00.000 IST
+            val octCutoffBefore = Instant.parse("2025-10-31T18:29:59.999Z").toEpochMilli() // 2025-10-31 23:59:59.999 IST
+            val octCutoffAfter = Instant.parse("2025-10-31T18:30:00.000Z").toEpochMilli() // 2025-11-01 00:00:00.000 IST
+
+            val batchId = "batch_boundary_checks"
+            val txns =
+                listOf(
+                    Triple("csv_leap_feb_end", "LeapFeb", leapFebEndIst),
+                    Triple("csv_leap_mar_start", "LeapMar", leapMarStartIst),
+                    Triple("csv_dup_may_1", "DupMay1", dupMayTimestamp),
+                    Triple("csv_dup_may_2", "DupMay2", dupMayTimestamp),
+                    Triple("csv_dup_may_3", "DupMay3", dupMayTimestamp),
+                    Triple("csv_year_end", "YearEnd", yearEndIst),
+                    Triple("csv_year_rollover", "YearStart", yearRolloverIst),
+                    Triple("csv_ist_before_midnight", "OctEnd", octCutoffBefore),
+                    Triple("csv_ist_at_midnight", "NovStart", octCutoffAfter),
+                ).mapIndexed { index, (id, merchant, occurredAt) ->
+                    makeImportedTxn(id, batchId, index + 1, merchant, occurredAt)
+                }
+            csvDao.commitBatch(
+                batch = makeImportedBatch(batchId = batchId, rowCount = txns.size, importedAt = octCutoffAfter),
+                transactions = txns,
+            )
+
+            val expectedRaw =
+                listOf("2024-02", "2024-03", "2024-05", "2024-12", "2025-01", "2025-10", "2025-11")
+            assertEquals(expectedRaw, csvDao.observeDistinctTransactionYearMonths().first())
+            assertEquals(
+                queryStringList(db.openHelper.writableDatabase, CSV_DISTINCT_MONTHS_LEGACY_SQL),
+                csvDao.observeDistinctTransactionYearMonths().first(),
+            )
+        }
+
+    @Test
+    fun `CSV distinct months CTE index-skip scan outperforms full scan with identical output on multi-year imports`() =
+        runTest {
+            val sqliteDb = db.openHelper.writableDatabase
+            val rowCount = 15_000
+            val startMillis = Instant.parse("2023-01-01T00:00:00Z").toEpochMilli()
+            // Spread 15,000 rows evenly across ~35 months (~6,000,000 ms / ~1.67 hours per row).
+            seedMultiYearCsvDataset(
+                sqliteDb = sqliteDb,
+                rowCount = rowCount,
+                startMillis = startMillis,
+                stepMillis = 6_000_000L,
+            )
+
+            val legacyMonths = queryStringList(sqliteDb, CSV_DISTINCT_MONTHS_LEGACY_SQL)
+            val cteMonths = queryStringList(sqliteDb, CSV_DISTINCT_MONTHS_CTE_SQL)
+            val daoMonths = db.passbookCsvImportDao().observeDistinctTransactionYearMonths().first()
+
+            assertTrue("Expected multi-year CSV dataset (>= 30 months), got ${cteMonths.size}", cteMonths.size >= 30)
+            assertEquals(legacyMonths, cteMonths)
+            assertEquals(legacyMonths, daoMonths)
+
+            val iterations = 15
+            val legacyMedianMs = measureMedianMillis(sqliteDb, iterations, CSV_DISTINCT_MONTHS_LEGACY_SQL)
+            val cteMedianMs = measureMedianMillis(sqliteDb, iterations, CSV_DISTINCT_MONTHS_CTE_SQL)
+
+            println(
+                "CSV distinct months 15k-row multi-year benchmark (median ms over $iterations runs, ${cteMonths.size} months): " +
+                    "legacyFullScan=${"%.3f".format(legacyMedianMs)}ms -> cteIndexSkip=${"%.3f".format(cteMedianMs)}ms",
+            )
+            assertTrue(
+                "Expected CSV CTE index-skip latency (${cteMedianMs}ms) to be faster than full scan (${legacyMedianMs}ms)",
+                cteMedianMs < legacyMedianMs,
+            )
+        }
+
     private suspend fun seedSampleLedgerData() {
         val dao = db.passbookDao()
         val now = Instant.parse("2025-11-01T10:00:00Z").toEpochMilli()
@@ -787,3 +891,132 @@ private fun buildSelfTransferWindowSql(
         "WHERE state = 'POSTED_EXPENSE' AND accountKind = 'BANK_ACCOUNT' " +
         "AND direction IN ('DEBIT', 'CREDIT') AND pairedSourceSmsId IS NULL " +
         "AND occurredAtEpochMillis BETWEEN $minTs AND $maxTs ORDER BY occurredAtEpochMillis ASC"
+
+private suspend fun seedSampleCsvTransactions(csvDao: PassbookCsvImportDao) {
+    val batchId = "batch_sample_plan"
+    val t1 = Instant.parse("2024-01-15T10:00:00Z").toEpochMilli()
+    val t2 = Instant.parse("2025-10-31T18:30:00Z").toEpochMilli()
+    val txns =
+        listOf(
+            makeImportedTxn(id = "csv_sample_1", batchId = batchId, rowNumber = 1, merchant = "Swiggy", occurredAt = t1),
+            makeImportedTxn(id = "csv_sample_2", batchId = batchId, rowNumber = 2, merchant = "Zomato", occurredAt = t2),
+        )
+    csvDao.commitBatch(
+        batch = makeImportedBatch(batchId = batchId, rowCount = txns.size, importedAt = t2),
+        transactions = txns,
+    )
+}
+
+private fun makeImportedBatch(
+    batchId: String,
+    rowCount: Int,
+    importedAt: Long,
+): ImportedStatementBatchEntity =
+    ImportedStatementBatchEntity(
+        batchId = batchId,
+        fileName = "$batchId.csv",
+        sourcePreset = "HDFC_BANK",
+        totalRows = rowCount,
+        importedCount = rowCount,
+        duplicateSkippedCount = 0,
+        errorCount = 0,
+        importedAtEpochMillis = importedAt,
+    )
+
+private fun makeImportedTxn(
+    id: String,
+    batchId: String,
+    rowNumber: Int,
+    merchant: String,
+    occurredAt: Long,
+): ImportedFinancialTransactionEntity =
+    ImportedFinancialTransactionEntity(
+        id = id,
+        batchId = batchId,
+        rowNumber = rowNumber,
+        accountId = "bank_hdfc_1234",
+        institution = "HDFC Bank",
+        accountKind = AccountKind.BANK_ACCOUNT,
+        last4 = "1234",
+        state = FinancialTransactionState.POSTED_EXPENSE,
+        rrn = "rrn_$id",
+        merchantRaw = merchant.uppercase(),
+        merchantNormalized = merchant.lowercase(),
+        merchantDisplayName = merchant,
+        amountPaise = 49900L,
+        occurredAtEpochMillis = occurredAt,
+        paymentRail = PaymentRail.UPI,
+        direction = TransactionDirection.DEBIT,
+        currencyCode = "INR",
+        createdAtEpochMillis = occurredAt,
+        updatedAtEpochMillis = occurredAt,
+    )
+
+private fun seedMultiYearCsvDataset(
+    sqliteDb: SupportSQLiteDatabase,
+    rowCount: Int,
+    startMillis: Long,
+    stepMillis: Long,
+) {
+    sqliteDb.beginTransaction()
+    try {
+        val batchId = "batch_multi_year_csv"
+        val batchStmt = sqliteDb.compileStatement(INSERT_BENCH_CSV_BATCH_SQL)
+        batchStmt.bindString(1, batchId)
+        batchStmt.bindLong(2, rowCount.toLong())
+        batchStmt.bindLong(3, rowCount.toLong())
+        batchStmt.bindLong(4, startMillis)
+        batchStmt.executeInsert()
+
+        val txnStmt = sqliteDb.compileStatement(INSERT_BENCH_CSV_TXN_SQL)
+        for (i in 0 until rowCount) {
+            val ts = startMillis + i * stepMillis
+            txnStmt.clearBindings()
+            txnStmt.bindString(1, "csv_multi_year_$i")
+            txnStmt.bindString(2, batchId)
+            txnStmt.bindLong(3, (i + 1).toLong())
+            txnStmt.bindString(4, "rrn_csv_multi_year_$i")
+            txnStmt.bindLong(5, ts)
+            txnStmt.bindLong(6, ts)
+            txnStmt.bindLong(7, ts)
+            txnStmt.executeInsert()
+        }
+        sqliteDb.setTransactionSuccessful()
+    } finally {
+        sqliteDb.endTransaction()
+    }
+}
+
+private const val CSV_OCCURRED_AT_INDEX =
+    "index_imported_financial_transactions_occurred_at_epoch_millis"
+private const val CSV_DISTINCT_MONTHS_LEGACY_SQL =
+    "SELECT DISTINCT strftime('%Y-%m', (occurred_at_epoch_millis + 19800000) / 1000, 'unixepoch') " +
+        "FROM imported_financial_transactions ORDER BY 1 ASC"
+private const val CSV_DISTINCT_MONTHS_CTE_SQL =
+    "WITH RECURSIVE distinct_months(ts) AS (" +
+        "SELECT MIN(occurred_at_epoch_millis) FROM imported_financial_transactions WHERE occurred_at_epoch_millis IS NOT NULL " +
+        "UNION ALL " +
+        "SELECT (" +
+        "SELECT MIN(t.occurred_at_epoch_millis) FROM imported_financial_transactions t " +
+        "WHERE t.occurred_at_epoch_millis >= (" +
+        "CAST(strftime('%s', strftime('%Y-%m-01 00:00:00', (distinct_months.ts + 19800000) / 1000, 'unixepoch'), '+1 month') " +
+        "AS INTEGER) * 1000 - 19800000" +
+        ")" +
+        ") FROM distinct_months WHERE distinct_months.ts IS NOT NULL" +
+        ") " +
+        "SELECT strftime('%Y-%m', (ts + 19800000) / 1000, 'unixepoch') " +
+        "FROM distinct_months WHERE ts IS NOT NULL"
+private const val INSERT_BENCH_CSV_BATCH_SQL =
+    "INSERT INTO imported_statement_batches (" +
+        "batch_id, file_name, source_preset, total_rows, imported_count, " +
+        "duplicate_skipped_count, error_count, imported_at_epoch_millis" +
+        ") VALUES (?, 'multi_year.csv', 'HDFC_BANK', ?, ?, 0, 0, ?)"
+private const val INSERT_BENCH_CSV_TXN_SQL =
+    "INSERT INTO imported_financial_transactions (" +
+        "id, batch_id, row_number, account_id, institution, account_kind, last4, state, rrn, " +
+        "merchant_raw, merchant_normalized, merchant_display_name, amount_paise, " +
+        "occurred_at_epoch_millis, payment_rail, direction, currency_code, " +
+        "category_name, tags_serialized, note, created_at_epoch_millis, updated_at_epoch_millis" +
+        ") VALUES (" +
+        "?, ?, ?, 'bank_hdfc_1234', 'HDFC Bank', 'BANK_ACCOUNT', '1234', 'POSTED_EXPENSE', ?, " +
+        "'MERCHANT', 'merchant', 'Merchant', 49900, ?, 'UPI', 'DEBIT', 'INR', NULL, NULL, NULL, ?, ?)"

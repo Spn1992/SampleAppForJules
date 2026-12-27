@@ -227,9 +227,30 @@ interface PassbookCsvImportDao {
 
     @Query(
         """
-        SELECT DISTINCT strftime('%Y-%m', (occurred_at_epoch_millis + 19800000) / 1000, 'unixepoch')
-        FROM imported_financial_transactions
-        ORDER BY 1 ASC
+        WITH RECURSIVE distinct_months(ts) AS (
+            SELECT MIN(occurred_at_epoch_millis)
+            FROM imported_financial_transactions
+            WHERE occurred_at_epoch_millis IS NOT NULL
+            UNION ALL
+            SELECT (
+                SELECT MIN(t.occurred_at_epoch_millis)
+                FROM imported_financial_transactions t
+                WHERE t.occurred_at_epoch_millis >= (
+                    CAST(
+                        strftime(
+                            '%s',
+                            strftime('%Y-%m-01 00:00:00', (distinct_months.ts + 19800000) / 1000, 'unixepoch'),
+                            '+1 month'
+                        ) AS INTEGER
+                    ) * 1000 - 19800000
+                )
+            )
+            FROM distinct_months
+            WHERE distinct_months.ts IS NOT NULL
+        )
+        SELECT strftime('%Y-%m', (ts + 19800000) / 1000, 'unixepoch')
+        FROM distinct_months
+        WHERE ts IS NOT NULL
         """,
     )
     fun observeDistinctTransactionYearMonths(): Flow<List<String>>
