@@ -1,14 +1,9 @@
 package com.mysmsapp.privatesms.feature.scheduler
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.SearchOff
@@ -16,20 +11,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 internal fun resolveEffectiveFilterCounts(state: SchedulerUiState): SchedulerFilterCounts {
@@ -89,15 +82,12 @@ internal fun SchedulerStatusFilterRow(
     onSelectFilter: (SchedulerStatusFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .selectableGroup()
-                .testTag(SchedulerTestTags.FILTER_ROW),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        modifier = modifier,
+        groupModifier = Modifier.testTag(SchedulerTestTags.FILTER_ROW),
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 8.dp,
     ) {
         for (filter in SchedulerStatusFilter.entries) {
             val isSelected = selectedFilter == filter
@@ -105,16 +95,11 @@ internal fun SchedulerStatusFilterRow(
             val count = counts.countFor(filter)
             val chipLabel = stringResource(R.string.scheduler_filter_chip_count_format, label, count)
             val chipCd = pluralStringResource(R.plurals.scheduler_filter_chip_cd, count, label, count)
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = isSelected,
                 onClick = { onSelectFilter(filter) },
-                role = Role.RadioButton,
                 label = {
-                    Text(
-                        text = chipLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(text = chipLabel)
                 },
                 modifier =
                     Modifier
