@@ -129,6 +129,7 @@ internal fun PassbookMerchantRulesSheet(
     allTransactions: List<FinancialTransaction>,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
     initialDraftPattern: String = "",
+    exactRuleLabels: Map<String, String> = emptyMap(),
     onSaveRule: (
         pattern: String,
         matchMode: PassbookMerchantRuleMatchMode,
@@ -160,9 +161,18 @@ internal fun PassbookMerchantRulesSheet(
     var appliedFeedbackCount by remember { mutableStateOf<Int?>(null) }
 
     val allRows =
-        remember(exactRules, patternRules, customCategoriesById, allTransactions, categoryKeyOverrides, resources) {
+        remember(
+            exactRules,
+            exactRuleLabels,
+            patternRules,
+            customCategoriesById,
+            allTransactions,
+            categoryKeyOverrides,
+            resources,
+        ) {
             buildMerchantRuleDisplayRows(
                 exactRules = exactRules,
+                exactRuleLabels = exactRuleLabels,
                 patternRules = patternRules,
                 allTransactions = allTransactions,
                 categoryKeyOverrides = categoryKeyOverrides,
@@ -174,13 +184,29 @@ internal fun PassbookMerchantRulesSheet(
             filterMerchantRuleRows(allRows, searchQuery, modeFilter)
         }
     val draftPreview =
-        remember(draftPattern, draftMode, draftCategoryKey, allTransactions, categoryKeyOverrides) {
+        remember(
+            draftPattern,
+            draftMode,
+            draftCategoryKey,
+            allTransactions,
+            categoryKeyOverrides,
+            exactRules,
+            patternRules,
+            editingOriginal,
+        ) {
             PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
                 transactions = allTransactions,
                 categoryKeyOverrides = categoryKeyOverrides,
-                pattern = draftPattern,
-                matchMode = draftMode,
-                targetCategoryKey = draftCategoryKey,
+                request =
+                    PassbookMerchantRulePreviewRequest(
+                        pattern = draftPattern,
+                        matchMode = draftMode,
+                        targetCategoryKey = draftCategoryKey,
+                        existingExactRules = exactRules,
+                        existingPatternRules = patternRules,
+                        replacingPattern = editingOriginal?.pattern,
+                        replacingMatchMode = editingOriginal?.matchMode,
+                    ),
             )
         }
 
@@ -295,9 +321,16 @@ internal fun PassbookMerchantRulesSheet(
                                     PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
                                         transactions = allTransactions,
                                         categoryKeyOverrides = categoryKeyOverrides,
-                                        pattern = savedEntry.pattern,
-                                        matchMode = savedEntry.matchMode,
-                                        targetCategoryKey = savedEntry.categoryKey,
+                                        request =
+                                            PassbookMerchantRulePreviewRequest(
+                                                pattern = savedEntry.pattern,
+                                                matchMode = savedEntry.matchMode,
+                                                targetCategoryKey = savedEntry.categoryKey,
+                                                existingExactRules = exactRules,
+                                                existingPatternRules = patternRules,
+                                                replacingPattern = original?.pattern,
+                                                replacingMatchMode = original?.matchMode,
+                                            ),
                                     )
                                 if (freshPreview.conflictingOverrideCount > 0) {
                                     pendingRetroactiveApply =
@@ -341,7 +374,7 @@ internal fun PassbookMerchantRulesSheet(
                 filteredRows = filteredRows,
                 onEdit = { entry ->
                     editingOriginal = entry
-                    draftPattern = entry.pattern
+                    draftPattern = entry.displayLabel
                     draftMode = entry.matchMode
                     draftCategoryKey = entry.categoryKey
                     validationError = null
@@ -388,7 +421,7 @@ internal fun PassbookMerchantRulesSheet(
                 stringResource(
                     R.string.passbook_merchant_rules_delete_confirm_body,
                     modeLabel,
-                    target.pattern,
+                    target.displayLabel,
                 ),
             confirmLabel = stringResource(R.string.passbook_merchant_rules_delete_confirm_action),
             cancelLabel = stringResource(R.string.passbook_cancel),
@@ -410,7 +443,7 @@ internal fun PassbookMerchantRulesSheet(
                 stringResource(
                     R.string.passbook_merchant_rules_apply_confirm_body,
                     pending.conflictCount,
-                    pending.entry.pattern,
+                    pending.entry.displayLabel,
                     pending.categoryLabel,
                 ),
             confirmLabel = stringResource(R.string.passbook_merchant_rules_apply_confirm_action),
@@ -542,18 +575,10 @@ private fun MerchantRuleEditorCard(
     onSaveAndApplyRetroactively: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    val errorText =
-        when (validationError) {
-            PassbookMerchantRuleValidationError.EMPTY_PATTERN ->
-                stringResource(R.string.passbook_merchant_rules_error_empty)
-            PassbookMerchantRuleValidationError.DUPLICATE_RULE ->
-                stringResource(R.string.passbook_merchant_rules_error_duplicate)
-            PassbookMerchantRuleValidationError.LIMIT_REACHED ->
-                stringResource(R.string.passbook_merchant_rules_error_limit, MAX_MERCHANT_CATEGORY_RULES)
-            PassbookMerchantRuleValidationError.INVALID_CATEGORY ->
-                stringResource(R.string.passbook_merchant_rules_error_invalid_category)
-            null -> null
-        }
+    val isContainsPatternTooShort = isContainsRulePatternTooShort(draftPattern, draftMode)
+    val effectiveValidationError =
+        validationError ?: if (isContainsPatternTooShort) PassbookMerchantRuleValidationError.PATTERN_TOO_SHORT else null
+    val errorText = merchantRuleValidationErrorText(effectiveValidationError)
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -626,7 +651,8 @@ private fun MerchantRuleEditorCard(
                 customCategories = customCategories,
                 onSelectCategoryKey = onCategoryChange,
             )
-            if (normalizeMerchantRuleKey(draftPattern).isNotEmpty()) {
+            val hasPreviewablePattern = hasPreviewableMerchantRulePattern(draftPattern, draftMode, isContainsPatternTooShort)
+            if (hasPreviewablePattern) {
                 MerchantRuleLivePreviewCard(preview = preview)
             }
             FlowRow(
@@ -636,6 +662,7 @@ private fun MerchantRuleEditorCard(
             ) {
                 Button(
                     onClick = onSave,
+                    enabled = !isContainsPatternTooShort,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -643,9 +670,10 @@ private fun MerchantRuleEditorCard(
                 ) {
                     Text(stringResource(R.string.passbook_merchant_rules_save_action))
                 }
-                if (preview.conflictingOverrideCount > 0) {
+                if (hasPreviewablePattern && preview.conflictingOverrideCount > 0) {
                     OutlinedButton(
                         onClick = onSaveAndApplyRetroactively,
+                        enabled = !isContainsPatternTooShort,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier =
                             Modifier
@@ -826,7 +854,7 @@ private fun MerchantRuleListItemCard(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = row.entry.pattern,
+                    text = row.entry.displayLabel,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -930,23 +958,77 @@ private fun resolveLocalizedCategoryLabel(
     return resolved.builtIn?.let { resources.getString(it.labelResId) } ?: resolved.label
 }
 
+@Composable
+private fun merchantRuleValidationErrorText(error: PassbookMerchantRuleValidationError?): String? =
+    when (error) {
+        PassbookMerchantRuleValidationError.EMPTY_PATTERN ->
+            stringResource(R.string.passbook_merchant_rules_error_empty)
+        PassbookMerchantRuleValidationError.PATTERN_TOO_SHORT ->
+            stringResource(R.string.passbook_merchant_rules_error_too_short)
+        PassbookMerchantRuleValidationError.DUPLICATE_RULE ->
+            stringResource(R.string.passbook_merchant_rules_error_duplicate)
+        PassbookMerchantRuleValidationError.LIMIT_REACHED ->
+            stringResource(R.string.passbook_merchant_rules_error_limit, MAX_MERCHANT_CATEGORY_RULES)
+        PassbookMerchantRuleValidationError.INVALID_CATEGORY ->
+            stringResource(R.string.passbook_merchant_rules_error_invalid_category)
+        null -> null
+    }
+
+private fun isContainsRulePatternTooShort(
+    draftPattern: String,
+    draftMode: PassbookMerchantRuleMatchMode,
+): Boolean =
+    draftMode == PassbookMerchantRuleMatchMode.CONTAINS &&
+        normalizeMerchantRuleKey(draftPattern).isNotEmpty() &&
+        countMerchantRuleAlphanumericChars(draftPattern) < MIN_CONTAINS_RULE_ALPHANUMERIC_LENGTH
+
+private fun hasPreviewableMerchantRulePattern(
+    draftPattern: String,
+    draftMode: PassbookMerchantRuleMatchMode,
+    isContainsPatternTooShort: Boolean,
+): Boolean =
+    !isContainsPatternTooShort &&
+        when (draftMode) {
+            PassbookMerchantRuleMatchMode.EXACT -> normalizeExactMerchantRuleKey(draftPattern).isNotEmpty()
+            PassbookMerchantRuleMatchMode.CONTAINS -> normalizeMerchantRuleKey(draftPattern).isNotEmpty()
+        }
+
+private fun buildMerchantDisplayByCanonicalKey(allTransactions: List<FinancialTransaction>): Map<String, String> =
+    buildMap {
+        for (txn in allTransactions) {
+            val canonicalKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(txn)
+            val display = normalizeMerchantRuleDisplayLabel(txn.merchantDisplayName)
+            if (canonicalKey.isNotEmpty() && display.isNotEmpty() && canonicalKey !in this) {
+                put(canonicalKey, display)
+            }
+        }
+    }
+
+@Suppress("LongParameterList")
 private fun buildMerchantRuleDisplayRows(
     exactRules: Map<String, PassbookCategoryKey>,
+    exactRuleLabels: Map<String, String>,
     patternRules: List<PassbookMerchantPatternRule>,
     allTransactions: List<FinancialTransaction>,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
     resolveCategoryLabel: (PassbookCategoryKey) -> String,
 ): List<MerchantRuleDisplayRow> {
+    val merchantDisplayByCanonicalKey = buildMerchantDisplayByCanonicalKey(allTransactions)
     val entries =
         buildList(exactRules.size + patternRules.size) {
             exactRules.entries
                 .sortedBy { it.key }
                 .forEach { (pattern, key) ->
+                    val label =
+                        exactRuleLabels[pattern]?.takeIf { it.isNotBlank() }
+                            ?: merchantDisplayByCanonicalKey[pattern]
+                            ?: pattern
                     add(
                         PassbookMerchantRuleEntry(
                             pattern = pattern,
                             matchMode = PassbookMerchantRuleMatchMode.EXACT,
                             categoryKey = key,
+                            displayLabel = label,
                         ),
                     )
                 }
@@ -970,9 +1052,14 @@ private fun buildMerchantRuleDisplayRows(
                 PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
                     transactions = allTransactions,
                     categoryKeyOverrides = categoryKeyOverrides,
-                    pattern = entry.pattern,
-                    matchMode = entry.matchMode,
-                    targetCategoryKey = entry.categoryKey,
+                    request =
+                        PassbookMerchantRulePreviewRequest(
+                            pattern = entry.pattern,
+                            matchMode = entry.matchMode,
+                            targetCategoryKey = entry.categoryKey,
+                            existingExactRules = exactRules,
+                            existingPatternRules = patternRules,
+                        ),
                 ),
         )
     }
@@ -993,6 +1080,7 @@ private fun filterMerchantRuleRows(
             }
         val matchesQuery =
             trimmed.isEmpty() ||
+                row.entry.displayLabel.contains(trimmed, ignoreCase = true) ||
                 row.entry.pattern.contains(trimmed, ignoreCase = true) ||
                 row.categoryLabel.contains(trimmed, ignoreCase = true)
         matchesMode && matchesQuery

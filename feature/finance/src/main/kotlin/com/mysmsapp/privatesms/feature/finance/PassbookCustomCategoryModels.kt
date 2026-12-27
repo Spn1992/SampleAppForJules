@@ -1,10 +1,12 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import java.util.Locale
 
 internal const val MAX_CUSTOM_CATEGORIES: Int = 50
 internal const val MAX_MERCHANT_CATEGORY_RULES: Int = 500
 internal const val MAX_CUSTOM_CATEGORY_LABEL_LENGTH: Int = 32
+internal const val MIN_CONTAINS_RULE_ALPHANUMERIC_LENGTH: Int = 3
 
 /**
  * String-backed adapter representing either a built-in [PassbookExpenseCategory]
@@ -130,10 +132,12 @@ data class PassbookMerchantRuleEntry(
     val pattern: String,
     val matchMode: PassbookMerchantRuleMatchMode,
     val categoryKey: PassbookCategoryKey,
+    val displayLabel: String = pattern,
 )
 
 enum class PassbookMerchantRuleValidationError {
     EMPTY_PATTERN,
+    PATTERN_TOO_SHORT,
     DUPLICATE_RULE,
     LIMIT_REACHED,
     INVALID_CATEGORY,
@@ -175,6 +179,30 @@ internal fun normalizeMerchantRuleKey(raw: String): String =
         .trim()
         .replace(WHITESPACE_REGEX, " ")
         .lowercase(Locale.ROOT)
+
+internal fun normalizeMerchantRuleDisplayLabel(raw: String): String =
+    raw
+        .trim()
+        .replace(WHITESPACE_REGEX, " ")
+
+internal fun normalizeExactMerchantRuleKey(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val beforeAt = trimmed.substringBefore("@").lowercase(Locale.ENGLISH)
+    if (beforeAt.none { it in 'a'..'z' || it in '0'..'9' }) return ""
+    return MerchantNormalizer.normalize(trimmed)
+}
+
+internal fun countMerchantRuleAlphanumericChars(raw: String): Int = raw.count { it.isLetterOrDigit() }
+
+internal fun extractMerchantRuleAlphanumericKey(raw: String): String =
+    buildString(raw.length) {
+        for (ch in raw.lowercase(Locale.ROOT)) {
+            if (ch.isLetterOrDigit()) {
+                append(ch)
+            }
+        }
+    }
 
 internal fun resolvePassbookCategory(
     key: PassbookCategoryKey,

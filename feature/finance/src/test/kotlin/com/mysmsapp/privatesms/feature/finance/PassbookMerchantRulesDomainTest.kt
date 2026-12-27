@@ -312,6 +312,217 @@ class PassbookMerchantRulesDomainTest {
             assertEquals(45_000L, rollover.snapshotsByYearMonth["2026-11"]?.categoryTotalsByKeyPaise?.get(travelKey))
         }
 
+    @Test
+    fun exactRules_unifyOnCanonicalKeysMatchDisplayedNamesAndPreserveLabels() {
+        val store = InMemoryPassbookCustomCategoryStore()
+        val travelKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+        val shoppingKey = PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING)
+
+        val uberSaved =
+            store.saveMerchantRule(
+                pattern = "Uber Trip",
+                matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                categoryKey = travelKey,
+            ) as PassbookMerchantRuleSaveResult.Saved
+        assertEquals("ubertrip", uberSaved.rule.pattern)
+        assertEquals("Uber Trip", uberSaved.rule.displayLabel)
+        assertEquals("Uber Trip", store.merchantRuleLabels.value["ubertrip"])
+
+        val dmartSaved =
+            store.saveMerchantRule(
+                pattern = "D-Mart",
+                matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                categoryKey = shoppingKey,
+            ) as PassbookMerchantRuleSaveResult.Saved
+        assertEquals("dmart", dmartSaved.rule.pattern)
+        assertEquals("D-Mart", dmartSaved.rule.displayLabel)
+        assertEquals("D-Mart", store.merchantRuleLabels.value["dmart"])
+
+        val duplicateCanonical =
+            store.saveMerchantRule(
+                pattern = "ubertrip",
+                matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                categoryKey = shoppingKey,
+            )
+        assertEquals(
+            PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.DUPLICATE_RULE),
+            duplicateCanonical,
+        )
+
+        val uberTxn = sampleTxn(id = "t-uber", merchantNormalized = "ubertrip", merchantDisplay = "Uber Trip")
+        val dmartTxn = sampleTxn(id = "t-dmart", merchantNormalized = "dmart", merchantDisplay = "DMart")
+
+        assertTrue(PassbookExpenseCategorizer.matchesMerchantRule(uberTxn, "Uber Trip", PassbookMerchantRuleMatchMode.EXACT))
+        assertTrue(PassbookExpenseCategorizer.matchesMerchantRule(dmartTxn, "D-Mart", PassbookMerchantRuleMatchMode.EXACT))
+        assertEquals(
+            travelKey,
+            PassbookExpenseCategorizer.categorizeKey(txn = uberTxn, merchantRules = store.merchantRules.value),
+        )
+        assertEquals(
+            shoppingKey,
+            PassbookExpenseCategorizer.categorizeKey(txn = dmartTxn, merchantRules = store.merchantRules.value),
+        )
+    }
+
+    @Test
+    fun containsRules_rejectShortAndBarePunctuationAndMatchDisplayOrCanonicalKey() {
+        val store = InMemoryPassbookCustomCategoryStore()
+        val travelKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+
+        listOf("u", "ub", "a-b", "---", " . ").forEach { shortPattern ->
+            val result =
+                store.saveMerchantRule(
+                    pattern = shortPattern,
+                    matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                    categoryKey = travelKey,
+                )
+            assertEquals(
+                PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.PATTERN_TOO_SHORT),
+                result,
+            )
+        }
+        assertTrue(store.merchantPatternRules.value.isEmpty())
+
+        val validResult =
+            store.saveMerchantRule(
+                pattern = "d-mart",
+                matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                categoryKey = travelKey,
+            )
+        assertTrue(validResult is PassbookMerchantRuleSaveResult.Saved)
+
+        val dmartTxn = sampleTxn(id = "t-dmart", merchantNormalized = "dmart", merchantDisplay = "DMart Store")
+        val punctuatedTxn = sampleTxn(id = "t-punct", merchantNormalized = "abstore", merchantDisplay = "A---B Store")
+
+        assertTrue(PassbookExpenseCategorizer.matchesMerchantRule(dmartTxn, "d-mart", PassbookMerchantRuleMatchMode.CONTAINS))
+        assertFalse(PassbookExpenseCategorizer.matchesMerchantRule(punctuatedTxn, "---", PassbookMerchantRuleMatchMode.CONTAINS))
+        assertEquals(
+            0,
+            PassbookExpenseCategorizer
+                .computeMerchantRuleMatchPreview(
+                    transactions = listOf(dmartTxn, punctuatedTxn),
+                    categoryKeyOverrides = emptyMap(),
+                    pattern = "dm",
+                    matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                    targetCategoryKey = travelKey,
+                ).totalMatchedCount,
+        )
+    }
+
+    @Test
+    fun previewAndRetroactiveApply_excludeShadowedTransactionsAndPreserveOverrides() {
+        val travelKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+        val foodKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        val shoppingKey = PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING)
+        val billsKey = PassbookCategoryKey.of(PassbookExpenseCategory.BILLS_AND_UTILITIES)
+
+        val uberTrip = sampleTxn(id = "t-trip", merchantNormalized = "ubertrip", merchantDisplay = "Uber Trip")
+        val uberEats = sampleTxn(id = "t-eats", merchantNormalized = "ubereats", merchantDisplay = "Uber Eats India")
+        val uberAuto = sampleTxn(id = "t-auto", merchantNormalized = "uberauto", merchantDisplay = "Uber Auto")
+        val tieTxn = sampleTxn(id = "t-tie", merchantNormalized = "alphabetamart", merchantDisplay = "Alpha Beta Mart")
+
+        val exactRules = mapOf("ubertrip" to foodKey)
+        val patternRules =
+            listOf(
+                PassbookMerchantPatternRule("uber eats", foodKey),
+                PassbookMerchantPatternRule("alph", billsKey),
+            )
+        val overrides =
+            mapOf(
+                uberTrip.id to shoppingKey,
+                uberEats.id to shoppingKey,
+                uberAuto.id to shoppingKey,
+                tieTxn.id to shoppingKey,
+            )
+
+        val uberPreview =
+            PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
+                transactions = listOf(uberTrip, uberEats, uberAuto),
+                categoryKeyOverrides = overrides,
+                request =
+                    PassbookMerchantRulePreviewRequest(
+                        pattern = "uber",
+                        matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                        targetCategoryKey = travelKey,
+                        existingExactRules = exactRules,
+                        existingPatternRules = patternRules,
+                    ),
+            )
+        assertEquals(1, uberPreview.totalMatchedCount)
+        assertEquals(1, uberPreview.conflictingOverrideCount)
+        assertEquals(setOf(uberAuto.id), uberPreview.conflictingTransactionIds)
+
+        val tiePreview =
+            PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
+                transactions = listOf(tieTxn),
+                categoryKeyOverrides = overrides,
+                request =
+                    PassbookMerchantRulePreviewRequest(
+                        pattern = "beta",
+                        matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                        targetCategoryKey = travelKey,
+                        existingExactRules = exactRules,
+                        existingPatternRules = patternRules,
+                    ),
+            )
+        assertEquals(0, tiePreview.totalMatchedCount)
+        assertTrue(tiePreview.conflictingTransactionIds.isEmpty())
+    }
+
+    @Test
+    fun roomStore_migratesLegacyExactRuleKeysIdempotentlyWithoutDeletingRules() =
+        runBlocking {
+            val legacyJson =
+                """{"version":1,"rules":{"uber trip":"TRAVEL","d-mart":"SHOPPING","swiggy":"FOOD_AND_DINING"}}"""
+            database.appMetadataDao().upsertAll(
+                listOf(
+                    com.mysmsapp.privatesms.core.database.AppMetadataEntity(
+                        metadataKey = PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES,
+                        metadataValue = legacyJson,
+                        createdAtEpochMillis = 1_000L,
+                        updatedAtEpochMillis = 1_000L,
+                    ),
+                ),
+            )
+
+            val store1 =
+                RoomPassbookCustomCategoryStore(
+                    appMetadataDao = database.appMetadataDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    clockMillis = { 2_000L },
+                )
+            store1.awaitPendingWrites()
+
+            assertEquals(
+                mapOf(
+                    "ubertrip" to PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL),
+                    "dmart" to PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING),
+                    "swiggy" to PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+                ),
+                store1.merchantRules.value,
+            )
+            assertEquals("uber trip", store1.merchantRuleLabels.value["ubertrip"])
+            assertEquals("d-mart", store1.merchantRuleLabels.value["dmart"])
+
+            val persistedAfterMigration =
+                database.appMetadataDao().getByKey(PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES)
+            assertEquals(2_000L, persistedAfterMigration?.updatedAtEpochMillis)
+
+            val store2 =
+                RoomPassbookCustomCategoryStore(
+                    appMetadataDao = database.appMetadataDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    clockMillis = { 3_000L },
+                )
+            store2.awaitPendingWrites()
+
+            assertEquals(store1.merchantRules.value, store2.merchantRules.value)
+            assertEquals(store1.merchantRuleLabels.value, store2.merchantRuleLabels.value)
+            val persistedAfterReload =
+                database.appMetadataDao().getByKey(PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES)
+            assertEquals(2_000L, persistedAfterReload?.updatedAtEpochMillis)
+        }
+
     private suspend fun createSeededViewModel(overrideStore: InMemoryPassbookCategoryOverrideStore): PassbookViewModel {
         val referenceMillis = 1_794_652_800_000L
         val sms =

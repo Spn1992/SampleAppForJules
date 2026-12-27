@@ -113,7 +113,7 @@ class PassbookCustomCategoryAndMerchantRuleTest {
         val encodedRules = PassbookCustomCategoryCodec.encodeMerchantRules(rules)
         val decodedRules = PassbookCustomCategoryCodec.decodeMerchantRules(encodedRules)
         assertEquals(MAX_MERCHANT_CATEGORY_RULES, decodedRules.size)
-        assertEquals(PassbookCategoryKey.custom("cat-1"), decodedRules["merchant-1"])
+        assertEquals(PassbookCategoryKey.custom("cat-1"), decodedRules["merchant1"])
 
         assertTrue(PassbookCustomCategoryCodec.decodeCustomCategories("{not-json").isEmpty())
         assertTrue(PassbookCustomCategoryCodec.decodeMerchantRules("[]").isEmpty())

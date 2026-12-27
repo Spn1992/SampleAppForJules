@@ -1184,6 +1184,7 @@
     <string name="passbook_merchant_rules_save_action">Save rule</string>
     <string name="passbook_merchant_rules_cancel_edit_action">Cancel</string>
     <string name="passbook_merchant_rules_error_empty">Enter a merchant name or text pattern.</string>
+    <string name="passbook_merchant_rules_error_too_short">Enter at least 3 letters or numbers for contains rules.</string>
     <string name="passbook_merchant_rules_error_duplicate">A rule with this pattern and match mode already exists.</string>
     <string name="passbook_merchant_rules_error_limit">Maximum limit of %1$d rules reached. Delete a rule first.</string>
     <string name="passbook_merchant_rules_error_invalid_category">Select a valid category.</string>
