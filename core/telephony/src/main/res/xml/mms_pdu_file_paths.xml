@@ -12,4 +12,8 @@
     <cache-path
         name="chat_transcript_export"
         path="chat_transcript_export/" />
+    <!-- Ephemeral bounded MMS notification preview thumbnails -->
+    <cache-path
+        name="mms_notification_thumbs"
+        path="mms_notification_thumbs/" />
 </paths>

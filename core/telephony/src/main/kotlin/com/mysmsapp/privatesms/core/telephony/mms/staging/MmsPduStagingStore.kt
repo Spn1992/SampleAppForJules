@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony.mms.staging
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
@@ -44,6 +45,19 @@ data class ExportedTranscriptSlot(
     val contentUri: Uri,
     val mimeType: String,
     val byteLength: Long,
+)
+
+/**
+ * Handle to a temporary, downscaled, EXIF-stripped MMS image thumbnail staged in app-private cache
+ * (`cacheDir/mms_notification_thumbs`) for `NotificationCompat.MessagingStyle.Message.setData`.
+ */
+data class StagedNotificationThumbnailSlot(
+    val slotId: String,
+    val contentUri: Uri,
+    val mimeType: String,
+    val byteLength: Long,
+    val widthPx: Int,
+    val heightPx: Int,
 )
 
 /**
@@ -102,6 +116,75 @@ class MmsPduStagingStore(
             throw IOException("Unable to create chat transcript export cache directory")
         }
         return dir
+    }
+
+    fun notificationThumbnailDirectory(): File {
+        val dir = File(context.cacheDir, NOTIFICATION_THUMBNAIL_SUBDIR)
+        if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+            throw IOException("Unable to create MMS notification thumbnail cache directory")
+        }
+        return dir
+    }
+
+    /**
+     * Decodes a raster image part from [sourceUri] with bounded `inSampleSize`, normalizes EXIF
+     * orientation, downscales so the longest edge is at most [maxLongestEdgePx], re-encodes
+     * pixels to strip all EXIF metadata, writes to an opaque zero-PII filename inside
+     * `cacheDir/mms_notification_thumbs/`, and returns a single-file [MmsPduFileProvider] [Uri].
+     *
+     * Returns `null` without leaving partial files on unsupported MIME types, unreadable streams,
+     * malformed/corrupt images, or decoding/OOM failures so callers fall back safely to text-only
+     * notifications.
+     */
+    @Suppress("ReturnCount", "TooGenericExceptionCaught")
+    fun stageNotificationThumbnail(
+        sourceUri: Uri,
+        mimeType: String,
+        maxLongestEdgePx: Int = DEFAULT_MAX_NOTIFICATION_THUMBNAIL_EDGE_PX,
+        jpegQuality: Int = DEFAULT_NOTIFICATION_THUMBNAIL_JPEG_QUALITY,
+    ): StagedNotificationThumbnailSlot? {
+        require(maxLongestEdgePx > 0) { "maxLongestEdgePx must be positive" }
+        val normalizedMime = normalizeBaseMimeType(mimeType)
+        if (normalizedMime !in SUPPORTED_NOTIFICATION_THUMBNAIL_MIME_TYPES) {
+            return null
+        }
+        val usePngOutput = normalizedMime == "image/png"
+        val outputMime = if (usePngOutput) "image/png" else "image/jpeg"
+        val extension = if (usePngOutput) ".png" else ".jpg"
+        val compressFormat = if (usePngOutput) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+        val slotId = generateSlotId()
+        var targetFile: File? = null
+        var finalBitmap: Bitmap? = null
+        return try {
+            finalBitmap = decodeDownscaledOrientedBitmap(context, sourceUri, maxLongestEdgePx) ?: return null
+            val outFile = resolveConfinedNotificationThumbnailFile(notificationThumbnailDirectory(), slotId, extension)
+            targetFile = outFile
+            val compressed =
+                outFile.outputStream().use { out ->
+                    val ok = finalBitmap.compress(compressFormat, jpegQuality.coerceIn(1, 100), out)
+                    out.flush()
+                    out.fd.sync()
+                    ok
+                }
+            val writtenLength = outFile.length()
+            if (!compressed || writtenLength <= 0L) {
+                outFile.delete()
+                return null
+            }
+            StagedNotificationThumbnailSlot(
+                slotId = slotId,
+                contentUri = uriResolver(context, outFile),
+                mimeType = outputMime,
+                byteLength = writtenLength,
+                widthPx = finalBitmap.width,
+                heightPx = finalBitmap.height,
+            )
+        } catch (_: Throwable) {
+            targetFile?.delete()
+            null
+        } finally {
+            finalBitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
+        }
     }
 
     /**
@@ -339,12 +422,15 @@ class MmsPduStagingStore(
         val exportPruned = pruneConfinedDirectory(File(context.cacheDir, MEDIA_EXPORT_SUBDIR), maxAgeMillis, nowEpochMs)
         val transcriptPruned =
             pruneConfinedDirectory(File(context.cacheDir, TRANSCRIPT_EXPORT_SUBDIR), maxAgeMillis, nowEpochMs)
-        return stagingPruned + exportPruned + transcriptPruned
+        val thumbnailPruned =
+            pruneConfinedDirectory(File(context.cacheDir, NOTIFICATION_THUMBNAIL_SUBDIR), maxAgeMillis, nowEpochMs)
+        return stagingPruned + exportPruned + transcriptPruned + thumbnailPruned
     }
 
     /**
-     * Immediately deletes all staged MMS PDU files, exported MMS media files, and staged chat
-     * transcript files from app-private cache regardless of age. Called during full app data erasure.
+     * Immediately deletes all staged MMS PDU files, exported MMS media files, staged chat
+     * transcript files, and staged notification thumbnails from app-private cache regardless of age.
+     * Called during full app data erasure.
      */
     fun clearAllStagedAndExportedFiles(): Int {
         val stagingCleared = pruneConfinedDirectory(File(context.cacheDir, STAGING_SUBDIR), maxAgeMillis = 0L, nowEpochMs = Long.MAX_VALUE)
@@ -356,7 +442,13 @@ class MmsPduStagingStore(
                 maxAgeMillis = 0L,
                 nowEpochMs = Long.MAX_VALUE,
             )
-        return stagingCleared + exportCleared + transcriptCleared
+        val thumbnailCleared =
+            pruneConfinedDirectory(
+                File(context.cacheDir, NOTIFICATION_THUMBNAIL_SUBDIR),
+                maxAgeMillis = 0L,
+                nowEpochMs = Long.MAX_VALUE,
+            )
+        return stagingCleared + exportCleared + transcriptCleared + thumbnailCleared
     }
 
     internal fun resolveConfinedFile(slotId: String): File {
@@ -373,16 +465,33 @@ class MmsPduStagingStore(
         const val STAGING_SUBDIR: String = "mms_pdu_staging"
         const val MEDIA_EXPORT_SUBDIR: String = "mms_media_export"
         const val TRANSCRIPT_EXPORT_SUBDIR: String = "chat_transcript_export"
+        const val NOTIFICATION_THUMBNAIL_SUBDIR: String = "mms_notification_thumbs"
         const val FILE_PREFIX: String = "pdu_"
         const val FILE_SUFFIX: String = ".mms"
         const val MEDIA_EXPORT_PREFIX: String = "media_"
         const val TRANSCRIPT_EXPORT_PREFIX: String = "transcript_"
+        const val NOTIFICATION_THUMBNAIL_PREFIX: String = "thumb_"
         const val DEFAULT_ORPHAN_MAX_AGE_MS: Long = 30L * 60L * 1_000L // 30 minutes
         const val DEFAULT_MAX_MEDIA_EXPORT_BYTES: Long = 50L * 1024L * 1024L // 50 MiB
         const val DEFAULT_MAX_TRANSCRIPT_EXPORT_BYTES: Long = 25L * 1024L * 1024L // 25 MiB
+        const val DEFAULT_MAX_NOTIFICATION_THUMBNAIL_EDGE_PX: Int = 1_024
+        const val DEFAULT_NOTIFICATION_THUMBNAIL_JPEG_QUALITY: Int = 85
         private const val STREAM_BUFFER_BYTES: Int = 8_192
         internal val SLOT_ID_REGEX = Regex("^[a-f0-9]{32}$")
         internal val EXTENSION_REGEX = Regex("^\\.[a-z0-9]{2,5}$")
+
+        /**
+         * Explicit allowlist of raster image MIME types eligible for inline MMS notification
+         * thumbnail previews.
+         */
+        val SUPPORTED_NOTIFICATION_THUMBNAIL_MIME_TYPES: Set<String> =
+            setOf(
+                "image/jpeg",
+                "image/jpg",
+                "image/png",
+                "image/webp",
+                "image/gif",
+            )
 
         /**
          * Explicit allowlist of passive media/document MIME types safe to export and hand off
@@ -401,6 +510,21 @@ class MmsPduStagingStore(
                 .trim()
                 .lowercase(Locale.ROOT)
     }
+}
+
+private fun resolveConfinedNotificationThumbnailFile(
+    thumbnailDir: File,
+    slotId: String,
+    extension: String,
+): File {
+    require(MmsPduStagingStore.SLOT_ID_REGEX.matches(slotId)) { "Invalid notification thumbnail slot identifier" }
+    require(MmsPduStagingStore.EXTENSION_REGEX.matches(extension)) { "Invalid notification thumbnail extension" }
+    val root = thumbnailDir.canonicalFile
+    val candidate = File(root, "${MmsPduStagingStore.NOTIFICATION_THUMBNAIL_PREFIX}$slotId$extension").canonicalFile
+    if (candidate.parentFile != root) {
+        throw SecurityException("Path traversal rejected in MMS notification thumbnail store")
+    }
+    return candidate
 }
 
 private fun resolveConfinedExportFile(
