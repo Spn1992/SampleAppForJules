@@ -31,33 +31,36 @@ class Trai1909CarrierAckMatcherTest {
     }
 
     @Test
-    fun `parseCarrierAck extracts reference ID and normalized sender while rejecting invalid-format replies`() {
+    fun `parseCarrierReply parses acknowledgements and classifies invalid-format replies as rejected`() {
         val headerReply =
-            Trai1909CarrierAckParser.parseCarrierAck(
+            Trai1909CarrierAckParser.parseCarrierReply(
                 "Your complaint against vm-spamco-p has been registered with Reference No. 1234567890.",
-            )
+            ) as? ParsedTrai1909CarrierReply.Acknowledged
         assertNotNull(headerReply)
         assertEquals("1234567890", headerReply?.carrierReferenceId)
         assertTrue("VM-SPAMCO-P" in headerReply?.mentionedNormalizedSenders.orEmpty())
 
         val phoneReply =
-            Trai1909CarrierAckParser.parseCarrierAck(
+            Trai1909CarrierAckParser.parseCarrierReply(
                 "Thank you for reporting UCC against 9876543210. Complaint ID: TRAI-2026-998877.",
-            )
+            ) as? ParsedTrai1909CarrierReply.Acknowledged
         assertNotNull(phoneReply)
         assertEquals("TRAI-2026-998877", phoneReply?.carrierReferenceId)
         assertTrue("+919876543210" in phoneReply?.mentionedNormalizedSenders.orEmpty())
 
-        assertNull(
-            Trai1909CarrierAckParser.parseCarrierAck(
+        val invalidFormatReply =
+            Trai1909CarrierAckParser.parseCarrierReply(
                 "Invalid format. Please send SMS as <description>, <sender>, <dd/mm/yy> to 1909.",
-            ),
-        )
-        assertNull(
-            Trai1909CarrierAckParser.parseCarrierAck(
+            ) as? ParsedTrai1909CarrierReply.Rejected
+        assertNotNull(invalidFormatReply)
+        assertEquals("Invalid format", invalidFormatReply?.rejectionReason)
+
+        val missingDateReply =
+            Trai1909CarrierAckParser.parseCarrierReply(
                 "Your complaint could not be registered because the date was missing.",
-            ),
-        )
+            ) as? ParsedTrai1909CarrierReply.Rejected
+        assertNotNull(missingDateReply)
+        assertEquals("Could not be registered", missingDateReply?.rejectionReason)
     }
 
     @Test

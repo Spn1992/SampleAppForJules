@@ -80,14 +80,6 @@ interface DatabaseRecoveryController {
         message: String,
     )
 
-    /**
-     * Cleanly clears any transient recovery or `ResetCompleted` / restart-required state back to
-     * [DatabaseKeyRecoveryState.Healthy] (e.g., on successful reinitialization or explicit state reset).
-     */
-    fun resetRecoveryState() {
-        recordHealthyOpen()
-    }
-
     suspend fun resetCorruptedAppDatabase(): DatabaseResetResult
 }
 
@@ -118,13 +110,6 @@ class DefaultDatabaseRecoveryController internal constructor(
     override fun recordHealthyOpen() {
         lock.withLock {
             mutableRecoveryState.value = DatabaseKeyRecoveryState.Healthy
-        }
-    }
-
-    override fun resetRecoveryState() {
-        lock.withLock {
-            mutableRecoveryState.value = DatabaseKeyRecoveryState.Healthy
-            mutableIsResetInProgress.value = false
         }
     }
 

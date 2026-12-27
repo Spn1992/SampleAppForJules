@@ -517,9 +517,6 @@ interface DiagnosticLogger {
             runtimeLogEntries().takeLast(maxLines).map { it.formatLine() }
         }
 
-    fun exportRedactedLogSnapshot(maxLines: Int = PrivacySafeLogger.DEFAULT_MAX_RUNTIME_LOG_ENTRIES): String =
-        exportRedactedLogLines(maxLines).joinToString(separator = "\n")
-
     fun clear()
 }
 
@@ -665,8 +662,6 @@ class PrivacySafeLogger(
         val snapshot = synchronized(runtimeLogLock) { runtimeLogs.toList() }
         return snapshot.takeLast(maxLines).map { it.formatLine() }
     }
-
-    override fun exportRedactedLogSnapshot(maxLines: Int): String = exportRedactedLogLines(maxLines).joinToString(separator = "\n")
 
     private fun recordRuntimeLog(
         level: SafeLogEntry.LogLevel,

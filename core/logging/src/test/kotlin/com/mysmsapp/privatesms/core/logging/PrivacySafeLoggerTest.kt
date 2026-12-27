@@ -337,8 +337,7 @@ class PrivacySafeLoggerTest {
 
         val snapshotLines = logger.exportRedactedLogLines()
         assertEquals(4, snapshotLines.size)
-        val snapshotText = logger.exportRedactedLogSnapshot()
-        assertEquals(snapshotLines.joinToString("\n"), snapshotText)
+        val snapshotText = snapshotLines.joinToString(separator = "\n")
 
         // Verify sensitive data never appears in exported snapshot
         assertFalse(snapshotText.contains("9876543210"))
@@ -362,7 +361,7 @@ class PrivacySafeLoggerTest {
 
         logger.clear()
         assertTrue(logger.runtimeLogEntries().isEmpty())
-        assertEquals("", logger.exportRedactedLogSnapshot())
+        assertTrue(logger.exportRedactedLogLines().isEmpty())
     }
 
     @Test
@@ -396,9 +395,9 @@ class PrivacySafeLoggerTest {
             val results = executor.invokeAll(tasks).map { it.get(15, TimeUnit.SECONDS) }
             assertTrue(results.all { it })
             assertEquals(capacity, logger.runtimeLogEntries().size)
-            val snapshot = logger.exportRedactedLogSnapshot()
-            assertFalse(snapshot.contains("9876543210"))
-            assertFalse(snapshot.contains("849201"))
+            val exportedLines = logger.exportRedactedLogLines()
+            assertEquals(capacity, exportedLines.size)
+            assertTrue(exportedLines.none { it.contains("9876543210") || it.contains("849201") })
         } finally {
             executor.shutdownNow()
         }

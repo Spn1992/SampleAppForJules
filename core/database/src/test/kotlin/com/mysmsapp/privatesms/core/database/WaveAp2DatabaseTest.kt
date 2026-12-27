@@ -358,7 +358,7 @@ class WaveAp2DatabaseTest {
         }
 
     @Test
-    fun `DefaultDatabaseRecoveryController resetRecoveryState clears ResetCompleted state cleanly and thread-safely`() =
+    fun `DefaultDatabaseRecoveryController recordHealthyOpen clears ResetCompleted state cleanly and thread-safely`() =
         runBlocking {
             val dbFile = File(tempFolder.root, "privatesms_encrypted.db").apply { writeText("corrupt") }
             val controller =
@@ -384,7 +384,7 @@ class WaveAp2DatabaseTest {
             assertTrue(controller.requiresAppRestart)
 
             // Cleanly clear ResetCompleted / restart-required state on reinit
-            controller.resetRecoveryState()
+            controller.recordHealthyOpen()
             assertEquals(DatabaseKeyRecoveryState.Healthy, controller.recoveryState.value)
             assertFalse(controller.requiresAppRestart)
             assertFalse(controller.recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed)
@@ -405,7 +405,7 @@ class WaveAp2DatabaseTest {
                                     message = "err-$idx",
                                 )
                             } else {
-                                controller.resetRecoveryState()
+                                controller.recordHealthyOpen()
                             }
                         } finally {
                             latch.countDown()
@@ -413,7 +413,7 @@ class WaveAp2DatabaseTest {
                     }
                 }
                 assertTrue(latch.await(5, TimeUnit.SECONDS))
-                controller.resetRecoveryState()
+                controller.recordHealthyOpen()
                 assertEquals(DatabaseKeyRecoveryState.Healthy, controller.recoveryState.value)
             } finally {
                 pool.shutdownNow()

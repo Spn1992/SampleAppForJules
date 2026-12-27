@@ -17,11 +17,6 @@ sealed interface ParsedTrai1909CarrierReply {
     ) : ParsedTrai1909CarrierReply
 }
 
-data class ParsedTrai1909CarrierAck(
-    val carrierReferenceId: String?,
-    val mentionedNormalizedSenders: Set<String>,
-)
-
 data class Trai1909AckMatchResult(
     val reportId: String,
     val carrierReferenceId: String?,
@@ -142,17 +137,6 @@ object Trai1909CarrierAckParser {
         return ParsedTrai1909CarrierReply.Acknowledged(
             carrierReferenceId = referenceId,
             mentionedNormalizedSenders = mentionedSenders,
-        )
-    }
-
-    fun parseCarrierAck(
-        body: String?,
-        normalizer: SenderAddressNormalizer = SenderAddressNormalizer(),
-    ): ParsedTrai1909CarrierAck? {
-        val ack = parseCarrierReply(body, normalizer) as? ParsedTrai1909CarrierReply.Acknowledged ?: return null
-        return ParsedTrai1909CarrierAck(
-            carrierReferenceId = ack.carrierReferenceId,
-            mentionedNormalizedSenders = ack.mentionedNormalizedSenders,
         )
     }
 
