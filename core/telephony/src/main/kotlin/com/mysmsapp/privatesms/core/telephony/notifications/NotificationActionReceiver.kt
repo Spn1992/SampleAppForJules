@@ -10,9 +10,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.common.ClipboardClearScheduler
-import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
-import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
@@ -37,8 +35,7 @@ import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
-import com.mysmsapp.privatesms.core.telephony.OutboundSimResolution
-import com.mysmsapp.privatesms.core.telephony.OutboundSimResolver
+import com.mysmsapp.privatesms.core.telephony.OutboundSmsSignatureApplier
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
@@ -393,15 +390,15 @@ class NotificationActionReceiver(
                 return@launchUnlockedAsync
             }
             val effectiveThreadId =
-                resolveEffectiveReplyThreadId(
-                    intentThreadId = threadId,
-                    sender = sender,
+                OutboundSmsSignatureApplier.resolveEffectiveThreadId(
+                    recipient = sender,
                     threadRepo = threadRepo,
+                    intentThreadId = threadId,
                 )
             val effectiveReplyBody =
-                applyConfiguredSignatureToReply(
-                    replyText = replyText,
-                    sender = sender,
+                OutboundSmsSignatureApplier.applyConfiguredSignature(
+                    body = replyText,
+                    recipient = sender,
                     threadId = effectiveThreadId,
                     requestedSubId = subId,
                     activeSimProvider = activeSimProvider,
@@ -446,106 +443,6 @@ class NotificationActionReceiver(
             }
         }
     }
-
-    private suspend fun resolveEffectiveReplyThreadId(
-        intentThreadId: Long,
-        sender: String,
-        threadRepo: TelephonyThreadRepository?,
-    ): Long? {
-        if (intentThreadId > 0L) return intentThreadId
-        return runCatching { threadRepo?.findExistingThreadId(sender) }
-            .onFailure { if (it is CancellationException) throw it }
-            .getOrNull()
-            ?.takeIf { it > 0L }
-    }
-
-    @Suppress("LongParameterList")
-    private suspend fun applyConfiguredSignatureToReply(
-        replyText: String,
-        sender: String,
-        threadId: Long?,
-        requestedSubId: Int,
-        activeSimProvider: ActiveSimProvider?,
-        metadataDao: AppMetadataDao?,
-    ): String {
-        if (metadataDao == null || replyText.isBlank()) return replyText
-        val resolvedSubId = resolveEffectiveSignatureSubId(requestedSubId, activeSimProvider)
-        val overrideKeys =
-            PerThreadNotificationChannelManager
-                .candidateThreadKeys(threadId = threadId, sender = sender)
-                .map(SmsSignatureResolver::threadSignatureKey)
-        val allKeys =
-            buildList {
-                add(SmsSignatureResolver.KEY_SIGNATURE_ENABLED)
-                add(SmsSignatureResolver.KEY_GLOBAL_SIGNATURE)
-                if (isConcreteSubscriptionId(resolvedSubId)) {
-                    add(SmsSignatureResolver.simSignatureKey(resolvedSubId))
-                }
-                addAll(overrideKeys)
-            }.distinct()
-        val valuesByKey =
-            runCatching {
-                metadataDao.getByKeys(allKeys).associateBy({ it.metadataKey }, { it.metadataValue })
-            }.onFailure { if (it is CancellationException) throw it }
-                .getOrDefault(emptyMap())
-        val isSignatureEnabled =
-            valuesByKey[SmsSignatureResolver.KEY_SIGNATURE_ENABLED]
-                ?.trim()
-                ?.let { !it.equals("false", ignoreCase = true) }
-                ?: true
-        val perSimSignatures =
-            if (isConcreteSubscriptionId(resolvedSubId)) {
-                valuesByKey[SmsSignatureResolver.simSignatureKey(resolvedSubId)]
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.let { mapOf(resolvedSubId to it) }
-                    .orEmpty()
-            } else {
-                emptyMap()
-            }
-        val conversationOverride =
-            overrideKeys
-                .firstNotNullOfOrNull { key -> valuesByKey[key]?.takeIf { it.isNotBlank() } }
-                ?.let(SmsSignatureResolver::parseConversationOverride)
-                ?: ConversationSignatureOverride.Inherit
-        val activeSignature =
-            SmsSignatureResolver.resolveActiveSignature(
-                isSignatureEnabled = isSignatureEnabled,
-                globalSignature = valuesByKey[SmsSignatureResolver.KEY_GLOBAL_SIGNATURE]?.trim().orEmpty(),
-                perSimSignatures = perSimSignatures,
-                selectedSubscriptionId = resolvedSubId,
-                conversationOverride = conversationOverride,
-            )
-        return SmsSignatureResolver.applySignatureToBody(body = replyText, activeSignature = activeSignature)
-    }
-
-    private fun resolveEffectiveSignatureSubId(
-        requestedSubId: Int,
-        activeSimProvider: ActiveSimProvider?,
-    ): Int {
-        if (activeSimProvider == null) {
-            return requestedSubId.takeIf(::isConcreteSubscriptionId)
-                ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        }
-        val resolution = runCatching { OutboundSimResolver.resolve(requestedSubId, activeSimProvider) }.getOrNull()
-        val resolvedSubId = (resolution as? OutboundSimResolution.Active)?.subscriptionId
-        if (resolvedSubId != null && isConcreteSubscriptionId(resolvedSubId)) {
-            return resolvedSubId
-        }
-        if (resolution is OutboundSimResolution.Inactive) {
-            return SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        }
-        val defaultSubId =
-            runCatching { activeSimProvider.getDefaultSmsSubscriptionId() }
-                .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-        return defaultSubId.takeIf(::isConcreteSubscriptionId)
-            ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-    }
-
-    private fun isConcreteSubscriptionId(subId: Int): Boolean =
-        subId >= 0 &&
-            subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
-            subId != SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
 
     private fun handleMarkAsRead(
         context: Context,

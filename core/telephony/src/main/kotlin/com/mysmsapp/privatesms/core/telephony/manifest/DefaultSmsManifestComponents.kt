@@ -10,14 +10,19 @@ import android.os.IBinder
 import android.provider.Telephony
 import android.telephony.SmsMessage
 import android.telephony.TelephonyManager
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
+import com.mysmsapp.privatesms.core.telephony.OutboundSmsSignatureApplier
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.custody.CellularRoamingChecker
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
@@ -61,6 +66,12 @@ interface TelephonyManifestEntryPoint {
     fun preferenceReaderLazy(): dagger.Lazy<TelephonyMetadataPreferenceReader>
 
     fun cellularRoamingCheckerLazy(): dagger.Lazy<CellularRoamingChecker>
+
+    fun appMetadataDaoLazy(): dagger.Lazy<AppMetadataDao>
+
+    fun activeSimProviderLazy(): dagger.Lazy<ActiveSimProvider>
+
+    fun telephonyThreadRepositoryLazy(): dagger.Lazy<TelephonyThreadRepository>
 }
 
 @Suppress("LongParameterList")
@@ -74,6 +85,9 @@ internal class ResolvedTelephonyCustodyDependencies(
         TelephonyMetadataPreferenceReader.defaultDisabled()
     },
     cellularRoamingCheckerProvider: () -> CellularRoamingChecker = { CellularRoamingChecker { false } },
+    appMetadataDaoProvider: () -> AppMetadataDao? = { null },
+    activeSimProviderProvider: () -> ActiveSimProvider? = { null },
+    telephonyThreadRepositoryProvider: () -> TelephonyThreadRepository? = { null },
 ) {
     val accessGuard: TelephonyAccessGuard by lazy(LazyThreadSafetyMode.SYNCHRONIZED, accessGuardProvider)
     val inboundSmsHandler: InboundSmsPersistenceHandler by lazy(LazyThreadSafetyMode.SYNCHRONIZED, inboundSmsHandlerProvider)
@@ -90,6 +104,18 @@ internal class ResolvedTelephonyCustodyDependencies(
     val cellularRoamingChecker: CellularRoamingChecker by lazy(
         LazyThreadSafetyMode.SYNCHRONIZED,
         cellularRoamingCheckerProvider,
+    )
+    val appMetadataDao: AppMetadataDao? by lazy(
+        LazyThreadSafetyMode.SYNCHRONIZED,
+        appMetadataDaoProvider,
+    )
+    val activeSimProvider: ActiveSimProvider? by lazy(
+        LazyThreadSafetyMode.SYNCHRONIZED,
+        activeSimProviderProvider,
+    )
+    val telephonyThreadRepository: TelephonyThreadRepository? by lazy(
+        LazyThreadSafetyMode.SYNCHRONIZED,
+        telephonyThreadRepositoryProvider,
     )
 }
 
@@ -110,6 +136,9 @@ internal object TelephonyCustodyDependencyResolver {
                 mmsTransportCoordinatorProvider = { ep.mmsTransportCoordinatorLazy().get() },
                 preferenceReaderProvider = { ep.preferenceReaderLazy().get() },
                 cellularRoamingCheckerProvider = { ep.cellularRoamingCheckerLazy().get() },
+                appMetadataDaoProvider = { ep.appMetadataDaoLazy().get() },
+                activeSimProviderProvider = { ep.activeSimProviderLazy().get() },
+                telephonyThreadRepositoryProvider = { ep.telephonyThreadRepositoryLazy().get() },
             )
         }
         val fallback = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TelephonyReceiverFallbackFactory.create(appContext) }
@@ -154,6 +183,14 @@ internal object TelephonyCustodyDependencyResolver {
             },
             preferenceReaderProvider = { TelephonyMetadataPreferenceReader.defaultDisabled() },
             cellularRoamingCheckerProvider = { roamingChecker.value },
+            activeSimProviderProvider = { fallback.value.activeSimProvider },
+            telephonyThreadRepositoryProvider = {
+                AndroidTelephonyThreadRepository(
+                    context = appContext,
+                    accessGuard = fallback.value.accessGuard,
+                    backgroundInboxSorter = fallback.value.backgroundInboxSorter,
+                )
+            },
         )
     }
 }
@@ -457,18 +494,43 @@ class WapPushDeliverReceiver(
  * Required default-SMS `RESPOND_VIA_MESSAGE` service (`SPEC.md` Section 4.1) for incoming-call
  * quick replies.
  */
+@Suppress("LongParameterList")
 class HeadlessSmsSendService(
     private val accessGuardOverride: TelephonyAccessGuard? = null,
     private val outboundHandlerOverride: OutboundSmsCustodyHandler? = null,
     private val serviceDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val appMetadataDaoOverride: AppMetadataDao? = null,
+    private val activeSimProviderOverride: ActiveSimProvider? = null,
+    private val threadRepositoryOverride: TelephonyThreadRepository? = null,
+    private val logger: AppLogger = PrivacySafeLogger(),
 ) : Service() {
     constructor() : this(
         accessGuardOverride = null,
         outboundHandlerOverride = null,
         serviceDispatcher = Dispatchers.IO,
+        appMetadataDaoOverride = null,
+        activeSimProviderOverride = null,
+        threadRepositoryOverride = null,
+        logger = PrivacySafeLogger(),
     )
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + serviceDispatcher)
+    @Volatile
+    internal var lastSendError: Throwable? = null
+        private set
+
+    private val serviceScope =
+        CoroutineScope(
+            SupervisorJob() +
+                serviceDispatcher +
+                CoroutineExceptionHandler { _, throwable ->
+                    lastSendError = throwable
+                    logger.error(
+                        "HeadlessSmsSendService",
+                        LogEvent.OUTBOUND_SMS_FAILED,
+                        throwable = throwable,
+                    )
+                },
+        )
 
     @Volatile
     internal var lastSendJob: Job? = null
@@ -507,20 +569,68 @@ class HeadlessSmsSendService(
 
         val subId = SubscriptionIdExtractor.extractSubId(intent)
         val outboundHandler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
+        lastSendError = null
 
         lastSendJob =
             serviceScope.launch {
                 try {
-                    outboundHandler.sendAndPersistSmsSuspend(
+                    dispatchSignedQuickReplies(
                         recipients = recipients,
-                        body = draft.body,
+                        rawBody = draft.body,
                         subId = subId,
+                        outboundHandler = outboundHandler,
+                        resolved = resolved,
                     )
                 } finally {
                     stopSelf(startId)
                 }
             }
         return START_NOT_STICKY
+    }
+
+    private suspend fun dispatchSignedQuickReplies(
+        recipients: List<String>,
+        rawBody: String,
+        subId: Int,
+        outboundHandler: OutboundSmsCustodyHandler,
+        resolved: ResolvedTelephonyCustodyDependencies?,
+    ) {
+        val metadataDao =
+            appMetadataDaoOverride
+                ?: runCatching { resolved?.appMetadataDao }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+        val activeSimProvider =
+            activeSimProviderOverride
+                ?: runCatching { resolved?.activeSimProvider }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+        val threadRepo =
+            threadRepositoryOverride
+                ?: runCatching { resolved?.telephonyThreadRepository }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+        for (recipient in recipients) {
+            val effectiveThreadId =
+                OutboundSmsSignatureApplier.resolveEffectiveThreadId(
+                    recipient = recipient,
+                    threadRepo = threadRepo,
+                )
+            val signedBody =
+                OutboundSmsSignatureApplier.applyConfiguredSignature(
+                    body = rawBody,
+                    recipient = recipient,
+                    threadId = effectiveThreadId,
+                    requestedSubId = subId,
+                    activeSimProvider = activeSimProvider,
+                    metadataDao = metadataDao,
+                )
+            outboundHandler.sendAndPersistSmsSuspend(
+                recipients = listOf(recipient),
+                body = signedBody,
+                subId = subId,
+            )
+        }
     }
 }
 
