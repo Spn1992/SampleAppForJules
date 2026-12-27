@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -305,7 +306,7 @@ class MmsMediaViewerAndRetryTest {
         waitForPhotoViewerImage()
         assertInitialZoomControlsState()
         assertZoomedInControlsAndPanButtons()
-        assertZoomKeyboardShortcuts()
+        assertMmsZoomKeyboardShortcuts(composeRule)
     }
 
     private fun assertInitialZoomControlsState() {
@@ -344,25 +345,6 @@ class MmsMediaViewerAndRetryTest {
         ).forEach { tag ->
             composeRule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }
-    }
-
-    @OptIn(ExperimentalTestApi::class)
-    private fun assertZoomKeyboardShortcuts() {
-        composeRule.onNodeWithTag("mms_photo_viewer_dialog").performKeyInput { pressKey(Key.Equals) }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("200%").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("mms_photo_viewer_dialog").performKeyInput {
-            pressKey(Key.DirectionRight)
-            pressKey(Key.Minus)
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("150%").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("mms_photo_viewer_dialog").performKeyInput { pressKey(Key.Zero) }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("100%").assertIsDisplayed()
-        composeRule.onNodeWithTag("mms_photo_viewer_pan_up").assertDoesNotExist()
     }
 
     @Test
@@ -875,4 +857,45 @@ class MmsMediaViewerAndRetryTest {
             // No-op
         }
     }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun assertMmsZoomKeyboardShortcuts(composeRule: ComposeContentTestRule) {
+    val dialog = composeRule.onNodeWithTag("mms_photo_viewer_dialog")
+    dialog.performKeyInput {
+        pressKey(Key.Equals)
+        pressKey(Key.Minus)
+        pressKey(Key.Zero)
+        keyDown(Key.ShiftLeft)
+        pressKey(Key.Equals)
+        keyUp(Key.ShiftLeft)
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("150%").assertIsDisplayed()
+
+    dialog.performKeyInput {
+        keyDown(Key.CtrlLeft)
+        pressKey(Key.Equals)
+        keyUp(Key.CtrlLeft)
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("200%").assertIsDisplayed()
+
+    dialog.performKeyInput {
+        pressKey(Key.DirectionRight)
+        keyDown(Key.CtrlLeft)
+        pressKey(Key.Minus)
+        keyUp(Key.CtrlLeft)
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("150%").assertIsDisplayed()
+
+    dialog.performKeyInput {
+        keyDown(Key.CtrlLeft)
+        pressKey(Key.Zero)
+        keyUp(Key.CtrlLeft)
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("100%").assertIsDisplayed()
+    composeRule.onNodeWithTag("mms_photo_viewer_pan_up").assertDoesNotExist()
 }
