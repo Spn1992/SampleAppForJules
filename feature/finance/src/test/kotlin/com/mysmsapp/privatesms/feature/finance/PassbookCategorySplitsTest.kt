@@ -12,11 +12,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
@@ -431,6 +433,9 @@ class PassbookCategorySplitsTest {
 
         // Activity row displays multi-category split indicator badge
         composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("txn_row_${debitTxn.sourceSmsId}"))
+        composeRule
             .onNodeWithTag("txn_category_split_badge_${debitTxn.id}", useUnmergedTree = true)
             .assertIsDisplayed()
             .onChild()
@@ -439,6 +444,9 @@ class PassbookCategorySplitsTest {
         // Filter by first split category -> badge shows category + allocated amount
         composeRule.runOnIdle { vm.toggleCategoryKeyFilter(savedSplits[0].categoryKey) }
         composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("txn_row_${debitTxn.sourceSmsId}"))
         composeRule
             .onNodeWithTag("txn_category_split_badge_${debitTxn.id}", useUnmergedTree = true)
             .assertIsDisplayed()
@@ -511,6 +519,9 @@ class PassbookCategorySplitsTest {
         composeRule.waitForIdle()
 
         // Filtered Activity row badge must mask ₹500 both visually and in TalkBack contentDescription
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("txn_row_${debitTxn.sourceSmsId}"))
         val badgeTextNode =
             composeRule
                 .onNodeWithTag("txn_category_split_badge_${debitTxn.id}", useUnmergedTree = true)
