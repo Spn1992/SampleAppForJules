@@ -451,7 +451,7 @@ class ComposeSignatureOverrideTest {
             val custodyHandler = mockk<OutboundSmsCustodyHandler>(relaxed = true)
             val mmsCoordinator = mockk<MmsTransportCoordinator>(relaxed = true)
             val requestSlot = slot<OutboundMmsRequest>()
-            coEvery { mmsCoordinator.sendMultimediaMessage(capture(requestSlot)) } returns
+            coEvery { mmsCoordinator.sendMultimediaMessageSuspend(capture(requestSlot), any()) } returns
                 MmsSubmissionResult.InFlight(
                     transferId = "mms-transfer-1",
                     mmsId = 1L,
