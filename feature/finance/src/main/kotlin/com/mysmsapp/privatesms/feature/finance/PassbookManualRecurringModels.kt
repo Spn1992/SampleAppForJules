@@ -300,16 +300,40 @@ object PassbookManualRecurringScheduleEngine {
         )
     }
 
+    fun computeContiguousLastProcessedDueDate(
+        template: ManualRecurringTemplate,
+        processedKeys: Set<String>,
+    ): LocalDate? {
+        val existingWatermark = template.lastProcessedDueDate
+        if (existingWatermark != null && occurrenceKey(template.id, existingWatermark) !in processedKeys) {
+            return existingWatermark
+        }
+        val effectiveEnd = template.endDate
+        var frontier: LocalDate? = null
+        var stepIndex = 0
+        while (stepIndex < MAX_STEP_ITERATIONS) {
+            val candidate = advanceDueDate(template.startDate, stepIndex, template.cadence)
+            if (effectiveEnd != null && candidate.isAfter(effectiveEnd)) break
+            if (occurrenceKey(template.id, candidate) !in processedKeys) break
+            frontier = candidate
+            if (!template.cadence.isPeriodic) break
+            stepIndex += 1
+        }
+        return frontier
+    }
+
     private fun isOccurrenceAlreadyProcessed(
         template: ManualRecurringTemplate,
         candidate: LocalDate,
         processedKeys: Set<String>,
     ): Boolean {
-        val lastProcessed = template.lastProcessedDueDate
-        if (lastProcessed != null && !candidate.isAfter(lastProcessed)) {
+        if (occurrenceKey(template.id, candidate) in processedKeys) {
             return true
         }
-        return occurrenceKey(template.id, candidate) in processedKeys
+        val lastProcessed = template.lastProcessedDueDate
+        return lastProcessed != null &&
+            !candidate.isAfter(lastProcessed) &&
+            occurrenceKey(template.id, lastProcessed) !in processedKeys
     }
 
     private fun minDate(

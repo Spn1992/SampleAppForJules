@@ -67,9 +67,11 @@ class InMemoryPassbookManualRecurringStore(
     override fun upsertTemplate(template: ManualRecurringTemplate) {
         val sanitized = sanitizeManualRecurringTemplate(template, clockMillis())
         if (sanitized.id.isEmpty() || sanitized.merchantName.isEmpty() || sanitized.amountPaise <= 0L) return
+        val processedKeys = _occurrences.value.keys
         _templates.update { current ->
-            val without = current.filterNot { it.id == sanitized.id }
-            listOf(sanitized) + without
+            val existing = current.firstOrNull { it.id == sanitized.id }
+            val finalTemplate = reconcileUpsertedTemplate(sanitized, existing, processedKeys)
+            listOf(finalTemplate) + current.filterNot { it.id == finalTemplate.id }
         }
     }
 
@@ -126,7 +128,12 @@ class InMemoryPassbookManualRecurringStore(
                 if (applied.isEmpty()) {
                     template
                 } else {
-                    advanceTemplateAfterProcessedOccurrences(template, applied, now)
+                    advanceTemplateAfterProcessedOccurrences(
+                        template = template,
+                        applied = applied,
+                        processedKeys = updatedOccurrences.keys,
+                        nowMillis = now,
+                    )
                 }
             }
         }
@@ -182,13 +189,7 @@ class RoomPassbookManualRecurringStore(
             val sanitized = sanitizeManualRecurringTemplate(template, clockMillis())
             if (sanitized.id.isEmpty() || sanitized.merchantName.isEmpty() || sanitized.amountPaise <= 0L) return@withLock
             val existing = _templates.value.firstOrNull { it.id == sanitized.id }
-            val preservedCreated =
-                if (existing != null && existing.createdAtEpochMillis > 0L) {
-                    existing.createdAtEpochMillis
-                } else {
-                    sanitized.createdAtEpochMillis
-                }
-            val finalTemplate = sanitized.copy(createdAtEpochMillis = preservedCreated)
+            val finalTemplate = reconcileUpsertedTemplate(sanitized, existing, _occurrences.value.keys)
             _templates.value = listOf(finalTemplate) + _templates.value.filterNot { it.id == finalTemplate.id }
             val entity = finalTemplate.toEntity()
             coordinator.enqueuePersistLocked {
@@ -269,7 +270,13 @@ class RoomPassbookManualRecurringStore(
                     if (applied.isEmpty()) {
                         template
                     } else {
-                        val next = advanceTemplateAfterProcessedOccurrences(template, applied, now)
+                        val next =
+                            advanceTemplateAfterProcessedOccurrences(
+                                template = template,
+                                applied = applied,
+                                processedKeys = updatedOccurrences.keys,
+                                nowMillis = now,
+                            )
                         updatedTemplateEntities.add(next.toEntity())
                         next
                     }
@@ -311,19 +318,46 @@ private fun sanitizeManualRecurringTemplate(
     )
 }
 
+private fun reconcileUpsertedTemplate(
+    sanitized: ManualRecurringTemplate,
+    existing: ManualRecurringTemplate?,
+    processedKeys: Set<String>,
+): ManualRecurringTemplate {
+    val preservedCreated =
+        if (existing != null && existing.createdAtEpochMillis > 0L) {
+            existing.createdAtEpochMillis
+        } else {
+            sanitized.createdAtEpochMillis
+        }
+    val scheduleChanged =
+        existing != null &&
+            (sanitized.startDate != existing.startDate || sanitized.cadence != existing.cadence)
+    val reconciledLastProcessed =
+        if (scheduleChanged) {
+            PassbookManualRecurringScheduleEngine.computeContiguousLastProcessedDueDate(
+                template = sanitized.copy(lastProcessedDueDate = null),
+                processedKeys = processedKeys,
+            )
+        } else {
+            sanitized.lastProcessedDueDate
+        }
+    return sanitized.copy(
+        createdAtEpochMillis = preservedCreated,
+        lastProcessedDueDate = reconciledLastProcessed,
+    )
+}
+
 private fun advanceTemplateAfterProcessedOccurrences(
     template: ManualRecurringTemplate,
     applied: List<ProcessedManualRecurringEntry>,
+    processedKeys: Set<String>,
     nowMillis: Long,
 ): ManualRecurringTemplate {
-    val latestDue = applied.maxOfOrNull { it.dueDate }
     val nextLastProcessed =
-        when {
-            latestDue == null -> template.lastProcessedDueDate
-            template.lastProcessedDueDate == null -> latestDue
-            latestDue.isAfter(template.lastProcessedDueDate) -> latestDue
-            else -> template.lastProcessedDueDate
-        }
+        PassbookManualRecurringScheduleEngine.computeContiguousLastProcessedDueDate(
+            template = template,
+            processedKeys = processedKeys,
+        )
     val nextRemaining = template.remainingCount?.let { (it - applied.size).coerceAtLeast(0) }
     return template.copy(
         lastProcessedDueDate = nextLastProcessed,
