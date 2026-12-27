@@ -40,6 +40,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -163,6 +164,67 @@ class WaveO1SettingsContactsHelpDiagnosticsTest {
                 viewModel.onOpenContactsAppInfoClicked()
                 assertEquals(SettingsEffect.OpenContactsAppInfoSettings, awaitItem())
                 assertFalse(viewModel.uiState.value.hasTriggeredRecoveryRolePrompt)
+            }
+        }
+
+    @Test
+    fun awayModeContactPickDenial_offersAppInfoRecoveryRoutesPermanentDenialAndResolvesOnResume() =
+        runTest(testDispatcher) {
+            val pickedUri = Uri.parse("content://contacts/away-perm-1")
+            val contactsResolver =
+                FakeContactsResolver(
+                    permissionGranted = false,
+                    uriResults =
+                        mutableMapOf(
+                            pickedUri to
+                                listOf(
+                                    ContactSummary(
+                                        displayName = "Meera",
+                                        phoneNumber = "+919876500099",
+                                        phoneTypeLabel = "Mobile",
+                                    ),
+                                ),
+                        ),
+                )
+            val viewModel = createViewModel(contactsResolver = contactsResolver)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+
+            viewModel.effects.test {
+                viewModel.onPickedAwayModeExclusionContactUri(pickedUri)
+                assertEquals(SettingsEffect.RequestContactsPermission, awaitItem())
+
+                // Permanent denial surfaces App Info recovery action and retains pending URI
+                viewModel.onContactsPermissionResult(granted = false, permanentlyDenied = true)
+                assertTrue(viewModel.uiState.value.isContactsPermissionPermanentlyDenied)
+                val deniedSnackbar = viewModel.uiState.value.snackbarEvent
+                assertNotNull(deniedSnackbar)
+                assertEquals(
+                    context.getString(R.string.settings_status_contacts_not_granted),
+                    deniedSnackbar!!.message,
+                )
+                assertEquals(
+                    context.getString(R.string.settings_contacts_app_info_cta),
+                    deniedSnackbar.actionLabel,
+                )
+                assertNotNull(deniedSnackbar.onAction)
+                deniedSnackbar.onAction!!.invoke()
+                assertEquals(SettingsEffect.OpenContactsAppInfoSettings, awaitItem())
+
+                // Subsequent contact pick while permanently denied routes directly to App Info
+                viewModel.onPickedAwayModeExclusionContactUri(pickedUri)
+                assertEquals(SettingsEffect.OpenContactsAppInfoSettings, awaitItem())
+
+                // Returning from App Info with permission granted auto-resolves the retained URI
+                contactsResolver.permissionGranted = true
+                viewModel.onForegroundResume()
+                assertTrue(viewModel.uiState.value.isContactsGranted)
+                assertFalse(viewModel.uiState.value.isContactsPermissionPermanentlyDenied)
+                assertEquals(
+                    "+919876500099",
+                    viewModel.uiState.value.awayModePickedExclusionEvent
+                        ?.phoneNumber,
+                )
+                cancelAndIgnoreRemainingEvents()
             }
         }
 
@@ -342,6 +404,7 @@ class WaveO1SettingsContactsHelpDiagnosticsTest {
 
     private class FakeContactsResolver(
         var permissionGranted: Boolean,
+        private val uriResults: MutableMap<Uri, List<ContactSummary>> = mutableMapOf(),
     ) : ContactsResolver {
         var clearCacheCount = 0
 
@@ -354,7 +417,8 @@ class WaveO1SettingsContactsHelpDiagnosticsTest {
             limit: Int,
         ): List<ContactSummary> = emptyList()
 
-        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> =
+            if (permissionGranted) uriResults[contactUri].orEmpty() else emptyList()
 
         override fun clearCache() {
             clearCacheCount++
