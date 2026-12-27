@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
+import android.telephony.PhoneNumberUtils
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.ComposeView
@@ -336,6 +337,140 @@ class WaveQ1AppStarredA11yMmsTest {
         }
 
     @Test
+    fun findExistingOneToOneThreadId_matchesInternationalTrunkShortcodesAndExcludesMultiRecipients() =
+        runBlocking {
+            val db = buildInMemoryDatabase()
+            try {
+                val threads =
+                    listOf(
+                        singleThreadSummary(threadId = 101L, senderAddress = "+919876543210,+919811112222"),
+                        singleThreadSummary(threadId = 102L, senderAddress = "+919876543210;+919811112222"),
+                        singleThreadSummary(threadId = 103L, senderAddress = "09876543210"),
+                        singleThreadSummary(threadId = 104L, senderAddress = "+1 (650) 555-1234"),
+                        singleThreadSummary(threadId = 105L, senderAddress = "+919876541909"),
+                        singleThreadSummary(threadId = 106L, senderAddress = "1909"),
+                        singleThreadSummary(threadId = 107L, senderAddress = "5676789"),
+                    )
+                val dao = db.boundedMessageQueryDao()
+
+                assertEquals(103L, findExistingOneToOneThreadId("+91 98765-43210", 50L, threads, dao))
+                assertEquals(103L, findExistingOneToOneThreadId("00919876543210", 50L, threads, dao))
+                assertEquals(104L, findExistingOneToOneThreadId("6505551234", 50L, threads, dao))
+
+                // Shortcode 1909 delegates suffix collision on +919876541909 to PhoneNumberUtils.compare and matches 106L.
+                var shortcodeComparatorCalls = 0
+                val matchedShortcode =
+                    findExistingOneToOneThreadId("1909", 50L, threads, dao) { candidate, target ->
+                        shortcodeComparatorCalls++
+                        PhoneNumberUtils.compare(candidate, target)
+                    }
+                assertEquals(106L, matchedShortcode)
+                assertEquals(1, shortcodeComparatorCalls)
+
+                // Shortcode 1909 must never falsely match longer number +919876541909 when 106L is absent.
+                assertNull(findExistingOneToOneThreadId("1909", 50L, listOf(threads[4]), dao))
+                assertEquals(107L, findExistingOneToOneThreadId("5676789", 50L, threads, dao))
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun findExistingOneToOneThreadId_matchesAlphanumericAndEmailWithoutPhoneComparator() =
+        runBlocking {
+            val db = buildInMemoryDatabase()
+            try {
+                val threads =
+                    listOf(
+                        singleThreadSummary(threadId = 201L, senderAddress = "+919876543210"),
+                        singleThreadSummary(threadId = 202L, senderAddress = "vm  hdfcbk-t"),
+                        singleThreadSummary(threadId = 203L, senderAddress = "\u200Ealerts@example.com"),
+                    )
+                val dao = db.boundedMessageQueryDao()
+                var comparatorCalls = 0
+                val countingComparator: (String, String) -> Boolean = { candidate, target ->
+                    comparatorCalls++
+                    PhoneNumberUtils.compare(candidate, target)
+                }
+
+                assertEquals(202L, findExistingOneToOneThreadId("VM  HDFCBK-T", 50L, threads, dao, countingComparator))
+                assertEquals(202L, findExistingOneToOneThreadId("VM HDFCBK-T", 50L, threads, dao, countingComparator))
+                assertEquals(203L, findExistingOneToOneThreadId("ALERTS@EXAMPLE.COM", 50L, threads, dao, countingComparator))
+                assertNull(findExistingOneToOneThreadId("JD-UNKNOWN-P", 50L, threads, dao, countingComparator))
+                assertEquals(0, comparatorCalls)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun findExistingOneToOneThreadId_delegatesNonAsciiDigitsAndDialableSymbolsToComparator() =
+        runBlocking {
+            val db = buildInMemoryDatabase()
+            try {
+                val threads =
+                    listOf(
+                        singleThreadSummary(
+                            threadId = 301L,
+                            senderAddress = "\u0669\u0668\u0667\u0666\u0665\u0664\u0663\u0662\u0661\u0660",
+                        ),
+                        singleThreadSummary(threadId = 302L, senderAddress = "*123#"),
+                        singleThreadSummary(threadId = 303L, senderAddress = "#31#+919876543210"),
+                    )
+                val dao = db.boundedMessageQueryDao()
+                val seenCandidates = mutableListOf<String>()
+
+                val result =
+                    findExistingOneToOneThreadId("+919876543210", 50L, threads, dao) { candidate, target ->
+                        seenCandidates += candidate
+                        candidate == "#31#+919876543210" && target == "+919876543210"
+                    }
+
+                assertEquals(303L, result)
+                assertEquals(
+                    listOf(
+                        "\u0669\u0668\u0667\u0666\u0665\u0664\u0663\u0662\u0661\u0660",
+                        "*123#",
+                        "#31#+919876543210",
+                    ),
+                    seenCandidates,
+                )
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun findExistingOneToOneThreadId_prefiltersFiveThousandCachedThreadsWithMinimalComparatorCalls() =
+        runBlocking {
+            val db = buildInMemoryDatabase()
+            try {
+                val cachedThreads = largeInboxCachedThreads(nonMatchingCount = 4_999, matchingThreadId = 9_999L)
+                val dao = db.boundedMessageQueryDao()
+                var comparatorCalls = 0
+                val targetAddress = "+91 98765-43210"
+
+                val startNanos = System.nanoTime()
+                val matchedId =
+                    findExistingOneToOneThreadId(targetAddress, 50L, cachedThreads, dao) { candidate, target ->
+                        comparatorCalls++
+                        PhoneNumberUtils.compare(candidate, target)
+                    }
+                val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000.0
+
+                assertEquals(9_999L, matchedId)
+                assertEquals(
+                    "Expected only the single matching candidate to invoke PhoneNumberUtils.compare out of 5,000 threads",
+                    1,
+                    comparatorCalls,
+                )
+                assertTrue("Expected fast pre-filtered lookup (< 1000ms), took ${elapsedMs}ms", elapsedMs < 1_000.0)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
     fun parseCanonicalProviderMessageId_handlesSmsMmsAndRejectsInvalid() {
         assertEquals(MessageProtocol.SMS to 42L, parseCanonicalProviderMessageId("sms:42"))
         assertEquals(MessageProtocol.MMS to 99L, parseCanonicalProviderMessageId("mms:99"))
@@ -526,3 +661,46 @@ private fun sampleGroupAndDirectThreads(): List<InboxThreadSummary> =
             category = SmsCategory.PERSONAL,
         ),
     )
+
+private fun singleThreadSummary(
+    threadId: Long,
+    senderAddress: String,
+    isMms: Boolean = false,
+): InboxThreadSummary =
+    InboxThreadSummary(
+        threadKey = "thread_$threadId",
+        threadId = threadId,
+        senderAddress = senderAddress,
+        displayTitle = senderAddress,
+        avatarInitials = "TS",
+        snippet = "Message",
+        isMms = isMms,
+        timestampEpochMs = 1_796_404_000_000L,
+        formattedTimestamp = "6:30 PM",
+        unreadCount = 0,
+        simBadgeLabel = null,
+        isOtp = false,
+        category = SmsCategory.PERSONAL,
+    )
+
+private fun largeInboxCachedThreads(
+    nonMatchingCount: Int,
+    matchingThreadId: Long,
+): List<InboxThreadSummary> =
+    buildList(nonMatchingCount + 1) {
+        for (i in 0 until nonMatchingCount) {
+            val subscriber = 700_000_0000L + i
+            add(
+                singleThreadSummary(
+                    threadId = 1_000L + i,
+                    senderAddress = "+91$subscriber",
+                ),
+            )
+        }
+        add(
+            singleThreadSummary(
+                threadId = matchingThreadId,
+                senderAddress = "09876543210",
+            ),
+        )
+    }
