@@ -1,8 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.content.Context
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -26,11 +24,14 @@ import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.buildLegacyPsmsbak1ArchiveBytes
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.registerBackupViewModelInStore
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.shutdownAndAwaitExecutors
+import com.mysmsapp.privatesms.feature.backup.tearDownBackupViewModelTest
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.CoroutineDispatcher
@@ -39,7 +40,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -76,6 +76,7 @@ class BackupArchiveViewerViewModelTest {
     val tempFolder = TemporaryFolder()
 
     private val testDispatcher = StandardTestDispatcher()
+    private lateinit var viewModelStore: ViewModelStore
     private lateinit var context: Context
     private lateinit var cacheRoot: File
     private val testFactoryProvider = ArchiveViewerOpenHelperFactoryProvider { FrameworkSQLiteOpenHelperFactory() }
@@ -89,6 +90,7 @@ class BackupArchiveViewerViewModelTest {
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
         cacheRoot = tempFolder.newFolder("vm_viewer_cache")
@@ -96,9 +98,13 @@ class BackupArchiveViewerViewModelTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        tearDownBackupViewModelTest(
+            viewModelStore = viewModelStore,
+            beforeResetMain = { testDispatcher.scheduler.advanceUntilIdle() },
+        )
     }
 
+    @Suppress("LongParameterList")
     private fun createViewModel(
         restoreStore: InMemorySmsRestoreStore,
         archiveStreamOpener: BackupArchiveStreamOpener =
@@ -106,6 +112,7 @@ class BackupArchiveViewerViewModelTest {
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
         ioDispatcher: CoroutineDispatcher = testDispatcher,
         factoryProvider: ArchiveViewerOpenHelperFactoryProvider = testFactoryProvider,
+        store: ViewModelStore = viewModelStore,
     ): BackupSettingsViewModel {
         val configRepo = FakeBackupConfigRepository()
         val logger = PrivacySafeLogger()
@@ -124,20 +131,23 @@ class BackupArchiveViewerViewModelTest {
                 logger = logger,
                 dispatcherProvider = testDispatcherProvider,
             )
-        return BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            archiveStreamOpener = archiveStreamOpener,
-            dispatcherProvider = testDispatcherProvider,
-            options = BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
-            vaultAuthSessionManager = vaultAuthSessionManager,
-            archiveViewerEnvironment =
-                ArchiveViewerEnvironment(
-                    context = context,
-                    cacheRoot = cacheRoot,
-                    factoryProvider = factoryProvider,
-                ),
+        return registerBackupViewModelInStore(
+            store,
+            BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                archiveStreamOpener = archiveStreamOpener,
+                dispatcherProvider = testDispatcherProvider,
+                options = BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+                vaultAuthSessionManager = vaultAuthSessionManager,
+                archiveViewerEnvironment =
+                    ArchiveViewerEnvironment(
+                        context = context,
+                        cacheRoot = cacheRoot,
+                        factoryProvider = factoryProvider,
+                    ),
+            ),
         )
     }
 
@@ -611,7 +621,8 @@ class BackupArchiveViewerViewModelTest {
             val gateArmed = AtomicBoolean(false)
             val readEntered = CountDownLatch(1)
             val allowReadFinish = CountDownLatch(1)
-            val bgExecutor = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+            val bgExecutorService = Executors.newSingleThreadExecutor()
+            val bgExecutor = bgExecutorService.asCoroutineDispatcher()
             try {
                 val viewModel =
                     createViewModel(
@@ -644,7 +655,12 @@ class BackupArchiveViewerViewModelTest {
                 assertSingleConversationHandoffAndCleanup(viewModel, cacheRoot, "+15551112222")
             } finally {
                 allowReadFinish.countDown()
-                bgExecutor.close()
+                try {
+                    viewModelStore.clear()
+                } finally {
+                    shutdownAndAwaitExecutors(bgExecutorService)
+                    bgExecutor.close()
+                }
             }
         }
 
@@ -680,8 +696,9 @@ class BackupArchiveViewerViewModelTest {
         val gateArmed = AtomicBoolean(false)
         val readEntered = CountDownLatch(1)
         val allowReadFinish = CountDownLatch(1)
-        val bgExecutor = Executors.newFixedThreadPool(2).asCoroutineDispatcher()
-        val viewModelStore = ViewModelStore()
+        val bgExecutorService = Executors.newFixedThreadPool(2)
+        val bgExecutor = bgExecutorService.asCoroutineDispatcher()
+        val localViewModelStore = ViewModelStore()
         try {
             val viewModel =
                 createViewModel(
@@ -689,8 +706,8 @@ class BackupArchiveViewerViewModelTest {
                     archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
                     ioDispatcher = bgExecutor,
                     factoryProvider = createGatedVmFactoryProvider(gateArmed, readEntered, allowReadFinish),
+                    store = localViewModelStore,
                 )
-            registerViewModelInStore(viewModelStore, viewModel)
             testDispatcher.scheduler.advanceUntilIdle()
             val passphraseChars = passphrase.toCharArray()
             openPassphraseArchiveInViewer(viewModel, archiveBytes, passphraseChars, displayName)
@@ -700,7 +717,7 @@ class BackupArchiveViewerViewModelTest {
             viewModel.onArchiveViewerOpenConversation("+15551112222")
             assertTrue(awaitLatchWithIdle(readEntered) { testDispatcher.scheduler.advanceUntilIdle() })
 
-            triggerTeardown(viewModel, viewModelStore)
+            triggerTeardown(viewModel, localViewModelStore)
 
             assertEquals("Teardown must not block on active background read", 1L, allowReadFinish.count)
             assertTrue("Passphrase must be zeroized immediately", passphraseChars.all { it == '\u0000' })
@@ -709,7 +726,12 @@ class BackupArchiveViewerViewModelTest {
             assertTrue("Background teardown must delete DB files after read finishes", awaitNoViewerDbFilesRemain(cacheRoot))
         } finally {
             allowReadFinish.countDown()
-            bgExecutor.close()
+            try {
+                localViewModelStore.clear()
+            } finally {
+                shutdownAndAwaitExecutors(bgExecutorService)
+                bgExecutor.close()
+            }
         }
     }
 }
@@ -1018,19 +1040,6 @@ private fun openPassphraseArchiveInViewer(
         ),
     )
     viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphraseChars))
-}
-
-private fun registerViewModelInStore(
-    store: ViewModelStore,
-    viewModel: BackupSettingsViewModel,
-) {
-    ViewModelProvider(
-        store,
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = viewModel as T
-        },
-    )[BackupSettingsViewModel::class.java]
 }
 
 private fun awaitViewerReady(

@@ -1,22 +1,24 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.app.Application
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.feature.backup.FakeBackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.registerBackupViewModelInStore
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.tearDownBackupViewModelTest
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -51,6 +53,7 @@ class WaveN425BackupBinderIpcOffloadTest {
     private val mainThreadName = "backup-test-main"
     private val ioThreadName = "backup-test-io"
 
+    private lateinit var viewModelStore: ViewModelStore
     private lateinit var mainExecutor: ExecutorService
     private lateinit var ioExecutor: ExecutorService
     private lateinit var mainDispatcher: CoroutineDispatcher
@@ -58,6 +61,7 @@ class WaveN425BackupBinderIpcOffloadTest {
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         mainExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, mainThreadName) }
         ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, ioThreadName) }
         mainDispatcher = mainExecutor.asCoroutineDispatcher()
@@ -67,9 +71,11 @@ class WaveN425BackupBinderIpcOffloadTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
-        ioExecutor.shutdownNow()
-        mainExecutor.shutdownNow()
+        tearDownBackupViewModelTest(
+            viewModelStore = viewModelStore,
+            ioExecutor,
+            mainExecutor,
+        )
     }
 
     @Test
@@ -135,15 +141,17 @@ class WaveN425BackupBinderIpcOffloadTest {
             }
         val viewModel = createViewModel(restoreStore = store, ioDispatcher = ioDispatcher)
 
-        // First tap starts async role check on IO
-        runOnMainBlocking { viewModel.onRequestXmlImport() }
-        assertTrue(checkStarted.await(2, TimeUnit.SECONDS))
+        try {
+            // First tap starts async role check on IO
+            runOnMainBlocking { viewModel.onRequestXmlImport() }
+            assertTrue(checkStarted.await(2, TimeUnit.SECONDS))
 
-        // Rapid double-tap while first check is still in flight must be ignored
-        runOnMainBlocking { viewModel.onRequestXmlImport() }
-        runOnMainBlocking { viewModel.onRequestXmlImport() }
-
-        releaseCheck.countDown()
+            // Rapid double-tap while first check is still in flight must be ignored
+            runOnMainBlocking { viewModel.onRequestXmlImport() }
+            runOnMainBlocking { viewModel.onRequestXmlImport() }
+        } finally {
+            releaseCheck.countDown()
+        }
         awaitCondition { viewModel.uiState.value.pendingXmlImportPickerLaunch }
 
         // Additional tap before picker consumes pendingXmlImportPickerLaunch is also ignored
@@ -212,30 +220,33 @@ class WaveN425BackupBinderIpcOffloadTest {
                 override val default = ioDispatcher
                 override val main = mainDispatcher
             }
-        return BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator =
-                BackupOrchestrator(
-                    configRepository = configRepo,
-                    safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), logger),
-                    driveSyncClient = NoOpDriveSyncClient,
-                    logger = logger,
-                    dispatcherProvider = dispatchers,
-                ),
-            restoreManager =
-                BackupRestoreManager(
-                    store = restoreStore,
-                    logger = logger,
-                    dispatcherProvider = dispatchers,
-                ),
-            dispatcherProvider = dispatchers,
-            options =
-                BackupSettingsViewModelOptions(
-                    isDriveSupportedOverride = false,
-                    ioDispatcher = ioDispatcher,
-                    appName = "Private SMS",
-                ),
-            resources = app.resources,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = configRepo,
+                        safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), logger),
+                        driveSyncClient = NoOpDriveSyncClient,
+                        logger = logger,
+                        dispatcherProvider = dispatchers,
+                    ),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = restoreStore,
+                        logger = logger,
+                        dispatcherProvider = dispatchers,
+                    ),
+                dispatcherProvider = dispatchers,
+                options =
+                    BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = false,
+                        ioDispatcher = ioDispatcher,
+                        appName = "Private SMS",
+                    ),
+                resources = app.resources,
+            ),
         )
     }
 

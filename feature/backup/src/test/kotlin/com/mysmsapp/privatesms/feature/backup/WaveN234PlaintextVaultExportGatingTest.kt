@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import android.content.Context
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -37,7 +38,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -60,6 +60,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class WaveN234PlaintextVaultExportGatingTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    private val viewModelStore = ViewModelStore()
 
     @Test
     fun lockedAndActionOnlyBiometricSessions_blockVaultExportAcrossAllFormats_whileAllowingInboxExport() =
@@ -111,7 +113,10 @@ class WaveN234PlaintextVaultExportGatingTest {
                 assertFalse(inboxText.contains(VAULT_SMS_SECRET))
                 assertEquals(0, dataSource.vaultSmsReads.get())
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -176,7 +181,10 @@ class WaveN234PlaintextVaultExportGatingTest {
                     assertEquals(0, dataSource.vaultMmsReads.get())
                 }
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -241,7 +249,10 @@ class WaveN234PlaintextVaultExportGatingTest {
                 assertEquals(0, dataSource.vaultSmsReads.get())
                 assertEquals(0, dataSource.vaultMmsReads.get())
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -296,7 +307,10 @@ class WaveN234PlaintextVaultExportGatingTest {
                     assertEquals(BackupStatusKind.ERROR, viewModel.uiState.value.statusKind)
                 }
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -354,7 +368,10 @@ class WaveN234PlaintextVaultExportGatingTest {
                 assertTrue(csv.contains(VAULT_SMS_SECRET))
                 assertFalse(csv.contains(VAULT_SMS_OTP))
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -403,15 +420,18 @@ class WaveN234PlaintextVaultExportGatingTest {
                 override val default: CoroutineDispatcher = dispatcher
                 override val main: CoroutineDispatcher = dispatcher
             }
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            dispatcherProvider = dispatcherProvider,
-            options = BackupSettingsViewModelOptions(ioDispatcher = dispatcher),
-            safStorage = safStorage,
-            resources = context.resources,
-            vaultAuthSessionManager = vaultAuth,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                dispatcherProvider = dispatcherProvider,
+                options = BackupSettingsViewModelOptions(ioDispatcher = dispatcher),
+                safStorage = safStorage,
+                resources = context.resources,
+                vaultAuthSessionManager = vaultAuth,
+            ),
         )
     }
 

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import android.content.Context
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
@@ -36,7 +37,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -200,11 +200,12 @@ class BackupPreEstimatorVaultGatingTest {
     @Test
     fun `BackupSettingsViewModel refreshes estimate and picker conversations on Vault access transition`() =
         runTest {
+            val viewModelStore = ViewModelStore()
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             try {
                 val vaultUnlocked = AtomicBoolean(false)
-                val viewModel = buildVaultRefreshViewModel(dispatcher, vaultUnlocked)
+                val viewModel = registerBackupViewModelInStore(viewModelStore, buildVaultRefreshViewModel(dispatcher, vaultUnlocked))
 
                 advanceUntilIdle()
                 assertEquals(
@@ -249,7 +250,10 @@ class BackupPreEstimatorVaultGatingTest {
                         .isEmpty(),
                 )
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 

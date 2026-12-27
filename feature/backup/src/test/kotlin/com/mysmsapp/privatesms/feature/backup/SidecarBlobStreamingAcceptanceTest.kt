@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import androidx.lifecycle.ViewModelStore
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.subtle.AesGcmJce
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
@@ -54,7 +56,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.encodeToString
@@ -1155,18 +1156,10 @@ class SidecarBlobStreamingAcceptanceTest {
             val dispatchers = singleDispatcherProvider(dispatcher)
             val restoreMgr = BackupRestoreManager(store, h.logger, streamingEngine = h.engine, dispatcherProvider = dispatchers)
             val stagingDir = tempFolder.newFolder("restore_staging_conflict")
+            val viewModelStore = ViewModelStore()
             Dispatchers.setMain(dispatcher)
             try {
-                val vm =
-                    BackupSettingsViewModel(
-                        configRepository = h.repo,
-                        orchestrator = h.orchestrator,
-                        restoreManager = restoreMgr,
-                        archiveStreamOpener = { u -> h.safStorage.openBackupStream(h.treeUri, u) },
-                        restoreStagingDirectoryProvider = { stagingDir },
-                        dispatcherProvider = dispatchers,
-                        options = BackupSettingsViewModelOptions(isDriveSupportedOverride = false),
-                    )
+                val vm = createConflictRestoreTestViewModel(viewModelStore, h, restoreMgr, stagingDir, dispatchers)
                 h.argon2Calls.set(0)
                 h.countingGateway.resetCounts()
                 vm.onRestoreArchiveUriSelected(uri, "backup.psmsbak")
@@ -1193,7 +1186,27 @@ class SidecarBlobStreamingAcceptanceTest {
                 vm.onCancelPendingRestore()
                 assertNull(vm.uiState.value.pendingRestoreConfirmation)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(viewModelStore) { advanceUntilIdle() }
             }
         }
+
+    private fun createConflictRestoreTestViewModel(
+        viewModelStore: ViewModelStore,
+        harness: CountingBackupHarness,
+        restoreMgr: BackupRestoreManager,
+        stagingDir: File,
+        dispatchers: DispatcherProvider,
+    ): BackupSettingsViewModel =
+        registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = harness.repo,
+                orchestrator = harness.orchestrator,
+                restoreManager = restoreMgr,
+                archiveStreamOpener = { u -> harness.safStorage.openBackupStream(harness.treeUri, u) },
+                restoreStagingDirectoryProvider = { stagingDir },
+                dispatcherProvider = dispatchers,
+                options = BackupSettingsViewModelOptions(isDriveSupportedOverride = false),
+            ),
+        )
 }

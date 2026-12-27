@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import android.Manifest
 import android.app.Application
 import android.provider.Telephony
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
@@ -38,7 +39,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -151,6 +151,7 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
     @Suppress("LongMethod")
     fun backupSettingsViewModel_restoreFromSafFolder_andStandaloneFallback_workEndToEnd() =
         runTest {
+            val viewModelStore = ViewModelStore()
             val testDispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(testDispatcher)
             try {
@@ -190,17 +191,20 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
                 providerGateway.clear()
 
                 val viewModel =
-                    BackupSettingsViewModel(
-                        configRepository = configRepo,
-                        orchestrator = orchestrator,
-                        restoreManager = buildRestoreManager(providerGateway, attachmentCrypto, dispatcherProvider, logger),
-                        archiveStreamOpener = { uri -> java.io.File(java.net.URI.create(uri)).inputStream() },
-                        dispatcherProvider = dispatcherProvider,
-                        options =
-                            BackupSettingsViewModelOptions(
-                                ioDispatcher = testDispatcher,
-                            ),
-                        safStorage = safStorage,
+                    registerBackupViewModelInStore(
+                        viewModelStore,
+                        BackupSettingsViewModel(
+                            configRepository = configRepo,
+                            orchestrator = orchestrator,
+                            restoreManager = buildRestoreManager(providerGateway, attachmentCrypto, dispatcherProvider, logger),
+                            archiveStreamOpener = { uri -> java.io.File(java.net.URI.create(uri)).inputStream() },
+                            dispatcherProvider = dispatcherProvider,
+                            options =
+                                BackupSettingsViewModelOptions(
+                                    ioDispatcher = testDispatcher,
+                                ),
+                            safStorage = safStorage,
+                        ),
                     )
                 runViewModelFolderAndStandaloneRestore(
                     viewModel = viewModel,
@@ -212,7 +216,10 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
                     advance = { advanceUntilIdle() },
                 )
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 

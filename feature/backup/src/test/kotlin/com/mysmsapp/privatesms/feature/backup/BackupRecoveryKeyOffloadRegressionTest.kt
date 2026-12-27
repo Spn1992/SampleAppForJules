@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import androidx.lifecycle.ViewModelStore
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
@@ -18,7 +19,6 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -53,23 +53,27 @@ class BackupRecoveryKeyOffloadRegressionTest {
         )
 
     private fun createViewModel(
+        viewModelStore: ViewModelStore,
         repo: FakeBackupConfigRepository,
         ioDispatcher: CoroutineDispatcher,
     ): BackupSettingsViewModel {
         val logger = PrivacySafeLogger()
         val safDir = tempFolder.newFolder()
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator =
-                BackupOrchestrator(
-                    configRepository = repo,
-                    safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
-                    driveSyncClient = NoOpDriveSyncClient,
-                    logger = logger,
-                    argon2Config = fastArgon2Config,
-                ),
-            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-            options = BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = repo,
+                        safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
+                        driveSyncClient = NoOpDriveSyncClient,
+                        logger = logger,
+                        argon2Config = fastArgon2Config,
+                    ),
+                restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+                options = BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+            ),
         )
     }
 
@@ -90,6 +94,7 @@ class BackupRecoveryKeyOffloadRegressionTest {
                 Executors.newSingleThreadExecutor { runnable ->
                     Thread(runnable, ioThreadName).apply { isDaemon = true }
                 }
+            val viewModelStore = ViewModelStore()
             val ioDispatcher = ioExecutor.asCoroutineDispatcher()
             Dispatchers.setMain(mainDispatcher)
             try {
@@ -110,7 +115,7 @@ class BackupRecoveryKeyOffloadRegressionTest {
                             return super.getPrintableRecoveryKey()
                         }
                     }
-                val viewModel = createViewModel(repo = repo, ioDispatcher = ioDispatcher)
+                val viewModel = createViewModel(viewModelStore = viewModelStore, repo = repo, ioDispatcher = ioDispatcher)
                 drainHydration(ioExecutor)
 
                 trackLookup.set(true)
@@ -138,11 +143,14 @@ class BackupRecoveryKeyOffloadRegressionTest {
                 assertEquals(expectedKey, viewModel.uiState.value.printableRecoveryKey)
                 assertTrue(viewModel.uiState.value.showRecoveryKeyDialog)
             } finally {
-                ioExecutor.shutdownNow()
-                ioExecutor.awaitTermination(5, TimeUnit.SECONDS)
-                ioDispatcher.close()
-                advanceUntilIdle()
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    ioExecutor,
+                    beforeResetMain = {
+                        ioDispatcher.close()
+                        advanceUntilIdle()
+                    },
+                )
             }
         }
 
@@ -154,12 +162,13 @@ class BackupRecoveryKeyOffloadRegressionTest {
                 Executors.newSingleThreadExecutor { runnable ->
                     Thread(runnable, "recovery-key-revoke-io").apply { isDaemon = true }
                 }
+            val viewModelStore = ViewModelStore()
             val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+            val allowLookupReturn = CountDownLatch(1)
             Dispatchers.setMain(mainDispatcher)
             try {
                 val interceptLookup = AtomicBoolean(false)
                 val lookupStarted = CountDownLatch(1)
-                val allowLookupReturn = CountDownLatch(1)
                 val lookupReturned = CountDownLatch(1)
                 val repo =
                     object : FakeBackupConfigRepository(recoveryKey = "REVK-1111-2222-3333") {
@@ -172,7 +181,7 @@ class BackupRecoveryKeyOffloadRegressionTest {
                             return super.getPrintableRecoveryKey()
                         }
                     }
-                val viewModel = createViewModel(repo = repo, ioDispatcher = ioDispatcher)
+                val viewModel = createViewModel(viewModelStore = viewModelStore, repo = repo, ioDispatcher = ioDispatcher)
                 drainHydration(ioExecutor)
 
                 interceptLookup.set(true)
@@ -190,11 +199,15 @@ class BackupRecoveryKeyOffloadRegressionTest {
                 assertFalse(viewModel.uiState.value.showRecoveryKeyDialog)
                 assertEquals("", viewModel.uiState.value.printableRecoveryKey)
             } finally {
-                ioExecutor.shutdownNow()
-                ioExecutor.awaitTermination(5, TimeUnit.SECONDS)
-                ioDispatcher.close()
-                advanceUntilIdle()
-                Dispatchers.resetMain()
+                allowLookupReturn.countDown()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    ioExecutor,
+                    beforeResetMain = {
+                        ioDispatcher.close()
+                        advanceUntilIdle()
+                    },
+                )
             }
         }
 
@@ -206,12 +219,13 @@ class BackupRecoveryKeyOffloadRegressionTest {
                 Executors.newSingleThreadExecutor { runnable ->
                     Thread(runnable, "recovery-key-dismiss-io").apply { isDaemon = true }
                 }
+            val viewModelStore = ViewModelStore()
             val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+            val allowLookupReturn = CountDownLatch(1)
             Dispatchers.setMain(mainDispatcher)
             try {
                 val interceptLookup = AtomicBoolean(false)
                 val lookupStarted = CountDownLatch(1)
-                val allowLookupReturn = CountDownLatch(1)
                 val lookupReturned = CountDownLatch(1)
                 val repo =
                     object : FakeBackupConfigRepository(recoveryKey = "DSMS-4444-5555-6666") {
@@ -224,7 +238,7 @@ class BackupRecoveryKeyOffloadRegressionTest {
                             return super.getPrintableRecoveryKey()
                         }
                     }
-                val viewModel = createViewModel(repo = repo, ioDispatcher = ioDispatcher)
+                val viewModel = createViewModel(viewModelStore = viewModelStore, repo = repo, ioDispatcher = ioDispatcher)
                 drainHydration(ioExecutor)
 
                 interceptLookup.set(true)
@@ -242,11 +256,15 @@ class BackupRecoveryKeyOffloadRegressionTest {
                 assertFalse(viewModel.uiState.value.showRecoveryKeyDialog)
                 assertEquals("", viewModel.uiState.value.printableRecoveryKey)
             } finally {
-                ioExecutor.shutdownNow()
-                ioExecutor.awaitTermination(5, TimeUnit.SECONDS)
-                ioDispatcher.close()
-                advanceUntilIdle()
-                Dispatchers.resetMain()
+                allowLookupReturn.countDown()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    ioExecutor,
+                    beforeResetMain = {
+                        ioDispatcher.close()
+                        advanceUntilIdle()
+                    },
+                )
             }
         }
 
@@ -258,13 +276,14 @@ class BackupRecoveryKeyOffloadRegressionTest {
                 Executors.newFixedThreadPool(2) { runnable ->
                     Thread(runnable, "recovery-key-dup-io").apply { isDaemon = true }
                 }
+            val viewModelStore = ViewModelStore()
             val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+            val allowFirstReturn = CountDownLatch(1)
             Dispatchers.setMain(mainDispatcher)
             try {
                 val interceptLookup = AtomicBoolean(false)
                 val callCounter = AtomicInteger(0)
                 val firstStarted = CountDownLatch(1)
-                val allowFirstReturn = CountDownLatch(1)
                 val firstReturned = CountDownLatch(1)
                 val secondReturned = CountDownLatch(1)
                 val repo =
@@ -280,7 +299,7 @@ class BackupRecoveryKeyOffloadRegressionTest {
                             }
                         }
                     }
-                val viewModel = createViewModel(repo = repo, ioDispatcher = ioDispatcher)
+                val viewModel = createViewModel(viewModelStore = viewModelStore, repo = repo, ioDispatcher = ioDispatcher)
                 drainHydration(ioExecutor)
 
                 interceptLookup.set(true)
@@ -307,17 +326,22 @@ class BackupRecoveryKeyOffloadRegressionTest {
                 assertEquals("FRESH-KEY-3333-4444", viewModel.uiState.value.printableRecoveryKey)
                 assertTrue(viewModel.uiState.value.showRecoveryKeyDialog)
             } finally {
-                ioExecutor.shutdownNow()
-                ioExecutor.awaitTermination(5, TimeUnit.SECONDS)
-                ioDispatcher.close()
-                advanceUntilIdle()
-                Dispatchers.resetMain()
+                allowFirstReturn.countDown()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    ioExecutor,
+                    beforeResetMain = {
+                        ioDispatcher.close()
+                        advanceUntilIdle()
+                    },
+                )
             }
         }
 
     @Test
     fun recoveryKeyLookupFailure_keepsDialogClosedAndSurfacesSanitizedErrorStatus() =
         runTest {
+            val viewModelStore = ViewModelStore()
             val mainDispatcher = StandardTestDispatcher(testScheduler)
             val ioDispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(mainDispatcher)
@@ -332,7 +356,7 @@ class BackupRecoveryKeyOffloadRegressionTest {
                             return super.getPrintableRecoveryKey()
                         }
                     }
-                val viewModel = createViewModel(repo = repo, ioDispatcher = ioDispatcher)
+                val viewModel = createViewModel(viewModelStore = viewModelStore, repo = repo, ioDispatcher = ioDispatcher)
                 advanceUntilIdle()
                 assertNull(viewModel.uiState.value.statusMessage)
 
@@ -347,7 +371,10 @@ class BackupRecoveryKeyOffloadRegressionTest {
                 assertNotNull(state.statusMessage)
                 assertEquals("Local backup credentials could not be loaded", state.statusMessage)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 }

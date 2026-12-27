@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import android.content.Context
+import androidx.lifecycle.ViewModelStore
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
@@ -47,7 +48,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -555,6 +555,8 @@ class WaveN630VaultRestoreGatingRegressionTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
+    private val viewModelStore = ViewModelStore()
+
     private val fastArgon2 =
         Argon2idConfig(
             memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
@@ -613,7 +615,10 @@ class WaveN630VaultRestoreGatingRegressionTest {
                 assertTrue(store.currentMessages().isEmpty())
                 assertTrue(store.restoredVaultTrashSms().isEmpty())
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -663,7 +668,10 @@ class WaveN630VaultRestoreGatingRegressionTest {
                 assertTrue(store.currentMessages().isEmpty())
                 assertTrue(store.restoredVaultTrashSms().isEmpty())
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -714,7 +722,10 @@ class WaveN630VaultRestoreGatingRegressionTest {
                 assertEquals(listOf("+15550001111"), store.currentMessages().map { it.address })
                 assertTrue(store.restoredVaultTrashSms().isEmpty())
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -836,31 +847,34 @@ class WaveN630VaultRestoreGatingRegressionTest {
         val prefs = context.getSharedPreferences("wave_n630_${UUID.randomUUID()}", Context.MODE_PRIVATE)
         val configRepo = SharedPrefsBackupConfigRepository(context = context, prefs = prefs, registerErasureHook = false)
         val safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), PrivacySafeLogger())
-        return BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator =
-                BackupOrchestrator(
-                    configRepository = configRepo,
-                    safStorage = safStorage,
-                    driveSyncClient = NoOpDriveSyncClient,
-                    logger = PrivacySafeLogger(),
-                    dispatcherProvider = dispatchers,
-                ),
-            restoreManager =
-                BackupRestoreManager(
-                    store = store,
-                    logger = PrivacySafeLogger(),
-                    dispatcherProvider = dispatchers,
-                ),
-            archiveStreamOpener = BackupArchiveStreamOpener { FileInputStream(archiveFile) },
-            dispatcherProvider = dispatchers,
-            options =
-                BackupSettingsViewModelOptions(
-                    ioDispatcher = dispatcher,
-                    estimateDebounceMs = 0L,
-                    requireRestorePreview = true,
-                ),
-            vaultAuthSessionManager = vaultAuth,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = configRepo,
+                        safStorage = safStorage,
+                        driveSyncClient = NoOpDriveSyncClient,
+                        logger = PrivacySafeLogger(),
+                        dispatcherProvider = dispatchers,
+                    ),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = store,
+                        logger = PrivacySafeLogger(),
+                        dispatcherProvider = dispatchers,
+                    ),
+                archiveStreamOpener = BackupArchiveStreamOpener { FileInputStream(archiveFile) },
+                dispatcherProvider = dispatchers,
+                options =
+                    BackupSettingsViewModelOptions(
+                        ioDispatcher = dispatcher,
+                        estimateDebounceMs = 0L,
+                        requireRestorePreview = true,
+                    ),
+                vaultAuthSessionManager = vaultAuth,
+            ),
         )
     }
 

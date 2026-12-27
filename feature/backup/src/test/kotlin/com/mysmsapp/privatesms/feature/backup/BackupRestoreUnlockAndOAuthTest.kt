@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.app.Application
 import android.content.Context
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -36,7 +37,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -63,6 +63,8 @@ import javax.crypto.KeyGenerator
 class BackupRestoreUnlockAndOAuthTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    private val viewModelStore = ViewModelStore()
 
     private val fastArgon2Config =
         Argon2idConfig(
@@ -183,23 +185,26 @@ class BackupRestoreUnlockAndOAuthTest {
                 driveOAuthClient = fakeOAuthClient,
             )
         val viewModel =
-            BackupSettingsViewModel(
-                configRepository = repo,
-                orchestrator = orchestrator,
-                restoreManager =
-                    BackupRestoreManager(
-                        store = InMemorySmsRestoreStore(),
-                        logger = logger,
-                        dispatcherProvider = testDispatcherProvider,
-                    ),
-                driveOAuthClient = fakeOAuthClient,
-                dispatcherProvider = testDispatcherProvider,
-                options =
-                    com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
-                        clockEpochMs = { now },
-                        isDriveSupportedOverride = true,
-                        ioDispatcher = ioDispatcher,
-                    ),
+            registerBackupViewModelInStore(
+                viewModelStore,
+                BackupSettingsViewModel(
+                    configRepository = repo,
+                    orchestrator = orchestrator,
+                    restoreManager =
+                        BackupRestoreManager(
+                            store = InMemorySmsRestoreStore(),
+                            logger = logger,
+                            dispatcherProvider = testDispatcherProvider,
+                        ),
+                    driveOAuthClient = fakeOAuthClient,
+                    dispatcherProvider = testDispatcherProvider,
+                    options =
+                        com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                            clockEpochMs = { now },
+                            isDriveSupportedOverride = true,
+                            ioDispatcher = ioDispatcher,
+                        ),
+                ),
             )
         return DriveOAuthFixture(repo, fakeDriveClient, fakeOAuthClient, viewModel)
     }
@@ -212,37 +217,40 @@ class BackupRestoreUnlockAndOAuthTest {
         dispatchers: DispatcherProvider,
     ): BackupSettingsViewModel {
         val logger = PrivacySafeLogger()
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator =
-                BackupOrchestrator(
-                    configRepository = repo,
-                    safStorage =
-                        SafBackupStorage(
-                            DirectoryBackedSafTreeGateway(tempFolder.newFolder("conflict_saf")),
-                            logger,
-                        ),
-                    driveSyncClient = FakeRecordingDriveSyncClient(),
-                    logger = logger,
-                    argon2Config = fastArgon2Config,
-                    dispatcherProvider = dispatchers,
-                ),
-            restoreManager =
-                BackupRestoreManager(
-                    store = restoreStore,
-                    logger = logger,
-                    dispatcherProvider = dispatchers,
-                ),
-            archiveStreamOpener =
-                BackupArchiveStreamOpener { uri ->
-                    assertEquals("content://saf/other-device.psmsbak", uri)
-                    streamOpenCount.incrementAndGet()
-                    ByteArrayInputStream(archiveBytes)
-                },
-            dispatcherProvider = dispatchers,
-            options =
-                com.mysmsapp.privatesms.feature.backup.ui
-                    .BackupSettingsViewModelOptions(ioDispatcher = dispatchers.io),
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = repo,
+                        safStorage =
+                            SafBackupStorage(
+                                DirectoryBackedSafTreeGateway(tempFolder.newFolder("conflict_saf")),
+                                logger,
+                            ),
+                        driveSyncClient = FakeRecordingDriveSyncClient(),
+                        logger = logger,
+                        argon2Config = fastArgon2Config,
+                        dispatcherProvider = dispatchers,
+                    ),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = restoreStore,
+                        logger = logger,
+                        dispatcherProvider = dispatchers,
+                    ),
+                archiveStreamOpener =
+                    BackupArchiveStreamOpener { uri ->
+                        assertEquals("content://saf/other-device.psmsbak", uri)
+                        streamOpenCount.incrementAndGet()
+                        ByteArrayInputStream(archiveBytes)
+                    },
+                dispatcherProvider = dispatchers,
+                options =
+                    com.mysmsapp.privatesms.feature.backup.ui
+                        .BackupSettingsViewModelOptions(ioDispatcher = dispatchers.io),
+            ),
         )
     }
 
@@ -317,7 +325,10 @@ class BackupRestoreUnlockAndOAuthTest {
                 assertEquals("Updated archive message body", restoreStore.currentMessages().single().body)
                 assertTrue("User passphrase CharArray must be zeroized after conflict resolution", suppliedChars.all { it == '\u0000' })
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -376,7 +387,10 @@ class BackupRestoreUnlockAndOAuthTest {
                         .contains("Synced to Google Drive"),
                 )
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -426,7 +440,10 @@ class BackupRestoreUnlockAndOAuthTest {
                 assertEquals(DriveOAuthErrorType.NONE, fixture.repo.getDriveSyncStatus().lastErrorType)
                 assertNull(fixture.viewModel.uiState.value.driveBannerAlert)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -459,13 +476,16 @@ class BackupRestoreUnlockAndOAuthTest {
                     )
                 val restoreStore = InMemorySmsRestoreStore()
                 val viewModel =
-                    BackupSettingsViewModel(
-                        configRepository = repo,
-                        orchestrator = orchestrator,
-                        restoreManager = BackupRestoreManager(restoreStore, logger),
-                        options =
-                            com.mysmsapp.privatesms.feature.backup.ui
-                                .BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+                    registerBackupViewModelInStore(
+                        viewModelStore,
+                        BackupSettingsViewModel(
+                            configRepository = repo,
+                            orchestrator = orchestrator,
+                            restoreManager = BackupRestoreManager(restoreStore, logger),
+                            options =
+                                com.mysmsapp.privatesms.feature.backup.ui
+                                    .BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+                        ),
                     )
                 advanceUntilIdle()
 
@@ -492,7 +512,10 @@ class BackupRestoreUnlockAndOAuthTest {
                 assertTrue(outcome is RestoreOutcome.Completed)
                 assertEquals(1, restoreStore.currentMessages().size)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -510,20 +533,23 @@ class BackupRestoreUnlockAndOAuthTest {
                 val safDir = tempFolder.newFolder("recovery_saf")
 
                 val viewModel =
-                    BackupSettingsViewModel(
-                        configRepository = repo,
-                        orchestrator =
-                            BackupOrchestrator(
-                                configRepository = repo,
-                                safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
-                                driveSyncClient = FakeRecordingDriveSyncClient(),
-                                logger = logger,
-                                argon2Config = fastArgon2Config,
-                            ),
-                        restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-                        options =
-                            com.mysmsapp.privatesms.feature.backup.ui
-                                .BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+                    registerBackupViewModelInStore(
+                        viewModelStore,
+                        BackupSettingsViewModel(
+                            configRepository = repo,
+                            orchestrator =
+                                BackupOrchestrator(
+                                    configRepository = repo,
+                                    safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
+                                    driveSyncClient = FakeRecordingDriveSyncClient(),
+                                    logger = logger,
+                                    argon2Config = fastArgon2Config,
+                                ),
+                            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+                            options =
+                                com.mysmsapp.privatesms.feature.backup.ui
+                                    .BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+                        ),
                     )
                 assertEquals("", viewModel.uiState.value.printableRecoveryKey)
 
@@ -553,7 +579,10 @@ class BackupRestoreUnlockAndOAuthTest {
                 )
                 assertTrue(viewModel.uiState.value.showRecoveryKeyDialog)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 

@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
@@ -25,6 +26,7 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.FakeBackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.registerBackupViewModelInStore
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
@@ -32,13 +34,13 @@ import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.XmlImportOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.tearDownBackupViewModelTest
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -78,6 +80,8 @@ class BackupDefaultSmsRoleRecoveryTest {
 
     @get:Rule(order = 2)
     val composeRule = createComposeRule()
+
+    private val viewModelStore = ViewModelStore()
 
     @Test
     fun roleRequiredBanner_showsSetAsDefaultAction_dispatchesCallback_andMeets48dpTouchTarget() {
@@ -294,7 +298,10 @@ class BackupDefaultSmsRoleRecoveryTest {
                 advanceUntilIdle()
                 assertTrue(viewModel.uiState.value.pendingXmlImportPickerLaunch)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -387,7 +394,10 @@ class BackupDefaultSmsRoleRecoveryTest {
                 composeRule.onNodeWithText(expectedMessage).assertDoesNotExist()
                 composeRule.onNodeWithText(setAsDefaultLabel).assertDoesNotExist()
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -406,30 +416,33 @@ class BackupDefaultSmsRoleRecoveryTest {
                 override val default = dispatcher
                 override val main = dispatcher
             }
-        return BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator =
-                BackupOrchestrator(
-                    configRepository = configRepo,
-                    safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), logger),
-                    driveSyncClient = NoOpDriveSyncClient,
-                    logger = logger,
-                    dispatcherProvider = dispatchers,
-                ),
-            restoreManager =
-                BackupRestoreManager(
-                    store = restoreStore,
-                    logger = logger,
-                    dispatcherProvider = dispatchers,
-                ),
-            dispatcherProvider = dispatchers,
-            options =
-                BackupSettingsViewModelOptions(
-                    isDriveSupportedOverride = isDriveSupported,
-                    ioDispatcher = dispatcher,
-                    appName = appName,
-                ),
-            resources = app.resources,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = configRepo,
+                        safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), logger),
+                        driveSyncClient = NoOpDriveSyncClient,
+                        logger = logger,
+                        dispatcherProvider = dispatchers,
+                    ),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = restoreStore,
+                        logger = logger,
+                        dispatcherProvider = dispatchers,
+                    ),
+                dispatcherProvider = dispatchers,
+                options =
+                    BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = isDriveSupported,
+                        ioDispatcher = dispatcher,
+                        appName = appName,
+                    ),
+                resources = app.resources,
+            ),
         )
     }
 

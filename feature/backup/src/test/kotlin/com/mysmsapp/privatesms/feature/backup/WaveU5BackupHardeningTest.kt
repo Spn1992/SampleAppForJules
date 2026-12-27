@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
@@ -44,7 +45,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -71,15 +71,20 @@ class WaveU5BackupHardeningTest {
     val tempFolder = TemporaryFolder()
 
     private val testDispatcher = StandardTestDispatcher()
+    private lateinit var viewModelStore: ViewModelStore
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         Dispatchers.setMain(testDispatcher)
     }
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        tearDownBackupViewModelTest(
+            viewModelStore = viewModelStore,
+            beforeResetMain = { testDispatcher.scheduler.advanceUntilIdle() },
+        )
     }
 
     @Test
@@ -128,17 +133,20 @@ class WaveU5BackupHardeningTest {
             // 1. PendingRestorePreview revocation: zeroizes credential, clears state, blocks onConfirmRestorePreview()
             val previewStore = InMemorySmsRestoreStore()
             val previewVm =
-                BackupSettingsViewModel(
-                    configRepository = repo,
-                    orchestrator = orchestrator,
-                    restoreManager = BackupRestoreManager(store = previewStore, logger = logger, dispatcherProvider = dispatchers),
-                    archiveStreamOpener = { uri -> safStorage.openBackupStream("content://saf/revoke", uri) },
-                    dispatcherProvider = dispatchers,
-                    options =
-                        BackupSettingsViewModelOptions(
-                            ioDispatcher = testDispatcher,
-                            requireRestorePreview = true,
-                        ),
+                registerBackupViewModelInStore(
+                    viewModelStore,
+                    BackupSettingsViewModel(
+                        configRepository = repo,
+                        orchestrator = orchestrator,
+                        restoreManager = BackupRestoreManager(store = previewStore, logger = logger, dispatcherProvider = dispatchers),
+                        archiveStreamOpener = { uri -> safStorage.openBackupStream("content://saf/revoke", uri) },
+                        dispatcherProvider = dispatchers,
+                        options =
+                            BackupSettingsViewModelOptions(
+                                ioDispatcher = testDispatcher,
+                                requireRestorePreview = true,
+                            ),
+                    ),
                 )
 
             val previewPassphraseChars = passphrase.copyOf()
@@ -174,17 +182,20 @@ class WaveU5BackupHardeningTest {
                         ),
                 )
             val conflictVm =
-                BackupSettingsViewModel(
-                    configRepository = repo,
-                    orchestrator = orchestrator,
-                    restoreManager = BackupRestoreManager(store = conflictStore, logger = logger, dispatcherProvider = dispatchers),
-                    archiveStreamOpener = { uri -> safStorage.openBackupStream("content://saf/revoke", uri) },
-                    dispatcherProvider = dispatchers,
-                    options =
-                        BackupSettingsViewModelOptions(
-                            ioDispatcher = testDispatcher,
-                            requireRestorePreview = false,
-                        ),
+                registerBackupViewModelInStore(
+                    viewModelStore,
+                    BackupSettingsViewModel(
+                        configRepository = repo,
+                        orchestrator = orchestrator,
+                        restoreManager = BackupRestoreManager(store = conflictStore, logger = logger, dispatcherProvider = dispatchers),
+                        archiveStreamOpener = { uri -> safStorage.openBackupStream("content://saf/revoke", uri) },
+                        dispatcherProvider = dispatchers,
+                        options =
+                            BackupSettingsViewModelOptions(
+                                ioDispatcher = testDispatcher,
+                                requireRestorePreview = false,
+                            ),
+                    ),
                 )
 
             val conflictPassphraseChars = passphrase.copyOf()
@@ -243,18 +254,21 @@ class WaveU5BackupHardeningTest {
                     dispatcherProvider = dispatchers,
                 )
             val viewModel =
-                BackupSettingsViewModel(
-                    configRepository = repo,
-                    orchestrator = orchestrator,
-                    restoreManager =
-                        BackupRestoreManager(
-                            store = InMemorySmsRestoreStore(),
-                            logger = logger,
-                            dispatcherProvider = dispatchers,
-                        ),
-                    dispatcherProvider = dispatchers,
-                    options = BackupSettingsViewModelOptions(ioDispatcher = testDispatcher),
-                    safStorage = safStorage,
+                registerBackupViewModelInStore(
+                    viewModelStore,
+                    BackupSettingsViewModel(
+                        configRepository = repo,
+                        orchestrator = orchestrator,
+                        restoreManager =
+                            BackupRestoreManager(
+                                store = InMemorySmsRestoreStore(),
+                                logger = logger,
+                                dispatcherProvider = dispatchers,
+                            ),
+                        dispatcherProvider = dispatchers,
+                        options = BackupSettingsViewModelOptions(ioDispatcher = testDispatcher),
+                        safStorage = safStorage,
+                    ),
                 )
 
             val entries = safStorage.listBackups("content://saf/retry")

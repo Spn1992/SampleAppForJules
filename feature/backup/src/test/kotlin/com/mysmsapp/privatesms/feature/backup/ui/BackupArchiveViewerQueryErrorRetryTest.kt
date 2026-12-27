@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.content.Context
 import android.database.sqlite.SQLiteException
+import androidx.lifecycle.ViewModelStore
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
@@ -22,11 +23,14 @@ import com.mysmsapp.privatesms.feature.backup.FakeBackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.registerBackupViewModelInStore
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.shutdownAndAwaitExecutors
+import com.mysmsapp.privatesms.feature.backup.tearDownBackupViewModelTest
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.CancellationException
@@ -36,7 +40,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -73,6 +76,7 @@ class BackupArchiveViewerQueryErrorRetryTest {
     val tempFolder = TemporaryFolder()
 
     private val testDispatcher = StandardTestDispatcher()
+    private lateinit var viewModelStore: ViewModelStore
     private lateinit var context: Context
     private lateinit var cacheRoot: File
 
@@ -85,6 +89,7 @@ class BackupArchiveViewerQueryErrorRetryTest {
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
         cacheRoot = tempFolder.newFolder("vm_viewer_error_cache")
@@ -92,7 +97,10 @@ class BackupArchiveViewerQueryErrorRetryTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        tearDownBackupViewModelTest(
+            viewModelStore = viewModelStore,
+            beforeResetMain = { testDispatcher.scheduler.advanceUntilIdle() },
+        )
     }
 
     @Test
@@ -420,7 +428,8 @@ class BackupArchiveViewerQueryErrorRetryTest {
             val gateArmed = AtomicBoolean(false)
             val readEntered = CountDownLatch(1)
             val allowReadFinish = CountDownLatch(1)
-            val bgExecutor = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+            val bgExecutorService = Executors.newSingleThreadExecutor()
+            val bgExecutor = bgExecutorService.asCoroutineDispatcher()
             try {
                 val viewModel =
                     createErrorTestViewModel(
@@ -459,9 +468,65 @@ class BackupArchiveViewerQueryErrorRetryTest {
                 assertNull(viewModel.uiState.value.archiveViewer)
             } finally {
                 allowReadFinish.countDown()
-                bgExecutor.close()
+                try {
+                    viewModelStore.clear()
+                } finally {
+                    shutdownAndAwaitExecutors(bgExecutorService)
+                    bgExecutor.close()
+                }
             }
         }
+
+    @Suppress("LongParameterList")
+    private fun createErrorTestViewModel(
+        context: Context,
+        cacheRoot: File,
+        tempFolder: TemporaryFolder,
+        dispatcherProvider: DispatcherProvider,
+        archiveBytes: ByteArray,
+        nextFailure: AtomicReference<(() -> Throwable)?>,
+        vaultAuthSessionManager: VaultAuthSessionManager? = null,
+        ioDispatcher: CoroutineDispatcher = dispatcherProvider.io,
+        gateArmed: AtomicBoolean? = null,
+        readEntered: CountDownLatch? = null,
+        allowReadFinish: CountDownLatch? = null,
+    ): BackupSettingsViewModel {
+        val configRepo = FakeBackupConfigRepository()
+        val logger = PrivacySafeLogger()
+        val safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), logger)
+        val orchestrator =
+            BackupOrchestrator(
+                configRepository = configRepo,
+                safStorage = safStorage,
+                driveSyncClient = NoOpDriveSyncClient,
+                logger = logger,
+                dispatcherProvider = dispatcherProvider,
+            )
+        val restoreManager =
+            BackupRestoreManager(
+                store = InMemorySmsRestoreStore(),
+                logger = logger,
+                dispatcherProvider = dispatcherProvider,
+            )
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                dispatcherProvider = dispatcherProvider,
+                options = BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+                vaultAuthSessionManager = vaultAuthSessionManager,
+                archiveViewerEnvironment =
+                    ArchiveViewerEnvironment(
+                        context = context,
+                        cacheRoot = cacheRoot,
+                        factoryProvider = createFaultInjectingFactoryProvider(nextFailure, gateArmed, readEntered, allowReadFinish),
+                    ),
+            ),
+        )
+    }
 }
 
 private fun assertViewerErrorStateSanitized(
@@ -477,54 +542,6 @@ private fun assertViewerErrorStateSanitized(
     for (fragment in forbiddenFragments) {
         assertFalse("Error message leaked raw fragment '$fragment': $error", error!!.contains(fragment, ignoreCase = true))
     }
-}
-
-@Suppress("LongParameterList")
-private fun createErrorTestViewModel(
-    context: Context,
-    cacheRoot: File,
-    tempFolder: TemporaryFolder,
-    dispatcherProvider: DispatcherProvider,
-    archiveBytes: ByteArray,
-    nextFailure: AtomicReference<(() -> Throwable)?>,
-    vaultAuthSessionManager: VaultAuthSessionManager? = null,
-    ioDispatcher: CoroutineDispatcher = dispatcherProvider.io,
-    gateArmed: AtomicBoolean? = null,
-    readEntered: CountDownLatch? = null,
-    allowReadFinish: CountDownLatch? = null,
-): BackupSettingsViewModel {
-    val configRepo = FakeBackupConfigRepository()
-    val logger = PrivacySafeLogger()
-    val safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), logger)
-    val orchestrator =
-        BackupOrchestrator(
-            configRepository = configRepo,
-            safStorage = safStorage,
-            driveSyncClient = NoOpDriveSyncClient,
-            logger = logger,
-            dispatcherProvider = dispatcherProvider,
-        )
-    val restoreManager =
-        BackupRestoreManager(
-            store = InMemorySmsRestoreStore(),
-            logger = logger,
-            dispatcherProvider = dispatcherProvider,
-        )
-    return BackupSettingsViewModel(
-        configRepository = configRepo,
-        orchestrator = orchestrator,
-        restoreManager = restoreManager,
-        archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
-        dispatcherProvider = dispatcherProvider,
-        options = BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
-        vaultAuthSessionManager = vaultAuthSessionManager,
-        archiveViewerEnvironment =
-            ArchiveViewerEnvironment(
-                context = context,
-                cacheRoot = cacheRoot,
-                factoryProvider = createFaultInjectingFactoryProvider(nextFailure, gateArmed, readEntered, allowReadFinish),
-            ),
-    )
 }
 
 private fun createFaultInjectingFactoryProvider(

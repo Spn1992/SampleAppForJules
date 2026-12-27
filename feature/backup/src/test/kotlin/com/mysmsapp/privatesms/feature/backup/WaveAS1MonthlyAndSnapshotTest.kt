@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.NetworkType
@@ -51,7 +52,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -97,6 +97,8 @@ class WaveAS1MonthlyAndSnapshotTest {
     val tempFolder = TemporaryFolder()
 
     private lateinit var application: Application
+
+    private val viewModelStore = ViewModelStore()
 
     private val fastArgon2 =
         Argon2idConfig(
@@ -231,7 +233,10 @@ class WaveAS1MonthlyAndSnapshotTest {
                 assertEquals(ScheduleFrequency.MONTHLY, appliedSchedules.last().frequency)
                 assertTrue(appliedSchedules.last().chargingOnly)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -321,7 +326,10 @@ class WaveAS1MonthlyAndSnapshotTest {
                 assertEquals(1, restoredMessages.size)
                 assertEquals("Snapshot 1 older message", restoredMessages.single().body)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -416,20 +424,23 @@ class WaveAS1MonthlyAndSnapshotTest {
                     throw UnsupportedOperationException("unused")
                 }
             }
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            archiveStreamOpener = archiveStreamOpener,
-            dispatcherProvider = dispatcherProvider,
-            options =
-                BackupSettingsViewModelOptions(
-                    onScheduleUpdated = onScheduleUpdated,
-                    isDriveSupportedOverride = true,
-                    ioDispatcher = dispatcher,
-                ),
-            safStorage = storage,
-            driveSyncClient = effectiveDriveClient,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                archiveStreamOpener = archiveStreamOpener,
+                dispatcherProvider = dispatcherProvider,
+                options =
+                    BackupSettingsViewModelOptions(
+                        onScheduleUpdated = onScheduleUpdated,
+                        isDriveSupportedOverride = true,
+                        ioDispatcher = dispatcher,
+                    ),
+                safStorage = storage,
+                driveSyncClient = effectiveDriveClient,
+            ),
         )
     }
 }
