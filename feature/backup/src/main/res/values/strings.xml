@@ -419,6 +419,14 @@
         <item quantity="one">%1$d recurring commitment</item>
         <item quantity="other">%1$d recurring commitments</item>
     </plurals>
+    <plurals name="backup_restore_org_manual_recurring_templates">
+        <item quantity="one">%1$d recurring template</item>
+        <item quantity="other">%1$d recurring templates</item>
+    </plurals>
+    <plurals name="backup_restore_org_manual_recurring_occurrences">
+        <item quantity="one">%1$d recurring occurrence</item>
+        <item quantity="other">%1$d recurring occurrences</item>
+    </plurals>
     <plurals name="backup_restore_org_smart_reminders">
         <item quantity="one">%1$d smart reminder</item>
         <item quantity="other">%1$d smart reminders</item>

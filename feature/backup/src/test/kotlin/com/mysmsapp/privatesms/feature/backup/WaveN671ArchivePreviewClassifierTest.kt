@@ -127,6 +127,8 @@ class WaveN671ArchivePreviewClassifierTest {
                 )
             val cases =
                 listOf(
+                    "manual-recurring-template" to listOf(sampleHeader(), samplePassbookManualRecurringTemplate()),
+                    "manual-recurring-occurrence" to listOf(sampleHeader(), samplePassbookManualRecurringOccurrence()),
                     "savings-goal" to listOf(sampleHeader(), samplePassbookSavingsGoal()),
                     "savings-goal-contribution" to listOf(sampleHeader(), samplePassbookSavingsGoalContribution()),
                     "iou-entry" to listOf(sampleHeader(), samplePassbookIouEntry()),
@@ -192,8 +194,8 @@ class WaveN671ArchivePreviewClassifierTest {
                     assertEquals(6, restorePreview.rulesCount)
                     // 1 reminder type: Reminder
                     assertEquals(1, restorePreview.remindersCount)
-                    // 19 finance types (Finance + 18 Passbook*) + 2 Passbook header keys
-                    assertEquals(21, restorePreview.financeCount)
+                    // 21 finance types (Finance + 20 Passbook*) + 2 Passbook header keys
+                    assertEquals(23, restorePreview.financeCount)
                     // 3 thread preference types + 2 allowlisted non-Passbook header keys
                     assertEquals(5, restorePreview.settingsCount)
 
@@ -601,6 +603,8 @@ private fun allSubtypeFixturesWithExpectedBuckets(
                 updatedAtEpochMillis = 1_000L,
             ),
         ) to RestoreDatasetBucket.FINANCE,
+        samplePassbookManualRecurringTemplate() to RestoreDatasetBucket.FINANCE,
+        samplePassbookManualRecurringOccurrence() to RestoreDatasetBucket.FINANCE,
         samplePassbookSavingsGoal() to RestoreDatasetBucket.FINANCE,
         samplePassbookSavingsGoalContribution() to RestoreDatasetBucket.FINANCE,
         samplePassbookIouEntry() to RestoreDatasetBucket.FINANCE,
@@ -636,6 +640,30 @@ private fun sampleHeader(settings: Map<String, String> = emptyMap()): NdjsonArch
         backupId = "backup-n671",
         createdAtEpochMs = 1_765_000_000_000L,
         settings = settings,
+    )
+
+private fun samplePassbookManualRecurringTemplate(): NdjsonArchiveRecord.PassbookManualRecurringTemplate =
+    NdjsonArchiveRecord.PassbookManualRecurringTemplate(
+        PassbookManualRecurringTemplateBackupRecord(
+            id = "mrt_rent_1",
+            merchantName = "House Rent",
+            amountPaise = 2_500_000L,
+            startDateIso = "2026-01-01",
+            createdAtEpochMillis = 1_000L,
+            updatedAtEpochMillis = 1_000L,
+        ),
+    )
+
+private fun samplePassbookManualRecurringOccurrence(): NdjsonArchiveRecord.PassbookManualRecurringOccurrence =
+    NdjsonArchiveRecord.PassbookManualRecurringOccurrence(
+        PassbookManualRecurringOccurrenceBackupRecord(
+            occurrenceKey = "mrt_rent_1:2026-01-01",
+            templateId = "mrt_rent_1",
+            dueLocalDateIso = "2026-01-01",
+            status = "POSTED",
+            postedExpenseId = "manual_cash_rec_mrt_rent_1_2026-01-01",
+            processedAtEpochMillis = 1_500L,
+        ),
     )
 
 private fun samplePassbookSavingsGoal(): NdjsonArchiveRecord.PassbookSavingsGoal =

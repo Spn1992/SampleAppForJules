@@ -62,6 +62,8 @@ import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringTemplateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookNetWorthSnapshotBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
@@ -106,6 +108,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import java.io.InputStream
 import java.util.concurrent.ConcurrentLinkedQueue
+
+private const val MANUAL_RECURRING_PAGE_SIZE = 200
 
 internal interface ScheduledMmsAttachmentStreamProvider {
     fun openScheduledMmsAttachmentStream(
@@ -869,6 +873,7 @@ internal class StreamingDeviceBackupDataSource(
                                     note = split.note,
                                 )
                             },
+                        billedInrOverridePaise = wire.billedInrOverridePaise,
                     ),
                 )
             }
@@ -940,6 +945,68 @@ internal class StreamingDeviceBackupDataSource(
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
                     ),
                 )
+            }
+        }
+
+    override fun passbookManualRecurringTemplates(): Flow<PassbookManualRecurringTemplateBackupRecord> =
+        flow {
+            val dao = database.passbookManualRecurringTemplateDao()
+            var afterId = ""
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val page = dao.getTemplatesPageAfter(afterId = afterId, limit = MANUAL_RECURRING_PAGE_SIZE)
+                if (page.isEmpty()) break
+                for (entity in page) {
+                    currentCoroutineContext().ensureActive()
+                    emit(
+                        PassbookManualRecurringTemplateBackupRecord(
+                            id = entity.id,
+                            direction = entity.direction,
+                            merchantName = entity.merchantName,
+                            amountPaise = entity.amountPaise,
+                            categoryKey = entity.categoryKey,
+                            cadence = entity.cadence,
+                            startDateIso = entity.startDateIso,
+                            endDateIso = entity.endDateIso,
+                            remainingCount = entity.remainingCount,
+                            postingMode = entity.postingMode,
+                            lifecycleState = entity.lifecycleState,
+                            note = entity.note,
+                            tagsJson = entity.tagsJson,
+                            lastProcessedDueDateIso = entity.lastProcessedDueDateIso,
+                            createdAtEpochMillis = entity.createdAtEpochMillis,
+                            updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        ),
+                    )
+                }
+                if (page.size < MANUAL_RECURRING_PAGE_SIZE) break
+                afterId = page.last().id
+            }
+        }
+
+    override fun passbookManualRecurringOccurrences(): Flow<PassbookManualRecurringOccurrenceBackupRecord> =
+        flow {
+            val dao = database.passbookManualRecurringTemplateDao()
+            var afterKey = ""
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val page = dao.getOccurrencesPageAfter(afterKey = afterKey, limit = MANUAL_RECURRING_PAGE_SIZE)
+                if (page.isEmpty()) break
+                for (entity in page) {
+                    currentCoroutineContext().ensureActive()
+                    emit(
+                        PassbookManualRecurringOccurrenceBackupRecord(
+                            occurrenceKey = entity.occurrenceKey,
+                            templateId = entity.templateId,
+                            dueLocalDateIso = entity.dueLocalDateIso,
+                            status = entity.status,
+                            postedExpenseId = entity.postedExpenseId,
+                            processedAtEpochMillis = entity.processedAtEpochMillis,
+                        ),
+                    )
+                }
+                if (page.size < MANUAL_RECURRING_PAGE_SIZE) break
+                afterKey = page.last().occurrenceKey
             }
         }
 

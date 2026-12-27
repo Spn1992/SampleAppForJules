@@ -70,6 +70,8 @@ class WaveN534RestoreSummaryFormattingTest {
                 R.plurals.backup_restore_org_trai_1909_reports,
                 R.plurals.backup_restore_org_refund_links,
                 R.plurals.backup_restore_org_recurring_commitments,
+                R.plurals.backup_restore_org_manual_recurring_templates,
+                R.plurals.backup_restore_org_manual_recurring_occurrences,
                 R.plurals.backup_restore_org_smart_reminders,
                 R.plurals.backup_restore_org_savings_goals,
                 R.plurals.backup_restore_org_savings_goal_contributions,
@@ -254,6 +256,12 @@ class WaveN534RestoreSummaryFormattingTest {
                 "passbookRefundLinksRestored" to { n -> RestoredOrganizationCounts(passbookRefundLinksRestored = n) },
                 "passbookRecurringCommitmentsRestored" to { n ->
                     RestoredOrganizationCounts(passbookRecurringCommitmentsRestored = n)
+                },
+                "passbookManualRecurringTemplatesRestored" to { n ->
+                    RestoredOrganizationCounts(passbookManualRecurringTemplatesRestored = n)
+                },
+                "passbookManualRecurringOccurrencesRestored" to { n ->
+                    RestoredOrganizationCounts(passbookManualRecurringOccurrencesRestored = n)
                 },
                 "passbookSmartRemindersRestored" to { n -> RestoredOrganizationCounts(passbookSmartRemindersRestored = n) },
                 "passbookSavingsGoalsRestored" to { n -> RestoredOrganizationCounts(passbookSavingsGoalsRestored = n) },

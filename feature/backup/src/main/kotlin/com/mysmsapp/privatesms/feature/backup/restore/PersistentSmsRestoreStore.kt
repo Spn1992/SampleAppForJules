@@ -33,6 +33,8 @@ import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PassbookIouEntryEntity
 import com.mysmsapp.privatesms.core.database.PassbookIouSettlementLinkEntity
 import com.mysmsapp.privatesms.core.database.PassbookManualAccountEntity
+import com.mysmsapp.privatesms.core.database.PassbookManualRecurringOccurrenceEntity
+import com.mysmsapp.privatesms.core.database.PassbookManualRecurringTemplateEntity
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PassbookNetWorthSnapshotEntity
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
@@ -122,6 +124,8 @@ import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringTemplateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookNetWorthSnapshotBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
@@ -2967,6 +2971,133 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
+    override suspend fun restorePassbookManualRecurringTemplatesBatch(templates: List<PassbookManualRecurringTemplateBackupRecord>): Int {
+        if (templates.isEmpty()) return 0
+        return withRestoreIoContext {
+            val candidateIds = templates.mapNotNull { it.id.trim().takeIf(String::isNotEmpty) }.distinct()
+            if (candidateIds.isEmpty()) return@withRestoreIoContext 0
+            val dao = databaseProvider.get().passbookManualRecurringTemplateDao()
+            val existingById = dao.getTemplatesByIds(candidateIds).associateByTo(mutableMapOf()) { it.id }
+            val pendingById = LinkedHashMap<String, PassbookManualRecurringTemplateEntity>()
+            var restored = 0
+            for (record in templates) {
+                val entity = toSanitizedManualRecurringTemplateEntity(record, existingById) ?: continue
+                existingById[entity.id] = entity
+                pendingById[entity.id] = entity
+                restored++
+            }
+            for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertTemplates(chunk)
+            }
+            restored
+        }
+    }
+
+    private fun toSanitizedManualRecurringTemplateEntity(
+        record: PassbookManualRecurringTemplateBackupRecord,
+        existingById: Map<String, PassbookManualRecurringTemplateEntity>,
+    ): PassbookManualRecurringTemplateEntity? {
+        val id = record.id.trim()
+        val merchantName = record.merchantName.trim()
+        val startDate = parseIsoLocalDateOrNull(record.startDateIso)
+        val cadence = normalizeManualRecurringCadence(record.cadence)
+        val hasCoreFields = id.isNotEmpty() && merchantName.isNotEmpty() && record.amountPaise > 0L
+        if (!hasCoreFields || startDate == null || cadence == null) return null
+        val updatedAt = record.updatedAtEpochMillis.coerceAtLeast(0L)
+        val existing = existingById[id]
+        if (existing != null && existing.updatedAtEpochMillis > updatedAt) return null
+        val endDate = parseIsoLocalDateOrNull(record.endDateIso)?.takeIf { !it.isBefore(startDate) }
+        val lastProcessed = parseIsoLocalDateOrNull(record.lastProcessedDueDateIso)
+        return PassbookManualRecurringTemplateEntity(
+            id = id,
+            direction = PassbookLocalMetadataJsonCodec.normalizeManualCashDirection(record.direction).name,
+            merchantName = merchantName,
+            amountPaise = record.amountPaise,
+            categoryKey = record.categoryKey?.trim()?.takeIf(String::isNotEmpty),
+            cadence = cadence,
+            startDateIso = startDate.toString(),
+            endDateIso = endDate?.toString(),
+            remainingCount = record.remainingCount?.takeIf { it >= 0 },
+            postingMode = normalizeManualRecurringPostingMode(record.postingMode),
+            lifecycleState = normalizeManualRecurringLifecycleState(record.lifecycleState),
+            note = record.note.trim(),
+            tagsJson = normalizeManualRecurringTagsJson(record.tagsJson),
+            lastProcessedDueDateIso = lastProcessed?.toString(),
+            createdAtEpochMillis = record.createdAtEpochMillis.coerceAtLeast(0L),
+            updatedAtEpochMillis = updatedAt,
+        )
+    }
+
+    override suspend fun restorePassbookManualRecurringOccurrencesBatch(
+        occurrences: List<PassbookManualRecurringOccurrenceBackupRecord>,
+    ): Int {
+        if (occurrences.isEmpty()) return 0
+        return withRestoreIoContext {
+            val candidateTemplateIds =
+                occurrences.mapNotNull { it.templateId.trim().takeIf(String::isNotEmpty) }.distinct()
+            if (candidateTemplateIds.isEmpty()) return@withRestoreIoContext 0
+            val dao = databaseProvider.get().passbookManualRecurringTemplateDao()
+            val existingTemplateIds = dao.getExistingTemplateIds(candidateTemplateIds).toHashSet()
+            if (existingTemplateIds.isEmpty()) return@withRestoreIoContext 0
+            val matchedOccurrences = occurrences.filter { it.templateId.trim() in existingTemplateIds }
+            if (matchedOccurrences.isEmpty()) return@withRestoreIoContext 0
+            val candidateKeys =
+                matchedOccurrences.mapNotNull { it.occurrenceKey.trim().takeIf(String::isNotEmpty) }.distinct()
+            val existingByKey = dao.getOccurrencesByKeys(candidateKeys).associateByTo(mutableMapOf()) { it.occurrenceKey }
+            val pendingByKey = LinkedHashMap<String, PassbookManualRecurringOccurrenceEntity>()
+            val pendingByComposite = LinkedHashMap<Pair<String, String>, PassbookManualRecurringOccurrenceEntity>()
+            var restored = 0
+            for (record in matchedOccurrences) {
+                val entity =
+                    toSanitizedManualRecurringOccurrenceEntity(
+                        record = record,
+                        existingTemplateIds = existingTemplateIds,
+                        existingByKey = existingByKey,
+                    ) ?: continue
+                val composite = entity.templateId to entity.dueLocalDateIso
+                val priorForComposite = pendingByComposite[composite]
+                if (priorForComposite != null && priorForComposite.processedAtEpochMillis > entity.processedAtEpochMillis) {
+                    continue
+                }
+                if (priorForComposite != null && priorForComposite.occurrenceKey != entity.occurrenceKey) {
+                    pendingByKey.remove(priorForComposite.occurrenceKey)
+                }
+                existingByKey[entity.occurrenceKey] = entity
+                pendingByKey[entity.occurrenceKey] = entity
+                pendingByComposite[composite] = entity
+                restored++
+            }
+            for (chunk in pendingByKey.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertOccurrences(chunk)
+            }
+            restored
+        }
+    }
+
+    private fun toSanitizedManualRecurringOccurrenceEntity(
+        record: PassbookManualRecurringOccurrenceBackupRecord,
+        existingTemplateIds: Set<String>,
+        existingByKey: Map<String, PassbookManualRecurringOccurrenceEntity>,
+    ): PassbookManualRecurringOccurrenceEntity? {
+        val occurrenceKey = record.occurrenceKey.trim()
+        val templateId = record.templateId.trim()
+        val dueDate = parseIsoLocalDateOrNull(record.dueLocalDateIso)
+        val status = normalizeManualRecurringOccurrenceStatus(record.status)
+        if (occurrenceKey.isEmpty() || templateId !in existingTemplateIds) return null
+        if (dueDate == null || status == null) return null
+        val processedAt = record.processedAtEpochMillis.coerceAtLeast(0L)
+        val existing = existingByKey[occurrenceKey]
+        if (existing != null && existing.processedAtEpochMillis > processedAt) return null
+        return PassbookManualRecurringOccurrenceEntity(
+            occurrenceKey = occurrenceKey,
+            templateId = templateId,
+            dueLocalDateIso = dueDate.toString(),
+            status = status,
+            postedExpenseId = record.postedExpenseId?.trim()?.takeIf(String::isNotEmpty),
+            processedAtEpochMillis = processedAt,
+        )
+    }
+
     override suspend fun restorePassbookSavingsGoalsBatch(goals: List<PassbookSavingsGoalBackupRecord>): Int {
         if (goals.isEmpty()) return 0
         return withRestoreIoContext {
@@ -3725,12 +3856,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     },
                 )
             }
+        val billedInrOverridePaise = record.billedInrOverridePaise?.takeIf { it > 0L }
         val hasContent =
             note.isNotEmpty() ||
                 tags.isNotEmpty() ||
                 excludedFromSpend ||
                 personalSharePaise != null ||
-                categorySplits.isNotEmpty()
+                categorySplits.isNotEmpty() ||
+                billedInrOverridePaise != null
         if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txId,
@@ -3740,6 +3873,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             excludedFromSpend = excludedFromSpend,
             personalSharePaise = personalSharePaise,
             categorySplits = categorySplits,
+            billedInrOverridePaise = billedInrOverridePaise,
         )
     }
 
@@ -4622,3 +4756,39 @@ private data class NormalizedRecurrenceState(
         }
     }
 }
+
+private val VALID_MANUAL_RECURRING_CADENCES: Set<String> =
+    setOf("DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL")
+private val VALID_MANUAL_RECURRING_POSTING_MODES: Set<String> =
+    setOf("CONFIRM_ON_DUE", "AUTO_POST")
+private val VALID_MANUAL_RECURRING_LIFECYCLE_STATES: Set<String> =
+    setOf("ACTIVE", "PAUSED", "CANCELLED")
+private val VALID_MANUAL_RECURRING_OCCURRENCE_STATUSES: Set<String> =
+    setOf("POSTED", "SKIPPED")
+
+private fun parseIsoLocalDateOrNull(raw: String?): java.time.LocalDate? {
+    val trimmed = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return runCatching { java.time.LocalDate.parse(trimmed) }.getOrNull()
+}
+
+private fun normalizeManualRecurringCadence(raw: String): String? {
+    val normalized = raw.trim().uppercase(java.util.Locale.ROOT)
+    return normalized.takeIf { it in VALID_MANUAL_RECURRING_CADENCES }
+}
+
+private fun normalizeManualRecurringPostingMode(raw: String): String {
+    val normalized = raw.trim().uppercase(java.util.Locale.ROOT)
+    return if (normalized in VALID_MANUAL_RECURRING_POSTING_MODES) normalized else "CONFIRM_ON_DUE"
+}
+
+private fun normalizeManualRecurringLifecycleState(raw: String): String {
+    val normalized = raw.trim().uppercase(java.util.Locale.ROOT)
+    return if (normalized in VALID_MANUAL_RECURRING_LIFECYCLE_STATES) normalized else "ACTIVE"
+}
+
+private fun normalizeManualRecurringOccurrenceStatus(raw: String): String? {
+    val normalized = raw.trim().uppercase(java.util.Locale.ROOT)
+    return normalized.takeIf { it in VALID_MANUAL_RECURRING_OCCURRENCE_STATUSES }
+}
+
+private fun normalizeManualRecurringTagsJson(raw: String): String = raw.trim().takeIf { it.startsWith("[") && it.endsWith("]") } ?: "[]"

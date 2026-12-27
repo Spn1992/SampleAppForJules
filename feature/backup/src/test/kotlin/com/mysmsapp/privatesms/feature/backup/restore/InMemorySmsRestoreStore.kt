@@ -20,6 +20,8 @@ import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecor
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringTemplateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
@@ -80,6 +82,8 @@ class InMemorySmsRestoreStore(
     private val passbookHiddenAccounts = mutableListOf<PassbookHiddenAccountBackupRecord>()
     private val passbookAccountNicknames = mutableListOf<PassbookAccountNicknameBackupRecord>()
     private val passbookRecurringCommitments = mutableListOf<PassbookRecurringCommitmentBackupRecord>()
+    private val passbookManualRecurringTemplates = mutableListOf<PassbookManualRecurringTemplateBackupRecord>()
+    private val passbookManualRecurringOccurrences = mutableListOf<PassbookManualRecurringOccurrenceBackupRecord>()
     private val passbookSmartReminders = mutableListOf<PassbookSmartReminderBackupRecord>()
     private val savedOfferBookmarks = mutableListOf<SavedOfferBookmarkBackupRecord>()
 
@@ -363,6 +367,18 @@ class InMemorySmsRestoreStore(
     override suspend fun restorePassbookRecurringCommitmentsBatch(commitments: List<PassbookRecurringCommitmentBackupRecord>): Int {
         passbookRecurringCommitments.addAll(commitments)
         return commitments.size
+    }
+
+    override suspend fun restorePassbookManualRecurringTemplatesBatch(templates: List<PassbookManualRecurringTemplateBackupRecord>): Int {
+        passbookManualRecurringTemplates.addAll(templates)
+        return templates.size
+    }
+
+    override suspend fun restorePassbookManualRecurringOccurrencesBatch(
+        occurrences: List<PassbookManualRecurringOccurrenceBackupRecord>,
+    ): Int {
+        passbookManualRecurringOccurrences.addAll(occurrences)
+        return occurrences.size
     }
 
     override suspend fun restorePassbookSmartRemindersBatch(

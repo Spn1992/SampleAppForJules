@@ -3556,7 +3556,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     open fun passbookRecurringCommitmentDao(): PassbookRecurringCommitmentDao = roomPassbookRecurringCommitmentDao()
 
-    abstract fun passbookManualRecurringTemplateDao(): PassbookManualRecurringTemplateDao
+    internal abstract fun roomPassbookManualRecurringTemplateDao(): RoomPassbookManualRecurringTemplateDao
+
+    open fun passbookManualRecurringTemplateDao(): PassbookManualRecurringTemplateDao = roomPassbookManualRecurringTemplateDao()
 
     internal abstract fun roomPassbookSavingsGoalDao(): RoomPassbookSavingsGoalDao
 
