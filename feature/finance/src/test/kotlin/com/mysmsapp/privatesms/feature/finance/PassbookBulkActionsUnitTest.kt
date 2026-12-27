@@ -47,7 +47,6 @@ class PassbookBulkActionsUnitTest {
         runBlocking {
             val delegateDao = database.passbookCategoryOverrideDao()
             val applyChangesCalls = AtomicInteger(0)
-            val deleteByTransactionIdCalls = AtomicInteger(0)
             val trackingDao =
                 object : PassbookCategoryOverrideDao by delegateDao {
                     override suspend fun applyChanges(
@@ -56,11 +55,6 @@ class PassbookBulkActionsUnitTest {
                     ) {
                         applyChangesCalls.incrementAndGet()
                         delegateDao.applyChanges(toUpsert, toDelete)
-                    }
-
-                    override suspend fun deleteByTransactionId(transactionId: String) {
-                        deleteByTransactionIdCalls.incrementAndGet()
-                        delegateDao.deleteByTransactionId(transactionId)
                     }
                 }
             val store =
@@ -85,12 +79,10 @@ class PassbookBulkActionsUnitTest {
                 )
 
             applyChangesCalls.set(0)
-            deleteByTransactionIdCalls.set(0)
             store.setCategoryKeyOverrides(setOf("txn-1", "txn-2", "txn-3"), customTripKey)
             store.awaitPendingWrites()
 
             assertEquals(1, applyChangesCalls.get())
-            assertEquals(0, deleteByTransactionIdCalls.get())
             assertEquals(customTripKey, store.keyOverrides.value["txn-1"])
             assertEquals(customTripKey, store.keyOverrides.value["txn-2"])
             assertEquals(customTripKey, store.keyOverrides.value["txn-3"])
@@ -105,12 +97,10 @@ class PassbookBulkActionsUnitTest {
             assertEquals(PassbookExpenseCategory.TRAVEL, store.overrides.value["txn-2"])
 
             applyChangesCalls.set(0)
-            deleteByTransactionIdCalls.set(0)
             store.applyCategoryKeyOverrides(priorSnapshot)
             store.awaitPendingWrites()
 
             assertEquals(1, applyChangesCalls.get())
-            assertEquals(0, deleteByTransactionIdCalls.get())
             assertEquals(foodKey, store.keyOverrides.value["txn-1"])
             assertNull(store.keyOverrides.value["txn-2"])
             assertNull(store.keyOverrides.value["txn-3"])
@@ -123,7 +113,6 @@ class PassbookBulkActionsUnitTest {
         runBlocking {
             val delegateDao = database.passbookCategoryOverrideDao()
             val applyChangesCalls = AtomicInteger(0)
-            val deleteByTransactionIdCalls = AtomicInteger(0)
             val trackingDao =
                 object : PassbookCategoryOverrideDao by delegateDao {
                     override suspend fun applyChanges(
@@ -132,11 +121,6 @@ class PassbookBulkActionsUnitTest {
                     ) {
                         applyChangesCalls.incrementAndGet()
                         delegateDao.applyChanges(toUpsert, toDelete)
-                    }
-
-                    override suspend fun deleteByTransactionId(transactionId: String) {
-                        deleteByTransactionIdCalls.incrementAndGet()
-                        delegateDao.deleteByTransactionId(transactionId)
                     }
                 }
             val store =
@@ -152,12 +136,10 @@ class PassbookBulkActionsUnitTest {
             store.awaitPendingWrites()
 
             applyChangesCalls.set(0)
-            deleteByTransactionIdCalls.set(0)
             store.setCategoryKeyOverrides(setOf("txn-1", "txn-2", "txn-3"), null)
             store.awaitPendingWrites()
 
             assertEquals(1, applyChangesCalls.get())
-            assertEquals(0, deleteByTransactionIdCalls.get())
             assertTrue(store.keyOverrides.value.isEmpty())
             assertTrue(delegateDao.getAllSnapshot().isEmpty())
         }

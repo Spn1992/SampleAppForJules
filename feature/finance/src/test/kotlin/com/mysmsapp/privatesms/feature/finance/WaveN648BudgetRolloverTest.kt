@@ -187,7 +187,8 @@ class WaveN648BudgetRolloverTest {
                 ),
             )
         val targetYm = YearMonth.of(2026, 4)
-        val lookback = PassbookBudgetCalculator.computeRolloverLookbackYearMonths(targetYm.toString(), configs)
+        val requirement = BudgetRolloverHistoryResolver.resolveWindowRequirement(configs, targetYm)
+        val lookback = BudgetRolloverHistoryResolver.resolveLookbackYearMonths(targetYm, requirement)
         assertEquals(12, lookback.size)
         assertEquals(YearMonth.of(2025, 4), lookback.first())
         assertEquals(YearMonth.of(2026, 3), lookback.last())

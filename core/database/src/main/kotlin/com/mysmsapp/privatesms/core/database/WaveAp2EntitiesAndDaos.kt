@@ -69,9 +69,6 @@ interface PassbookCategoryOverrideDao {
         entities.forEach { upsert(it) }
     }
 
-    @Query("DELETE FROM passbook_category_overrides WHERE transaction_id = :transactionId")
-    suspend fun deleteByTransactionId(transactionId: String)
-
     @Query("DELETE FROM passbook_category_overrides WHERE transaction_id IN (:transactionIds)")
     suspend fun deleteByTransactionIdsChunk(transactionIds: List<String>)
 

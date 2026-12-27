@@ -194,7 +194,7 @@ class WaveAp2DatabaseTest {
                 PassbookCategoryOverrideEntity("txn-2", "UTILITIES", 2_000L),
             )
             assertEquals(2, overrideDao.observeAll().first().size)
-            overrideDao.deleteByTransactionId("txn-1")
+            overrideDao.deleteByTransactionIds(listOf("txn-1"))
             assertEquals(listOf("txn-2"), overrideDao.getAllSnapshot().map { it.transactionId })
             overrideDao.clearAll()
             assertTrue(overrideDao.getAllSnapshot().isEmpty())
