@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -171,7 +172,9 @@ class SearchEmptyStateLiveRegionSemanticsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("private_vault_search_input").performTextInput("zzzz_nomatch")
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("private_vault_no_results_state").fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule.onNodeWithTag("private_vault_no_results_state").assertIsDisplayed()
         composeRule

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -122,7 +123,9 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
 
         // 1. Search matches archived body text
         composeRule.onNodeWithTag("private_vault_search_input").performTextInput("hemoglobin")
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("vault_item_202").fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed()
         composeRule.onNodeWithTag("vault_item_202").assertDoesNotExist()
         composeRule.onNodeWithTag("private_vault_search_clear_btn").performClick()
