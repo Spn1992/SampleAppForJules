@@ -175,6 +175,14 @@ interface PassbookCsvImportDao {
     )
     suspend fun getAllBatchesSnapshot(): List<ImportedStatementBatchEntity>
 
+    suspend fun getBatchesByIds(batchIds: List<String>): List<ImportedStatementBatchEntity> {
+        if (batchIds.isEmpty()) return emptyList()
+        val targets = batchIds.toSet()
+        return getAllBatchesSnapshot().filter { it.batchId in targets }
+    }
+
+    suspend fun getExistingBatchIds(batchIds: List<String>): List<String> = getBatchesByIds(batchIds).map { it.batchId }
+
     @Upsert
     suspend fun upsertBatches(batches: List<ImportedStatementBatchEntity>)
 
@@ -228,6 +236,12 @@ interface PassbookCsvImportDao {
     @Query("SELECT * FROM imported_financial_transactions ORDER BY occurred_at_epoch_millis DESC, id DESC")
     suspend fun getAllTransactionsSnapshot(): List<ImportedFinancialTransactionEntity>
 
+    suspend fun getTransactionsByIds(transactionIds: List<String>): List<ImportedFinancialTransactionEntity> {
+        if (transactionIds.isEmpty()) return emptyList()
+        val targets = transactionIds.toSet()
+        return getAllTransactionsSnapshot().filter { it.id in targets }
+    }
+
     @Query("SELECT * FROM imported_financial_transactions WHERE batch_id = :batchId ORDER BY row_number ASC")
     suspend fun getTransactionsByBatchId(batchId: String): List<ImportedFinancialTransactionEntity>
 
@@ -273,3 +287,51 @@ interface PassbookCsvImportDao {
         private const val INSERT_CHUNK_SIZE: Int = 250
     }
 }
+
+@Dao
+@Suppress("TooManyFunctions")
+internal interface RoomPassbookCsvImportDao : PassbookCsvImportDao {
+    @Query("SELECT * FROM imported_statement_batches WHERE batch_id IN (:batchIds)")
+    suspend fun getBatchesByIdsChunk(batchIds: List<String>): List<ImportedStatementBatchEntity>
+
+    override suspend fun getBatchesByIds(batchIds: List<String>): List<ImportedStatementBatchEntity> {
+        val distinctIds = batchIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= CSV_IMPORT_LOOKUP_CHUNK_SIZE) {
+            return getBatchesByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(CSV_IMPORT_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getBatchesByIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT batch_id FROM imported_statement_batches WHERE batch_id IN (:batchIds)")
+    suspend fun getExistingBatchIdsChunk(batchIds: List<String>): List<String>
+
+    override suspend fun getExistingBatchIds(batchIds: List<String>): List<String> {
+        val distinctIds = batchIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= CSV_IMPORT_LOOKUP_CHUNK_SIZE) {
+            return getExistingBatchIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(CSV_IMPORT_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getExistingBatchIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT * FROM imported_financial_transactions WHERE id IN (:transactionIds)")
+    suspend fun getTransactionsByIdsChunk(transactionIds: List<String>): List<ImportedFinancialTransactionEntity>
+
+    override suspend fun getTransactionsByIds(transactionIds: List<String>): List<ImportedFinancialTransactionEntity> {
+        val distinctIds = transactionIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= CSV_IMPORT_LOOKUP_CHUNK_SIZE) {
+            return getTransactionsByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(CSV_IMPORT_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getTransactionsByIdsChunk(chunk)
+        }
+    }
+}
+
+private const val CSV_IMPORT_LOOKUP_CHUNK_SIZE = 200
