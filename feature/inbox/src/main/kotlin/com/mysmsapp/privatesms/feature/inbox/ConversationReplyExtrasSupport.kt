@@ -133,6 +133,7 @@ internal fun ConversationReplyExtrasSection(
             chipTestTag = { index -> "conversation_quick_reply_chip_$index" },
             onManageTemplates = onManageTemplates,
             manageChipTestTag = "conversation_quick_reply_manage_chip",
+            maxTemplatesHeight = 144.dp,
         )
     }
 }

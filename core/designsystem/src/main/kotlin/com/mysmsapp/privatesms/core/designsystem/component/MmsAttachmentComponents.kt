@@ -8,18 +8,15 @@ import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -83,9 +80,9 @@ data class StagedAttachmentItem(
 )
 
 /**
- * Horizontally scrollable strip of staged MMS attachments rendering `56.dp` image tiles
- * (when [showImageThumbnails] is `true` and the attachment has a non-blank URI) and consistent
- * attachment chips, with optional remove actions when [onRemoveAttachment] is non-null.
+ * Wrapping strip of staged MMS attachments backed by [PrivateSmsChipFlowRow], rendering `56.dp`
+ * image tiles (when [showImageThumbnails] is `true` and the attachment has a non-blank URI) and
+ * consistent attachment chips, with optional remove actions when [onRemoveAttachment] is non-null.
  */
 @Composable
 fun StagedAttachmentStrip(
@@ -99,15 +96,13 @@ fun StagedAttachmentStrip(
 ) {
     val rowModifier =
         modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .padding(top = 4.dp, bottom = 2.dp)
             .let { base -> if (stripTestTag != null) base.testTag(stripTestTag) else base }
 
-    Row(
+    PrivateSmsChipFlowRow(
         modifier = rowModifier,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalSpacing = 10.dp,
+        verticalSpacing = 8.dp,
     ) {
         attachments.forEachIndexed { index, attachment ->
             val itemTagModifier =

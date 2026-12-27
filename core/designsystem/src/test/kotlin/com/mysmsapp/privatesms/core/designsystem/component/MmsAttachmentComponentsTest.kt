@@ -10,13 +10,17 @@ import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -30,7 +34,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -178,7 +182,6 @@ class MmsAttachmentComponentsTest {
         items.forEachIndexed { index, item ->
             val node = composeRule.onNodeWithTag("readonly_item_$index")
             node
-                .performScrollTo()
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(56.dp)
                 .assertTextContains(item.displayName)
@@ -218,6 +221,54 @@ class MmsAttachmentComponentsTest {
             .assertHeightIsAtLeast(56.dp)
             .assertTextContains("scheduled_photo.jpg")
         composeRule.onNodeWithTag("remove_attachment_0").assertDoesNotExist()
+    }
+
+    @Test
+    fun stagedAttachmentStrip_wrapsItemsWithin320dpAt200PercentFontScaleWithoutHorizontalScroll() {
+        val items =
+            listOf(
+                StagedAttachmentItem("content://test/clip.mp4", "birthday_clip.mp4", StagedAttachmentKind.VIDEO),
+                StagedAttachmentItem("content://test/note.m4a", "voice_note.m4a", StagedAttachmentKind.AUDIO),
+                StagedAttachmentItem("content://test/contact.vcf", "Priya_Sharma.vcf", StagedAttachmentKind.VCARD),
+            )
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme(darkTheme = false) {
+                    Box(modifier = Modifier.width(320.dp).testTag("attachment_reflow_container")) {
+                        StagedAttachmentStrip(
+                            attachments = items,
+                            onRemoveAttachment = {},
+                            stripTestTag = "attachment_reflow_strip",
+                            itemTestTag = { index -> "attachment_reflow_item_$index" },
+                            removeButtonTestTag = { index -> "attachment_reflow_remove_$index" },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val container = composeRule.onNodeWithTag("attachment_reflow_container").fetchSemanticsNode().boundsInRoot
+        val itemBounds =
+            items.indices.map { index ->
+                val node = composeRule.onNodeWithTag("attachment_reflow_item_$index").assertIsDisplayed()
+                composeRule
+                    .onNodeWithTag("attachment_reflow_remove_$index")
+                    .assertIsDisplayed()
+                    .assertHeightIsAtLeast(48.dp)
+                node.fetchSemanticsNode().boundsInRoot
+            }
+        itemBounds.forEachIndexed { index, bounds ->
+            assertTrue(
+                "Attachment $index should remain within 320dp container ($bounds vs $container)",
+                bounds.left >= container.left - 1f && bounds.right <= container.right + 1f,
+            )
+        }
+        assertTrue(
+            "Expected multi-row wrapping at 320dp / 2.0f fontScale",
+            itemBounds.maxOf { it.top } >= itemBounds.minOf { it.bottom } - 1f,
+        )
     }
 
     @Test

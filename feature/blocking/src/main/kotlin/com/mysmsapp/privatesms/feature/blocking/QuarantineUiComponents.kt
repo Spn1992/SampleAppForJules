@@ -1,10 +1,8 @@
 package com.mysmsapp.privatesms.feature.blocking
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,7 +27,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -38,9 +34,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 
 @Composable
 internal fun QuarantineSearchAndFilterBar(
@@ -82,15 +79,11 @@ internal fun QuarantineSearchAndFilterBar(
                     .testTag("blocking_quarantine_search_input"),
         )
 
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .selectableGroup()
-                    .testTag("blocking_quarantine_reason_filter_row"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            groupModifier = Modifier.testTag("blocking_quarantine_reason_filter_row"),
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
         ) {
             for (filter in QuarantineReasonFilter.entries) {
                 val labelRes =
@@ -100,7 +93,7 @@ internal fun QuarantineSearchAndFilterBar(
                         QuarantineReasonFilter.UNKNOWN_SENDER -> R.string.blocking_quarantine_filter_unknown_sender
                         QuarantineReasonFilter.BLOCKED_RULE -> R.string.blocking_quarantine_filter_blocked_rule
                     }
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = filter == selectedReasonFilter,
                     onClick = { onSelectReasonFilter(filter) },
                     label = { Text(stringResource(labelRes)) },

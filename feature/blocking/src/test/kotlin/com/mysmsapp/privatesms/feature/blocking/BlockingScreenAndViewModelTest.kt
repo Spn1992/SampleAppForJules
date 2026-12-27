@@ -139,8 +139,8 @@ class BlockingScreenAndViewModelTest {
             }
         }
         composeRule.onNodeWithTag("blocking_carrier_honesty_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("blocking_error_state").assertIsDisplayed()
-        composeRule.onNodeWithTag("blocking_retry_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_error_state").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_retry_button").performScrollTo().assertIsDisplayed()
     }
 
     @Test

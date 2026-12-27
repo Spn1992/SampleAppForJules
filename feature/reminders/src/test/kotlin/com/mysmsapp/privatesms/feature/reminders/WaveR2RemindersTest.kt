@@ -9,9 +9,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
@@ -108,10 +111,11 @@ class WaveR2RemindersTest {
         composeRule.onNodeWithTag("suggested_reminder_card_sug-1").assert(noRoleMatcher)
         composeRule.onNodeWithTag("suggested_view_sms_sug-1").assert(buttonRoleMatcher)
         composeRule.onNodeWithTag("autopay_notice_ap-1").assert(buttonRoleMatcher)
+        composeRule.onNodeWithText("₹649.50").assertIsDisplayed()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("reminder_card_act-1"))
         composeRule.onNodeWithTag("reminder_card_act-1").assert(noRoleMatcher)
         composeRule.onNodeWithTag("reminder_more_act-1").assert(buttonRoleMatcher)
         // Verify paise are formatted with InrCurrencyFormatter (not truncated via paise / 100)
-        composeRule.onNodeWithText("₹649.50").assertIsDisplayed()
         composeRule.onNodeWithText("₹1,840.50").assertIsDisplayed()
     }
 

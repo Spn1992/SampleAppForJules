@@ -14,10 +14,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -187,8 +190,11 @@ class WaveE3RemindersCardActionsAndTriggersTest {
 
         // Whole-card surfaces must NOT be clickable Role.Button containers and tapping whitespace must NOT open SMS
         val noRole = SemanticsMatcher.keyNotDefined(SemanticsProperties.Role)
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("reminder_card_$flightId"))
         composeRule.onNodeWithTag("reminder_card_$flightId").assert(noRole).performClick()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("reminder_card_$billId"))
         composeRule.onNodeWithTag("reminder_card_$billId").assert(noRole).performClick()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("suggested_reminder_card_$suggestedId"))
         composeRule.onNodeWithTag("suggested_reminder_card_$suggestedId").assert(noRole).performClick()
         composeRule.waitForIdle()
         assertTrue("Tapping card surfaces must not trigger onOpenSourceSms", openedSmsIds.isEmpty())
@@ -200,6 +206,7 @@ class WaveE3RemindersCardActionsAndTriggersTest {
         assertEquals(listOf("sms:703"), openedSmsIds)
 
         // Flight card renders only primary Smart Assist inline; secondary actions + Delete are NOT inline
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("reminder_card_$flightId"))
         composeRule.onNodeWithTag("smart_assist_flight_status_$flightId").assertIsDisplayed()
         composeRule.onNodeWithTag("smart_assist_web_checkin_$flightId").assertDoesNotExist()
         composeRule.onNodeWithTag("smart_assist_book_cab_$flightId").assertDoesNotExist()

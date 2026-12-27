@@ -421,6 +421,7 @@ class SemanticControlsTest {
                 }
             }
             MySmsTheme(themePreference = ThemePreference.DARK) {
+                @Suppress("DEPRECATION")
                 PrivateSmsSingleSelectChipGroup(
                     layout = SingleSelectChipLayout.HorizontalScroll,
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -456,6 +457,7 @@ class SemanticControlsTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun privateSmsSingleSelectChipGroup_horizontalScroll_enforcesRadioRoleAndIsolatesAccessories() {
         assertSingleSelectChipGroupSemantics(
             layout = SingleSelectChipLayout.HorizontalScroll,

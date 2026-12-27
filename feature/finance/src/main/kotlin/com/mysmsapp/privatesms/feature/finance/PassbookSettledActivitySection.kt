@@ -3,7 +3,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material.icons.Icons
@@ -71,9 +68,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -491,7 +491,7 @@ private fun SettledActivityRowSelectionSlot(
 
 @Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")
 @Composable
-private fun PassbookActivityFiltersBar(
+internal fun PassbookActivityFiltersBar(
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
     activitySortOrder: PassbookActivitySortOrder,
@@ -534,94 +534,94 @@ private fun PassbookActivityFiltersBar(
                     .testTag("passbook_search_input"),
         )
 
-        Row(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .testTag("passbook_filter_chips_row"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp,
             ) {
                 PassbookDirectionFilter.entries.forEach { dir ->
                     val isSelected = directionFilter == dir
-                    PrivateSmsFilterChip(
+                    RadioChip(
                         selected = isSelected,
                         onClick = { onSelectDirectionFilter(dir) },
                         label = { Text(stringResource(dir.labelResId)) },
-                        role = Role.RadioButton,
                         modifier = Modifier.testTag("passbook_direction_${dir.name}"),
                     )
                 }
             }
-            if (availableCurrencyCodes.size > 1) {
-                availableCurrencyCodes.forEach { code ->
-                    val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
-                    val chipCd = stringResource(R.string.passbook_currency_filter_chip_cd, code)
+            PrivateSmsChipFlowRow(
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp,
+            ) {
+                if (availableCurrencyCodes.size > 1) {
+                    availableCurrencyCodes.forEach { code ->
+                        val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
+                        val chipCd = stringResource(R.string.passbook_currency_filter_chip_cd, code)
+                        PrivateSmsFilterChip(
+                            selected = isSelected,
+                            onClick = { onToggleCurrencyFilter(code) },
+                            label = { Text(code) },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        contentDescription = chipCd
+                                    }.testTag("passbook_currency_filter_$code"),
+                        )
+                    }
+                }
+                if (onOpenAmountFilterClick != null) {
+                    val hasAmountFilter = minAmountPaise != null || maxAmountPaise != null
+                    val labels = passbookAmountFilterChipLabels(minAmountPaise, maxAmountPaise, hideBalances)
+                    val amountChipCd = stringResource(R.string.passbook_amount_filter_chip_cd)
                     PrivateSmsFilterChip(
-                        selected = isSelected,
-                        onClick = { onToggleCurrencyFilter(code) },
-                        label = { Text(code) },
+                        selected = hasAmountFilter,
+                        onClick = onOpenAmountFilterClick,
+                        label = { Text(labels.visualLabel) },
                         modifier =
                             Modifier
-                                .heightIn(min = 48.dp)
                                 .semantics {
-                                    contentDescription = chipCd
-                                }.testTag("passbook_currency_filter_$code"),
+                                    contentDescription = "$amountChipCd: ${labels.spokenLabel}"
+                                }.testTag("passbook_amount_filter_chip"),
+                    )
+                }
+                PassbookExpenseCategory.entries.forEach { category ->
+                    val categoryKey = PassbookCategoryKey.of(category)
+                    val isSelected = selectedCategoryKey == categoryKey
+                    PrivateSmsFilterChip(
+                        selected = isSelected,
+                        onClick = { onToggleCategoryKeyFilter(categoryKey) },
+                        label = { Text(stringResource(category.labelResId)) },
+                        modifier = Modifier.testTag("passbook_category_${category.name}"),
+                    )
+                }
+                customCategories.forEach { custom ->
+                    val isSelected = selectedCategoryKey == custom.key
+                    PrivateSmsFilterChip(
+                        selected = isSelected,
+                        onClick = { onToggleCategoryKeyFilter(custom.key) },
+                        label = { Text(custom.label) },
+                        modifier = Modifier.testTag("passbook_category_${custom.key.rawKey}"),
                     )
                 }
             }
-            if (onOpenAmountFilterClick != null) {
-                val hasAmountFilter = minAmountPaise != null || maxAmountPaise != null
-                val labels = passbookAmountFilterChipLabels(minAmountPaise, maxAmountPaise, hideBalances)
-                val amountChipCd = stringResource(R.string.passbook_amount_filter_chip_cd)
-                PrivateSmsFilterChip(
-                    selected = hasAmountFilter,
-                    onClick = onOpenAmountFilterClick,
-                    label = { Text(labels.visualLabel) },
-                    modifier =
-                        Modifier
-                            .semantics {
-                                contentDescription = "$amountChipCd: ${labels.spokenLabel}"
-                            }.testTag("passbook_amount_filter_chip"),
-                )
-            }
-            PassbookExpenseCategory.entries.forEach { category ->
-                val categoryKey = PassbookCategoryKey.of(category)
-                val isSelected = selectedCategoryKey == categoryKey
-                PrivateSmsFilterChip(
-                    selected = isSelected,
-                    onClick = { onToggleCategoryKeyFilter(categoryKey) },
-                    label = { Text(stringResource(category.labelResId)) },
-                    modifier = Modifier.testTag("passbook_category_${category.name}"),
-                )
-            }
-            customCategories.forEach { custom ->
-                val isSelected = selectedCategoryKey == custom.key
-                PrivateSmsFilterChip(
-                    selected = isSelected,
-                    onClick = { onToggleCategoryKeyFilter(custom.key) },
-                    label = { Text(custom.label) },
-                    modifier = Modifier.testTag("passbook_category_${custom.key.rawKey}"),
-                )
-            }
         }
         if (availableTags.isNotEmpty()) {
-            Row(
+            PrivateSmsChipFlowRow(
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp)
                         .testTag("passbook_tag_filter_row"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp,
             ) {
                 availableTags.forEach { tag ->
                     val isSelected = selectedTag.equals(tag, ignoreCase = true)

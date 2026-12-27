@@ -1585,7 +1585,7 @@ private fun ReminderCategoryFilterRow(
     onSelectFilter: (ReminderFilterCategory) -> Unit,
 ) {
     PrivateSmsSingleSelectChipGroup(
-        layout = SingleSelectChipLayout.HorizontalScroll,
+        layout = SingleSelectChipLayout.FlowWrap,
         modifier = Modifier.testTag(RemindersTestTags.FILTER_CHIPS_ROW),
     ) {
         ReminderFilterCategory.entries.forEach { category ->
