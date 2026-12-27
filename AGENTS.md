@@ -128,5 +128,6 @@ All changes in this repository must follow these rules:
   ./gradlew installGitHooks
   ./.githooks/pre-commit
   ```
+  - Fails closed before invoking `./gradlew` when any Gradle-checked file (Kotlin, Java, Gradle, Detekt, `.editorconfig`, version catalog, verification metadata, or `gradle.properties`) has unstaged working-tree edits or untracked files; stage them with `git add` or stash them with `git stash` before committing.
   - On Linux, install `gitleaks` with pinned SHA-256 verification via `./scripts/ci/install_security_scanners.sh /usr/local/bin` (or pass another writable directory on `PATH`).
 - Never commit secrets, keystores, real SMS samples, or mockup reference files from `/tmp/stitch/design`.

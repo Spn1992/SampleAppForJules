@@ -64,6 +64,12 @@ sealed interface BlockingTextResource {
         val alreadyBlockedCount: Int,
         val skippedInvalidCount: Int,
     ) : BlockingTextResource
+
+    data class SystemSyncSummary(
+        val importedCount: Int,
+        val pushedCount: Int,
+        val pushFailedCount: Int,
+    ) : BlockingTextResource
 }
 
 data class PendingSenderBlockUndo(
@@ -442,7 +448,7 @@ class BlockingViewModel(
                     .observeLastSystemSyncIssue()
                     .collect { issue ->
                         if (issue != null) {
-                            publishSystemBlocklistUnavailableBanner(issue)
+                            publishSystemBlocklistUnavailableBanner(issue.reason)
                         }
                     }
             }
@@ -538,45 +544,138 @@ class BlockingViewModel(
             }
 
             is SystemBlocklistReconcileResult.Success -> {
-                _uiState.update {
-                    it.copy(
-                        isSystemBlocklistAvailable = true,
-                        systemBlocklistUnavailableReason = null,
-                    )
-                }
+                applySystemBlocklistReconcileSuccess(result = result, explicit = explicit)
+            }
+        }
+    }
+
+    private fun applySystemBlocklistReconcileSuccess(
+        result: SystemBlocklistReconcileResult.Success,
+        explicit: Boolean,
+    ) {
+        if (result.importedCount > 0) {
+            invalidateDraftPreviewSnapshot()
+        }
+        if (result.pushFailedCount > 0) {
+            val failureReason = result.pushFailureReason ?: SystemBlocklistUnavailableReason.PROVIDER_ERROR
+            _uiState.update {
+                it.copy(
+                    isSystemBlocklistAvailable = false,
+                    systemBlocklistUnavailableReason = failureReason,
+                    statusBannerMessage = formatSystemSyncSummaryFallback(result),
+                    statusBannerRes = buildSystemSyncSummaryResource(result),
+                    statusBannerTransfer = null,
+                    statusBannerIsError = true,
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isSystemBlocklistAvailable = true,
+                systemBlocklistUnavailableReason = null,
+            )
+        }
+        if (result.importedCount > 0 || result.pushedCount > 0) {
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = formatSystemSyncSummaryFallback(result),
+                    statusBannerRes = buildSystemSyncSummaryResource(result),
+                    statusBannerTransfer = null,
+                    statusBannerIsError = false,
+                )
+            }
+        } else if (explicit) {
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = "Android system blocklist is already up to date.",
+                    statusBannerRes =
+                        BlockingTextResource.Plain(R.string.blocking_status_system_sync_up_to_date),
+                    statusBannerTransfer = null,
+                    statusBannerIsError = false,
+                )
+            }
+        }
+    }
+
+    private fun buildSystemSyncSummaryResource(result: SystemBlocklistReconcileResult.Success): BlockingTextResource =
+        when {
+            result.pushFailedCount == 0 && result.importedCount > 0 && result.pushedCount == 0 ->
+                BlockingTextResource.Plural(
+                    R.plurals.blocking_status_system_sync_imported,
+                    result.importedCount,
+                )
+
+            result.pushFailedCount == 0 && result.importedCount == 0 && result.pushedCount > 0 ->
+                BlockingTextResource.Plural(
+                    R.plurals.blocking_status_system_sync_pushed,
+                    result.pushedCount,
+                )
+
+            result.pushFailedCount > 0 && result.importedCount == 0 && result.pushedCount == 0 ->
+                BlockingTextResource.Plural(
+                    R.plurals.blocking_status_system_sync_push_failed,
+                    result.pushFailedCount,
+                )
+
+            else ->
+                BlockingTextResource.SystemSyncSummary(
+                    importedCount = result.importedCount,
+                    pushedCount = result.pushedCount,
+                    pushFailedCount = result.pushFailedCount,
+                )
+        }
+
+    private fun formatSystemSyncSummaryFallback(result: SystemBlocklistReconcileResult.Success): String =
+        when {
+            result.pushFailedCount == 0 && result.importedCount > 0 && result.pushedCount == 0 ->
+                formatSimpleCount(
+                    count = result.importedCount,
+                    singular = "Synced 1 blocked number from Android.",
+                    plural = "Synced ${result.importedCount} blocked numbers from Android.",
+                )
+
+            result.pushFailedCount == 0 && result.importedCount == 0 && result.pushedCount > 0 ->
+                formatSimpleCount(
+                    count = result.pushedCount,
+                    singular = "Pushed 1 blocked number to Android.",
+                    plural = "Pushed ${result.pushedCount} blocked numbers to Android.",
+                )
+
+            result.pushFailedCount > 0 && result.importedCount == 0 && result.pushedCount == 0 ->
+                formatSimpleCount(
+                    count = result.pushFailedCount,
+                    singular = "Could not sync 1 blocked number to Android. Your local rules remain active.",
+                    plural = "Could not sync ${result.pushFailedCount} blocked numbers to Android. Your local rules remain active.",
+                )
+
+            else -> formatMixedSystemSyncSummaryFallback(result)
+        }
+
+    private fun formatSimpleCount(
+        count: Int,
+        singular: String,
+        plural: String,
+    ): String = if (count == 1) singular else plural
+
+    private fun formatMixedSystemSyncSummaryFallback(result: SystemBlocklistReconcileResult.Success): String {
+        val parts =
+            buildList {
                 if (result.importedCount > 0) {
-                    invalidateDraftPreviewSnapshot()
-                    val count = result.importedCount
-                    val fallback =
-                        if (count == 1) {
-                            "Synced 1 blocked number from Android."
-                        } else {
-                            "Synced $count blocked numbers from Android."
-                        }
-                    _uiState.update {
-                        it.copy(
-                            statusBannerMessage = fallback,
-                            statusBannerRes =
-                                BlockingTextResource.Plural(
-                                    R.plurals.blocking_status_system_sync_imported,
-                                    count,
-                                ),
-                            statusBannerTransfer = null,
-                            statusBannerIsError = false,
-                        )
-                    }
-                } else if (explicit) {
-                    _uiState.update {
-                        it.copy(
-                            statusBannerMessage = "Android system blocklist is already up to date.",
-                            statusBannerRes =
-                                BlockingTextResource.Plain(R.string.blocking_status_system_sync_up_to_date),
-                            statusBannerTransfer = null,
-                            statusBannerIsError = false,
-                        )
-                    }
+                    add("${result.importedCount} pulled from Android")
+                }
+                if (result.pushedCount > 0) {
+                    add("${result.pushedCount} pushed to Android")
+                }
+                if (result.pushFailedCount > 0) {
+                    add("${result.pushFailedCount} failed to sync")
                 }
             }
+        val summary = parts.joinToString(", ")
+        return if (result.pushFailedCount > 0) {
+            "Android blocklist partially synced ($summary). Your local rules remain active."
+        } else {
+            "Android blocklist synced: $summary."
         }
     }
 
@@ -3108,6 +3207,7 @@ class BlockingViewModel(
             )
         }
         viewModelScope.launch {
+            val issueVersionBefore = repository.observeLastSystemSyncIssue().value?.version ?: 0L
             runCatching {
                 withContext(ioDispatcher) {
                     repository.applyBlocklistImport(
@@ -3116,24 +3216,7 @@ class BlockingViewModel(
                     )
                 }
             }.onSuccess { result ->
-                invalidateDraftPreviewSnapshot()
-                _uiState.update {
-                    it.copy(
-                        isBlocklistTransferInProgress = false,
-                        activeOverlay = BlockingOverlayState.None,
-                        statusBannerMessage = formatImportSuccessFallback(result),
-                        statusBannerRes = null,
-                        statusBannerTransfer =
-                            BlocklistTransferBanner.ImportSuccess(
-                                mode = result.mode,
-                                appliedRulesCount = result.appliedRulesCount,
-                                appliedTrustedSendersCount = result.appliedTrustedSendersCount,
-                                duplicateCount = result.duplicateCount,
-                                skippedInvalidCount = result.skippedInvalidCount,
-                            ),
-                        statusBannerIsError = false,
-                    )
-                }
+                applyBlocklistImportSuccess(result = result, issueVersionBefore = issueVersionBefore)
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 _uiState.update {
@@ -3147,6 +3230,41 @@ class BlockingViewModel(
                     )
                 }
             }
+        }
+    }
+
+    private fun applyBlocklistImportSuccess(
+        result: BlocklistImportApplyResult,
+        issueVersionBefore: Long,
+    ) {
+        invalidateDraftPreviewSnapshot()
+        val latestIssue = repository.observeLastSystemSyncIssue().value
+        if (latestIssue != null && latestIssue.version > issueVersionBefore) {
+            _uiState.update {
+                it.copy(
+                    isBlocklistTransferInProgress = false,
+                    activeOverlay = BlockingOverlayState.None,
+                )
+            }
+            publishSystemBlocklistUnavailableBanner(latestIssue.reason)
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isBlocklistTransferInProgress = false,
+                activeOverlay = BlockingOverlayState.None,
+                statusBannerMessage = formatImportSuccessFallback(result),
+                statusBannerRes = null,
+                statusBannerTransfer =
+                    BlocklistTransferBanner.ImportSuccess(
+                        mode = result.mode,
+                        appliedRulesCount = result.appliedRulesCount,
+                        appliedTrustedSendersCount = result.appliedTrustedSendersCount,
+                        duplicateCount = result.duplicateCount,
+                        skippedInvalidCount = result.skippedInvalidCount,
+                    ),
+                statusBannerIsError = false,
+            )
         }
     }
 

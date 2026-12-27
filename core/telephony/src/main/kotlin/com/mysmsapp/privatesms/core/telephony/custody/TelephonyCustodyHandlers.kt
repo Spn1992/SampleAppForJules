@@ -1313,21 +1313,30 @@ class OutboundSmsCustodyHandler(
         if (subIdResolution !is OutboundSimResolution.Active) {
             val failureDetails = SmsSendFailureMapper.inactiveSimFailure()
             val failedMetaId =
-                persistVaultOutboundSmsRow(
-                    vaultDao = vaultDao,
-                    threadId = threadId,
-                    recipient = cleanedRecipient,
-                    normalizedAddress = normalizedAddress,
-                    displayTitle = resolvedTitle,
-                    preview = preview,
-                    body = effectiveBody,
-                    subId = subId,
-                    simSlot = null,
-                    smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
-                    deliveryStatus = Telephony.Sms.STATUS_NONE,
-                    errorCode = failureDetails.resultCode,
-                    timestampEpochMs = timestampEpochMs,
-                )
+                runCatchingNonCancellation {
+                    persistVaultOutboundSmsRow(
+                        vaultDao = vaultDao,
+                        threadId = threadId,
+                        recipient = cleanedRecipient,
+                        normalizedAddress = normalizedAddress,
+                        displayTitle = resolvedTitle,
+                        preview = preview,
+                        body = effectiveBody,
+                        subId = subId,
+                        simSlot = null,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+                        deliveryStatus = Telephony.Sms.STATUS_NONE,
+                        errorCode = failureDetails.resultCode,
+                        timestampEpochMs = timestampEpochMs,
+                    )
+                }.getOrElse { error ->
+                    logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = error)
+                    return OutboundSmsResult.Failed(
+                        failedUris = emptyList(),
+                        reason = INACTIVE_SIM_FAILURE_REASON,
+                        failureDetails = failureDetails,
+                    )
+                }
             val failedUri = VaultSmsUriContract.buildUri(failedMetaId)
             trackerStore.saveSendFailure(failedUri.toString(), failureDetails)
             logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED)
@@ -1344,21 +1353,31 @@ class OutboundSmsCustodyHandler(
         val deliveryStatus =
             if (requestDeliveryReport) Telephony.Sms.STATUS_PENDING else Telephony.Sms.STATUS_NONE
         val messageMetaId =
-            persistVaultOutboundSmsRow(
-                vaultDao = vaultDao,
-                threadId = threadId,
-                recipient = cleanedRecipient,
-                normalizedAddress = normalizedAddress,
-                displayTitle = resolvedTitle,
-                preview = preview,
-                body = effectiveBody,
-                subId = effectiveSubId,
-                simSlot = resolvedSimSlot,
-                smsType = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
-                deliveryStatus = deliveryStatus,
-                errorCode = 0,
-                timestampEpochMs = timestampEpochMs,
-            )
+            runCatchingNonCancellation {
+                persistVaultOutboundSmsRow(
+                    vaultDao = vaultDao,
+                    threadId = threadId,
+                    recipient = cleanedRecipient,
+                    normalizedAddress = normalizedAddress,
+                    displayTitle = resolvedTitle,
+                    preview = preview,
+                    body = effectiveBody,
+                    subId = effectiveSubId,
+                    simSlot = resolvedSimSlot,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+                    deliveryStatus = deliveryStatus,
+                    errorCode = 0,
+                    timestampEpochMs = timestampEpochMs,
+                )
+            }.getOrElse { error ->
+                val failureDetails = SmsSendFailureMapper.fromDispatchException(error)
+                logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = error)
+                return OutboundSmsResult.Failed(
+                    failedUris = emptyList(),
+                    reason = "Vault message storage failed",
+                    failureDetails = failureDetails,
+                )
+            }
         val vaultUri = VaultSmsUriContract.buildUri(messageMetaId)
         clearTrackers(vaultUri.toString())
 
@@ -1379,19 +1398,15 @@ class OutboundSmsCustodyHandler(
             OutboundSmsResult.Sent(listOf(vaultUri), resolvedSubId = effectiveSubId)
         } else {
             val failureDetails = SmsSendFailureMapper.fromDispatchException(dispatchAttempt.exceptionOrNull())
-            vaultDao.updateVaultOutboundSmsSendState(
+            markVaultOutboundFailed(
+                vaultDao = vaultDao,
                 messageMetaId = messageMetaId,
-                smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
-                errorCode = failureDetails.resultCode,
+                vaultUri = vaultUri,
+                threadId = threadId,
+                failureDetails = failureDetails,
                 updatedAtMillis = System.currentTimeMillis(),
-            )
-            trackerStore.saveSendFailure(vaultUri.toString(), failureDetails)
-            logger.error(
-                "OutboundSmsCustody",
-                LogEvent.OUTBOUND_SMS_FAILED,
                 throwable = dispatchAttempt.exceptionOrNull(),
             )
-            notifyDiscreetVaultFailureSuspend(threadId = threadId.takeIf { it > 0L })
             OutboundSmsResult.Failed(
                 failedUris = listOf(vaultUri),
                 reason = "Vault message failed to send",
@@ -1418,8 +1433,18 @@ class OutboundSmsCustodyHandler(
         val vaultDao =
             resolveVaultTrashDao()
                 ?: return OutboundSmsResult.Failed(listOf(vaultUri), "Encrypted vault storage unavailable")
-        val meta = vaultDao.getMessageMetaById(messageMetaId)
-        val envelope = vaultDao.getArchivedSms(messageMetaId)
+        val (meta, envelope) =
+            runCatchingNonCancellation {
+                vaultDao.getMessageMetaById(messageMetaId) to vaultDao.getArchivedSms(messageMetaId)
+            }.getOrElse { error ->
+                val failureDetails = SmsSendFailureMapper.fromDispatchException(error)
+                logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = error)
+                return OutboundSmsResult.Failed(
+                    failedUris = listOf(vaultUri),
+                    reason = "Vault message storage failed",
+                    failureDetails = failureDetails,
+                )
+            }
         if (meta == null || meta.storageState != MessageStorageState.VAULT_OWNED || envelope == null) {
             return OutboundSmsResult.Failed(listOf(vaultUri), "Failed vault message not found")
         }
@@ -1454,15 +1479,25 @@ class OutboundSmsCustodyHandler(
         val deliveryStatus =
             if (requestDeliveryReport) Telephony.Sms.STATUS_PENDING else Telephony.Sms.STATUS_NONE
 
+        runCatchingNonCancellation {
+            vaultDao.resetVaultOutboundSmsForRetry(
+                messageMetaId = messageMetaId,
+                smsType = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+                subId = effectiveSubId,
+                simSlot = resolvedSimSlot,
+                timestampMillis = timestampEpochMs,
+                deliveryStatus = deliveryStatus,
+            )
+        }.onFailure { error ->
+            val failureDetails = SmsSendFailureMapper.fromDispatchException(error)
+            logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = error)
+            return OutboundSmsResult.Failed(
+                failedUris = listOf(vaultUri),
+                reason = "Vault message storage failed",
+                failureDetails = failureDetails,
+            )
+        }
         clearTrackers(vaultUri.toString())
-        vaultDao.resetVaultOutboundSmsForRetry(
-            messageMetaId = messageMetaId,
-            smsType = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
-            subId = effectiveSubId,
-            simSlot = resolvedSimSlot,
-            timestampMillis = timestampEpochMs,
-            deliveryStatus = deliveryStatus,
-        )
 
         val attempt =
             runCatchingNonCancellation {
@@ -1516,12 +1551,16 @@ class OutboundSmsCustodyHandler(
         updatedAtMillis: Long,
         throwable: Throwable? = null,
     ) {
-        vaultDao.updateVaultOutboundSmsSendState(
-            messageMetaId = messageMetaId,
-            smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
-            errorCode = failureDetails.resultCode,
-            updatedAtMillis = updatedAtMillis,
-        )
+        runCatchingNonCancellation {
+            vaultDao.updateVaultOutboundSmsSendState(
+                messageMetaId = messageMetaId,
+                smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+                errorCode = failureDetails.resultCode,
+                updatedAtMillis = updatedAtMillis,
+            )
+        }.onFailure { storageError ->
+            logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = storageError)
+        }
         trackerStore.saveSendFailure(vaultUri.toString(), failureDetails)
         logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = throwable)
         notifyDiscreetVaultFailureSuspend(threadId = threadId.takeIf { it > 0L })

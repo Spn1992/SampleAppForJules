@@ -90,6 +90,9 @@ import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureMapper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -378,12 +381,14 @@ fun PrivateVaultManagementScreen(
     activeSims: List<ActiveSimSlot> = emptyList(),
     defaultSmsSubId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     onObserveThreadSmsEnvelopes: ((PrivateVaultThreadSummary) -> Flow<List<ArchivedSmsEnvelopeEntity>>)? = null,
+    onLoadSendFailureDetails: (suspend (Long) -> SmsSendFailureDetails?)? = null,
     onSendVaultReply: (suspend (PrivateVaultThreadSummary, String, Int) -> OutboundSmsResult)? = null,
     onRetryVaultReply: (suspend (Long, Int?) -> OutboundSmsResult)? = null,
     onShowTransientMessage: ((String) -> Unit)? = null,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
+    val context = LocalContext.current
     val extended = LocalPrivateSmsExtendedColors.current
     val scope = rememberCoroutineScope()
     val replySendFailedMsg = stringResource(R.string.private_vault_reply_send_failed)
@@ -403,9 +408,27 @@ fun PrivateVaultManagementScreen(
     // In-memory only (never rememberSaveable) so drafts and open thread never persist across lock/process death.
     var activeThreadKey by remember { mutableStateOf<String?>(null) }
     var composerDraft by remember { mutableStateOf("") }
-    var selectedSimSubId by remember(defaultSmsSubId) { mutableIntStateOf(defaultSmsSubId) }
+    var selectedSimSubId by remember { mutableIntStateOf(defaultSmsSubId) }
     var isSendingReply by remember { mutableStateOf(false) }
     var retryingMessageIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var failureRefreshNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(activeSims, defaultSmsSubId) {
+        val isCurrentActive =
+            selectedSimSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+                activeSims.any { it.subscriptionId == selectedSimSubId }
+        if (!isCurrentActive) {
+            selectedSimSubId =
+                when {
+                    defaultSmsSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+                        activeSims.any { it.subscriptionId == defaultSmsSubId } -> defaultSmsSubId
+                    activeSims.isNotEmpty() ->
+                        activeSims.firstOrNull { it.isDefaultSms }?.subscriptionId
+                            ?: activeSims.first().subscriptionId
+                    else -> defaultSmsSubId
+                }
+        }
+    }
     var readerTargetItem by remember { mutableStateOf<MessageMetaRecord?>(null) }
     var readerContent by remember { mutableStateOf<VaultArchivedMessageContent?>(null) }
     var isReaderLoading by remember { mutableStateOf(false) }
@@ -610,8 +633,34 @@ fun PrivateVaultManagementScreen(
                     value = resolved
                 }
             }
+        val loadedFailureDetailsById by
+            produceState<Map<Long, SmsSendFailureDetails>>(
+                initialValue = emptyMap(),
+                activeThread.messages,
+                smsEnvelopes,
+                onLoadSendFailureDetails,
+                isRealUnlocked,
+                failureRefreshNonce,
+            ) {
+                val loader = onLoadSendFailureDetails
+                if (!isRealUnlocked || loader == null) {
+                    value = emptyMap()
+                } else {
+                    val resolved = LinkedHashMap<Long, SmsSendFailureDetails>()
+                    for (msg in activeThread.messages) {
+                        val envelope = envelopesByMetaId[msg.messageMetaId]
+                        if (envelope?.toVaultSendStatus() == VaultMessageSendStatus.FAILED) {
+                            val details = runVaultGuarded { loader(msg.messageMetaId) }.getOrNull()
+                            if (details != null) {
+                                resolved[msg.messageMetaId] = details
+                            }
+                        }
+                    }
+                    value = resolved
+                }
+            }
         val conversationItems =
-            remember(activeThread.messages, envelopesByMetaId, loadedContentById) {
+            remember(activeThread.messages, envelopesByMetaId, loadedContentById, loadedFailureDetailsById) {
                 activeThread.messages.map { meta ->
                     val envelope = envelopesByMetaId[meta.messageMetaId]
                     val hydrated = loadedContentById[meta.messageMetaId]
@@ -627,6 +676,13 @@ fun PrivateVaultManagementScreen(
                             envelope != null -> envelope.smsType != android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX
                             else -> meta.isOutbound == true
                         }
+                    val failureDetails =
+                        if (sendStatus == VaultMessageSendStatus.FAILED) {
+                            loadedFailureDetailsById[meta.messageMetaId]
+                                ?: envelope?.errorCode?.let { SmsSendFailureMapper.fromPersistedErrorCode(it) }
+                        } else {
+                            null
+                        }
                     PrivateVaultConversationItem(
                         meta = meta,
                         bodyText = envelope?.body ?: hydrated?.bodyText ?: meta.previewSummary,
@@ -637,6 +693,7 @@ fun PrivateVaultManagementScreen(
                         timestampMillis = envelope?.dateMillis ?: hydrated?.timestampMillis ?: meta.timestampMillis,
                         subscriptionId = envelope?.subId?.takeIf { it >= 0 } ?: meta.subscriptionId,
                         simSlot = meta.simSlot,
+                        failureDetails = failureDetails,
                     )
                 }
             }
@@ -675,9 +732,31 @@ fun PrivateVaultManagementScreen(
                                         if (result.failedUris.isNotEmpty()) {
                                             composerDraft = ""
                                         }
-                                        onShowTransientMessage?.invoke(replySendFailedMsg)
+                                        failureRefreshNonce += 1
+                                        val failureMessage =
+                                            resolveVaultSmsFailureMessage(
+                                                context = context,
+                                                details = result.failureDetails,
+                                                fallbackReason = result.reason,
+                                                defaultMessage = replySendFailedMsg,
+                                            )
+                                        onShowTransientMessage?.invoke(failureMessage)
                                     }
                                 }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (
+                                @Suppress("TooGenericExceptionCaught") error: Throwable,
+                            ) {
+                                failureRefreshNonce += 1
+                                val failureMessage =
+                                    resolveVaultSmsFailureMessage(
+                                        context = context,
+                                        details = SmsSendFailureMapper.fromDispatchException(error),
+                                        fallbackReason = null,
+                                        defaultMessage = replySendFailedMsg,
+                                    )
+                                onShowTransientMessage?.invoke(failureMessage)
                             } finally {
                                 isSendingReply = false
                             }
@@ -698,8 +777,30 @@ fun PrivateVaultManagementScreen(
                             try {
                                 val result = retrier(messageMetaId, chosenSubId)
                                 if (result is OutboundSmsResult.Failed) {
-                                    onShowTransientMessage?.invoke(replySendFailedMsg)
+                                    failureRefreshNonce += 1
+                                    val failureMessage =
+                                        resolveVaultSmsFailureMessage(
+                                            context = context,
+                                            details = result.failureDetails,
+                                            fallbackReason = result.reason,
+                                            defaultMessage = replySendFailedMsg,
+                                        )
+                                    onShowTransientMessage?.invoke(failureMessage)
                                 }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (
+                                @Suppress("TooGenericExceptionCaught") error: Throwable,
+                            ) {
+                                failureRefreshNonce += 1
+                                val failureMessage =
+                                    resolveVaultSmsFailureMessage(
+                                        context = context,
+                                        details = SmsSendFailureMapper.fromDispatchException(error),
+                                        fallbackReason = null,
+                                        defaultMessage = replySendFailedMsg,
+                                    )
+                                onShowTransientMessage?.invoke(failureMessage)
                             } finally {
                                 retryingMessageIds = retryingMessageIds - messageMetaId
                             }

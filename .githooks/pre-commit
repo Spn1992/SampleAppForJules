@@ -233,7 +233,21 @@ if printf '%s\n' "$STAGED_ALL" | grep -Eq '^(\.github/rulesets/.*\.json|\.github
   verify_staged_branch_protection
 fi
 
-if printf '%s\n' "$STAGED_ALL" | grep -Eq '(\.kt|\.java|\.gradle|\.gradle\.kts)$|^config/detekt/|^\.editorconfig$|^gradle/libs\.versions\.toml$|^gradle/verification-metadata\.xml$|^gradle\.properties$'; then
+GRADLE_GUARDRAIL_PATTERN='(\.kt|\.java|\.gradle|\.gradle\.kts)$|^config/detekt/|^\.editorconfig$|^gradle/libs\.versions\.toml$|^gradle/verification-metadata\.xml$|^gradle\.properties$'
+
+if printf '%s\n' "$STAGED_ALL" | grep -Eq "$GRADLE_GUARDRAIL_PATTERN"; then
+  UNSTAGED_GRADLE_FILES="$(
+    {
+      git diff --name-only
+      git ls-files --others --exclude-standard
+    } | grep -E "$GRADLE_GUARDRAIL_PATTERN" || true
+  )"
+  if [ -n "$UNSTAGED_GRADLE_FILES" ]; then
+    echo "[pre-commit] ERROR: Unstaged working-tree edits or untracked files match Gradle static guardrails:" >&2
+    printf '%s\n' "$UNSTAGED_GRADLE_FILES" | sed 's/^/  /' >&2
+    echo "[pre-commit] Gradle guardrails run against the working tree. Stage these files with 'git add' or stash them with 'git stash' before committing." >&2
+    exit 1
+  fi
   echo "[pre-commit] Kotlin/Java/Gradle/lint/dependency config changes detected; running fast Gradle static guardrails..."
   if ! ./gradlew --no-daemon --dependency-verification=strict verifyLoggingGuardrails verifyArchitectureBoundaries detekt verifyDetektBaseline spotlessCheck; then
     echo "[pre-commit] ERROR: Gradle static guardrails failed. If Spotless formatting failed, run './gradlew spotlessApply' and re-stage your changes." >&2

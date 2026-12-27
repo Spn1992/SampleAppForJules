@@ -11,7 +11,7 @@ import java.io.File
  * 1. Disallows any `SingleSelectChipLayout.HorizontalScroll` usages across main sources.
  * 2. Disallows `.horizontalScroll(` inside audited modules (`core/designsystem`, `feature/blocking`,
  *    `feature/finance`, `feature/settings`, `feature/reminders`, `feature/compose`,
- *    `feature/offers`) outside explicitly allowlisted legacy files.
+ *    `feature/offers`, `feature/scheduler`) outside explicitly allowlisted legacy files.
  */
 class NestedHorizontalChipScrollGuardTest {
     @Test
@@ -46,6 +46,7 @@ class NestedHorizontalChipScrollGuardTest {
                 File(root, "feature/reminders/src/main"),
                 File(root, "feature/compose/src/main"),
                 File(root, "feature/offers/src/main"),
+                File(root, "feature/scheduler/src/main"),
             )
         val allowlist =
             setOf(

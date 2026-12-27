@@ -230,6 +230,14 @@ class AwayModeAutoReplyEvaluator private constructor(
         }
         if (activation is AwayModeActivation.Scheduled) {
             runCatchingNonCancellation { statusNotifier.showOrUpdate(settings, nowMillis) }
+            if (activation.windowEndsAtEpochMillis > nowMillis) {
+                runCatchingNonCancellation {
+                    expirationScheduler.scheduleExpiration(
+                        expiresAtEpochMillis = activation.windowEndsAtEpochMillis,
+                        nowEpochMillis = nowMillis,
+                    )
+                }
+            }
         }
         return AwayModeEvaluationOutcome.Replied(
             normalizedSender = normalizedSender,

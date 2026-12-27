@@ -56,6 +56,7 @@ class AwayModeSchedulesAndReplyLogTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var store: AwayModePreferencesStore
     private lateinit var statusNotifier: RecordingNotifier
+    private lateinit var expirationScheduler: RecordingExpirationScheduler
     private val sentBodies = mutableListOf<String>()
 
     @Before
@@ -71,6 +72,7 @@ class AwayModeSchedulesAndReplyLogTest {
                 .build()
         store = AwayModePreferencesStore(appMetadataDao = database.appMetadataDao(), isUserUnlocked = { true })
         statusNotifier = RecordingNotifier()
+        expirationScheduler = RecordingExpirationScheduler()
         sentBodies.clear()
     }
 
@@ -538,6 +540,35 @@ class AwayModeSchedulesAndReplyLogTest {
             assertTrue("None of the excluded cases should write reply log entries", store.loadReplyLog().isEmpty())
         }
 
+    @Test
+    fun `scheduled inbound auto-reply posts status notification and schedules expiration for window end`() =
+        runTest {
+            val utc = ZoneId.of("UTC")
+            val mondayAt0830 = ZonedDateTime.of(2026, 5, 18, 8, 30, 0, 0, utc).toInstant().toEpochMilli()
+            val mondayAt0945 = ZonedDateTime.of(2026, 5, 18, 9, 45, 0, 0, utc).toInstant().toEpochMilli()
+            store.setScheduleRules(
+                listOf(
+                    AwayModeScheduleRule(
+                        id = "commute",
+                        label = "Morning Drive",
+                        enabled = true,
+                        activeDays = setOf(DayOfWeek.MONDAY),
+                        startMinutesOfDay = 8 * 60,
+                        endMinutesOfDay = 9 * 60 + 45,
+                        preset = AwayModePreset.DRIVING,
+                    ),
+                ),
+                nowMillis = mondayAt0830,
+            )
+
+            val evaluator = createEvaluator(clockMillis = { mondayAt0830 }, zoneIdProvider = { utc })
+            val outcome = evaluator.evaluateAndReplyIfEligible(savedContactCandidate("+14155550155", mondayAt0830))
+
+            assertTrue(outcome is AwayModeEvaluationOutcome.Replied)
+            assertEquals(1, statusNotifier.showCount)
+            assertEquals(listOf(mondayAt0945), expirationScheduler.scheduledExpiries)
+        }
+
     private fun createEvaluator(
         clockMillis: () -> Long,
         zoneIdProvider: () -> ZoneId,
@@ -546,6 +577,7 @@ class AwayModeSchedulesAndReplyLogTest {
         AwayModeAutoReplyEvaluator(
             preferencesStore = store,
             statusNotifier = statusNotifier,
+            expirationScheduler = expirationScheduler,
             sendOutboundSms = { _, body, subId, _ ->
                 sentBodies += body
                 OutboundSmsResult.Sent(
@@ -583,6 +615,22 @@ class AwayModeSchedulesAndReplyLogTest {
         }
 
         override fun cancel() {
+            cancelCount++
+        }
+    }
+
+    private class RecordingExpirationScheduler : AwayModeExpirationScheduler {
+        val scheduledExpiries = mutableListOf<Long>()
+        var cancelCount: Int = 0
+
+        override fun scheduleExpiration(
+            expiresAtEpochMillis: Long,
+            nowEpochMillis: Long,
+        ) {
+            scheduledExpiries += expiresAtEpochMillis
+        }
+
+        override fun cancelExpiration() {
             cancelCount++
         }
     }

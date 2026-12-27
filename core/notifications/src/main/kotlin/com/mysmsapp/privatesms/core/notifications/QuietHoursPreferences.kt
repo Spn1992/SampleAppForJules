@@ -2,12 +2,12 @@ package com.mysmsapp.privatesms.core.notifications
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.model.WeeklyTimeWindow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.time.DayOfWeek
-import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import javax.inject.Inject
@@ -67,32 +67,24 @@ data class QuietHoursConfig(
     val allowOtpExceptions: Boolean = true,
     val allowVipExceptions: Boolean = true,
 ) {
+    private val timeWindow: WeeklyTimeWindow
+        get() =
+            WeeklyTimeWindow(
+                startMinutesOfDay = startMinutesOfDay,
+                endMinutesOfDay = endMinutesOfDay,
+                activeDays = activeDays,
+            )
+
     val normalizedStartMinutes: Int
-        get() = normalizeMinutesOfDay(startMinutesOfDay)
+        get() = timeWindow.normalizedStartMinutes
 
     val normalizedEndMinutes: Int
-        get() = normalizeMinutesOfDay(endMinutesOfDay)
+        get() = timeWindow.normalizedEndMinutes
 
     fun isActiveAt(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Boolean {
-        if (!enabled || activeDays.isEmpty()) return false
-        val zoned = Instant.ofEpochMilli(epochMillis).atZone(zoneId)
-        val dayOfWeek = zoned.dayOfWeek
-        val minuteOfDay = zoned.hour * MINUTES_PER_HOUR + zoned.minute
-        val start = normalizedStartMinutes
-        val end = normalizedEndMinutes
-        return when {
-            start == end -> dayOfWeek in activeDays
-            start < end -> dayOfWeek in activeDays && minuteOfDay in start until end
-            else -> {
-                val inEveningSegment = minuteOfDay >= start && dayOfWeek in activeDays
-                val inMorningRolloverSegment = minuteOfDay < end && dayOfWeek.minus(1) in activeDays
-                inEveningSegment || inMorningRolloverSegment
-            }
-        }
-    }
+    ): Boolean = enabled && timeWindow.isActiveAt(epochMillis = epochMillis, zoneId = zoneId)
 
     fun evaluateNotification(
         epochMillis: Long,
@@ -115,30 +107,18 @@ data class QuietHoursConfig(
     }
 
     companion object {
-        const val MINUTES_PER_HOUR: Int = 60
-        const val MINUTES_PER_DAY: Int = 24 * MINUTES_PER_HOUR
+        const val MINUTES_PER_HOUR: Int = WeeklyTimeWindow.MINUTES_PER_HOUR
+        const val MINUTES_PER_DAY: Int = WeeklyTimeWindow.MINUTES_PER_DAY
 
-        fun normalizeMinutesOfDay(minutes: Int): Int {
-            val mod = minutes % MINUTES_PER_DAY
-            return if (mod < 0) mod + MINUTES_PER_DAY else mod
-        }
+        fun normalizeMinutesOfDay(minutes: Int): Int = WeeklyTimeWindow.normalizeMinutesOfDay(minutes)
 
-        fun serializeDays(days: Set<DayOfWeek>): String =
-            DayOfWeek.entries
-                .filter { it in days }
-                .joinToString(separator = ",") { it.name }
+        fun serializeDays(days: Set<DayOfWeek>): String = WeeklyTimeWindow.serializeDays(days)
 
-        fun parseDays(raw: String?): Set<DayOfWeek> {
-            if (raw == null) return DayOfWeek.entries.toSet()
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return emptySet()
-            return trimmed
-                .split(',')
-                .mapNotNull { token ->
-                    val normalized = token.trim().uppercase(Locale.ROOT)
-                    DayOfWeek.entries.firstOrNull { it.name == normalized }
-                }.toSet()
-        }
+        fun parseDays(raw: String?): Set<DayOfWeek> =
+            WeeklyTimeWindow.parseDays(
+                raw = raw,
+                defaultWhenNull = DayOfWeek.entries.toSet(),
+            )
     }
 }
 
