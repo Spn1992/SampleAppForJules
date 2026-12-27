@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
@@ -27,7 +28,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,9 +37,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -48,9 +51,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
+import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
+import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 
 internal object PassbookCsvImportTestTags {
     const val SHEET = "passbook_csv_import_sheet"
@@ -138,18 +146,29 @@ internal fun PassbookCsvImportSheet(
             }
 
             if (uiState.isBusy) {
+                val busyText = stringResource(R.string.passbook_csv_import_busy)
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp)
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AccessibleProgressIndicator(
-                        contentDescription = stringResource(R.string.passbook_csv_import_busy),
-                        modifier = Modifier.size(20.dp),
+                        contentDescription = busyText,
+                        variant = AccessibleProgressIndicatorVariant.Circular,
+                        modifier =
+                            Modifier
+                                .size(20.dp)
+                                .decorativeSemantics(),
                         strokeWidth = 2.dp,
                     )
                     Text(
-                        text = stringResource(R.string.passbook_csv_import_busy),
+                        text = busyText,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -532,22 +551,12 @@ private fun CsvImportColumnMappingStep(
                 allowNone = false,
                 onSelect = { onUpdateMapping(mapping.copy(amountColumnIndex = it)) },
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_csv_import_mapping_invert_sign),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                )
-                Switch(
-                    checked = mapping.invertSign,
-                    onCheckedChange = { onUpdateMapping(mapping.copy(invertSign = it)) },
-                    modifier = Modifier.testTag(PassbookCsvImportTestTags.INVERT_SIGN_SWITCH),
-                )
-            }
+            PrivateSmsToggleRow(
+                title = stringResource(R.string.passbook_csv_import_mapping_invert_sign),
+                checked = mapping.invertSign,
+                onCheckedChange = { onUpdateMapping(mapping.copy(invertSign = it)) },
+                modifier = Modifier.testTag(PassbookCsvImportTestTags.INVERT_SIGN_SWITCH),
+            )
         } else {
             CsvColumnPickerRow(
                 label = stringResource(R.string.passbook_csv_import_mapping_debit_label),
@@ -698,29 +707,25 @@ private fun CsvImportPreviewStep(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        PrivateSmsChipFlowRow(
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
         ) {
             CsvPreviewKpiPill(
                 label = stringResource(R.string.passbook_csv_import_kpi_total),
                 value = preview.totalDataRows.toString(),
-                modifier = Modifier.weight(1f),
             )
             CsvPreviewKpiPill(
                 label = stringResource(R.string.passbook_csv_import_kpi_ready),
                 value = preview.selectedToImportCount.toString(),
-                modifier = Modifier.weight(1f),
             )
             CsvPreviewKpiPill(
                 label = stringResource(R.string.passbook_csv_import_kpi_duplicates),
                 value = preview.probableDuplicateCount.toString(),
-                modifier = Modifier.weight(1f),
             )
             CsvPreviewKpiPill(
                 label = stringResource(R.string.passbook_csv_import_kpi_errors),
                 value = preview.errors.size.toString(),
-                modifier = Modifier.weight(1f),
             )
         }
 
@@ -749,31 +754,61 @@ private fun CsvImportPreviewStep(
                             stringResource(R.string.passbook_csv_import_duplicate_reason_intra)
                         null -> ""
                     }
+                val titleText = "Line ${candidate.lineNumber} · ${candidate.merchantDisplayName}"
+                val visualSubtitle =
+                    if (reasonLabel.isNotBlank()) {
+                        "${amountDisplay.visualText} · $reasonLabel"
+                    } else {
+                        amountDisplay.visualText
+                    }
+                val spokenSubtitle =
+                    if (reasonLabel.isNotBlank()) {
+                        "${amountDisplay.spokenText} · $reasonLabel"
+                    } else {
+                        amountDisplay.spokenText
+                    }
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .toggleable(
+                                value = candidate.includeInImport,
+                                role = Role.Checkbox,
+                                onValueChange = { checked ->
+                                    onToggleDuplicateInclusion(candidate.lineNumber, checked)
+                                },
+                            ).testTag(PassbookCsvImportTestTags.duplicateCheckbox(candidate.lineNumber)),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(
                             checked = candidate.includeInImport,
-                            onCheckedChange = { checked ->
-                                onToggleDuplicateInclusion(candidate.lineNumber, checked)
-                            },
-                            modifier = Modifier.testTag(PassbookCsvImportTestTags.duplicateCheckbox(candidate.lineNumber)),
+                            onCheckedChange = null,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Line ${candidate.lineNumber} · ${candidate.merchantDisplayName}",
+                                text = titleText,
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier =
+                                    if (hideBalances) {
+                                        Modifier.semantics { contentDescription = titleText }
+                                    } else {
+                                        Modifier
+                                    },
                             )
-                            Text(
-                                text = "${amountDisplay.visualText} · $reasonLabel",
+                            PassbookMaskedText(
+                                visualText = visualSubtitle,
+                                spokenText = spokenSubtitle,
+                                isMasked = hideBalances,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -850,7 +885,7 @@ private fun CsvPreviewKpiPill(
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier,
+        modifier = modifier.mergedSemanticGroup(),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -865,8 +900,6 @@ private fun CsvPreviewKpiPill(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
