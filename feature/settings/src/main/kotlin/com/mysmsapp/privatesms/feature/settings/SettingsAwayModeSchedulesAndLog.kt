@@ -1,5 +1,3 @@
-@file:Suppress("TooManyFunctions")
-
 package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.BorderStroke
@@ -38,14 +36,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
-import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveStepperRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -56,14 +51,6 @@ import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeScheduleRule
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
 import java.time.DayOfWeek
 import java.util.UUID
-import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
-
-private const val SCHEDULE_MINUTE_STEP = 15
-
-private enum class ScheduleTimeTarget {
-    START,
-    END,
-}
 
 @Composable
 @Suppress("LongMethod")
@@ -267,7 +254,7 @@ internal fun AwayModeScheduleEditorDialog(
     var endMinutes by remember(initialRule?.id) {
         mutableIntStateOf(initialRule?.normalizedEndMinutes ?: AwayModeScheduleRule.DEFAULT_END_MINUTES)
     }
-    var editingTimeTarget by remember { mutableStateOf<ScheduleTimeTarget?>(null) }
+    var editingTimeTarget by remember { mutableStateOf<SettingsScheduleTimeTarget?>(null) }
 
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
@@ -333,8 +320,9 @@ internal fun AwayModeScheduleEditorDialog(
                     onEndMinutesChange = { endMinutes = it },
                 )
 
-                ScheduleWeekdayChipSelector(
+                SettingsScheduleWeekdaySelector(
                     activeDays = activeDays,
+                    dayTestTag = AwayModeTestTags::scheduleEditorDay,
                     onToggleDay = { day ->
                         val updatedDays = if (day in activeDays) activeDays - day else activeDays + day
                         if (updatedDays.isNotEmpty()) {
@@ -380,53 +368,25 @@ internal fun AwayModeScheduleEditorDialog(
 private fun ScheduleTimeRangeSelector(
     startMinutes: Int,
     endMinutes: Int,
-    editingTimeTarget: ScheduleTimeTarget?,
-    onEditingTimeTargetChange: (ScheduleTimeTarget?) -> Unit,
+    editingTimeTarget: SettingsScheduleTimeTarget?,
+    onEditingTimeTargetChange: (SettingsScheduleTimeTarget?) -> Unit,
     onStartMinutesChange: (Int) -> Unit,
     onEndMinutesChange: (Int) -> Unit,
 ) {
     val startFormatted = formatMinuteOfDay(startMinutes)
     val endFormatted = formatMinuteOfDay(endMinutes)
     val crossesMidnight = startMinutes > endMinutes
-    val expandedStateLabel = stringResource(DesignSystemR.string.unlock_state_expanded)
-    val collapsedStateLabel = stringResource(DesignSystemR.string.unlock_state_collapsed)
 
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        val startStateDescription =
-            if (editingTimeTarget == ScheduleTimeTarget.START) expandedStateLabel else collapsedStateLabel
-        val endStateDescription =
-            if (editingTimeTarget == ScheduleTimeTarget.END) expandedStateLabel else collapsedStateLabel
-        PrivateSmsOutlinedButton(
-            onClick = {
-                onEditingTimeTargetChange(
-                    if (editingTimeTarget == ScheduleTimeTarget.START) null else ScheduleTimeTarget.START,
-                )
-            },
-            modifier =
-                Modifier
-                    .semantics { stateDescription = startStateDescription }
-                    .testTag(AwayModeTestTags.SCHEDULE_EDITOR_START_BUTTON),
-        ) {
-            Text(text = stringResource(R.string.settings_quiet_hours_start_label, startFormatted))
-        }
-        PrivateSmsOutlinedButton(
-            onClick = {
-                onEditingTimeTargetChange(
-                    if (editingTimeTarget == ScheduleTimeTarget.END) null else ScheduleTimeTarget.END,
-                )
-            },
-            modifier =
-                Modifier
-                    .semantics { stateDescription = endStateDescription }
-                    .testTag(AwayModeTestTags.SCHEDULE_EDITOR_END_BUTTON),
-        ) {
-            Text(text = stringResource(R.string.settings_quiet_hours_end_label, endFormatted))
-        }
-    }
+    SettingsScheduleTimeBoundaryButtons(
+        editingTarget = editingTimeTarget,
+        startFormatted = startFormatted,
+        endFormatted = endFormatted,
+        startButtonTestTag = AwayModeTestTags.SCHEDULE_EDITOR_START_BUTTON,
+        endButtonTestTag = AwayModeTestTags.SCHEDULE_EDITOR_END_BUTTON,
+        onToggleTarget = { target ->
+            onEditingTimeTargetChange(if (editingTimeTarget == target) null else target)
+        },
+    )
 
     if (crossesMidnight) {
         Text(
@@ -438,12 +398,16 @@ private fun ScheduleTimeRangeSelector(
     }
 
     editingTimeTarget?.let { target ->
-        val currentMinute = if (target == ScheduleTimeTarget.START) startMinutes else endMinutes
-        ScheduleInlineTimeStepper(
+        val currentMinute = if (target == SettingsScheduleTimeTarget.START) startMinutes else endMinutes
+        SettingsScheduleInlineTimeEditor(
             target = target,
             minuteOfDay = currentMinute,
+            editorTestTag = AwayModeTestTags.SCHEDULE_EDITOR_TIME_PANEL,
+            hourTagPrefix = "settings_away_mode_schedule_hour",
+            minuteTagPrefix = "settings_away_mode_schedule_minute",
+            doneButtonTestTag = AwayModeTestTags.SCHEDULE_EDITOR_TIME_DONE_BUTTON,
             onUpdateMinuteOfDay = { updated ->
-                if (target == ScheduleTimeTarget.START) {
+                if (target == SettingsScheduleTimeTarget.START) {
                     onStartMinutesChange(updated)
                 } else {
                     onEndMinutesChange(updated)
@@ -451,121 +415,6 @@ private fun ScheduleTimeRangeSelector(
             },
             onDone = { onEditingTimeTargetChange(null) },
         )
-    }
-}
-
-@Composable
-private fun ScheduleInlineTimeStepper(
-    target: ScheduleTimeTarget,
-    minuteOfDay: Int,
-    onUpdateMinuteOfDay: (Int) -> Unit,
-    onDone: () -> Unit,
-) {
-    val hour = (minuteOfDay / 60).coerceIn(0, 23)
-    val minute = (minuteOfDay % 60).coerceIn(0, 59)
-    val headingRes =
-        if (target == ScheduleTimeTarget.START) {
-            R.string.settings_quiet_hours_editor_start_title
-        } else {
-            R.string.settings_quiet_hours_editor_end_title
-        }
-    val hourLabel = stringResource(R.string.settings_quiet_hours_hour_label)
-    val minuteLabel = stringResource(R.string.settings_quiet_hours_minute_label)
-
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag(AwayModeTestTags.SCHEDULE_EDITOR_TIME_PANEL),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(headingRes),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            AdaptiveStepperRow(
-                label = hourLabel,
-                value = hour.toString().padStart(2, '0'),
-                onDecrement = { onUpdateMinuteOfDay(((hour + 23) % 24) * 60 + minute) },
-                onIncrement = { onUpdateMinuteOfDay(((hour + 1) % 24) * 60 + minute) },
-                decrementContentDescription = stringResource(R.string.settings_quiet_hours_decrease_format, hourLabel),
-                incrementContentDescription = stringResource(R.string.settings_quiet_hours_increase_format, hourLabel),
-                testTagPrefix = "settings_away_mode_schedule_hour",
-            )
-            AdaptiveStepperRow(
-                label = minuteLabel,
-                value = minute.toString().padStart(2, '0'),
-                onDecrement = { onUpdateMinuteOfDay(hour * 60 + ((minute + 60 - SCHEDULE_MINUTE_STEP) % 60)) },
-                onIncrement = { onUpdateMinuteOfDay(hour * 60 + ((minute + SCHEDULE_MINUTE_STEP) % 60)) },
-                decrementContentDescription =
-                    stringResource(R.string.settings_quiet_hours_decrease_format, minuteLabel),
-                incrementContentDescription =
-                    stringResource(R.string.settings_quiet_hours_increase_format, minuteLabel),
-                testTagPrefix = "settings_away_mode_schedule_minute",
-            )
-            Button(
-                onClick = onDone,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(AwayModeTestTags.SCHEDULE_EDITOR_TIME_DONE_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.settings_quiet_hours_editor_done))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScheduleWeekdayChipSelector(
-    activeDays: Set<DayOfWeek>,
-    onToggleDay: (DayOfWeek) -> Unit,
-) {
-    val dayEntries =
-        listOf(
-            DayOfWeek.MONDAY to R.string.settings_quiet_hours_day_mon,
-            DayOfWeek.TUESDAY to R.string.settings_quiet_hours_day_tue,
-            DayOfWeek.WEDNESDAY to R.string.settings_quiet_hours_day_wed,
-            DayOfWeek.THURSDAY to R.string.settings_quiet_hours_day_thu,
-            DayOfWeek.FRIDAY to R.string.settings_quiet_hours_day_fri,
-            DayOfWeek.SATURDAY to R.string.settings_quiet_hours_day_sat,
-            DayOfWeek.SUNDAY to R.string.settings_quiet_hours_day_sun,
-        )
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = stringResource(R.string.settings_quiet_hours_days_heading),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.semantics { heading() },
-        )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            dayEntries.forEach { (day, labelRes) ->
-                val isSelected = day in activeDays
-                PrivateSmsFilterChip(
-                    selected = isSelected,
-                    onClick = { onToggleDay(day) },
-                    label = { Text(text = stringResource(labelRes)) },
-                    enabled = !(isSelected && activeDays.size == 1),
-                    modifier = Modifier.testTag(AwayModeTestTags.scheduleEditorDay(day)),
-                )
-            }
-        }
     }
 }
 
@@ -737,17 +586,7 @@ private fun formatScheduleDaysSummary(activeDays: Set<DayOfWeek>): String {
     if (activeDays == setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)) {
         return stringResource(R.string.settings_auto_reply_schedules_days_weekends)
     }
-    val ordered =
-        listOf(
-            DayOfWeek.MONDAY to R.string.settings_quiet_hours_day_mon,
-            DayOfWeek.TUESDAY to R.string.settings_quiet_hours_day_tue,
-            DayOfWeek.WEDNESDAY to R.string.settings_quiet_hours_day_wed,
-            DayOfWeek.THURSDAY to R.string.settings_quiet_hours_day_thu,
-            DayOfWeek.FRIDAY to R.string.settings_quiet_hours_day_fri,
-            DayOfWeek.SATURDAY to R.string.settings_quiet_hours_day_sat,
-            DayOfWeek.SUNDAY to R.string.settings_quiet_hours_day_sun,
-        )
-    return ordered
+    return SETTINGS_WEEKDAY_LABEL_ENTRIES
         .filter { (day, _) -> day in activeDays }
         .map { (_, resId) -> stringResource(resId) }
         .joinToString(separator = ", ")
