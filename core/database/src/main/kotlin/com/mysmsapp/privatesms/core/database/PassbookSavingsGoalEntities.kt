@@ -85,12 +85,21 @@ data class PassbookSavingsGoalContributionEntity(
 )
 
 @Dao
+@Suppress("TooManyFunctions")
 interface PassbookSavingsGoalDao {
     @Query("SELECT * FROM passbook_savings_goals ORDER BY is_archived ASC, updated_at_epoch_millis DESC, goal_id ASC")
     fun observeAllGoals(): Flow<List<PassbookSavingsGoalEntity>>
 
     @Query("SELECT * FROM passbook_savings_goals ORDER BY is_archived ASC, updated_at_epoch_millis DESC, goal_id ASC")
     suspend fun getAllGoalsSnapshot(): List<PassbookSavingsGoalEntity>
+
+    suspend fun getGoalsByIds(goalIds: List<String>): List<PassbookSavingsGoalEntity> {
+        if (goalIds.isEmpty()) return emptyList()
+        val targets = goalIds.toSet()
+        return getAllGoalsSnapshot().filter { it.goalId in targets }
+    }
+
+    suspend fun getExistingGoalIds(goalIds: List<String>): List<String> = getGoalsByIds(goalIds).map { it.goalId }
 
     @Upsert
     suspend fun upsertGoal(entity: PassbookSavingsGoalEntity)
@@ -121,4 +130,58 @@ interface PassbookSavingsGoalDao {
 
     @Query("DELETE FROM passbook_savings_goal_contributions WHERE contribution_id = :contributionId")
     suspend fun deleteContributionById(contributionId: String)
+
+    suspend fun getContributionsByIds(contributionIds: List<String>): List<PassbookSavingsGoalContributionEntity> {
+        if (contributionIds.isEmpty()) return emptyList()
+        val targets = contributionIds.toSet()
+        return getAllContributionsSnapshot().filter { it.contributionId in targets }
+    }
 }
+
+@Dao
+@Suppress("TooManyFunctions")
+internal interface RoomPassbookSavingsGoalDao : PassbookSavingsGoalDao {
+    @Query("SELECT * FROM passbook_savings_goals WHERE goal_id IN (:goalIds)")
+    suspend fun getGoalsByIdsChunk(goalIds: List<String>): List<PassbookSavingsGoalEntity>
+
+    override suspend fun getGoalsByIds(goalIds: List<String>): List<PassbookSavingsGoalEntity> {
+        val distinctIds = goalIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= SAVINGS_GOAL_LOOKUP_CHUNK_SIZE) {
+            return getGoalsByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(SAVINGS_GOAL_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getGoalsByIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT goal_id FROM passbook_savings_goals WHERE goal_id IN (:goalIds)")
+    suspend fun getExistingGoalIdsChunk(goalIds: List<String>): List<String>
+
+    override suspend fun getExistingGoalIds(goalIds: List<String>): List<String> {
+        val distinctIds = goalIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= SAVINGS_GOAL_LOOKUP_CHUNK_SIZE) {
+            return getExistingGoalIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(SAVINGS_GOAL_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getExistingGoalIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT * FROM passbook_savings_goal_contributions WHERE contribution_id IN (:contributionIds)")
+    suspend fun getContributionsByIdsChunk(contributionIds: List<String>): List<PassbookSavingsGoalContributionEntity>
+
+    override suspend fun getContributionsByIds(contributionIds: List<String>): List<PassbookSavingsGoalContributionEntity> {
+        val distinctIds = contributionIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= SAVINGS_GOAL_LOOKUP_CHUNK_SIZE) {
+            return getContributionsByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(SAVINGS_GOAL_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getContributionsByIdsChunk(chunk)
+        }
+    }
+}
+
+private const val SAVINGS_GOAL_LOOKUP_CHUNK_SIZE = 200

@@ -50,6 +50,12 @@ interface PassbookRecurringCommitmentDao {
     @Query("SELECT * FROM passbook_recurring_commitments WHERE merchant_key = :merchantKey LIMIT 1")
     suspend fun getByMerchantKey(merchantKey: String): PassbookRecurringCommitmentEntity?
 
+    suspend fun getByMerchantKeys(merchantKeys: List<String>): List<PassbookRecurringCommitmentEntity> {
+        if (merchantKeys.isEmpty()) return emptyList()
+        val targets = merchantKeys.toSet()
+        return getAllSnapshot().filter { it.merchantKey in targets }
+    }
+
     @Upsert
     suspend fun upsert(entity: PassbookRecurringCommitmentEntity)
 
@@ -62,3 +68,22 @@ interface PassbookRecurringCommitmentDao {
     @Query("DELETE FROM passbook_recurring_commitments")
     suspend fun clearAll()
 }
+
+@Dao
+internal interface RoomPassbookRecurringCommitmentDao : PassbookRecurringCommitmentDao {
+    @Query("SELECT * FROM passbook_recurring_commitments WHERE merchant_key IN (:merchantKeys)")
+    suspend fun getByMerchantKeysChunk(merchantKeys: List<String>): List<PassbookRecurringCommitmentEntity>
+
+    override suspend fun getByMerchantKeys(merchantKeys: List<String>): List<PassbookRecurringCommitmentEntity> {
+        val distinctKeys = merchantKeys.distinct()
+        if (distinctKeys.isEmpty()) return emptyList()
+        if (distinctKeys.size <= RECURRING_COMMITMENT_LOOKUP_CHUNK_SIZE) {
+            return getByMerchantKeysChunk(distinctKeys)
+        }
+        return distinctKeys.chunked(RECURRING_COMMITMENT_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getByMerchantKeysChunk(chunk)
+        }
+    }
+}
+
+private const val RECURRING_COMMITMENT_LOOKUP_CHUNK_SIZE = 200

@@ -2630,9 +2630,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (overrides.isEmpty()) return 0
         return withRestoreIoContext {
-            val dao = databaseProvider.get().passbookDao()
-            val existingByTxId = dao.getOverridesSnapshot().associateBy { it.transactionId }
-            val entities =
+            val candidates =
                 overrides.mapNotNull { record ->
                     val txId =
                         resolveRelinkedTransactionId(
@@ -2641,17 +2639,29 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                             protocol = record.protocol,
                             resolveSmsProviderId = resolveSmsProviderId,
                         ) ?: return@mapNotNull null
-                    val existing = existingByTxId[txId]
-                    if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
-                        return@mapNotNull null
-                    }
-                    val parsedState =
-                        record.overriddenState
-                            ?.trim()
-                            ?.takeIf { it.isNotEmpty() }
-                            ?.let { raw ->
-                                FinancialTransactionState.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
-                            }
+                    txId to record
+                }
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
+            val dao = databaseProvider.get().passbookDao()
+            val existingByTxId =
+                dao
+                    .getOverridesByTransactionIds(candidates.map { it.first })
+                    .associateByTo(mutableMapOf()) { it.transactionId }
+            val pendingByTxId = LinkedHashMap<String, UserTransactionOverrideEntity>()
+            var restored = 0
+            for ((txId, record) in candidates) {
+                val existing = existingByTxId[txId]
+                if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+                    continue
+                }
+                val parsedState =
+                    record.overriddenState
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { raw ->
+                            FinancialTransactionState.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                        }
+                val entity =
                     UserTransactionOverrideEntity(
                         transactionId = txId,
                         overriddenState = parsedState,
@@ -2659,11 +2669,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                         overriddenAmountPaise = record.overriddenAmountPaise?.takeIf { it > 0L },
                     )
-                }
-            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                existingByTxId[txId] = entity
+                pendingByTxId[txId] = entity
+                restored++
+            }
+            for (chunk in pendingByTxId.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
                 dao.upsertUserOverrides(chunk)
             }
-            entities.size
+            restored
         }
     }
 
@@ -2673,9 +2686,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (overrides.isEmpty()) return 0
         return withRestoreIoContext {
-            val dao = databaseProvider.get().passbookCategoryOverrideDao()
-            val existingByTxId = dao.getAllSnapshot().associateBy { it.transactionId }
-            val entities =
+            val candidates =
                 overrides.mapNotNull { record ->
                     val txId =
                         resolveRelinkedTransactionId(
@@ -2686,38 +2697,57 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         ) ?: return@mapNotNull null
                     val category = record.categoryName.trim()
                     if (category.isEmpty()) return@mapNotNull null
-                    val existing = existingByTxId[txId]
-                    if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
-                        return@mapNotNull null
-                    }
                     PassbookCategoryOverrideEntity(
                         transactionId = txId,
                         categoryName = category,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                     )
                 }
-            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
+            val dao = databaseProvider.get().passbookCategoryOverrideDao()
+            val existingByTxId =
+                dao
+                    .getByTransactionIds(candidates.map { it.transactionId })
+                    .associateByTo(mutableMapOf()) { it.transactionId }
+            val pendingByTxId = LinkedHashMap<String, PassbookCategoryOverrideEntity>()
+            var restored = 0
+            for (candidate in candidates) {
+                val existing = existingByTxId[candidate.transactionId]
+                if (existing != null && existing.updatedAtEpochMillis > candidate.updatedAtEpochMillis) {
+                    continue
+                }
+                existingByTxId[candidate.transactionId] = candidate
+                pendingByTxId[candidate.transactionId] = candidate
+                restored++
+            }
+            for (chunk in pendingByTxId.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
                 dao.upsertAll(chunk)
             }
-            entities.size
+            restored
         }
     }
 
     override suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int {
         if (senders.isEmpty()) return 0
         return withRestoreIoContext {
+            val candidates =
+                senders.mapNotNull { record ->
+                    val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(record.normalizedAddress)
+                    val display = record.displayAddress.trim()
+                    val trustedId = record.trustedId.trim()
+                    if (normalized.isEmpty() || display.isEmpty() || trustedId.isEmpty()) return@mapNotNull null
+                    Triple(normalized, display, trustedId) to record
+                }
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().trustedSenderDao()
             val existingByNormalized =
                 dao
-                    .getAll()
+                    .getByNormalizedAddresses(candidates.map { it.first.first })
                     .associateByTo(mutableMapOf()) { BlockRuleMatcher.normalizeTrustedSenderAddress(it.normalizedAddress) }
             val pendingByNormalized = LinkedHashMap<String, TrustedSenderEntity>()
             var restored = 0
-            for (record in senders) {
-                val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(record.normalizedAddress)
-                val display = record.displayAddress.trim()
-                val trustedId = record.trustedId.trim()
-                if (normalized.isEmpty() || display.isEmpty() || trustedId.isEmpty()) continue
+            for ((keys, record) in candidates) {
+                val (normalized, display, trustedId) = keys
                 val existing = existingByNormalized[normalized]
                 if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
                     continue
@@ -2747,10 +2777,18 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restoreTrai1909ReportsBatch(reports: List<Trai1909ReportBackupRecord>): Int {
         if (reports.isEmpty()) return 0
         return withRestoreIoContext {
+            val validReports =
+                reports.filter { record ->
+                    record.reportId.trim().isNotEmpty() && record.senderAddress.trim().isNotEmpty()
+                }
+            if (validReports.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().trai1909ReportDao()
-            val existingById = dao.getAll().associateByTo(mutableMapOf()) { it.reportId }
+            val existingById =
+                dao
+                    .getByIds(validReports.map { it.reportId.trim() })
+                    .associateByTo(mutableMapOf()) { it.reportId }
             val pendingById = LinkedHashMap<String, Trai1909ReportEntity>()
-            for (record in reports) {
+            for (record in validReports) {
                 val merged = mergeTrai1909ReportEntity(record = record, existingById = existingById) ?: continue
                 existingById[merged.reportId] = merged
                 pendingById[merged.reportId] = merged
@@ -2818,60 +2856,91 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restorePassbookMonthlyBudgetsBatch(budgets: List<PassbookMonthlyBudgetBackupRecord>): Int {
         if (budgets.isEmpty()) return 0
         return withRestoreIoContext {
-            val dao = databaseProvider.get().passbookMonthlyBudgetDao()
-            val existingByKey = dao.getAllSnapshot().associateBy { it.scopeKey to it.yearMonth }
-            val entities =
+            val candidates =
                 budgets.mapNotNull { record ->
                     val scopeKey = record.scopeKey.trim()
                     val yearMonth = record.yearMonth.trim()
                     if (scopeKey.isEmpty() || record.limitPaise <= 0L) return@mapNotNull null
-                    val existing = existingByKey[scopeKey to yearMonth]
-                    if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
-                        return@mapNotNull null
-                    }
-                    val normalizedRolloverPolicy =
-                        when (record.rolloverPolicy.trim().uppercase()) {
-                            PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_ONLY ->
-                                PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_ONLY
-                            PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_AND_DEFICIT ->
-                                PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_AND_DEFICIT
-                            else -> PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_NONE
-                        }
-                    val normalizedRolloverStart =
-                        if (normalizedRolloverPolicy == PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_NONE) {
-                            null
-                        } else {
-                            record.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
-                        }
-                    PassbookMonthlyBudgetEntity(
-                        scopeKey = scopeKey,
-                        yearMonth = yearMonth,
-                        limitPaise = record.limitPaise,
-                        dismissedAlertLevel = record.dismissedAlertLevel,
-                        updatedAtEpochMillis = record.updatedAtEpochMillis,
-                        dismissedYearMonth = record.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
-                        rolloverPolicy = normalizedRolloverPolicy,
-                        rolloverStartYearMonth = normalizedRolloverStart,
-                    )
+                    (scopeKey to yearMonth) to record
                 }
-            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
+            val dao = databaseProvider.get().passbookMonthlyBudgetDao()
+            val existingByKey =
+                dao
+                    .getByScopeKeysAndYearMonths(
+                        scopeKeys = candidates.map { it.first.first },
+                        yearMonths = candidates.map { it.first.second },
+                    ).associateByTo(mutableMapOf()) { it.scopeKey to it.yearMonth }
+            val pendingByKey = LinkedHashMap<Pair<String, String>, PassbookMonthlyBudgetEntity>()
+            var restored = 0
+            for ((key, record) in candidates) {
+                val existing = existingByKey[key]
+                if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+                    continue
+                }
+                val entity = buildRestoredMonthlyBudgetEntity(key.first, key.second, record)
+                existingByKey[key] = entity
+                pendingByKey[key] = entity
+                restored++
+            }
+            for (chunk in pendingByKey.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
                 dao.upsertAll(chunk)
             }
-            entities.size
+            restored
         }
+    }
+
+    private fun buildRestoredMonthlyBudgetEntity(
+        scopeKey: String,
+        yearMonth: String,
+        record: PassbookMonthlyBudgetBackupRecord,
+    ): PassbookMonthlyBudgetEntity {
+        val normalizedRolloverPolicy =
+            when (record.rolloverPolicy.trim().uppercase()) {
+                PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_ONLY ->
+                    PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_ONLY
+                PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_AND_DEFICIT ->
+                    PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_SURPLUS_AND_DEFICIT
+                else -> PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_NONE
+            }
+        val normalizedRolloverStart =
+            if (normalizedRolloverPolicy == PassbookMonthlyBudgetEntity.ROLLOVER_POLICY_NONE) {
+                null
+            } else {
+                record.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        return PassbookMonthlyBudgetEntity(
+            scopeKey = scopeKey,
+            yearMonth = yearMonth,
+            limitPaise = record.limitPaise,
+            dismissedAlertLevel = record.dismissedAlertLevel,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+            dismissedYearMonth = record.dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() },
+            rolloverPolicy = normalizedRolloverPolicy,
+            rolloverStartYearMonth = normalizedRolloverStart,
+        )
     }
 
     override suspend fun restorePassbookRecurringCommitmentsBatch(commitments: List<PassbookRecurringCommitmentBackupRecord>): Int {
         if (commitments.isEmpty()) return 0
         return withRestoreIoContext {
+            val candidates =
+                commitments.mapNotNull { record ->
+                    val merchantKey = record.merchantKey.trim()
+                    val lifecycleState = record.lifecycleState.trim()
+                    if (merchantKey.isEmpty() || lifecycleState.isEmpty()) return@mapNotNull null
+                    (merchantKey to lifecycleState) to record
+                }
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookRecurringCommitmentDao()
-            val existingByKey = dao.getAllSnapshot().associateByTo(mutableMapOf()) { it.merchantKey }
+            val existingByKey =
+                dao
+                    .getByMerchantKeys(candidates.map { it.first.first })
+                    .associateByTo(mutableMapOf()) { it.merchantKey }
             val pendingByKey = LinkedHashMap<String, PassbookRecurringCommitmentEntity>()
             var restored = 0
-            for (record in commitments) {
-                val merchantKey = record.merchantKey.trim()
-                val lifecycleState = record.lifecycleState.trim()
-                if (merchantKey.isEmpty() || lifecycleState.isEmpty()) continue
+            for ((keys, record) in candidates) {
+                val (merchantKey, lifecycleState) = keys
                 val existing = existingByKey[merchantKey]
                 if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
                     continue
@@ -2901,11 +2970,21 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restorePassbookSavingsGoalsBatch(goals: List<PassbookSavingsGoalBackupRecord>): Int {
         if (goals.isEmpty()) return 0
         return withRestoreIoContext {
+            val validGoals =
+                goals.filter { record ->
+                    record.goalId.trim().isNotEmpty() &&
+                        AccountMaskValidator.redactAccountRuns(record.name).trim().isNotEmpty() &&
+                        record.targetAmountPaise > 0L
+                }
+            if (validGoals.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookSavingsGoalDao()
-            val existingById = dao.getAllGoalsSnapshot().associateByTo(mutableMapOf()) { it.goalId }
+            val existingById =
+                dao
+                    .getGoalsByIds(validGoals.map { it.goalId.trim() })
+                    .associateByTo(mutableMapOf()) { it.goalId }
             val pendingById = LinkedHashMap<String, PassbookSavingsGoalEntity>()
             var restored = 0
-            for (record in goals) {
+            for (record in validGoals) {
                 val entity = toSanitizedSavingsGoalEntity(record, existingById) ?: continue
                 existingById[entity.goalId] = entity
                 pendingById[entity.goalId] = entity
@@ -2951,13 +3030,27 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (contributions.isEmpty()) return 0
         return withRestoreIoContext {
+            val validContributions =
+                contributions.filter { record ->
+                    record.contributionId.trim().isNotEmpty() &&
+                        record.goalId.trim().isNotEmpty() &&
+                        record.amountPaise != 0L
+                }
+            if (validContributions.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookSavingsGoalDao()
-            val existingGoalIds = dao.getAllGoalsSnapshot().mapTo(HashSet()) { it.goalId }
+            val existingGoalIds =
+                dao.getExistingGoalIds(validContributions.map { it.goalId.trim() }).toHashSet()
             if (existingGoalIds.isEmpty()) return@withRestoreIoContext 0
-            val existingById = dao.getAllContributionsSnapshot().associateByTo(mutableMapOf()) { it.contributionId }
+            val matchedContributions =
+                validContributions.filter { it.goalId.trim() in existingGoalIds }
+            if (matchedContributions.isEmpty()) return@withRestoreIoContext 0
+            val existingById =
+                dao
+                    .getContributionsByIds(matchedContributions.map { it.contributionId.trim() })
+                    .associateByTo(mutableMapOf()) { it.contributionId }
             val pendingById = LinkedHashMap<String, PassbookSavingsGoalContributionEntity>()
             var restored = 0
-            for (record in contributions) {
+            for (record in matchedContributions) {
                 val entity = toSanitizedSavingsGoalContributionEntity(record, existingGoalIds, existingById) ?: continue
                 existingById[entity.contributionId] = entity
                 pendingById[entity.contributionId] = entity
@@ -2999,11 +3092,21 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restorePassbookIouEntriesBatch(entries: List<PassbookIouEntryBackupRecord>): Int {
         if (entries.isEmpty()) return 0
         return withRestoreIoContext {
+            val validEntries =
+                entries.filter { record ->
+                    record.iouId.trim().isNotEmpty() &&
+                        AccountMaskValidator.redactAccountRuns(record.counterpartyName).trim().isNotEmpty() &&
+                        record.principalAmountPaise > 0L
+                }
+            if (validEntries.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookIouDao()
-            val existingById = dao.getAllEntriesSnapshot().associateByTo(mutableMapOf()) { it.iouId }
+            val existingById =
+                dao
+                    .getEntriesByIds(validEntries.map { it.iouId.trim() })
+                    .associateByTo(mutableMapOf()) { it.iouId }
             val pendingById = LinkedHashMap<String, PassbookIouEntryEntity>()
             var restored = 0
-            for (record in entries) {
+            for (record in validEntries) {
                 val entity = toSanitizedIouEntryEntity(record, existingById) ?: continue
                 existingById[entity.iouId] = entity
                 pendingById[entity.iouId] = entity
@@ -3066,13 +3169,26 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restorePassbookIouSettlementLinksBatch(links: List<PassbookIouSettlementLinkBackupRecord>): Int {
         if (links.isEmpty()) return 0
         return withRestoreIoContext {
+            val validLinks =
+                links.filter { record ->
+                    record.settlementId.trim().isNotEmpty() &&
+                        record.iouId.trim().isNotEmpty() &&
+                        record.amountPaise > 0L
+                }
+            if (validLinks.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookIouDao()
-            val existingIouIds = dao.getAllEntriesSnapshot().mapTo(HashSet()) { it.iouId }
+            val existingIouIds =
+                dao.getExistingEntryIds(validLinks.map { it.iouId.trim() }).toHashSet()
             if (existingIouIds.isEmpty()) return@withRestoreIoContext 0
-            val existingById = dao.getAllSettlementLinksSnapshot().associateByTo(mutableMapOf()) { it.settlementId }
+            val matchedLinks = validLinks.filter { it.iouId.trim() in existingIouIds }
+            if (matchedLinks.isEmpty()) return@withRestoreIoContext 0
+            val existingById =
+                dao
+                    .getSettlementLinksByIds(matchedLinks.map { it.settlementId.trim() })
+                    .associateByTo(mutableMapOf()) { it.settlementId }
             val pendingById = LinkedHashMap<String, PassbookIouSettlementLinkEntity>()
             var restored = 0
-            for (record in links) {
+            for (record in matchedLinks) {
                 val entity = toSanitizedIouSettlementLinkEntity(record, existingIouIds, existingById) ?: continue
                 existingById[entity.settlementId] = entity
                 pendingById[entity.settlementId] = entity
@@ -3249,18 +3365,25 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (reminders.isEmpty()) return 0
         return withRestoreIoContext {
+            val candidates =
+                reminders.mapNotNull { record ->
+                    buildValidSmartReminderCandidate(
+                        record = record,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    )
+                }
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookDao()
-            val existingRows = dao.getRemindersSnapshot()
+            val existingRows =
+                dao.getRemindersByIdsOrLinkedTransactionIds(
+                    reminderIds = candidates.map { it.reminderId },
+                    linkedTransactionIds = candidates.map { it.linkedTransactionId },
+                )
             val persistedIds = existingRows.mapTo(HashSet(existingRows.size)) { it.reminderId }
             val existingById = existingRows.associateByTo(mutableMapOf()) { it.reminderId }
             val existingByLinkedTx = existingRows.associateByTo(mutableMapOf()) { it.linkedTransactionId }
             val pendingById = LinkedHashMap<String, SmartReminderEntity>()
-            for (record in reminders) {
-                val candidate =
-                    buildValidSmartReminderCandidate(
-                        record = record,
-                        resolveSmsProviderId = resolveSmsProviderId,
-                    ) ?: continue
+            for (candidate in candidates) {
                 mergeSmartReminderCandidate(
                     candidate = candidate,
                     persistedIds = persistedIds,

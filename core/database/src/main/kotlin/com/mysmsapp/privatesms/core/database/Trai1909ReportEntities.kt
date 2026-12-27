@@ -65,6 +65,7 @@ data class Trai1909ReportEntity(
 )
 
 @Dao
+@Suppress("TooManyFunctions")
 interface Trai1909ReportDao {
     @Query("SELECT * FROM trai_1909_reports ORDER BY created_at_epoch_millis DESC, report_id DESC")
     fun observeAll(): Flow<List<Trai1909ReportEntity>>
@@ -74,6 +75,12 @@ interface Trai1909ReportDao {
 
     @Query("SELECT * FROM trai_1909_reports WHERE report_id = :reportId LIMIT 1")
     suspend fun getById(reportId: String): Trai1909ReportEntity?
+
+    suspend fun getByIds(reportIds: List<String>): List<Trai1909ReportEntity> {
+        if (reportIds.isEmpty()) return emptyList()
+        val targets = reportIds.toSet()
+        return getAll().filter { it.reportId in targets }
+    }
 
     @Query(
         "SELECT * FROM trai_1909_reports " +
@@ -127,5 +134,24 @@ interface Trai1909ReportDao {
 
     companion object {
         const val DEFAULT_RECENT_QUEUED_LIMIT = 50
+        internal const val RESTORE_LOOKUP_CHUNK_SIZE = 200
+    }
+}
+
+@Dao
+@Suppress("TooManyFunctions")
+internal interface RoomTrai1909ReportDao : Trai1909ReportDao {
+    @Query("SELECT * FROM trai_1909_reports WHERE report_id IN (:reportIds)")
+    suspend fun getByIdsChunk(reportIds: List<String>): List<Trai1909ReportEntity>
+
+    override suspend fun getByIds(reportIds: List<String>): List<Trai1909ReportEntity> {
+        val distinctIds = reportIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= Trai1909ReportDao.RESTORE_LOOKUP_CHUNK_SIZE) {
+            return getByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(Trai1909ReportDao.RESTORE_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getByIdsChunk(chunk)
+        }
     }
 }

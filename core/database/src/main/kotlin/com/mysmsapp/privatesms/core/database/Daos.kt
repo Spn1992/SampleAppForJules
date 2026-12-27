@@ -803,6 +803,24 @@ interface PassbookDao {
     @Query("SELECT * FROM user_transaction_overrides")
     suspend fun getOverridesSnapshot(): List<UserTransactionOverrideEntity>
 
+    suspend fun getOverridesByTransactionIds(transactionIds: List<String>): List<UserTransactionOverrideEntity> {
+        if (transactionIds.isEmpty()) return emptyList()
+        val targets = transactionIds.toSet()
+        return getOverridesSnapshot().filter { it.transactionId in targets }
+    }
+
+    suspend fun getRemindersByIdsOrLinkedTransactionIds(
+        reminderIds: List<String>,
+        linkedTransactionIds: List<String>,
+    ): List<SmartReminderEntity> {
+        if (reminderIds.isEmpty() && linkedTransactionIds.isEmpty()) return emptyList()
+        val reminderIdSet = reminderIds.toSet()
+        val linkedTxIdSet = linkedTransactionIds.toSet()
+        return getRemindersSnapshot().filter {
+            it.reminderId in reminderIdSet || it.linkedTransactionId in linkedTxIdSet
+        }
+    }
+
     @Query("SELECT COUNT(*) FROM sms_message_meta")
     suspend fun countMessages(): Int
 
@@ -1739,5 +1757,50 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
             results.addAll(getOfferUpdatedAtByIdsChunk(chunk))
         }
         return results
+    }
+}
+
+@Dao
+@Suppress("TooManyFunctions")
+internal interface RoomPassbookDao : PassbookDao {
+    @Query("SELECT * FROM user_transaction_overrides WHERE transactionId IN (:transactionIds)")
+    suspend fun getOverridesByTransactionIdsChunk(transactionIds: List<String>): List<UserTransactionOverrideEntity>
+
+    override suspend fun getOverridesByTransactionIds(transactionIds: List<String>): List<UserTransactionOverrideEntity> {
+        val distinctIds = transactionIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= ExtractedOfferDao.RESTORE_LOOKUP_CHUNK_SIZE) {
+            return getOverridesByTransactionIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(ExtractedOfferDao.RESTORE_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getOverridesByTransactionIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT * FROM smart_reminders WHERE reminderId IN (:reminderIds)")
+    suspend fun getRemindersByIdsChunk(reminderIds: List<String>): List<SmartReminderEntity>
+
+    @Query("SELECT * FROM smart_reminders WHERE linkedTransactionId IN (:linkedTransactionIds)")
+    suspend fun getRemindersByLinkedTransactionIdsChunk(linkedTransactionIds: List<String>): List<SmartReminderEntity>
+
+    override suspend fun getRemindersByIdsOrLinkedTransactionIds(
+        reminderIds: List<String>,
+        linkedTransactionIds: List<String>,
+    ): List<SmartReminderEntity> {
+        val distinctReminderIds = reminderIds.distinct()
+        val distinctLinkedTxIds = linkedTransactionIds.distinct()
+        if (distinctReminderIds.isEmpty() && distinctLinkedTxIds.isEmpty()) return emptyList()
+        val mergedById = LinkedHashMap<String, SmartReminderEntity>()
+        for (chunk in distinctReminderIds.chunked(ExtractedOfferDao.RESTORE_LOOKUP_CHUNK_SIZE)) {
+            for (row in getRemindersByIdsChunk(chunk)) {
+                mergedById[row.reminderId] = row
+            }
+        }
+        for (chunk in distinctLinkedTxIds.chunked(ExtractedOfferDao.RESTORE_LOOKUP_CHUNK_SIZE)) {
+            for (row in getRemindersByLinkedTransactionIdsChunk(chunk)) {
+                mergedById[row.reminderId] = row
+            }
+        }
+        return mergedById.values.toList()
     }
 }
