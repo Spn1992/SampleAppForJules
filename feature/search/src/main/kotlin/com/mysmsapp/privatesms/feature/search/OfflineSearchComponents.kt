@@ -610,130 +610,28 @@ internal fun OfflineSearchConversationGroupCard(
     onRetryMatches: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val locale = LocalLocale.current.platformLocale
     val item = group.representative
-    val titleText = item.displayTitle.ifBlank { item.address }
-    val showAddressSubtitle =
-        item.address.isNotBlank() &&
-            !titleText.equals(item.address.trim(), ignoreCase = true)
-    val highlightedTitle =
-        remember(titleText, query, colors.secondaryContainer, colors.onSecondaryContainer, locale) {
-            buildHighlightedPreview(
-                text = titleText,
-                query = query,
-                highlightBg = colors.secondaryContainer,
-                highlightFg = colors.onSecondaryContainer,
-                locale = locale,
-            )
-        }
-    val highlightedPreview =
-        remember(item.previewSummary, query, colors.secondaryContainer, colors.onSecondaryContainer, locale) {
-            buildHighlightedPreview(
-                text = item.previewSummary,
-                query = query,
-                highlightBg = colors.secondaryContainer,
-                highlightFg = colors.onSecondaryContainer,
-                locale = locale,
-            )
-        }
-    val formattedTimestamp =
-        remember(item.timestampMillis, locale) {
-            formatSearchTimestamp(item.timestampMillis, locale = locale)
-        }
-    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
-    val stackHeader = LocalDensity.current.fontScale >= LARGE_FONT_SCALE_THRESHOLD
-    val expandActionCd =
-        stringResource(
-            if (isExpanded) R.string.offline_search_group_collapse_cd else R.string.offline_search_group_expand_cd,
-            titleText,
-        )
-    val openThreadCd = stringResource(R.string.offline_search_group_open_thread_cd, titleText)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Surface(
-            color = colors.surfaceContainerLow,
-            shape = MaterialTheme.shapes.medium,
-            border = BorderStroke(1.dp, controlBorder),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("offline_search_group_${group.threadId}"),
-        ) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (stackHeader) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = highlightedTitle,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = formattedTimestamp,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = highlightedTitle,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = formattedTimestamp,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
-                    }
-                    if (showAddressSubtitle) {
-                        Text(
-                            text = item.address,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("offline_search_group_address_${group.threadId}"),
-                        )
-                    }
-                }
-                Text(
-                    text = highlightedPreview,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        OfflineSearchCardShell(
+            item = item,
+            query = query,
+            cardTestTag = "offline_search_group_${group.threadId}",
+            addressTestTag = "offline_search_group_address_${group.threadId}",
+            footer = { titleText ->
+                val expandActionCd =
+                    stringResource(
+                        if (isExpanded) {
+                            R.string.offline_search_group_collapse_cd
+                        } else {
+                            R.string.offline_search_group_expand_cd
+                        },
+                        titleText,
+                    )
+                val openThreadCd = stringResource(R.string.offline_search_group_open_thread_cd, titleText)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -790,8 +688,8 @@ internal fun OfflineSearchConversationGroupCard(
                         )
                     }
                 }
-            }
-        }
+            },
+        )
         if (isExpanded) {
             OfflineSearchExpandedGroupMatches(
                 threadId = group.threadId,
@@ -916,6 +814,57 @@ internal fun OfflineSearchResultCard(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val hasBadges = item.simSlot != null || category != null
+    OfflineSearchCardShell(
+        item = item,
+        query = query,
+        cardTestTag = "offline_search_result_${item.messageMetaId}",
+        addressTestTag = "offline_search_result_address_${item.messageMetaId}",
+        onClick = onClick,
+        footer =
+            if (hasBadges) {
+                { _ ->
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        item.simSlot?.let { slot ->
+                            SearchMetadataBadge(
+                                label = stringResource(R.string.offline_search_sim_badge, slot),
+                                containerColor = colors.surface,
+                                contentColor = colors.onSurfaceVariant,
+                                borderColor = colors.outline,
+                                testTag = "offline_search_result_sim_${item.messageMetaId}",
+                            )
+                        }
+                        category?.let { cat ->
+                            SearchMetadataBadge(
+                                label = stringResource(cat.badgeLabelRes),
+                                containerColor = colors.secondaryContainer,
+                                contentColor = colors.onSecondaryContainer,
+                                borderColor = null,
+                                testTag = "offline_search_result_category_${item.messageMetaId}",
+                            )
+                        }
+                    }
+                }
+            } else {
+                null
+            },
+    )
+}
+
+@Composable
+private fun OfflineSearchCardShell(
+    item: MessageMetaRecord,
+    query: String,
+    cardTestTag: String,
+    addressTestTag: String,
+    onClick: (() -> Unit)? = null,
+    footer: (@Composable (titleText: String) -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
     val locale = LocalLocale.current.platformLocale
     val titleText = item.displayTitle.ifBlank { item.address }
     val showAddressSubtitle =
@@ -947,16 +896,23 @@ internal fun OfflineSearchResultCard(
         }
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     val stackHeader = LocalDensity.current.fontScale >= LARGE_FONT_SCALE_THRESHOLD
+    val cardModifier =
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .let { base ->
+                if (onClick != null) {
+                    base.clickable(role = Role.Button, onClick = onClick)
+                } else {
+                    base
+                }
+            }.testTag(cardTestTag)
+
     Surface(
         color = colors.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, controlBorder),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clickable(role = Role.Button, onClick = onClick)
-                .testTag("offline_search_result_${item.messageMetaId}"),
+        modifier = cardModifier,
     ) {
         Column(
             modifier =
@@ -1018,7 +974,7 @@ internal fun OfflineSearchResultCard(
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("offline_search_result_address_${item.messageMetaId}"),
+                        modifier = Modifier.testTag(addressTestTag),
                     )
                 }
             }
@@ -1029,32 +985,7 @@ internal fun OfflineSearchResultCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (item.simSlot != null || category != null) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    item.simSlot?.let { slot ->
-                        SearchMetadataBadge(
-                            label = stringResource(R.string.offline_search_sim_badge, slot),
-                            containerColor = colors.surface,
-                            contentColor = colors.onSurfaceVariant,
-                            borderColor = colors.outline,
-                            testTag = "offline_search_result_sim_${item.messageMetaId}",
-                        )
-                    }
-                    category?.let { cat ->
-                        SearchMetadataBadge(
-                            label = stringResource(cat.badgeLabelRes),
-                            containerColor = colors.secondaryContainer,
-                            contentColor = colors.onSecondaryContainer,
-                            borderColor = null,
-                            testTag = "offline_search_result_category_${item.messageMetaId}",
-                        )
-                    }
-                }
-            }
+            footer?.invoke(titleText)
         }
     }
 }
