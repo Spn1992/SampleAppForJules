@@ -1,0 +1,316 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import android.net.Uri
+import android.os.Build
+import android.provider.Telephony
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w411dp-h891dp-xxhdpi")
+class PrivateVaultConversationThreadsUiTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val inboundAlice =
+        MessageMetaRecord(
+            messageMetaId = 101L,
+            threadId = 10L,
+            address = "+15551112222",
+            protocol = MessageProtocol.SMS,
+            providerMessageId = null,
+            storageState = MessageStorageState.VAULT_OWNED,
+            originBeforeTrash = null,
+            timestampMillis = 1_750_000_000_000L,
+            isRead = true,
+            displayTitle = "Alice Vance",
+            previewSummary = "Are we still meeting?",
+            attachmentCount = 0,
+            mmsPhotoCount = 0,
+            trashedAtMillis = null,
+            purgeEligibleAtMillis = null,
+            isOutbound = false,
+        )
+
+    private val outboundAlice =
+        MessageMetaRecord(
+            messageMetaId = 102L,
+            threadId = 10L,
+            address = "+15551112222",
+            protocol = MessageProtocol.SMS,
+            providerMessageId = null,
+            storageState = MessageStorageState.VAULT_OWNED,
+            originBeforeTrash = null,
+            timestampMillis = 1_750_000_060_000L,
+            isRead = true,
+            displayTitle = "Alice Vance",
+            previewSummary = "Yes, see you at 8pm",
+            attachmentCount = 0,
+            mmsPhotoCount = 0,
+            trashedAtMillis = null,
+            purgeEligibleAtMillis = null,
+            isOutbound = true,
+        )
+
+    private val mmsBob =
+        MessageMetaRecord(
+            messageMetaId = 201L,
+            threadId = 20L,
+            address = "+15553334444",
+            protocol = MessageProtocol.MMS,
+            providerMessageId = null,
+            storageState = MessageStorageState.VAULT_OWNED,
+            originBeforeTrash = null,
+            timestampMillis = 1_750_000_030_000L,
+            isRead = true,
+            displayTitle = "Bob Legal",
+            previewSummary = "Signed contract attached",
+            attachmentCount = 1,
+            mmsPhotoCount = 0,
+            trashedAtMillis = null,
+            purgeEligibleAtMillis = null,
+            isOutbound = false,
+        )
+
+    @Test
+    fun privateVaultHome_groupsMessagesByThreadWithCountPreviewAndBulkSelection() {
+        val unvaultedBatches = mutableListOf<List<Long>>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = listOf(inboundAlice, outboundAlice, mmsBob),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = { unvaultedBatches.add(listOf(it)) },
+                    onMoveVaultMessageToTrash = {},
+                    onUnvaultMessagesToInbox = { unvaultedBatches.add(it) },
+                )
+            }
+        }
+
+        // Alice's 2 messages are grouped into a single thread row keyed by latest messageMetaId (102)
+        composeRule.onNodeWithTag("vault_item_102").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_item_101").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_thread_count_102", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2 messages", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Yes, see you at 8pm", useUnmergedTree = true).assertIsDisplayed()
+
+        // Bob's thread shows 1 message
+        composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed()
+        composeRule.onNodeWithText("1 message", useUnmergedTree = true).assertIsDisplayed()
+
+        // Selecting Alice's thread unvaults all messages in the thread
+        composeRule.onNodeWithTag("unvault_btn_102").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(listOf(101L, 102L)), unvaultedBatches)
+    }
+
+    @Suppress("LongMethod")
+    @Test
+    fun tappingThread_opensFullScreenConversation_withStatusesAttachmentsAndRetry() {
+        val retriedIds = mutableListOf<Long>()
+        val envelopes =
+            listOf(
+                ArchivedSmsEnvelopeEntity(
+                    messageMetaId = 101L,
+                    originalProviderId = 9001L,
+                    originalThreadId = 10L,
+                    address = "+15551112222",
+                    body = "Are we still meeting?",
+                    dateMillis = 1_750_000_000_000L,
+                    dateSentMillis = 1_750_000_000_000L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    read = true,
+                    seen = true,
+                    status = Telephony.Sms.STATUS_NONE,
+                    subject = null,
+                    serviceCenter = null,
+                    protocolId = null,
+                    replyPathPresent = false,
+                    locked = false,
+                    subId = 1,
+                    errorCode = 0,
+                    creator = null,
+                    person = null,
+                ),
+                ArchivedSmsEnvelopeEntity(
+                    messageMetaId = 102L,
+                    originalProviderId = 0L,
+                    originalThreadId = 10L,
+                    address = "+15551112222",
+                    body = "Yes, see you at 8pm",
+                    dateMillis = 1_750_000_060_000L,
+                    dateSentMillis = 0L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+                    read = true,
+                    seen = true,
+                    status = Telephony.Sms.STATUS_NONE,
+                    subject = null,
+                    serviceCenter = null,
+                    protocolId = null,
+                    replyPathPresent = false,
+                    locked = false,
+                    subId = 1,
+                    errorCode = 1,
+                    creator = null,
+                    person = null,
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = listOf(inboundAlice, outboundAlice),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    isDefaultSmsApp = true,
+                    onObserveThreadSmsEnvelopes = { flowOf(envelopes) },
+                    onRetryVaultReply = { id, _ ->
+                        retriedIds += id
+                        OutboundSmsResult.Sent(listOf(Uri.parse("privatevault://sms/$id")), resolvedSubId = 1)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_item_102").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_thread_msg_101").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_thread_msg_102").assertIsDisplayed()
+        composeRule.onNodeWithText("Failed to send").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_retry_btn_102").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(102L), retriedIds)
+    }
+
+    @Test
+    fun inlineReplyComposer_simSelectionCharCounterSendAndDefaultSmsRoleGuard() {
+        var isDefaultSms by mutableStateOf(true)
+        val sentPayloads = mutableListOf<Triple<Long, String, Int>>()
+        val sims =
+            listOf(
+                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Alpha", displayName = "SIM 1", isDefaultSms = true),
+                ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, carrierName = "Beta", displayName = "SIM 2", isDefaultSms = false),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = listOf(inboundAlice),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    isDefaultSmsApp = isDefaultSms,
+                    activeSims = sims,
+                    defaultSmsSubId = 1,
+                    onSendVaultReply = { thread, body, subId ->
+                        sentPayloads += Triple(thread.threadId, body, subId)
+                        OutboundSmsResult.Sent(listOf(Uri.parse("privatevault://sms/500")), resolvedSubId = subId)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_item_101").performClick()
+        composeRule.waitForIdle()
+
+        // Send disabled while blank
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsNotEnabled()
+
+        // Select SIM 2 and type reply
+        composeRule.onNodeWithTag("vault_sim_chip_2").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("vault_composer_input").performTextInput("Private reply via SIM 2")
+        composeRule.waitForIdle()
+
+        // Character counter appears and Send becomes enabled
+        composeRule.onNodeWithTag("vault_composer_char_counter").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(Triple(10L, "Private reply via SIM 2", 2)), sentPayloads)
+
+        // When default SMS role is missing, banner is shown and Send is disabled
+        isDefaultSms = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_composer_default_sms_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsNotEnabled()
+    }
+
+    @Test
+    fun lockingOrDecoyMode_clearsComposerDraftAndClosesPrivateThreadView() {
+        var unlocked by mutableStateOf(true)
+        var decoy by mutableStateOf(false)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = unlocked,
+                    isDecoyMode = decoy,
+                    vaultMessages = listOf(inboundAlice),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_item_101").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_composer_input").performTextInput("Unsaved secret draft")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Unsaved secret draft").assertIsDisplayed()
+
+        // Locking clears draft and closes conversation screen
+        unlocked = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertDoesNotExist()
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").assertIsDisplayed()
+
+        // Re-unlocking returns to thread list, and re-opening thread has empty draft
+        unlocked = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_item_101").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Unsaved secret draft").assertDoesNotExist()
+
+        // Switching to decoy mode also clears draft and closes conversation screen
+        composeRule.onNodeWithTag("vault_composer_input").performTextInput("Decoy draft")
+        composeRule.waitForIdle()
+        decoy = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_empty_state").assertIsDisplayed()
+    }
+}

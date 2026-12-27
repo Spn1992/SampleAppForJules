@@ -503,6 +503,194 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM archived_sms_envelope WHERE message_meta_id = :messageMetaId LIMIT 1")
     suspend fun getArchivedSms(messageMetaId: Long): ArchivedSmsEnvelopeEntity?
 
+    @Query(
+        """
+        SELECT e.* FROM archived_sms_envelope AS e
+        INNER JOIN message_meta AS m ON m.message_meta_id = e.message_meta_id
+        WHERE m.storage_state = 'VAULT_OWNED'
+          AND (
+              (:threadId > 0 AND m.thread_id = :threadId)
+              OR (:normalizedAddress != '' AND m.normalized_address = :normalizedAddress)
+          )
+        ORDER BY e.date_millis ASC, e.message_meta_id ASC
+        """,
+    )
+    fun observeArchivedSmsForVaultThread(
+        threadId: Long,
+        normalizedAddress: String,
+    ): Flow<List<ArchivedSmsEnvelopeEntity>>
+
+    @Query(
+        """
+        UPDATE archived_sms_envelope
+        SET sms_type = :smsType,
+            date_sent_millis = CASE WHEN :dateSentMillis >= 0 THEN :dateSentMillis ELSE date_sent_millis END,
+            error_code = :errorCode
+        WHERE message_meta_id = :messageMetaId
+        """,
+    )
+    suspend fun updateArchivedSmsSendStateRow(
+        messageMetaId: Long,
+        smsType: Int,
+        dateSentMillis: Long,
+        errorCode: Int,
+    ): Int
+
+    @Query(
+        """
+        UPDATE archived_sms_envelope
+        SET status = :deliveryStatus
+        WHERE message_meta_id = :messageMetaId
+        """,
+    )
+    suspend fun updateArchivedSmsDeliveryStatusRow(
+        messageMetaId: Long,
+        deliveryStatus: Int,
+    ): Int
+
+    @Query(
+        """
+        UPDATE archived_sms_envelope
+        SET sms_type = :smsType,
+            date_millis = :timestampMillis,
+            date_sent_millis = 0,
+            status = :deliveryStatus,
+            sub_id = :subId,
+            error_code = 0
+        WHERE message_meta_id = :messageMetaId
+        """,
+    )
+    suspend fun resetArchivedSmsForRetryRow(
+        messageMetaId: Long,
+        smsType: Int,
+        timestampMillis: Long,
+        deliveryStatus: Int,
+        subId: Int,
+    ): Int
+
+    @Query(
+        """
+        UPDATE message_meta
+        SET updated_at_millis = :updatedAtMillis
+        WHERE message_meta_id = :messageMetaId
+        """,
+    )
+    suspend fun touchMessageMetaUpdatedAt(
+        messageMetaId: Long,
+        updatedAtMillis: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE message_meta
+        SET timestamp_millis = :timestampMillis,
+            updated_at_millis = :timestampMillis,
+            subscription_id = :subscriptionId,
+            sim_slot = :simSlot
+        WHERE message_meta_id = :messageMetaId
+          AND storage_state = 'VAULT_OWNED'
+        """,
+    )
+    suspend fun updateVaultOutboundMetaForRetry(
+        messageMetaId: Long,
+        timestampMillis: Long,
+        subscriptionId: Int?,
+        simSlot: Int?,
+    ): Int
+
+    @Transaction
+    suspend fun insertVaultOutboundSmsAtomic(
+        meta: MessageMetaEntity,
+        smsEnvelope: ArchivedSmsEnvelopeEntity,
+        vaultedThread: VaultedThreadEntity? = null,
+    ): Long {
+        val insertedMetaId =
+            insertMessageMeta(
+                meta.copy(
+                    messageMetaId = 0L,
+                    providerMessageId = null,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    isOutbound = true,
+                ),
+            )
+        upsertArchivedSms(smsEnvelope.copy(messageMetaId = insertedMetaId))
+        if (vaultedThread != null && vaultedThread.threadId > 0L) {
+            upsertVaultedThread(vaultedThread)
+        }
+        deleteFtsEntry(insertedMetaId)
+        return insertedMetaId
+    }
+
+    @Transaction
+    suspend fun updateVaultOutboundSmsSendState(
+        messageMetaId: Long,
+        smsType: Int,
+        dateSentMillis: Long? = null,
+        errorCode: Int = 0,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val updatedRows =
+            updateArchivedSmsSendStateRow(
+                messageMetaId = messageMetaId,
+                smsType = smsType,
+                dateSentMillis = dateSentMillis ?: -1L,
+                errorCode = errorCode,
+            )
+        if (updatedRows > 0) {
+            touchMessageMetaUpdatedAt(messageMetaId, updatedAtMillis)
+            return true
+        }
+        return false
+    }
+
+    @Transaction
+    suspend fun updateVaultOutboundSmsDeliveryStatus(
+        messageMetaId: Long,
+        deliveryStatus: Int,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val updatedRows =
+            updateArchivedSmsDeliveryStatusRow(
+                messageMetaId = messageMetaId,
+                deliveryStatus = deliveryStatus,
+            )
+        if (updatedRows > 0) {
+            touchMessageMetaUpdatedAt(messageMetaId, updatedAtMillis)
+            return true
+        }
+        return false
+    }
+
+    @Suppress("LongParameterList")
+    @Transaction
+    suspend fun resetVaultOutboundSmsForRetry(
+        messageMetaId: Long,
+        smsType: Int,
+        subId: Int,
+        simSlot: Int?,
+        timestampMillis: Long,
+        deliveryStatus: Int,
+    ): Boolean {
+        val updatedRows =
+            resetArchivedSmsForRetryRow(
+                messageMetaId = messageMetaId,
+                smsType = smsType,
+                timestampMillis = timestampMillis,
+                deliveryStatus = deliveryStatus,
+                subId = subId,
+            )
+        if (updatedRows > 0) {
+            updateVaultOutboundMetaForRetry(
+                messageMetaId = messageMetaId,
+                timestampMillis = timestampMillis,
+                subscriptionId = subId.takeIf { it >= 0 },
+                simSlot = simSlot,
+            )
+            return true
+        }
+        return false
+    }
+
     @Query("SELECT * FROM archived_sms_envelope WHERE message_meta_id IN (:messageMetaIds)")
     suspend fun getArchivedSmsByIdsChunk(messageMetaIds: List<Long>): List<ArchivedSmsEnvelopeEntity>
 

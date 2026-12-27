@@ -235,6 +235,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.core.telephony.ThreadReadTarget
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
@@ -610,6 +611,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var activeSimProvider: Lazy<ActiveSimProvider>
+
+    @Inject
+    lateinit var outboundSmsCustodyHandler: Lazy<OutboundSmsCustodyHandler>
 
     @Inject
     lateinit var foregroundActivityTracker: AppForegroundActivityTracker
@@ -2870,6 +2874,8 @@ class MainActivity : FragmentActivity() {
                                             }
                                         },
                                         appName = BuildConfig.BRAND_APP_NAME,
+                                        outboundSmsCustodyHandler = outboundSmsCustodyHandler.get(),
+                                        activeSimProvider = activeSimProvider.get(),
                                     )
                                 }
 

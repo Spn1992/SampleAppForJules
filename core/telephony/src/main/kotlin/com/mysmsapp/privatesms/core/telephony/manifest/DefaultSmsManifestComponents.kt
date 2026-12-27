@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.SystemCellularRoamingCheck
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import com.mysmsapp.privatesms.core.telephony.custody.VaultSmsUriContract
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferLifecycleHooks
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -790,7 +791,9 @@ class SmsDeliveryStatusReceiver(
             }
     }
 
-    private fun isValidSmsRowUri(uri: Uri): Boolean = uri.scheme == "content" && uri.authority == "sms" && !uri.pathSegments.isNullOrEmpty()
+    private fun isValidSmsRowUri(uri: Uri): Boolean =
+        VaultSmsUriContract.isVaultSmsUri(uri) ||
+            (uri.scheme == "content" && uri.authority == "sms" && !uri.pathSegments.isNullOrEmpty())
 
     companion object {
         const val EXTRA_PART_INDEX = "com.mysmsapp.privatesms.extra.SMS_DELIVERY_PART_INDEX"

@@ -18,9 +18,11 @@ import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
 import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
@@ -29,6 +31,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
@@ -40,6 +43,7 @@ import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.ChatSnoozeStatus
+import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -1030,6 +1034,7 @@ class OutboundSmsCustodyHandler(
     private val preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
     private val trackerStore: OutboundSmsTrackerStore = SharedPreferencesOutboundSmsTrackerStore(context),
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
 ) {
     @Inject
     constructor(
@@ -1041,6 +1046,7 @@ class OutboundSmsCustodyHandler(
         contactsResolver: ContactsResolver,
         preferenceReader: TelephonyMetadataPreferenceReader,
         activeSimProvider: ActiveSimProvider,
+        vaultTrashDaoLazy: dagger.Lazy<VaultTrashDao>,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -1051,6 +1057,7 @@ class OutboundSmsCustodyHandler(
         logger = PrivacySafeLogger(),
         preferenceReader = preferenceReader,
         activeSimProvider = activeSimProvider,
+        vaultTrashDaoProvider = { vaultTrashDaoLazy.get() },
     )
 
     constructor(
@@ -1241,8 +1248,354 @@ class OutboundSmsCustodyHandler(
                 }
             }
         }
+        if (VaultSmsUriContract.isVaultSmsUri(smsUri)) {
+            return null
+        }
         return SmsSendFailureMapper.fromPersistedErrorCode(providerStore.readSmsErrorCode(smsUri))
     }
+
+    private fun resolveVaultTrashDao(): VaultTrashDao? =
+        vaultTrashDaoProvider?.let { provider -> runCatchingNonCancellation { provider.invoke() }.getOrNull() }
+
+    private fun resolveSimSlotIndex(subId: Int): Int? {
+        if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subId < 0) return null
+        return runCatchingNonCancellation {
+            activeSimProvider.getActiveSims().firstOrNull { it.subscriptionId == subId }?.simSlotIndex
+        }.getOrNull()
+    }
+
+    private suspend fun notifyDiscreetVaultFailureSuspend(threadId: Long?) {
+        runCatchingNonCancellation {
+            notificationDispatcher.notifyDiscreetVaultMessageSuspend(
+                threadId = threadId,
+                sender = null,
+                messageUri = null,
+                messageBody = null,
+                routingOptions = IncomingNotificationRoutingOptions(privacyFilterPreVerified = true),
+            )
+        }
+    }
+
+    /**
+     * Persists an outbound Private Vault SMS atomically into encrypted SQLCipher (`VAULT_OWNED`,
+     * `providerMessageId = null`) BEFORE invoking [SmsTransportGateway.sendTextSms].
+     *
+     * Never writes to Android's public `Telephony.Sms` provider or `message_search_fts`.
+     */
+    @Suppress("LongParameterList", "LongMethod", "ReturnCount")
+    suspend fun sendVaultSmsSuspend(
+        threadId: Long,
+        recipient: String,
+        displayTitle: String,
+        body: String,
+        subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult {
+        if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
+            return OutboundSmsResult.Failed(emptyList(), "Default SMS role required")
+        }
+        val cleanedRecipient = recipient.trim()
+        if (cleanedRecipient.isEmpty() || body.isBlank()) {
+            return OutboundSmsResult.Failed(emptyList(), "Missing recipient or message text")
+        }
+        val vaultDao =
+            resolveVaultTrashDao()
+                ?: return OutboundSmsResult.Failed(emptyList(), "Encrypted vault storage unavailable")
+        val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+        val useSimpleCharacters = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
+        val effectiveBody =
+            if (useSimpleCharacters) SmsSimpleCharacterTransliterator.transliterate(body) else body
+        val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(cleanedRecipient)
+        val resolvedTitle = displayTitle.trim().ifEmpty { cleanedRecipient }
+        val preview = effectiveBody.trim().take(VAULT_PREVIEW_MAX_CHARS)
+
+        val subIdResolution = OutboundSimResolver.resolve(subId, activeSimProvider)
+        if (subIdResolution !is OutboundSimResolution.Active) {
+            val failureDetails = SmsSendFailureMapper.inactiveSimFailure()
+            val failedMetaId =
+                persistVaultOutboundSmsRow(
+                    vaultDao = vaultDao,
+                    threadId = threadId,
+                    recipient = cleanedRecipient,
+                    normalizedAddress = normalizedAddress,
+                    displayTitle = resolvedTitle,
+                    preview = preview,
+                    body = effectiveBody,
+                    subId = subId,
+                    simSlot = null,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+                    deliveryStatus = Telephony.Sms.STATUS_NONE,
+                    errorCode = failureDetails.resultCode,
+                    timestampEpochMs = timestampEpochMs,
+                )
+            val failedUri = VaultSmsUriContract.buildUri(failedMetaId)
+            trackerStore.saveSendFailure(failedUri.toString(), failureDetails)
+            logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED)
+            notifyDiscreetVaultFailureSuspend(threadId = threadId.takeIf { it > 0L })
+            return OutboundSmsResult.Failed(
+                failedUris = listOf(failedUri),
+                reason = INACTIVE_SIM_FAILURE_REASON,
+                failureDetails = failureDetails,
+            )
+        }
+
+        val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val resolvedSimSlot = resolveSimSlotIndex(effectiveSubId)
+        val deliveryStatus =
+            if (requestDeliveryReport) Telephony.Sms.STATUS_PENDING else Telephony.Sms.STATUS_NONE
+        val messageMetaId =
+            persistVaultOutboundSmsRow(
+                vaultDao = vaultDao,
+                threadId = threadId,
+                recipient = cleanedRecipient,
+                normalizedAddress = normalizedAddress,
+                displayTitle = resolvedTitle,
+                preview = preview,
+                body = effectiveBody,
+                subId = effectiveSubId,
+                simSlot = resolvedSimSlot,
+                smsType = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+                deliveryStatus = deliveryStatus,
+                errorCode = 0,
+                timestampEpochMs = timestampEpochMs,
+            )
+        val vaultUri = VaultSmsUriContract.buildUri(messageMetaId)
+        clearTrackers(vaultUri.toString())
+
+        val dispatchAttempt =
+            runCatchingNonCancellation {
+                dispatchSmsWithStatusIntents(
+                    subId = effectiveSubId,
+                    recipient = cleanedRecipient,
+                    body = effectiveBody,
+                    smsUri = vaultUri,
+                    timestampEpochMs = timestampEpochMs,
+                    requestDeliveryReport = requestDeliveryReport,
+                    intentRecipient = "",
+                )
+            }
+        return if (dispatchAttempt.isSuccess) {
+            logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
+            OutboundSmsResult.Sent(listOf(vaultUri), resolvedSubId = effectiveSubId)
+        } else {
+            val failureDetails = SmsSendFailureMapper.fromDispatchException(dispatchAttempt.exceptionOrNull())
+            vaultDao.updateVaultOutboundSmsSendState(
+                messageMetaId = messageMetaId,
+                smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+                errorCode = failureDetails.resultCode,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+            trackerStore.saveSendFailure(vaultUri.toString(), failureDetails)
+            logger.error(
+                "OutboundSmsCustody",
+                LogEvent.OUTBOUND_SMS_FAILED,
+                throwable = dispatchAttempt.exceptionOrNull(),
+            )
+            notifyDiscreetVaultFailureSuspend(threadId = threadId.takeIf { it > 0L })
+            OutboundSmsResult.Failed(
+                failedUris = listOf(vaultUri),
+                reason = "Vault message failed to send",
+                failureDetails = failureDetails,
+            )
+        }
+    }
+
+    /**
+     * Resets a failed vault-owned outbound SMS row in encrypted SQLCipher back to
+     * `MESSAGE_TYPE_OUTBOX` and re-dispatches it via [SmsTransportGateway.sendTextSms] without
+     * touching Android's public `Telephony.Sms` provider.
+     */
+    @Suppress("LongMethod", "ReturnCount")
+    suspend fun retryVaultSmsSuspend(
+        messageMetaId: Long,
+        subIdOverride: Int? = null,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult {
+        val vaultUri = VaultSmsUriContract.buildUri(messageMetaId)
+        if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
+            return OutboundSmsResult.Failed(listOf(vaultUri), "Default SMS role required")
+        }
+        val vaultDao =
+            resolveVaultTrashDao()
+                ?: return OutboundSmsResult.Failed(listOf(vaultUri), "Encrypted vault storage unavailable")
+        val meta = vaultDao.getMessageMetaById(messageMetaId)
+        val envelope = vaultDao.getArchivedSms(messageMetaId)
+        if (meta == null || meta.storageState != MessageStorageState.VAULT_OWNED || envelope == null) {
+            return OutboundSmsResult.Failed(listOf(vaultUri), "Failed vault message not found")
+        }
+        val recipient = envelope.address.trim()
+        val body = envelope.body
+        if (recipient.isEmpty() || body.isBlank()) {
+            return OutboundSmsResult.Failed(listOf(vaultUri), "Missing recipient or message text")
+        }
+
+        val requestedSubId = resolveRequestedRetrySubId(subIdOverride, envelope.subId)
+        val subIdResolution = OutboundSimResolver.resolve(requestedSubId, activeSimProvider)
+        if (subIdResolution !is OutboundSimResolution.Active) {
+            val failureDetails = SmsSendFailureMapper.inactiveSimFailure()
+            markVaultOutboundFailed(
+                vaultDao = vaultDao,
+                messageMetaId = messageMetaId,
+                vaultUri = vaultUri,
+                threadId = meta.threadId,
+                failureDetails = failureDetails,
+                updatedAtMillis = timestampEpochMs,
+            )
+            return OutboundSmsResult.Failed(
+                failedUris = listOf(vaultUri),
+                reason = INACTIVE_SIM_FAILURE_REASON,
+                failureDetails = failureDetails,
+            )
+        }
+
+        val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val resolvedSimSlot = resolveSimSlotIndex(effectiveSubId)
+        val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+        val deliveryStatus =
+            if (requestDeliveryReport) Telephony.Sms.STATUS_PENDING else Telephony.Sms.STATUS_NONE
+
+        clearTrackers(vaultUri.toString())
+        vaultDao.resetVaultOutboundSmsForRetry(
+            messageMetaId = messageMetaId,
+            smsType = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+            subId = effectiveSubId,
+            simSlot = resolvedSimSlot,
+            timestampMillis = timestampEpochMs,
+            deliveryStatus = deliveryStatus,
+        )
+
+        val attempt =
+            runCatchingNonCancellation {
+                dispatchSmsWithStatusIntents(
+                    subId = effectiveSubId,
+                    recipient = recipient,
+                    body = body,
+                    smsUri = vaultUri,
+                    timestampEpochMs = timestampEpochMs,
+                    requestDeliveryReport = requestDeliveryReport,
+                    intentRecipient = "",
+                )
+            }
+        return if (attempt.isSuccess) {
+            logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
+            OutboundSmsResult.Sent(listOf(vaultUri), resolvedSubId = effectiveSubId)
+        } else {
+            val failureDetails = SmsSendFailureMapper.fromDispatchException(attempt.exceptionOrNull())
+            markVaultOutboundFailed(
+                vaultDao = vaultDao,
+                messageMetaId = messageMetaId,
+                vaultUri = vaultUri,
+                threadId = meta.threadId,
+                failureDetails = failureDetails,
+                updatedAtMillis = System.currentTimeMillis(),
+                throwable = attempt.exceptionOrNull(),
+            )
+            OutboundSmsResult.Failed(
+                failedUris = listOf(vaultUri),
+                reason = "Retry dispatch failed",
+                failureDetails = failureDetails,
+            )
+        }
+    }
+
+    private fun resolveRequestedRetrySubId(
+        subIdOverride: Int?,
+        fallbackSubId: Int,
+    ): Int =
+        subIdOverride
+            ?.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+            ?: fallbackSubId
+
+    @Suppress("LongParameterList")
+    private suspend fun markVaultOutboundFailed(
+        vaultDao: VaultTrashDao,
+        messageMetaId: Long,
+        vaultUri: Uri,
+        threadId: Long,
+        failureDetails: SmsSendFailureDetails,
+        updatedAtMillis: Long,
+        throwable: Throwable? = null,
+    ) {
+        vaultDao.updateVaultOutboundSmsSendState(
+            messageMetaId = messageMetaId,
+            smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+            errorCode = failureDetails.resultCode,
+            updatedAtMillis = updatedAtMillis,
+        )
+        trackerStore.saveSendFailure(vaultUri.toString(), failureDetails)
+        logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = throwable)
+        notifyDiscreetVaultFailureSuspend(threadId = threadId.takeIf { it > 0L })
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun persistVaultOutboundSmsRow(
+        vaultDao: VaultTrashDao,
+        threadId: Long,
+        recipient: String,
+        normalizedAddress: String,
+        displayTitle: String,
+        preview: String,
+        body: String,
+        subId: Int,
+        simSlot: Int?,
+        smsType: Int,
+        deliveryStatus: Int,
+        errorCode: Int,
+        timestampEpochMs: Long,
+    ): Long =
+        vaultDao.insertVaultOutboundSmsAtomic(
+            meta =
+                MessageMetaEntity(
+                    threadId = threadId,
+                    address = recipient,
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = null,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    timestampMillis = timestampEpochMs,
+                    isRead = true,
+                    displayTitle = displayTitle,
+                    previewSummary = preview,
+                    createdAtMillis = timestampEpochMs,
+                    updatedAtMillis = timestampEpochMs,
+                    subscriptionId = subId.takeIf { it >= 0 },
+                    simSlot = simSlot,
+                    normalizedAddress = normalizedAddress,
+                    isOutbound = true,
+                ),
+            smsEnvelope =
+                ArchivedSmsEnvelopeEntity(
+                    messageMetaId = 0L,
+                    originalProviderId = 0L,
+                    originalThreadId = threadId,
+                    address = recipient,
+                    body = body,
+                    dateMillis = timestampEpochMs,
+                    dateSentMillis = 0L,
+                    smsType = smsType,
+                    read = true,
+                    seen = true,
+                    status = deliveryStatus,
+                    subject = null,
+                    serviceCenter = null,
+                    protocolId = null,
+                    replyPathPresent = false,
+                    locked = false,
+                    subId = subId,
+                    errorCode = errorCode,
+                    creator = context.packageName,
+                    person = null,
+                ),
+            vaultedThread =
+                if (threadId > 0L) {
+                    VaultedThreadEntity(
+                        threadId = threadId,
+                        normalizedAddressKey = normalizedAddress,
+                        lockedAtMillis = timestampEpochMs,
+                    )
+                } else {
+                    null
+                },
+        )
 
     suspend fun sendAndPersistSmsSuspend(
         recipients: List<String>,
@@ -1432,12 +1785,21 @@ class OutboundSmsCustodyHandler(
         smsUri: Uri,
         subIdOverride: Int? = null,
         timestampEpochMs: Long = System.currentTimeMillis(),
-    ): OutboundSmsResult =
-        executeRetryFailedSms(
+    ): OutboundSmsResult {
+        val vaultMessageMetaId = VaultSmsUriContract.parseMessageMetaId(smsUri)
+        if (vaultMessageMetaId != null) {
+            return retryVaultSmsSuspend(
+                messageMetaId = vaultMessageMetaId,
+                subIdOverride = subIdOverride,
+                timestampEpochMs = timestampEpochMs,
+            )
+        }
+        return executeRetryFailedSms(
             smsUri = smsUri,
             subIdOverride = subIdOverride,
             timestampEpochMs = timestampEpochMs,
         )
+    }
 
     @Suppress("LongMethod")
     private suspend fun executeRetryFailedSms(
@@ -1541,6 +1903,7 @@ class OutboundSmsCustodyHandler(
         smsUri: Uri?,
         timestampEpochMs: Long,
         requestDeliveryReport: Boolean = false,
+        intentRecipient: String = recipient,
     ) {
         smsTransportGateway.sendTextSms(
             subId = subId,
@@ -1549,13 +1912,13 @@ class OutboundSmsCustodyHandler(
             sentIntentFactory = { partIndex, totalParts ->
                 buildSendStatusPendingIntent(
                     smsUri = smsUri,
-                    recipient = recipient,
+                    recipient = intentRecipient,
                     partIndex = partIndex,
                     totalParts = totalParts,
                     requestCode =
                         computePartRequestCode(
                             smsUri = smsUri,
-                            recipient = recipient,
+                            recipient = intentRecipient,
                             partIndex = partIndex,
                             timestampEpochMs = timestampEpochMs,
                         ),
@@ -1571,7 +1934,7 @@ class OutboundSmsCustodyHandler(
                             requestCode =
                                 computeDeliveryRequestCode(
                                     smsUri = smsUri,
-                                    recipient = recipient,
+                                    recipient = intentRecipient,
                                     partIndex = partIndex,
                                     timestampEpochMs = timestampEpochMs,
                                 ),
@@ -1593,6 +1956,7 @@ class OutboundSmsCustodyHandler(
         timestampEpochMs: Long = System.currentTimeMillis(),
         carrierErrorCode: Int = 0,
     ) {
+        val vaultMessageMetaId = VaultSmsUriContract.parseMessageMetaId(smsUri)
         val failureRecipientToNotify =
             processSendStatusOutcome(
                 smsUri = smsUri,
@@ -1604,12 +1968,21 @@ class OutboundSmsCustodyHandler(
                 carrierErrorCode = carrierErrorCode,
             )
         if (failureRecipientToNotify != null) {
-            notificationDispatcher.notifyFailedMessageSuspend(
-                messageUri = smsUri,
-                recipient = failureRecipientToNotify,
-                threadId = null,
-                recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, failureRecipientToNotify),
-            )
+            if (vaultMessageMetaId != null) {
+                val vaultThreadId =
+                    resolveVaultTrashDao()
+                        ?.getMessageMetaById(vaultMessageMetaId)
+                        ?.threadId
+                        ?.takeIf { it > 0L }
+                notifyDiscreetVaultFailureSuspend(threadId = vaultThreadId)
+            } else {
+                notificationDispatcher.notifyFailedMessageSuspend(
+                    messageUri = smsUri,
+                    recipient = failureRecipientToNotify,
+                    threadId = null,
+                    recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, failureRecipientToNotify),
+                )
+            }
         }
     }
 
@@ -1624,6 +1997,7 @@ class OutboundSmsCustodyHandler(
         carrierErrorCode: Int = 0,
     ): String? {
         ensureTrackersRestoredSuspend()
+        val vaultMessageMetaId = VaultSmsUriContract.parseMessageMetaId(smsUri)
         val effectiveTotalParts = totalParts.coerceAtLeast(1)
         val effectivePartIndex = partIndex.coerceIn(0, effectiveTotalParts - 1)
         val trackerKey = smsUri?.toString()
@@ -1665,16 +2039,24 @@ class OutboundSmsCustodyHandler(
                     }
                 }
             }
-            if (smsUri != null) {
+            if (vaultMessageMetaId != null) {
+                resolveVaultTrashDao()?.updateVaultOutboundSmsSendState(
+                    messageMetaId = vaultMessageMetaId,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+                    errorCode = failureDetails.resultCode,
+                    updatedAtMillis = timestampEpochMs,
+                )
+            } else if (smsUri != null) {
                 providerStore.markRowFailed(smsUri, errorCode = failureDetails.resultCode)
             }
             val resolvedRecipient =
-                if (shouldNotify) {
-                    recipient.trim().ifEmpty {
-                        smsUri?.let { providerStore.readSmsRowForRetry(it)?.recipient.orEmpty() }.orEmpty()
-                    }
-                } else {
-                    null
+                when {
+                    !shouldNotify -> null
+                    vaultMessageMetaId != null -> VAULT_FAILURE_NOTIFY_SENTINEL
+                    else ->
+                        recipient.trim().ifEmpty {
+                            smsUri?.let { providerStore.readSmsRowForRetry(it)?.recipient.orEmpty() }.orEmpty()
+                        }
                 }
             logger.warn(
                 "OutboundSmsCustody",
@@ -1687,7 +2069,9 @@ class OutboundSmsCustodyHandler(
                     "failureReason" to LogAttributeValue.of(failureDetails.reason),
                 ),
             )
-            providerStore.refreshInboxIfAuthorized()
+            if (vaultMessageMetaId == null) {
+                providerStore.refreshInboxIfAuthorized()
+            }
             return resolvedRecipient
         }
 
@@ -1720,13 +2104,23 @@ class OutboundSmsCustodyHandler(
             if (trackerKey != null) {
                 trackerStore.removeSendFailure(trackerKey)
             }
-            if (smsUri != null) {
-                providerStore.markRowSent(
-                    smsUri = smsUri,
-                    dateSentEpochMs = timestampEpochMs,
+            if (vaultMessageMetaId != null) {
+                resolveVaultTrashDao()?.updateVaultOutboundSmsSendState(
+                    messageMetaId = vaultMessageMetaId,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_SENT,
+                    dateSentMillis = timestampEpochMs,
+                    errorCode = 0,
+                    updatedAtMillis = timestampEpochMs,
                 )
+            } else {
+                if (smsUri != null) {
+                    providerStore.markRowSent(
+                        smsUri = smsUri,
+                        dateSentEpochMs = timestampEpochMs,
+                    )
+                }
+                providerStore.refreshInboxIfAuthorized()
             }
-            providerStore.refreshInboxIfAuthorized()
         }
         return null
     }
@@ -1739,7 +2133,7 @@ class OutboundSmsCustodyHandler(
     ) {
         if (smsUri == null) return
         ensureTrackersRestoredSuspend()
-        processDeliveryStatusOutcome(
+        processDeliveryStatusOutcomeSuspend(
             smsUri = smsUri,
             partIndex = partIndex,
             totalParts = totalParts,
@@ -1755,21 +2149,24 @@ class OutboundSmsCustodyHandler(
     ) {
         if (smsUri == null) return
         ensureTrackersRestored()
-        processDeliveryStatusOutcome(
-            smsUri = smsUri,
-            partIndex = partIndex,
-            totalParts = totalParts,
-            providerDeliveryStatus = providerDeliveryStatus,
-        )
+        runBlocking(Dispatchers.IO) {
+            processDeliveryStatusOutcomeSuspend(
+                smsUri = smsUri,
+                partIndex = partIndex,
+                totalParts = totalParts,
+                providerDeliveryStatus = providerDeliveryStatus,
+            )
+        }
     }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod")
-    private fun processDeliveryStatusOutcome(
+    private suspend fun processDeliveryStatusOutcomeSuspend(
         smsUri: Uri,
         partIndex: Int,
         totalParts: Int,
         providerDeliveryStatus: Int,
     ) {
+        val vaultMessageMetaId = VaultSmsUriContract.parseMessageMetaId(smsUri)
         val effectiveTotalParts = totalParts.coerceAtLeast(1)
         val effectivePartIndex = partIndex.coerceIn(0, effectiveTotalParts - 1)
         val trackerKey = smsUri.toString()
@@ -1791,11 +2188,11 @@ class OutboundSmsCustodyHandler(
                         trackerStore.saveDeliveryTracker(trackerKey, tracker.toPersistedState())
                     }
                 }
-                providerStore.markRowDeliveryStatus(
+                updateDeliveryStatusPersistence(
                     smsUri = smsUri,
+                    vaultMessageMetaId = vaultMessageMetaId,
                     deliveryStatus = Telephony.Sms.STATUS_FAILED,
                 )
-                providerStore.refreshInboxIfAuthorized()
             }
             providerDeliveryStatus == Telephony.Sms.STATUS_PENDING -> {
                 val shouldMarkPending =
@@ -1807,11 +2204,11 @@ class OutboundSmsCustodyHandler(
                         pending
                     }
                 if (shouldMarkPending) {
-                    providerStore.markRowDeliveryStatus(
+                    updateDeliveryStatusPersistence(
                         smsUri = smsUri,
+                        vaultMessageMetaId = vaultMessageMetaId,
                         deliveryStatus = Telephony.Sms.STATUS_PENDING,
                     )
-                    providerStore.refreshInboxIfAuthorized()
                 }
             }
             providerDeliveryStatus == Telephony.Sms.STATUS_COMPLETE -> {
@@ -1833,13 +2230,33 @@ class OutboundSmsCustodyHandler(
                     }
                 }
                 if (allPartsDelivered) {
-                    providerStore.markRowDeliveryStatus(
+                    updateDeliveryStatusPersistence(
                         smsUri = smsUri,
+                        vaultMessageMetaId = vaultMessageMetaId,
                         deliveryStatus = Telephony.Sms.STATUS_COMPLETE,
                     )
-                    providerStore.refreshInboxIfAuthorized()
                 }
             }
+        }
+    }
+
+    private suspend fun updateDeliveryStatusPersistence(
+        smsUri: Uri,
+        vaultMessageMetaId: Long?,
+        deliveryStatus: Int,
+    ) {
+        if (vaultMessageMetaId != null) {
+            resolveVaultTrashDao()?.updateVaultOutboundSmsDeliveryStatus(
+                messageMetaId = vaultMessageMetaId,
+                deliveryStatus = deliveryStatus,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        } else {
+            providerStore.markRowDeliveryStatus(
+                smsUri = smsUri,
+                deliveryStatus = deliveryStatus,
+            )
+            providerStore.refreshInboxIfAuthorized()
         }
     }
 
@@ -1914,6 +2331,8 @@ class OutboundSmsCustodyHandler(
 
     companion object {
         private const val DELIVERY_REQUEST_CODE_SALT = 0x5A3C9E17
+        private const val VAULT_PREVIEW_MAX_CHARS = 180
+        private const val VAULT_FAILURE_NOTIFY_SENTINEL = "__vault_failure__"
     }
 }
 
