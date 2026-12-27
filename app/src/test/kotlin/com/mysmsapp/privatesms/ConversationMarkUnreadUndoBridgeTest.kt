@@ -1,6 +1,9 @@
 package com.mysmsapp.privatesms
 
+import android.content.Context
+import android.content.pm.ActivityInfo
 import android.os.Build
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -20,20 +23,38 @@ import androidx.compose.ui.test.performClick
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class ConversationMarkUnreadUndoBridgeTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description?) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val info =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(info)
+            }
+        }
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     @Test
