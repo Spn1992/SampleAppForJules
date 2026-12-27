@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.core.logging.SensitiveDataRedactor
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.BackupHealthProvider
 import com.mysmsapp.privatesms.core.model.BackupHealthSnapshot
+import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -167,12 +168,14 @@ data class SettingsUiState(
     val quietHoursConfig: QuietHoursConfig = QuietHoursConfig(),
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
     val simpleCharactersEnabled: Boolean = false,
+    val enterKeySendsMessage: Boolean = false,
     val longSmsToMmsMode: LongSmsToMmsModeOption = LongSmsToMmsModeOption.CARRIER_DEFAULT,
     val longSmsToMmsCustomThreshold: Int =
         SettingsExperiencePreferencesStore.DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
     val smsSendDelay: SmsSendDelayOption = SmsSendDelayOption.OFF,
     val leftSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(leftSwipeAction),
     val rightSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(rightSwipeAction),
+    val doubleTapMessageAction: ConversationDoubleTapAction = ConversationDoubleTapAction.DEFAULT,
     val batteryOptimizationStatus: BatteryOptimizationStatus = BatteryOptimizationStatus.UNKNOWN,
     val canScheduleExactAlarms: Boolean = true,
     val backupHealth: BackupHealthSnapshot = BackupHealthSnapshot(),
@@ -833,6 +836,7 @@ class SettingsViewModel private constructor(
                             askSimEveryTimeEnabled = prefs.askSimEveryTimeEnabled,
                             chatFontSize = prefs.chatFontSize,
                             simpleCharactersEnabled = prefs.simpleCharactersEnabled,
+                            enterKeySendsMessage = prefs.enterKeySendsMessage,
                             longSmsToMmsMode = prefs.longSmsToMmsMode,
                             longSmsToMmsCustomThreshold = prefs.longSmsToMmsCustomThreshold,
                             smsSendDelay = prefs.smsSendDelay,
@@ -842,6 +846,7 @@ class SettingsViewModel private constructor(
                             rightSwipeOption =
                                 prefs.rightSwipeOverride
                                     ?: SwipeActionUiOption.fromCoreAction(current.rightSwipeAction),
+                            doubleTapMessageAction = prefs.doubleTapMessageAction,
                         )
                     }
                     val stateAfterPreferenceUpdate = _uiState.value
@@ -1943,6 +1948,24 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun onSelectDoubleTapMessageAction(action: ConversationDoubleTapAction) {
+        _uiState.update {
+            it.copy(
+                doubleTapMessageAction = action,
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(
+                            R.string.settings_status_double_tap_message_set_format,
+                            context.getString(action.labelRes()),
+                        ),
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setDoubleTapMessageAction(action)
+        }
+    }
+
     fun onToggleHideNotificationPreviews(enabled: Boolean) {
         _uiState.update {
             it.copy(
@@ -2214,6 +2237,25 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             settingsExperiencePreferencesStore?.setSimpleCharactersEnabled(enabled)
+        }
+    }
+
+    fun onToggleEnterKeySendsMessage(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                enterKeySendsMessage = enabled,
+                snackbarEvent =
+                    newSnackbarEvent(
+                        if (enabled) {
+                            context.getString(R.string.settings_status_enter_key_sends_enabled)
+                        } else {
+                            context.getString(R.string.settings_status_enter_key_sends_disabled)
+                        },
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setEnterKeySendsMessage(enabled)
         }
     }
 

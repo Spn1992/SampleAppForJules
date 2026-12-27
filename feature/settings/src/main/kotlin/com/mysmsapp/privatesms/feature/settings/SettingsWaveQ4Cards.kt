@@ -73,3 +73,32 @@ internal fun SettingsSimpleCharactersCard(
         }
     }
 }
+
+@Composable
+internal fun SettingsEnterKeySendsCard(
+    enabled: Boolean,
+    onToggleEnabled: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsTestTags.SETTINGS_ENTER_KEY_SENDS_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.settings_enter_key_sends_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_enter_key_sends_switch_label),
+                subtitle = stringResource(R.string.settings_enter_key_sends_subtitle),
+                checked = enabled,
+                onCheckedChange = onToggleEnabled,
+                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_ENTER_KEY_SENDS_SWITCH),
+            )
+        }
+    }
+}

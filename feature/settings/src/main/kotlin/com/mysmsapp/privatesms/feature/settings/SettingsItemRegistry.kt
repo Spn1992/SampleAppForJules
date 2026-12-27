@@ -17,6 +17,7 @@ internal object SettingsItemKeys {
     const val MSG_SIMPLE_CHARACTERS = "msg_simple_characters"
     const val MSG_LONG_SMS_TO_MMS = "msg_long_sms_to_mms"
     const val MSG_SMS_SEND_DELAY = "msg_sms_send_delay"
+    const val MSG_ENTER_KEY_SENDS = "msg_enter_key_sends"
     const val MSG_ASK_SIM_EVERY_TIME = "msg_ask_sim_every_time"
     const val MSG_MMS_AUTO_DOWNLOAD = "msg_mms_auto_download"
     const val MSG_DRILLDOWN_SMS_SIGNATURES = "msg_drilldown_sms_signatures"
@@ -189,13 +190,14 @@ private val AppearanceInboxEntries: List<SettingsRegistryEntry> =
             hostSubScreen = SettingsSubScreen.APPEARANCE_INBOX,
             sectionGroup = SettingsSectionGroup.INBOX_ORGANIZATION,
             titleRes = R.string.settings_swipe_gestures_title,
-            keywords = "inbox swipe gestures left right archive pin delete star",
+            keywords = "inbox swipe gestures left right archive pin delete star double tap message bubble copy react reply",
             localizedSearchResIds =
                 listOf(
                     R.string.settings_swipe_gestures_title,
                     R.string.settings_swipe_gestures_subtitle,
                     R.string.settings_swipe_left_title,
                     R.string.settings_swipe_right_title,
+                    R.string.settings_double_tap_message_title,
                 ),
         ),
         SettingsRegistryEntry(
@@ -381,6 +383,20 @@ private val MessagingSimAndMmsEntries: List<SettingsRegistryEntry> =
 
 private val MessagingDrillDownEntries: List<SettingsRegistryEntry> =
     listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_ENTER_KEY_SENDS,
+            searchKey = "enter_key_sends",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            sectionGroup = SettingsSectionGroup.COMPOSE_REPLIES,
+            titleRes = R.string.settings_enter_key_sends_title,
+            keywords = "enter key sends message return keyboard hardware send shift enter",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_enter_key_sends_title,
+                    R.string.settings_enter_key_sends_subtitle,
+                    R.string.settings_enter_key_sends_switch_label,
+                ),
+        ),
         SettingsRegistryEntry(
             itemKey = SettingsItemKeys.MSG_DRILLDOWN_SMS_SIGNATURES,
             searchKey = "sms_signature",

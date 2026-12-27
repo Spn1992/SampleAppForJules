@@ -57,6 +57,31 @@ enum class InboxSwipeAction {
 }
 
 /**
+ * Configurable double-tap gesture actions supported on conversation message bubbles.
+ * Defaults to [STAR] so double-tap works locally without sending accidental carrier SMS messages.
+ */
+enum class ConversationDoubleTapAction {
+    OFF,
+    STAR,
+    COPY,
+    QUICK_REACT,
+    REPLY,
+    ;
+
+    companion object {
+        val DEFAULT: ConversationDoubleTapAction = STAR
+
+        fun fromStorageName(
+            raw: String?,
+            defaultValue: ConversationDoubleTapAction = DEFAULT,
+        ): ConversationDoubleTapAction {
+            if (raw.isNullOrBlank()) return defaultValue
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: defaultValue
+        }
+    }
+}
+
+/**
  * Lifecycle status of an inbound MMS `NotificationInd` / multimedia download in `content://mms`.
  */
 enum class MmsDownloadState {

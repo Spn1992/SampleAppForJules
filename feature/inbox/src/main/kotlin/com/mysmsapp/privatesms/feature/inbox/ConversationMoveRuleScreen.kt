@@ -49,6 +49,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -135,6 +137,15 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -160,6 +171,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -222,6 +234,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionS
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PhishingBanner
@@ -501,6 +514,8 @@ data class ConversationMoveUiState(
     val showSimPermissionRationale: Boolean = false,
     val isSendingReply: Boolean = false,
     val smsSendDelaySeconds: Int = 0,
+    val enterKeySendsMessage: Boolean = false,
+    val doubleTapMessageAction: ConversationDoubleTapAction = ConversationDoubleTapAction.DEFAULT,
     val pendingDelayedSend: PendingDelayedSmsSend? = null,
     val isSmsRoleHeld: Boolean = true,
     val showScheduleSheet: Boolean = false,
@@ -2483,6 +2498,15 @@ fun ConversationMoveRuleScreen(
     val currentHandleStartQuotedReply by rememberUpdatedState(handleStartQuotedReply)
     val currentHandleJumpToMessage by rememberUpdatedState(handleJumpToMessageFromGallery)
     val currentReportActionFeedback by rememberUpdatedState(reportActionFeedback)
+    val onDoubleTapMessage =
+        rememberBubbleDoubleTapCallback(
+            state = state,
+            context = context,
+            clipboardLabelSms = clipboardLabelSms,
+            onToggleStarMessage = onToggleStarMessage,
+            onCopyMessage = onCopyMessage,
+            onReplyMessage = currentHandleStartQuotedReply,
+        )
     val quotedOriginalMessageIdByMessageId =
         remember(state.messages, state.mmsMetaByMessageId, quoteAttachmentFallbackLabel) {
             SmsInlineQuoteSupport.resolveQuotedOriginalMessageIds(
@@ -2492,7 +2516,7 @@ fun ConversationMoveRuleScreen(
             )
         }
     val rowCallbacks =
-        remember(context, resources, quotedOriginalMessageIdByMessageId) {
+        remember(context, resources, quotedOriginalMessageIdByMessageId, onDoubleTapMessage) {
             ConversationRowCallbacks(
                 onSelectMessage = { id ->
                     if (currentEffectiveMultiSelectActive) {
@@ -2502,6 +2526,7 @@ fun ConversationMoveRuleScreen(
                     }
                 },
                 onLongPressMessage = { id -> currentOnLongPressMessage(id) },
+                onDoubleTapMessage = onDoubleTapMessage,
                 onToggleSelectionAction = { id -> currentHandleToggleSelection(id) },
                 onReplyMessage = { id -> currentHandleStartQuotedReply(id) },
                 onJumpToQuotedMessage = { id -> currentHandleJumpToMessage(id) },
@@ -3111,6 +3136,7 @@ fun ConversationMoveRuleScreen(
                 hasReadPhoneStatePermission = state.hasReadPhoneStatePermission,
                 isSmsRoleHeld = state.isSmsRoleHeld,
                 isSendingReply = state.isSendingReply || state.pendingDelayedSend != null,
+                enterKeySendsMessage = state.enterKeySendsMessage,
                 isGroupMmsThread = state.isGroupMmsThread,
                 groupTotalPeopleCount = state.groupTotalPeopleCount,
                 activeSignature = signatureOverrideController.effectiveActiveSignature,
@@ -3155,39 +3181,20 @@ fun ConversationMoveRuleScreen(
             )
         }
 
-        if (multiNumberContactTextChoices.isNotEmpty()) {
-            MultiNumberContactPickerDialog(
-                items = multiNumberContactTextChoices,
-                contactDisplayName = multiNumberContactTextChoices.first().displayName,
-                fallbackTitle = stringResource(R.string.inbox_choose_phone_number_title),
-                cancelLabel = stringResource(R.string.inbox_cancel_action),
-                primaryText = { it.phoneNumber },
-                secondaryText = { it.phoneTypeLabel },
-                onSelect = { selected ->
-                    multiNumberContactTextChoices = emptyList()
-                    appendContactAsPlainText(selected)
-                },
-                onDismiss = { multiNumberContactTextChoices = emptyList() },
-                dialogTestTag = "conversation_multi_number_picker_dialog",
-                optionTestTagPrefix = "conversation_multi_number_option",
-            )
-        }
-
-        if (showJumpToDatePicker) {
-            val todayEpochDay = remember { LocalDate.now(ZoneId.systemDefault()).toEpochDay() }
-            MySmsDatePickerModal(
-                initialEpochDay = todayEpochDay,
-                onDismiss = { showJumpToDatePicker = false },
-                onConfirmEpochDay = { selectedEpochDay ->
-                    showJumpToDatePicker = false
-                    handleJumpToDateEpochDay(selectedEpochDay)
-                },
-                confirmLabel = stringResource(R.string.inbox_date_jump_confirm_cta),
-                dialogTestTag = "conversation_jump_to_date_dialog",
-                confirmTestTag = "conversation_jump_to_date_confirm",
-                dismissTestTag = "conversation_jump_to_date_dismiss",
-            )
-        }
+        ConversationPickerDialogs(
+            multiNumberContactTextChoices = multiNumberContactTextChoices,
+            onDismissMultiNumberPicker = { multiNumberContactTextChoices = emptyList() },
+            onSelectContactNumber = { selected ->
+                multiNumberContactTextChoices = emptyList()
+                appendContactAsPlainText(selected)
+            },
+            showJumpToDatePicker = showJumpToDatePicker,
+            onDismissJumpToDatePicker = { showJumpToDatePicker = false },
+            onSelectJumpToDateEpochDay = { selectedEpochDay ->
+                showJumpToDatePicker = false
+                handleJumpToDateEpochDay(selectedEpochDay)
+            },
+        )
 
         if (state.showScheduleSheet) {
             ConversationScheduleSheetOverlay(
@@ -4585,6 +4592,7 @@ private fun GroupParticipantRow(
 private data class ConversationRowCallbacks(
     val onSelectMessage: (String) -> Unit,
     val onLongPressMessage: (String) -> Unit,
+    val onDoubleTapMessage: ((String) -> Unit)? = null,
     val onToggleSelectionAction: (String) -> Unit,
     val onReplyMessage: (String) -> Unit = {},
     val onJumpToQuotedMessage: (String) -> Unit = {},
@@ -5861,6 +5869,17 @@ private data class SmsBubbleVisualStyle(
 
 private fun MmsMessageMeta?.trimmedSubjectOrNull(): String? = this?.subject?.trim()?.takeIf { it.isNotEmpty() }
 
+private fun resolveBubbleDoubleClick(
+    messageId: String,
+    isSelectionMode: Boolean,
+    doubleTapCallback: ((String) -> Unit)?,
+): (() -> Unit)? =
+    if (isSelectionMode || doubleTapCallback == null) {
+        null
+    } else {
+        { doubleTapCallback(messageId) }
+    }
+
 @Composable
 private fun SmsBubbleContainer(
     entry: ConversationMessageEntry,
@@ -5882,6 +5901,11 @@ private fun SmsBubbleContainer(
     val isOtpMessage = MessageLabel.OTP in item.decision.labels
     val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
     val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
+    val doubleTapCallback = callbacks.onDoubleTapMessage
+    val onDoubleClick =
+        remember(messageId, isSelectionMode, doubleTapCallback) {
+            resolveBubbleDoubleClick(messageId, isSelectionMode, doubleTapCallback)
+        }
     val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
     val onReplyAction = remember(messageId, callbacks) { { callbacks.onReplyMessage(messageId) } }
     val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
@@ -5921,6 +5945,7 @@ private fun SmsBubbleContainer(
                                 onClickLabel = if (isSelectionMode) selectActionLabel else null,
                                 onClick = onClick,
                                 onLongClick = onLongClick,
+                                onDoubleClick = onDoubleClick,
                             ).testTag(style.testTag),
                 ) {
                     Column(
@@ -7886,6 +7911,7 @@ private fun ConversationReplyBar(
     hasReadPhoneStatePermission: Boolean,
     isSmsRoleHeld: Boolean,
     isSendingReply: Boolean,
+    enterKeySendsMessage: Boolean = false,
     isGroupMmsThread: Boolean = false,
     groupTotalPeopleCount: Int = 0,
     activeSignature: String? = null,
@@ -8156,9 +8182,31 @@ private fun ConversationReplyBar(
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .testTag("conversation_reply_input"),
+                                .enterToSendKeyEvent(
+                                    enabled = enterKeySendsMessage,
+                                    canSend = canSend,
+                                    onSendClick = onSendClick,
+                                ).testTag("conversation_reply_input"),
                         textStyle = MaterialTheme.typography.bodyLarge,
                         maxLines = 4,
+                        keyboardOptions =
+                            if (enterKeySendsMessage) {
+                                KeyboardOptions(imeAction = ImeAction.Send)
+                            } else {
+                                KeyboardOptions.Default
+                            },
+                        keyboardActions =
+                            if (enterKeySendsMessage) {
+                                KeyboardActions(
+                                    onSend = {
+                                        if (canSend) {
+                                            onSendClick()
+                                        }
+                                    },
+                                )
+                            } else {
+                                KeyboardActions.Default
+                            },
                         shape = MaterialTheme.shapes.extraLarge,
                         trailingIcon =
                             if (draft.isBlank()) {
@@ -9250,6 +9298,144 @@ private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String =
 internal fun extractOtpCodeForBubble(body: String): String? = DeterministicOtpExtractor.extractOtpCode(body)
 
 internal const val DEFAULT_SENSITIVE_CLIPBOARD_AUTO_CLEAR_SECONDS = 60
+
+private data class BubbleDoubleTapHandlers(
+    val onToggleStarMessage: (String) -> Unit,
+    val onCopyMessage: (String) -> Unit,
+    val onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)?,
+    val onReplyMessage: (String) -> Unit,
+)
+
+@Composable
+private fun ConversationPickerDialogs(
+    multiNumberContactTextChoices: List<ContactSummary>,
+    onDismissMultiNumberPicker: () -> Unit,
+    onSelectContactNumber: (ContactSummary) -> Unit,
+    showJumpToDatePicker: Boolean,
+    onDismissJumpToDatePicker: () -> Unit,
+    onSelectJumpToDateEpochDay: (Long) -> Unit,
+) {
+    if (multiNumberContactTextChoices.isNotEmpty()) {
+        MultiNumberContactPickerDialog(
+            items = multiNumberContactTextChoices,
+            contactDisplayName = multiNumberContactTextChoices.first().displayName,
+            fallbackTitle = stringResource(R.string.inbox_choose_phone_number_title),
+            cancelLabel = stringResource(R.string.inbox_cancel_action),
+            primaryText = { it.phoneNumber },
+            secondaryText = { it.phoneTypeLabel },
+            onSelect = onSelectContactNumber,
+            onDismiss = onDismissMultiNumberPicker,
+            dialogTestTag = "conversation_multi_number_picker_dialog",
+            optionTestTagPrefix = "conversation_multi_number_option",
+        )
+    }
+
+    if (showJumpToDatePicker) {
+        val todayEpochDay = remember { LocalDate.now(ZoneId.systemDefault()).toEpochDay() }
+        MySmsDatePickerModal(
+            initialEpochDay = todayEpochDay,
+            onDismiss = onDismissJumpToDatePicker,
+            onConfirmEpochDay = onSelectJumpToDateEpochDay,
+            confirmLabel = stringResource(R.string.inbox_date_jump_confirm_cta),
+            dialogTestTag = "conversation_jump_to_date_dialog",
+            confirmTestTag = "conversation_jump_to_date_confirm",
+            dismissTestTag = "conversation_jump_to_date_dismiss",
+        )
+    }
+}
+
+@Composable
+private fun rememberBubbleDoubleTapCallback(
+    state: ConversationMoveUiState,
+    context: Context,
+    clipboardLabelSms: String,
+    onToggleStarMessage: (String) -> Unit,
+    onCopyMessage: (String) -> Unit,
+    onReplyMessage: (String) -> Unit,
+): ((String) -> Unit)? {
+    val currentAction by rememberUpdatedState(state.doubleTapMessageAction)
+    val currentMessages by rememberUpdatedState(state.messages)
+    val currentOnToggleStar by rememberUpdatedState(onToggleStarMessage)
+    val currentOnCopy by rememberUpdatedState(onCopyMessage)
+    val currentOnSendQuickReaction by rememberUpdatedState(state.actionBridge?.onSendQuickReaction)
+    val currentOnReply by rememberUpdatedState(onReplyMessage)
+    val enabled = state.doubleTapMessageAction != ConversationDoubleTapAction.OFF
+    return remember(context, clipboardLabelSms, enabled) {
+        if (!enabled) {
+            null
+        } else {
+            { id ->
+                dispatchBubbleDoubleTapAction(
+                    action = currentAction,
+                    message = currentMessages.firstOrNull { it.sms.messageId == id },
+                    context = context,
+                    clipboardLabelSms = clipboardLabelSms,
+                    handlers =
+                        BubbleDoubleTapHandlers(
+                            onToggleStarMessage = currentOnToggleStar,
+                            onCopyMessage = currentOnCopy,
+                            onSendQuickReaction = currentOnSendQuickReaction,
+                            onReplyMessage = currentOnReply,
+                        ),
+                )
+            }
+        }
+    }
+}
+
+private fun dispatchBubbleDoubleTapAction(
+    action: ConversationDoubleTapAction,
+    message: EvaluatedSmsMessage?,
+    context: Context,
+    clipboardLabelSms: String,
+    handlers: BubbleDoubleTapHandlers,
+) {
+    val item = message ?: return
+    val messageId = item.sms.messageId
+    when (action) {
+        ConversationDoubleTapAction.OFF -> Unit
+        ConversationDoubleTapAction.STAR -> handlers.onToggleStarMessage(messageId)
+        ConversationDoubleTapAction.COPY -> {
+            if (item.sms.body.isBlank()) return
+            val isOtp = MessageLabel.OTP in item.decision.labels
+            copyTextToClipboard(
+                context = context,
+                label = if (isOtp) SensitiveClipboardCopier.OTP_CLIP_LABEL else clipboardLabelSms,
+                text = item.sms.body,
+                isSensitive = isOtp,
+            )
+            handlers.onCopyMessage(item.sms.body)
+        }
+        ConversationDoubleTapAction.QUICK_REACT -> {
+            val heartEmoji = DEFAULT_QUICK_REACTION_EMOJIS.getOrElse(1) { "❤️" }
+            handlers.onSendQuickReaction?.invoke(item, heartEmoji)
+        }
+        ConversationDoubleTapAction.REPLY -> handlers.onReplyMessage(messageId)
+    }
+}
+
+private fun Modifier.enterToSendKeyEvent(
+    enabled: Boolean,
+    canSend: Boolean,
+    onSendClick: () -> Unit,
+): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        onPreviewKeyEvent { event ->
+            val isEnterKey = event.key == Key.Enter || event.key == Key.NumPadEnter
+            val hasModifier =
+                event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
+            if (!isEnterKey || hasModifier) {
+                false
+            } else {
+                if (event.type == KeyEventType.KeyUp && canSend) {
+                    onSendClick()
+                }
+                true
+            }
+        }
+    }
 
 internal fun copyTextToClipboard(
     context: Context,
