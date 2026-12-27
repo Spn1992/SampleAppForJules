@@ -183,6 +183,32 @@ sealed interface AwayModeActivation {
 }
 
 /**
+ * Shared effective status for Away Mode across Settings Hub and Auto-Reply surfaces.
+ */
+sealed interface AwayModeStatus {
+    data class ManualActive(
+        val preset: AwayModePreset,
+        val expiresAtEpochMillis: Long?,
+    ) : AwayModeStatus
+
+    data class ScheduledActive(
+        val rule: AwayModeScheduleRule,
+        val windowEndsAtEpochMillis: Long,
+    ) : AwayModeStatus
+
+    data class SchedulePaused(
+        val rule: AwayModeScheduleRule?,
+        val pausedUntilEpochMillis: Long,
+    ) : AwayModeStatus
+
+    data class SchedulesArmed(
+        val enabledCount: Int,
+    ) : AwayModeStatus
+
+    data object Off : AwayModeStatus
+}
+
+/**
  * Local send outcome recorded in the bounded encrypted Away Mode reply log.
  */
 enum class AwayModeReplyDeliveryOutcome(
@@ -263,6 +289,34 @@ data class AwayModeSettings(
             rule = matchingRule,
             windowEndsAtEpochMillis = windowEndsAt,
         )
+    }
+
+    fun resolveStatus(
+        nowEpochMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): AwayModeStatus {
+        val activation = resolveActiveActivation(nowEpochMillis = nowEpochMillis, zoneId = zoneId)
+        val enabledScheduleCount = scheduleRules.count { it.enabled }
+        val pausedUntil = schedulePausedUntilEpochMillis
+        return when {
+            activation is AwayModeActivation.Manual ->
+                AwayModeStatus.ManualActive(
+                    preset = activation.preset,
+                    expiresAtEpochMillis = activation.expiresAtEpochMillis,
+                )
+            activation is AwayModeActivation.Scheduled ->
+                AwayModeStatus.ScheduledActive(
+                    rule = activation.rule,
+                    windowEndsAtEpochMillis = activation.windowEndsAtEpochMillis,
+                )
+            isSchedulePausedAt(nowEpochMillis) && pausedUntil != null && enabledScheduleCount > 0 ->
+                AwayModeStatus.SchedulePaused(
+                    rule = findMatchingScheduleRule(nowEpochMillis, zoneId),
+                    pausedUntilEpochMillis = pausedUntil,
+                )
+            enabledScheduleCount > 0 -> AwayModeStatus.SchedulesArmed(enabledCount = enabledScheduleCount)
+            else -> AwayModeStatus.Off
+        }
     }
 
     fun isSimEnabled(subscriptionId: Int): Boolean {

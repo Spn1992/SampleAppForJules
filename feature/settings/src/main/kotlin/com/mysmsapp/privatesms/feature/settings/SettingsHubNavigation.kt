@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.QuietHoursDeliveryMode
+import java.time.ZoneId
 
 internal enum class SettingsSubScreen(
     @StringRes val titleRes: Int,
@@ -159,7 +160,11 @@ internal fun buildSettingsSearchResults(
         }
 
 @Composable
-internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryTexts {
+internal fun SettingsHubSummaries(
+    uiState: SettingsUiState,
+    nowEpochMillis: Long = System.currentTimeMillis(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): SettingsHubSummaryTexts {
     val themeLabel =
         when (uiState.themePreference) {
             ThemePreference.SYSTEM -> stringResource(R.string.settings_appearance_mode_system)
@@ -253,14 +258,11 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
                 uiState.quickReplyTemplates.size,
             ),
         autoReply =
-            if (uiState.awayModeSettings.isEnabled) {
-                stringResource(
-                    R.string.settings_subscreen_auto_reply_summary_on_format,
-                    awayModePresetLabel(uiState.awayModeSettings.activePreset),
-                )
-            } else {
-                stringResource(R.string.settings_subscreen_auto_reply_summary_off)
-            },
+            awayModeSummaryText(
+                settings = uiState.awayModeSettings,
+                nowEpochMillis = nowEpochMillis,
+                zoneId = zoneId,
+            ),
         autoDelete =
             stringResource(
                 R.string.settings_subscreen_auto_delete_summary_format,

@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -60,6 +62,7 @@ import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeReplyLogEntry
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeScheduleRule
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeStatus
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
@@ -91,6 +94,7 @@ internal fun formatAwayModeTimestamp(
 object AwayModeTestTags {
     const val CARD = "settings_away_mode_card"
     const val ENABLE_SWITCH = "settings_away_mode_enable_switch"
+    const val SCHEDULE_STATUS_BANNER = "settings_away_mode_schedule_status_banner"
     const val COST_NOTICE = "settings_away_mode_cost_notice"
     const val COST_DIALOG = "settings_away_mode_cost_dialog"
     const val COST_DIALOG_CONFIRM = "settings_away_mode_cost_dialog_confirm"
@@ -191,6 +195,8 @@ internal fun SettingsAwayModeCard(
     pickedExclusionEvent: AwayModePickedExclusionEvent? = null,
     onPickExclusionContactClick: () -> Unit = {},
     onPickedExclusionEventConsumed: (Long) -> Unit = {},
+    nowEpochMillis: Long = System.currentTimeMillis(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
     FlagSecureScreenEffect(enabled = true)
     var pendingCarrierCostAction by remember { mutableStateOf<PendingCarrierCostAction?>(null) }
@@ -198,9 +204,11 @@ internal fun SettingsAwayModeCard(
     var showScheduleEditorDialog by remember { mutableStateOf(false) }
     var editingScheduleRule by remember { mutableStateOf<AwayModeScheduleRule?>(null) }
     var pendingPresetSwitch by remember { mutableStateOf<AwayModePreset?>(null) }
-    var isConfigurationExpanded by remember { mutableStateOf(settings.isEnabled) }
-    LaunchedEffect(settings.isEnabled) {
-        if (settings.isEnabled) {
+    val awayModeStatus = settings.resolveStatus(nowEpochMillis = nowEpochMillis, zoneId = zoneId)
+    val shouldAutoExpandConfig = shouldAutoExpandAwayModeConfig(settings = settings, status = awayModeStatus)
+    var isConfigurationExpanded by remember { mutableStateOf(shouldAutoExpandConfig) }
+    LaunchedEffect(shouldAutoExpandConfig) {
+        if (shouldAutoExpandConfig) {
             isConfigurationExpanded = true
         }
     }
@@ -233,6 +241,11 @@ internal fun SettingsAwayModeCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            AwayModeScheduleStatusBanner(
+                status = awayModeStatus,
+                zoneId = zoneId,
+            )
+
             val enableSwitchCd = stringResource(R.string.settings_auto_reply_enable_switch_cd)
             SettingsToggleRow(
                 title = stringResource(R.string.settings_auto_reply_enable_title),
@@ -267,14 +280,14 @@ internal fun SettingsAwayModeCard(
                 )
             }
 
-            if (!settings.isEnabled) {
+            if (!shouldAutoExpandConfig) {
                 AwayModeConfigDisclosureButton(
                     isExpanded = isConfigurationExpanded,
                     onToggle = { isConfigurationExpanded = !isConfigurationExpanded },
                 )
             }
 
-            if (settings.isEnabled || isConfigurationExpanded) {
+            if (shouldAutoExpandConfig || isConfigurationExpanded) {
                 AwayModeConfigurationSections(
                     settings = settings,
                     activeSims = activeSims,
@@ -480,6 +493,162 @@ private fun rememberAwayModeExpiryChoiceState(expiresAtEpochMillis: Long?): Away
         state.syncWithPersisted(expiresAtEpochMillis)
     }
     return state
+}
+
+private fun shouldAutoExpandAwayModeConfig(
+    settings: AwayModeSettings,
+    status: AwayModeStatus,
+): Boolean =
+    settings.isEnabled ||
+        settings.scheduleRules.any { it.enabled } ||
+        status is AwayModeStatus.ScheduledActive ||
+        status is AwayModeStatus.SchedulePaused
+
+@Composable
+internal fun awayModeSummaryText(
+    settings: AwayModeSettings,
+    nowEpochMillis: Long,
+    zoneId: ZoneId,
+): String {
+    val locale = LocalLocale.current.platformLocale
+    return when (val status = settings.resolveStatus(nowEpochMillis = nowEpochMillis, zoneId = zoneId)) {
+        is AwayModeStatus.ManualActive ->
+            stringResource(
+                R.string.settings_subscreen_auto_reply_summary_on_format,
+                awayModePresetLabel(status.preset),
+            )
+        is AwayModeStatus.ScheduledActive -> {
+            val ruleLabel =
+                status.rule.label
+                    .trim()
+                    .ifEmpty { awayModePresetLabel(status.rule.preset) }
+            stringResource(
+                R.string.settings_subscreen_auto_reply_summary_scheduled_format,
+                ruleLabel,
+            )
+        }
+        is AwayModeStatus.SchedulePaused -> {
+            val formattedResumeTime = formatAwayModeTimestamp(status.pausedUntilEpochMillis, locale, zoneId)
+            stringResource(
+                R.string.settings_subscreen_auto_reply_summary_paused_format,
+                formattedResumeTime,
+            )
+        }
+        is AwayModeStatus.SchedulesArmed ->
+            pluralStringResource(
+                R.plurals.settings_subscreen_auto_reply_summary_armed_count,
+                status.enabledCount,
+                status.enabledCount,
+            )
+        AwayModeStatus.Off -> stringResource(R.string.settings_subscreen_auto_reply_summary_off)
+    }
+}
+
+@Composable
+private fun AwayModeScheduleStatusBanner(
+    status: AwayModeStatus,
+    zoneId: ZoneId,
+) {
+    val locale = LocalLocale.current.platformLocale
+    val title: String
+    val body: String
+    val bannerCd: String
+    val containerColor: androidx.compose.ui.graphics.Color
+    val contentColor: androidx.compose.ui.graphics.Color
+
+    when (status) {
+        is AwayModeStatus.ScheduledActive -> {
+            val ruleLabel =
+                status.rule.label
+                    .trim()
+                    .ifEmpty { awayModePresetLabel(status.rule.preset) }
+            val formattedEndTime =
+                remember(status.windowEndsAtEpochMillis, locale, zoneId) {
+                    formatAwayModeTimestamp(status.windowEndsAtEpochMillis, locale, zoneId)
+                }
+            title = stringResource(R.string.settings_auto_reply_schedule_banner_active_title)
+            body =
+                stringResource(
+                    R.string.settings_auto_reply_schedule_banner_active_body_format,
+                    ruleLabel,
+                    formattedEndTime,
+                )
+            bannerCd =
+                stringResource(
+                    R.string.settings_auto_reply_schedule_banner_active_cd_format,
+                    ruleLabel,
+                    formattedEndTime,
+                )
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        }
+        is AwayModeStatus.SchedulePaused -> {
+            val formattedResumeTime =
+                remember(status.pausedUntilEpochMillis, locale, zoneId) {
+                    formatAwayModeTimestamp(status.pausedUntilEpochMillis, locale, zoneId)
+                }
+            title = stringResource(R.string.settings_auto_reply_schedule_banner_paused_title)
+            val rule = status.rule
+            if (rule != null) {
+                val ruleLabel = rule.label.trim().ifEmpty { awayModePresetLabel(rule.preset) }
+                body =
+                    stringResource(
+                        R.string.settings_auto_reply_schedule_banner_paused_body_format,
+                        ruleLabel,
+                        formattedResumeTime,
+                    )
+                bannerCd =
+                    stringResource(
+                        R.string.settings_auto_reply_schedule_banner_paused_cd_format,
+                        ruleLabel,
+                        formattedResumeTime,
+                    )
+            } else {
+                body =
+                    stringResource(
+                        R.string.settings_auto_reply_schedule_banner_paused_generic_body_format,
+                        formattedResumeTime,
+                    )
+                bannerCd =
+                    stringResource(
+                        R.string.settings_auto_reply_schedule_banner_paused_generic_cd_format,
+                        formattedResumeTime,
+                    )
+            }
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+        }
+        else -> return
+    }
+
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(AwayModeTestTags.SCHEDULE_STATUS_BANNER)
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = bannerCd
+                },
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = contentColor,
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor,
+            )
+        }
+    }
 }
 
 @Composable
