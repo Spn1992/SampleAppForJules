@@ -111,10 +111,17 @@ class PerThreadNotificationChannelManager
             const val CHAT_SNOOZE_METADATA_PREFIX: String = "chat_snooze:"
             const val CHAT_NOTIF_MODE_METADATA_PREFIX: String = "chat_notif_mode:"
             private const val VIBRATION_CHANNEL_TOKEN_PREFIX: String = "_vib_"
+            private const val ALERT_CHANNEL_SUFFIX_SILENT: String = "_silent"
+            private const val ALERT_CHANNEL_SUFFIX_MUTED: String = "_muted"
             private const val VIBRATION_SHORT_PULSE_MS: Long = 100L
             private const val VIBRATION_LONG_PULSE_MS: Long = 1000L
 
             fun isPerThreadChannelId(channelId: String?): Boolean = !channelId.isNullOrBlank() && channelId.startsWith(CHANNEL_PREFIX)
+
+            fun isSilentOrMutedChannelId(channelId: String?): Boolean =
+                !channelId.isNullOrBlank() &&
+                    isPerThreadChannelId(channelId) &&
+                    (channelId.endsWith(ALERT_CHANNEL_SUFFIX_SILENT) || channelId.endsWith(ALERT_CHANNEL_SUFFIX_MUTED))
 
             fun vibrationTimingsForPattern(pattern: ConversationVibrationPattern): LongArray? =
                 when (pattern) {
@@ -126,7 +133,7 @@ class PerThreadNotificationChannelManager
                     -> null
                 }
 
-            private fun vibrationChannelSuffix(pattern: ConversationVibrationPattern): String =
+            internal fun vibrationChannelSuffix(pattern: ConversationVibrationPattern): String =
                 when (pattern) {
                     ConversationVibrationPattern.DEFAULT -> ""
                     ConversationVibrationPattern.SHORT -> "${VIBRATION_CHANNEL_TOKEN_PREFIX}short"
@@ -134,15 +141,29 @@ class PerThreadNotificationChannelManager
                     ConversationVibrationPattern.OFF -> "${VIBRATION_CHANNEL_TOKEN_PREFIX}off"
                 }
 
-            private fun hasVibrationPatternSuffix(channelId: String): Boolean = channelId.contains(VIBRATION_CHANNEL_TOKEN_PREFIX)
+            internal fun alertLevelChannelSuffix(alertLevel: ConversationAlertLevel): String =
+                when (alertLevel) {
+                    ConversationAlertLevel.SILENT -> ALERT_CHANNEL_SUFFIX_SILENT
+                    ConversationAlertLevel.MUTED -> ALERT_CHANNEL_SUFFIX_MUTED
+                    ConversationAlertLevel.DEFAULT,
+                    ConversationAlertLevel.HIGH_PRIORITY,
+                    -> ""
+                }
 
             fun channelIdForThreadKey(
                 threadKey: String,
                 vibrationPattern: ConversationVibrationPattern = ConversationVibrationPattern.DEFAULT,
+                alertLevel: ConversationAlertLevel = ConversationAlertLevel.DEFAULT,
             ): String {
                 val baseId = baseChannelIdForThreadKey(threadKey)
-                val suffix = vibrationChannelSuffix(vibrationPattern)
-                return if (suffix.isEmpty()) baseId else "$baseId$suffix"
+                val alertSuffix = alertLevelChannelSuffix(alertLevel)
+                val effectiveSuffix =
+                    if (alertSuffix.isNotEmpty()) {
+                        alertSuffix
+                    } else {
+                        vibrationChannelSuffix(vibrationPattern)
+                    }
+                return if (effectiveSuffix.isEmpty()) baseId else "$baseId$effectiveSuffix"
             }
 
             /**
@@ -278,11 +299,10 @@ class PerThreadNotificationChannelManager
                 return alertLevel != ConversationAlertLevel.MUTED &&
                     (
                         alertLevel != ConversationAlertLevel.DEFAULT ||
-                            preference.soundUri != null ||
+                            !preference.soundUri.isNullOrBlank() ||
                             preference.vibrationEnabled != null ||
                             preference.resolvedVibrationPattern() != ConversationVibrationPattern.DEFAULT ||
-                            preference.bypassDnd ||
-                            !preference.customChannelId.isNullOrBlank()
+                            preference.bypassDnd
                     )
             }
 
@@ -579,7 +599,7 @@ class PerThreadNotificationChannelManager
                         soundUri = soundUri,
                         vibrationEnabled = vibrationEnabled,
                         bypassDnd = bypassDnd,
-                        customChannelId = channelIdForThreadKey(threadKey, vibrationPattern),
+                        customChannelId = channelIdForThreadKey(threadKey, vibrationPattern, alertLevel),
                         vibrationPattern = storedPattern,
                     )
                 return ensurePerThreadChannel(context = context, preference = preference)
@@ -589,28 +609,37 @@ class PerThreadNotificationChannelManager
              * Returns the existing isolated per-thread channel ID (`thread_custom_<16 hex>` or
              * pattern-rotated variant) if one is already registered in [NotificationManager] for
              * this conversation, or `null` otherwise.
+             *
+             * By default (`includeSilentOrMuted = false`), silent/muted channels and channels with
+             * `importance <= IMPORTANCE_LOW` are ignored so audible/default chats never fall back
+             * to a silenced channel.
              */
             fun findExistingPerThreadChannelId(
                 context: Context,
                 threadId: Long?,
                 sender: String?,
+                includeSilentOrMuted: Boolean = false,
             ): String? {
                 val manager = context.getSystemService(NotificationManager::class.java) ?: return null
-                val existingChannelIds = PerThreadChannelIdCache.getOrHydrate(manager) ?: return null
-                if (existingChannelIds.isEmpty()) return null
+                val cachedChannels = PerThreadChannelIdCache.getOrHydrate(manager) ?: return null
+                if (cachedChannels.isEmpty()) return null
                 val keys = candidateThreadKeys(threadId = threadId, sender = sender)
                 for (key in keys) {
-                    val baseId = baseChannelIdForThreadKey(key)
-                    for (pattern in ConversationVibrationPattern.entries) {
-                        val suffix = vibrationChannelSuffix(pattern)
-                        val candidateId = if (suffix.isEmpty()) baseId else "$baseId$suffix"
-                        if (candidateId in existingChannelIds) {
-                            return candidateId
-                        }
+                    val found =
+                        PerThreadChannelRotationSupport.findExistingChannelIdForThreadKey(
+                            cachedChannels = cachedChannels,
+                            threadKey = key,
+                            includeSilentOrMuted = includeSilentOrMuted,
+                        )
+                    if (found != null) {
+                        return found
                     }
                 }
                 return null
             }
+
+            internal fun isAudibleChannel(channel: NotificationChannel): Boolean =
+                !isSilentOrMutedChannelId(channel.id) && channel.importance > NotificationManager.IMPORTANCE_LOW
 
             /**
              * Ensures an isolated, PII-free `thread_custom_<16 hex>` channel exists for the
@@ -646,63 +675,40 @@ class PerThreadNotificationChannelManager
                 }
             }
 
-            private fun resolveTargetPerThreadChannelId(
-                preference: ConversationNotificationPreferenceEntity,
-                vibrationPattern: ConversationVibrationPattern,
-                previousChannelId: String?,
-            ): String =
-                if (
-                    vibrationPattern == ConversationVibrationPattern.DEFAULT &&
-                    previousChannelId != null &&
-                    !hasVibrationPatternSuffix(previousChannelId)
-                ) {
-                    previousChannelId
-                } else {
-                    channelIdForThreadKey(preference.threadKey, vibrationPattern)
-                }
-
             fun ensurePerThreadChannel(
                 context: Context,
                 preference: ConversationNotificationPreferenceEntity,
             ): String {
+                val alertLevel = resolveEffectiveAlertLevel(preference)
                 val vibrationPattern = preference.resolvedVibrationPattern()
-                val previousChannelId = preference.customChannelId?.takeIf { isPerThreadChannelId(it) }
-                val channelId = resolveTargetPerThreadChannelId(preference, vibrationPattern, previousChannelId)
-                val manager = context.getSystemService(NotificationManager::class.java) ?: return channelId
+                val manager = context.getSystemService(NotificationManager::class.java)
+                val previousChannelId = PerThreadChannelRotationSupport.resolvePreviousChannelIdForRotation(manager, preference)
+                val channelId =
+                    PerThreadChannelRotationSupport.resolveTargetPerThreadChannelId(
+                        preference = preference,
+                        alertLevel = alertLevel,
+                        vibrationPattern = vibrationPattern,
+                        previousChannelId = previousChannelId,
+                    )
+                if (manager == null) return channelId
+
+                val previousChannel =
+                    previousChannelId
+                        ?.takeIf { it != channelId }
+                        ?.let { id -> runCatching { manager.getNotificationChannel(id) }.getOrNull() }
+                val channel =
+                    PerThreadChannelRotationSupport.buildPerThreadNotificationChannel(
+                        context = context,
+                        channelId = channelId,
+                        alertLevel = alertLevel,
+                        preference = preference,
+                        previousChannel = previousChannel,
+                    )
+                manager.createNotificationChannel(channel)
+                PerThreadChannelIdCache.onChannelCreated(manager, channel)
                 if (previousChannelId != null && previousChannelId != channelId) {
                     deleteChannelById(context = context, channelId = previousChannelId)
                 }
-
-                val alertLevel = resolveEffectiveAlertLevel(preference)
-                val importance =
-                    when (alertLevel) {
-                        ConversationAlertLevel.MUTED -> NotificationManager.IMPORTANCE_NONE
-                        ConversationAlertLevel.SILENT -> NotificationManager.IMPORTANCE_LOW
-                        ConversationAlertLevel.HIGH_PRIORITY,
-                        ConversationAlertLevel.DEFAULT,
-                        -> NotificationManager.IMPORTANCE_HIGH
-                    }
-                val channelNameRes =
-                    when (alertLevel) {
-                        ConversationAlertLevel.HIGH_PRIORITY -> R.string.notification_channel_thread_high_priority_name
-                        ConversationAlertLevel.SILENT -> R.string.notification_channel_thread_silent_name
-                        else -> R.string.notification_channel_thread_custom_name
-                    }
-                val channel =
-                    NotificationChannel(
-                        channelId,
-                        context.getString(channelNameRes),
-                        importance,
-                    ).apply {
-                        description = context.getString(R.string.notification_channel_thread_custom_description)
-                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            setAllowBubbles(alertLevel != ConversationAlertLevel.MUTED)
-                        }
-                        applyChannelAlertBehavior(this, alertLevel, preference)
-                    }
-                manager.createNotificationChannel(channel)
-                PerThreadChannelIdCache.onChannelCreated(manager, channelId)
                 return channelId
             }
 
@@ -715,6 +721,26 @@ class PerThreadNotificationChannelManager
                 if (runCatching { manager.deleteNotificationChannel(channelId) }.isSuccess) {
                     PerThreadChannelIdCache.onChannelDeleted(manager, channelId)
                 }
+            }
+
+            /**
+             * Deletes [channelId] if it is a per-thread channel and does NOT carry user-configured
+             * audible system customizations (such as a custom system ringtone or DND bypass).
+             * Silent, muted, and low/none-importance channels are always deleted.
+             */
+            fun deleteChannelIfUncustomized(
+                context: Context,
+                channelId: String,
+            ): Boolean {
+                if (!isPerThreadChannelId(channelId)) return false
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+                val existing = runCatching { manager.getNotificationChannel(channelId) }.getOrNull() ?: return false
+                if (PerThreadChannelRotationSupport.hasUserSystemChannelCustomization(existing)) return false
+                val deleted = runCatching { manager.deleteNotificationChannel(channelId) }.isSuccess
+                if (deleted) {
+                    PerThreadChannelIdCache.onChannelDeleted(manager, channelId)
+                }
+                return deleted
             }
 
             fun deleteAllPerThreadChannels(context: Context): Int {
@@ -892,43 +918,187 @@ private fun baseChannelIdForThreadKey(threadKey: String): String {
     return String(chars)
 }
 
-private fun applyChannelAlertBehavior(
-    channel: NotificationChannel,
-    alertLevel: ConversationAlertLevel,
-    preference: ConversationNotificationPreferenceEntity,
-) {
-    if (alertLevel == ConversationAlertLevel.SILENT || alertLevel == ConversationAlertLevel.MUTED) {
-        channel.setSound(null, null)
-        channel.setVibrationPattern(null)
-        channel.enableVibration(false)
-        return
-    }
-    preference.soundUri?.trim()?.takeIf { it.isNotEmpty() }?.let { uriString ->
-        val audioAttributes =
-            AudioAttributes
-                .Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-        channel.setSound(uriString.toUri(), audioAttributes)
-    }
-    when (val vibrationPattern = preference.resolvedVibrationPattern()) {
-        ConversationVibrationPattern.SHORT,
-        ConversationVibrationPattern.LONG,
-        -> {
-            channel.enableVibration(true)
-            channel.setVibrationPattern(PerThreadNotificationChannelManager.vibrationTimingsForPattern(vibrationPattern))
+private object PerThreadChannelRotationSupport {
+    fun findExistingChannelIdForThreadKey(
+        cachedChannels: Map<String, Boolean>,
+        threadKey: String,
+        includeSilentOrMuted: Boolean,
+    ): String? {
+        val baseId = baseChannelIdForThreadKey(threadKey)
+        for (pattern in ConversationVibrationPattern.entries) {
+            val suffix = PerThreadNotificationChannelManager.vibrationChannelSuffix(pattern)
+            val candidateId = if (suffix.isEmpty()) baseId else "$baseId$suffix"
+            val isAudible = cachedChannels[candidateId]
+            if (isAudible != null && (includeSilentOrMuted || isAudible)) {
+                return candidateId
+            }
         }
-        ConversationVibrationPattern.OFF -> {
+        if (includeSilentOrMuted) {
+            for (level in listOf(ConversationAlertLevel.SILENT, ConversationAlertLevel.MUTED)) {
+                val candidateId = "$baseId${PerThreadNotificationChannelManager.alertLevelChannelSuffix(level)}"
+                if (candidateId in cachedChannels) {
+                    return candidateId
+                }
+            }
+        }
+        return null
+    }
+
+    fun hasUserSystemChannelCustomization(channel: NotificationChannel): Boolean {
+        if (!PerThreadNotificationChannelManager.isAudibleChannel(channel)) return false
+        val hasCustomSound =
+            channel.sound != null && channel.sound != Settings.System.DEFAULT_NOTIFICATION_URI
+        return hasCustomSound || channel.canBypassDnd()
+    }
+
+    fun resolvePreviousChannelIdForRotation(
+        manager: NotificationManager?,
+        preference: ConversationNotificationPreferenceEntity,
+    ): String? {
+        val explicitPreviousId =
+            preference.customChannelId?.takeIf { PerThreadNotificationChannelManager.isPerThreadChannelId(it) }
+        if (explicitPreviousId != null) return explicitPreviousId
+        val cachedChannels = manager?.let(PerThreadChannelIdCache::getOrHydrate) ?: return null
+        return findExistingChannelIdForThreadKey(
+            cachedChannels = cachedChannels,
+            threadKey = preference.threadKey,
+            includeSilentOrMuted = false,
+        )
+    }
+
+    fun resolveTargetPerThreadChannelId(
+        preference: ConversationNotificationPreferenceEntity,
+        alertLevel: ConversationAlertLevel,
+        vibrationPattern: ConversationVibrationPattern,
+        previousChannelId: String?,
+    ): String {
+        val isAudible = alertLevel != ConversationAlertLevel.SILENT && alertLevel != ConversationAlertLevel.MUTED
+        val canReusePrevious =
+            previousChannelId != null &&
+                !previousChannelId.contains("_vib_") &&
+                !PerThreadNotificationChannelManager.isSilentOrMutedChannelId(previousChannelId)
+        return if (isAudible && vibrationPattern == ConversationVibrationPattern.DEFAULT && canReusePrevious) {
+            previousChannelId
+        } else {
+            PerThreadNotificationChannelManager.channelIdForThreadKey(
+                threadKey = preference.threadKey,
+                vibrationPattern = vibrationPattern,
+                alertLevel = alertLevel,
+            )
+        }
+    }
+
+    fun buildPerThreadNotificationChannel(
+        context: Context,
+        channelId: String,
+        alertLevel: ConversationAlertLevel,
+        preference: ConversationNotificationPreferenceEntity,
+        previousChannel: NotificationChannel?,
+    ): NotificationChannel {
+        val importance =
+            when (alertLevel) {
+                ConversationAlertLevel.MUTED -> NotificationManager.IMPORTANCE_NONE
+                ConversationAlertLevel.SILENT -> NotificationManager.IMPORTANCE_LOW
+                ConversationAlertLevel.HIGH_PRIORITY,
+                ConversationAlertLevel.DEFAULT,
+                -> NotificationManager.IMPORTANCE_HIGH
+            }
+        val channelNameRes =
+            when (alertLevel) {
+                ConversationAlertLevel.HIGH_PRIORITY -> R.string.notification_channel_thread_high_priority_name
+                ConversationAlertLevel.SILENT -> R.string.notification_channel_thread_silent_name
+                else -> R.string.notification_channel_thread_custom_name
+            }
+        return NotificationChannel(
+            channelId,
+            context.getString(channelNameRes),
+            importance,
+        ).apply {
+            description = context.getString(R.string.notification_channel_thread_custom_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setAllowBubbles(alertLevel != ConversationAlertLevel.MUTED)
+            }
+            if (previousChannel != null) {
+                copyPreservedOverridesFromPreviousChannel(
+                    target = this,
+                    previous = previousChannel,
+                    targetAlertLevel = alertLevel,
+                    preference = preference,
+                )
+            }
+            applyChannelAlertBehavior(this, alertLevel, preference)
+        }
+    }
+
+    private fun copyPreservedOverridesFromPreviousChannel(
+        target: NotificationChannel,
+        previous: NotificationChannel,
+        targetAlertLevel: ConversationAlertLevel,
+        preference: ConversationNotificationPreferenceEntity,
+    ) {
+        val targetIsAudible =
+            targetAlertLevel != ConversationAlertLevel.SILENT &&
+                targetAlertLevel != ConversationAlertLevel.MUTED
+        if (targetIsAudible && PerThreadNotificationChannelManager.isAudibleChannel(previous)) {
+            if (preference.soundUri.isNullOrBlank() && previous.sound != null) {
+                target.setSound(previous.sound, previous.audioAttributes)
+            }
+            if (!preference.bypassDnd && previous.canBypassDnd()) {
+                target.setBypassDnd(true)
+            }
+            target.enableLights(previous.shouldShowLights())
+            if (previous.shouldShowLights()) {
+                target.lightColor = previous.lightColor
+            }
+        }
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            targetAlertLevel != ConversationAlertLevel.MUTED &&
+            previous.importance != NotificationManager.IMPORTANCE_NONE
+        ) {
+            target.setAllowBubbles(previous.canBubble())
+        }
+    }
+
+    private fun applyChannelAlertBehavior(
+        channel: NotificationChannel,
+        alertLevel: ConversationAlertLevel,
+        preference: ConversationNotificationPreferenceEntity,
+    ) {
+        if (alertLevel == ConversationAlertLevel.SILENT || alertLevel == ConversationAlertLevel.MUTED) {
+            channel.setSound(null, null)
             channel.setVibrationPattern(null)
             channel.enableVibration(false)
+            return
         }
-        ConversationVibrationPattern.DEFAULT -> {
-            preference.vibrationEnabled?.let(channel::enableVibration)
+        preference.soundUri?.trim()?.takeIf { it.isNotEmpty() }?.let { uriString ->
+            val audioAttributes =
+                AudioAttributes
+                    .Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            channel.setSound(uriString.toUri(), audioAttributes)
         }
-    }
-    if (preference.bypassDnd) {
-        channel.setBypassDnd(true)
+        when (val vibrationPattern = preference.resolvedVibrationPattern()) {
+            ConversationVibrationPattern.SHORT,
+            ConversationVibrationPattern.LONG,
+            -> {
+                channel.enableVibration(true)
+                channel.setVibrationPattern(PerThreadNotificationChannelManager.vibrationTimingsForPattern(vibrationPattern))
+            }
+            ConversationVibrationPattern.OFF -> {
+                channel.setVibrationPattern(null)
+                channel.enableVibration(false)
+            }
+            ConversationVibrationPattern.DEFAULT -> {
+                preference.vibrationEnabled?.let(channel::enableVibration)
+            }
+        }
+        if (preference.bypassDnd) {
+            channel.setBypassDnd(true)
+        }
     }
 }
 
@@ -951,9 +1121,9 @@ private object PerThreadChannelIdCache {
 
     private val lock = Any()
     private val referenceQueue = ReferenceQueue<NotificationManager>()
-    private val cache = HashMap<WeakIdentityKey, Set<String>>()
+    private val cache = HashMap<WeakIdentityKey, Map<String, Boolean>>()
 
-    fun getOrHydrate(manager: NotificationManager): Set<String>? =
+    fun getOrHydrate(manager: NotificationManager): Map<String, Boolean>? =
         synchronized(lock) {
             expungeStaleEntries()
             val lookupKey = WeakIdentityKey(manager)
@@ -963,8 +1133,13 @@ private object PerThreadChannelIdCache {
                     manager.notificationChannels
                         .orEmpty()
                         .mapNotNull { channel ->
-                            channel?.id?.takeIf(PerThreadNotificationChannelManager::isPerThreadChannelId)
-                        }.toSet()
+                            val id = channel?.id?.takeIf(PerThreadNotificationChannelManager::isPerThreadChannelId)
+                            if (id != null) {
+                                id to PerThreadNotificationChannelManager.isAudibleChannel(channel)
+                            } else {
+                                null
+                            }
+                        }.toMap()
                 }.getOrElse { throwable ->
                     if (throwable is CancellationException) throw throwable
                     return null
@@ -975,15 +1150,17 @@ private object PerThreadChannelIdCache {
 
     fun onChannelCreated(
         manager: NotificationManager,
-        channelId: String,
+        channel: NotificationChannel,
     ) {
+        val channelId = channel.id
         if (!PerThreadNotificationChannelManager.isPerThreadChannelId(channelId)) return
+        val isAudible = PerThreadNotificationChannelManager.isAudibleChannel(channel)
         synchronized(lock) {
             expungeStaleEntries()
             val lookupKey = WeakIdentityKey(manager)
             val existing = cache[lookupKey] ?: return
-            if (channelId !in existing) {
-                cache[lookupKey] = existing + channelId
+            if (existing[channelId] != isAudible) {
+                cache[lookupKey] = existing + (channelId to isAudible)
             }
         }
     }
@@ -1007,9 +1184,9 @@ private object PerThreadChannelIdCache {
             expungeStaleEntries()
             val lookupKey = WeakIdentityKey(manager)
             if (cache.containsKey(lookupKey)) {
-                cache[lookupKey] = emptySet()
+                cache[lookupKey] = emptyMap()
             } else {
-                cache[WeakIdentityKey(manager, referenceQueue)] = emptySet()
+                cache[WeakIdentityKey(manager, referenceQueue)] = emptyMap()
             }
         }
     }

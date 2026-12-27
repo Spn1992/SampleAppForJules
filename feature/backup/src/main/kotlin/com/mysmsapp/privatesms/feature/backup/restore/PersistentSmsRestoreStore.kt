@@ -1080,7 +1080,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         soundUri = record.soundUri,
                         vibrationEnabled = record.vibrationEnabled,
                         bypassDnd = record.bypassDnd,
-                        customChannelId = record.customChannelId,
+                        customChannelId = null,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                         mutedUntilEpochMillis = mutedUntilEpochMillis,
                         vibrationPattern = vibrationPattern,

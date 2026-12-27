@@ -1,7 +1,14 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -45,17 +52,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
@@ -77,6 +89,7 @@ private const val EIGHT_HOURS_MILLIS_MUTE: Long = 8L * ONE_HOUR_MILLIS_MUTE
 private const val TWENTY_FOUR_HOURS_MILLIS_MUTE: Long = 24L * ONE_HOUR_MILLIS_MUTE
 private const val CUSTOM_MUTE_MINUTE_STEP: Int = 15
 private const val MAX_CUSTOM_MUTE_DAY_OFFSET: Int = 30
+private const val DEFAULT_VIBRATION_PREVIEW_MS: Long = 150L
 
 /**
  * Inline timed mute duration options offered in [ChatNotificationSettingsSheet].
@@ -360,6 +373,8 @@ internal fun ChatNotificationSettingsSheet(
             if (onSelectVibrationPattern != null) {
                 VibrationPatternPicker(
                     selectedPattern = vibrationPattern,
+                    isMuted = isMuted,
+                    notificationMode = notificationMode,
                     onSelectPattern = onSelectVibrationPattern,
                 )
             }
@@ -503,12 +518,78 @@ private fun TimedMuteDurationPicker(
     }
 }
 
+internal object VibrationPatternPreviewSupport {
+    private fun resolveVibrator(context: Context): Vibrator? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Vibrator::class.java)
+        }
+
+    private fun isSystemHapticFeedbackEnabled(context: Context): Boolean =
+        runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
+        }.getOrDefault(true)
+
+    @SuppressLint("MissingPermission")
+    fun triggerVibrationPatternPreview(
+        context: Context,
+        pattern: ConversationVibrationPattern,
+        hapticFeedback: HapticFeedback? = null,
+    ): Boolean {
+        if (pattern == ConversationVibrationPattern.OFF) return false
+        if (!isSystemHapticFeedbackEnabled(context)) return false
+        val vibrator = resolveVibrator(context)
+        if (vibrator == null || !vibrator.hasVibrator()) return false
+
+        val hasVibratePermission =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.VIBRATE) == PackageManager.PERMISSION_GRANTED
+        if (hasVibratePermission) {
+            val effect =
+                when (pattern) {
+                    ConversationVibrationPattern.SHORT,
+                    ConversationVibrationPattern.LONG,
+                    -> {
+                        val timings = PerThreadNotificationChannelManager.vibrationTimingsForPattern(pattern)
+                        if (timings != null) {
+                            VibrationEffect.createWaveform(timings, -1)
+                        } else {
+                            VibrationEffect.createOneShot(DEFAULT_VIBRATION_PREVIEW_MS, VibrationEffect.DEFAULT_AMPLITUDE)
+                        }
+                    }
+                    ConversationVibrationPattern.DEFAULT ->
+                        VibrationEffect.createOneShot(DEFAULT_VIBRATION_PREVIEW_MS, VibrationEffect.DEFAULT_AMPLITUDE)
+                    ConversationVibrationPattern.OFF -> return false
+                }
+            val vibrated = runCatching { vibrator.vibrate(effect) }.isSuccess
+            if (vibrated) return true
+        }
+
+        if (hapticFeedback != null) {
+            val feedbackType =
+                if (pattern == ConversationVibrationPattern.LONG) {
+                    HapticFeedbackType.LongPress
+                } else {
+                    HapticFeedbackType.TextHandleMove
+                }
+            return runCatching { hapticFeedback.performHapticFeedback(feedbackType) }.isSuccess
+        }
+        return false
+    }
+}
+
 @Composable
 private fun VibrationPatternPicker(
     selectedPattern: ConversationVibrationPattern,
+    isMuted: Boolean,
+    notificationMode: ChatNotificationMode,
     onSelectPattern: (ConversationVibrationPattern) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val hapticFeedback = LocalHapticFeedback.current
+    val isAudibleAlertsPaused = isMuted || notificationMode == ChatNotificationMode.SILENT
     val options =
         listOf(
             ConversationVibrationPattern.DEFAULT to R.string.inbox_notif_vibration_default,
@@ -538,11 +619,35 @@ private fun VibrationPatternPicker(
             options.forEach { (pattern, labelRes) ->
                 RadioChip(
                     selected = selectedPattern == pattern,
-                    onClick = { onSelectPattern(pattern) },
+                    onClick = {
+                        VibrationPatternPreviewSupport.triggerVibrationPatternPreview(
+                            context = context,
+                            pattern = pattern,
+                            hapticFeedback = hapticFeedback,
+                        )
+                        onSelectPattern(pattern)
+                    },
                     label = { Text(text = stringResource(labelRes)) },
                     modifier = Modifier.testTag("chat_notif_vibration_${pattern.name}"),
                 )
             }
+        }
+        Text(
+            text = stringResource(R.string.inbox_notif_vibration_timing_caption),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.testTag("chat_notif_vibration_timing_caption"),
+        )
+        if (isAudibleAlertsPaused) {
+            Text(
+                text = stringResource(R.string.inbox_notif_vibration_muted_or_silent_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("chat_notif_vibration_muted_hint"),
+            )
         }
     }
 }

@@ -342,7 +342,11 @@ class PerChatNotificationSettingsRegressionTest {
                 threadId = 71L,
                 category = SmsCategory.PERSONAL,
             )
-            val expectedSilentChannelId = PerThreadNotificationChannelManager.channelIdForThreadKey("thread:71")
+            val expectedSilentChannelId =
+                PerThreadNotificationChannelManager.channelIdForThreadKey(
+                    threadKey = "thread:71",
+                    alertLevel = ConversationAlertLevel.SILENT,
+                )
             val silentSmsNotif =
                 shadowNm.allNotifications.firstOrNull {
                     it.channelId == expectedSilentChannelId && (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0
@@ -446,7 +450,11 @@ class PerChatNotificationSettingsRegressionTest {
                 threadId = 81L,
                 category = SmsCategory.PERSONAL,
             )
-            val silentChannelId = PerThreadNotificationChannelManager.channelIdForThreadKey("thread:81")
+            val silentChannelId =
+                PerThreadNotificationChannelManager.channelIdForThreadKey(
+                    threadKey = "thread:81",
+                    alertLevel = ConversationAlertLevel.SILENT,
+                )
             val silentMms =
                 shadowNm.allNotifications.firstOrNull {
                     it.channelId == silentChannelId && (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0
@@ -498,7 +506,7 @@ class PerChatNotificationSettingsRegressionTest {
                     sender = "+919820199903",
                     alertLevel = ConversationAlertLevel.SILENT,
                 )
-            assertTrue(channelIdC.matches(Regex("^thread_custom_[0-9a-f]{16}$")))
+            assertTrue(channelIdC.matches(Regex("^thread_custom_[0-9a-f]{16}_silent$")))
             assertNotEquals(channelIdA, channelIdC)
 
             // Routing check: chat A (which has an existing per-thread channel) routes to channelIdA,

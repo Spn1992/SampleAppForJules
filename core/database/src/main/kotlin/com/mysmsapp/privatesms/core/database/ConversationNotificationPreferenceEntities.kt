@@ -123,11 +123,10 @@ data class ConversationNotificationPreferenceEntity(
         !isEffectivelyMuted() &&
             (
                 resolvedAlertLevel() != ConversationAlertLevel.DEFAULT ||
-                    soundUri != null ||
+                    !soundUri.isNullOrBlank() ||
                     vibrationEnabled != null ||
                     resolvedVibrationPattern() != ConversationVibrationPattern.DEFAULT ||
-                    bypassDnd ||
-                    !customChannelId.isNullOrBlank()
+                    bypassDnd
             )
 }
 
