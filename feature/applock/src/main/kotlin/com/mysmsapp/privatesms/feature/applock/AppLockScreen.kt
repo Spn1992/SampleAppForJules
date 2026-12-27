@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveTopBarWithBadge
 import com.mysmsapp.privatesms.core.designsystem.component.LauncherIconPreview
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
@@ -1093,71 +1095,42 @@ private fun RecoverHiddenVaultAccessCard(onRecoverHiddenVaultAccessClick: () -> 
 }
 
 @Composable
-private fun AppLockFeedbackBanner(
+internal fun AppLockFeedbackBanner(
     message: String,
     severity: AppLockFeedbackSeverity,
     onDismiss: () -> Unit,
 ) {
     val isError = severity == AppLockFeedbackSeverity.ERROR
-    val containerColor =
-        if (isError) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.secondaryContainer
-        }
     val contentColor =
         if (isError) {
             MaterialTheme.colorScheme.onErrorContainer
         } else {
             MaterialTheme.colorScheme.onSecondaryContainer
         }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .semantics {
-                    liveRegion = if (isError) LiveRegionMode.Assertive else LiveRegionMode.Polite
-                }.testTag(AppLockTestTags.FEEDBACK_BANNER),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
-                contentDescription =
-                    if (isError) {
-                        stringResource(R.string.applock_feedback_error_cd)
-                    } else {
-                        null
-                    },
-                tint = contentColor,
-                modifier =
-                    Modifier
-                        .size(20.dp)
-                        .testTag(
-                            if (isError) {
-                                AppLockTestTags.FEEDBACK_ERROR_ICON
-                            } else {
-                                AppLockTestTags.FEEDBACK_INFO_ICON
-                            },
-                        ),
-            )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = contentColor,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .padding(vertical = 8.dp),
-            )
+    AccessibleStatusBanner(
+        message = message,
+        severity =
+            if (isError) {
+                AccessibleStatusBannerSeverity.Error
+            } else {
+                AccessibleStatusBannerSeverity.Info
+            },
+        leadingIcon = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+        leadingIconContentDescription =
+            if (isError) {
+                stringResource(R.string.applock_feedback_error_cd)
+            } else {
+                null
+            },
+        leadingIconTestTag =
+            if (isError) {
+                AppLockTestTags.FEEDBACK_ERROR_ICON
+            } else {
+                AppLockTestTags.FEEDBACK_INFO_ICON
+            },
+        iconTint = contentColor,
+        modifier = Modifier.testTag(AppLockTestTags.FEEDBACK_BANNER),
+        trailingContent = {
             IconButton(
                 onClick = onDismiss,
                 modifier =
@@ -1172,8 +1145,8 @@ private fun AppLockFeedbackBanner(
                     modifier = Modifier.size(20.dp),
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable

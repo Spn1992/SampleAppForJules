@@ -25,7 +25,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +50,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -106,56 +107,30 @@ internal fun SettingsRootTamperWarningBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveU2TestTags.ROOT_TAMPER_BANNER)
-                .semantics { liveRegion = LiveRegionMode.Polite },
+    val indicatorSummary =
+        indicators
+            .map { indicator ->
+                when (indicator) {
+                    "su_binary_present" -> stringResource(R.string.settings_root_indicator_su_binary)
+                    "test_keys_build" -> stringResource(R.string.settings_root_indicator_test_keys)
+                    "debuggable_release_flag" -> stringResource(R.string.settings_root_indicator_debuggable)
+                    else -> stringResource(R.string.settings_root_indicator_unknown)
+                }
+            }.distinct()
+            .joinToString(", ")
+    AccessibleStatusBanner(
+        title = stringResource(R.string.settings_root_warning_title),
+        message =
+            stringResource(
+                R.string.settings_root_warning_body,
+                indicatorSummary,
+            ),
+        severity = AccessibleStatusBannerSeverity.Warning,
+        leadingIcon = Icons.Filled.WarningAmber,
+        iconTint = MaterialTheme.colorScheme.onErrorContainer,
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.errorContainer,
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.WarningAmber,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = stringResource(R.string.settings_root_warning_title),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
-            val indicatorSummary =
-                indicators
-                    .map { indicator ->
-                        when (indicator) {
-                            "su_binary_present" -> stringResource(R.string.settings_root_indicator_su_binary)
-                            "test_keys_build" -> stringResource(R.string.settings_root_indicator_test_keys)
-                            "debuggable_release_flag" -> stringResource(R.string.settings_root_indicator_debuggable)
-                            else -> stringResource(R.string.settings_root_indicator_unknown)
-                        }
-                    }.distinct()
-                    .joinToString(", ")
-            Text(
-                text =
-                    stringResource(
-                        R.string.settings_root_warning_body,
-                        indicatorSummary,
-                    ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
+        modifier = modifier.testTag(SettingsWaveU2TestTags.ROOT_TAMPER_BANNER),
+        actionsContent = {
             TextButton(
                 onClick = onDismiss,
                 modifier =
@@ -169,8 +144,8 @@ internal fun SettingsRootTamperWarningBanner(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable

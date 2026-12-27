@@ -15,6 +15,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -79,10 +81,16 @@ class RemindersNotificationPermissionGuardTest {
         assertEquals(0, permissionRequests.get())
         val banner = composeRule.onNodeWithTag(RemindersTestTags.NOTIFICATION_PERMISSION_BANNER)
         banner.assertIsDisplayed()
-        banner.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        banner.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(RemindersTestTags.NOTIFICATION_PERMISSION_BANNER)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
 
         val settingsButton = composeRule.onNodeWithTag(RemindersTestTags.NOTIFICATION_PERMISSION_OPEN_SETTINGS_BUTTON)
         settingsButton.assertIsDisplayed()
+        settingsButton.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         settingsButton.assertHeightIsAtLeast(48.dp)
         settingsButton.performClick()
         composeRule.waitForIdle()
@@ -127,10 +135,16 @@ class RemindersNotificationPermissionGuardTest {
 
         val sheetBanner = composeRule.onNodeWithTag(RemindersTestTags.SHEET_NOTIFICATION_PERMISSION_BANNER)
         sheetBanner.assertIsDisplayed()
-        sheetBanner.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        sheetBanner.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(RemindersTestTags.SHEET_NOTIFICATION_PERMISSION_BANNER)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
         val sheetSettingsButton =
             composeRule.onNodeWithTag(RemindersTestTags.SHEET_NOTIFICATION_PERMISSION_OPEN_SETTINGS_BUTTON)
         sheetSettingsButton.assertIsDisplayed()
+        sheetSettingsButton.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         sheetSettingsButton.assertHeightIsAtLeast(48.dp)
 
         composeRule.onNodeWithTag("new_reminder_title_input").performScrollTo().performTextInput("Pay electricity bill")

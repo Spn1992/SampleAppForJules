@@ -714,6 +714,10 @@ class WaveV21ComposeSmsSendDelayTest {
         composeRule
             .onNodeWithTag(ComposeTestTags.SEND_DELAY_COUNTDOWN_BANNER)
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag("send_delay_countdown_status")
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         composeRule.onNodeWithTag(ComposeTestTags.SEND_BUTTON).assertIsNotEnabled()
         composeRule

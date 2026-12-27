@@ -97,10 +97,7 @@ class OffersNotificationPermissionGuardTest {
         assertTrue(scheduledRequests.isEmpty())
         composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_SUCCESS).assertDoesNotExist()
 
-        val banner = composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_PERMISSION_BANNER)
-        banner.performScrollTo()
-        banner.assertIsDisplayed()
-        banner.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assertIsolatedPolitePermissionBanner()
 
         val settingsButton = composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_OPEN_SETTINGS_BUTTON)
         settingsButton.assertIsDisplayed()
@@ -231,4 +228,18 @@ class OffersNotificationPermissionGuardTest {
             sourceBodyPreview = "Use SWIGGY150 to get Rs.150 OFF",
             receivedAtEpochMillis = anchorNowMillis - 3_600_000L,
         )
+
+    private fun assertIsolatedPolitePermissionBanner() {
+        val banner = composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_PERMISSION_BANNER)
+        banner.performScrollTo()
+        banner.assertIsDisplayed()
+        banner.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(
+                androidx.compose.ui.test.hasParent(
+                    androidx.compose.ui.test
+                        .hasTestTag(OffersTestTags.SHEET_REMINDER_PERMISSION_BANNER),
+                ) and SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
+    }
 }

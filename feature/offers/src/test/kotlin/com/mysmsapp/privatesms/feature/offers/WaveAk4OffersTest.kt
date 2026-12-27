@@ -56,6 +56,10 @@ class WaveAk4OffersTest {
         composeRule
             .onNodeWithTag(OffersTestTags.EMPTY_STATE)
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag("${OffersTestTags.EMPTY_STATE}_status")
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 

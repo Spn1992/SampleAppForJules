@@ -466,6 +466,9 @@ class WaveN2InboxOverflowAndSendDelayTest {
         composeRule
             .onNodeWithTag("conversation_delayed_send_banner")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag("send_delay_countdown_status")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         composeRule
             .onNodeWithTag("conversation_delayed_send_cancel_button")

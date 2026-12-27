@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -495,69 +497,44 @@ private fun RestorePreviewSimRemappingCard(
 }
 
 @Composable
-private fun RestorePreviewSimPermissionNotice(
+internal fun RestorePreviewSimPermissionNotice(
     enabled: Boolean,
     onRequestPhoneStatePermission: (() -> Unit)?,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        shape = MaterialTheme.shapes.medium,
+    val containerColor = MaterialTheme.colorScheme.tertiaryContainer
+    val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+    AccessibleStatusBanner(
+        title = stringResource(R.string.backup_restore_sim_permission_title),
+        message = stringResource(R.string.backup_restore_sim_permission_body),
+        severity = AccessibleStatusBannerSeverity.Warning,
+        leadingIcon = Icons.Filled.Warning,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        iconTint = contentColor,
         modifier =
             Modifier
-                .fillMaxWidth()
                 .padding(top = 4.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("restore_preview_sim_permission_notice"),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier =
-                        Modifier
-                            .padding(top = 2.dp)
-                            .size(18.dp),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = stringResource(R.string.backup_restore_sim_permission_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = stringResource(R.string.backup_restore_sim_permission_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
+        actionsContent =
+            onRequestPhoneStatePermission?.let { onRequest ->
+                {
+                    PrivateSmsOutlinedButton(
+                        onClick = onRequest,
+                        enabled = enabled,
+                        border = BorderStroke(1.dp, contentColor),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("restore_preview_grant_phone_permission_btn"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.backup_restore_sim_permission_action),
+                            color = contentColor,
+                        )
+                    }
                 }
-            }
-            if (onRequestPhoneStatePermission != null) {
-                PrivateSmsOutlinedButton(
-                    onClick = onRequestPhoneStatePermission,
-                    enabled = enabled,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onTertiaryContainer),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("restore_preview_grant_phone_permission_btn"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.backup_restore_sim_permission_action),
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                }
-            }
-        }
-    }
+            },
+    )
 }
 
 @Composable

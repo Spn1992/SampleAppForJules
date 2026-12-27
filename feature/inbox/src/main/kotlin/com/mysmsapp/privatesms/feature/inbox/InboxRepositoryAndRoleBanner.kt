@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -35,11 +36,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -65,74 +69,53 @@ fun DefaultSmsRoleBanner(
     val extended = LocalPrivateSmsExtendedColors.current
     val showHiddenInventoryDetails = !isInventoryLoading && !hideVaultEntryPoints && inventory.hasHiddenItems
     if (!isDefaultSmsApp) {
-        Surface(
-            modifier =
-                modifier
-                    .fillMaxWidth()
-                    .semantics { liveRegion = LiveRegionMode.Polite }
-                    .testTag("role_banner_not_default"),
-            shape = MaterialTheme.shapes.medium,
-            color = extended.secondaryFixed.copy(alpha = 0.45f),
+        AccessibleStatusBanner(
+            title = stringResource(R.string.role_banner_inactive_title),
+            message =
+                if (showHiddenInventoryDetails) {
+                    stringResource(
+                        R.string.role_banner_inactive_with_hidden_body,
+                        inventory.totalHiddenMessageCount,
+                    )
+                } else {
+                    stringResource(R.string.role_banner_inactive_body)
+                },
+            severity = AccessibleStatusBannerSeverity.Warning,
+            leadingIcon = Icons.Outlined.WarningAmber,
+            containerColor = extended.secondaryFixed.copy(alpha = 0.45f),
+            contentColor = extended.onSecondaryFixed,
+            iconTint = extended.onSecondaryFixedVariant,
             border = BorderStroke(1.dp, extended.controlBorder),
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+            statusTextTestTag = "role_banner_not_default_status",
+            modifier = modifier.testTag("role_banner_not_default"),
+            actionsContent = {
+                PrivateSmsPrimaryButton(
+                    onClick = onRequestDefaultSmsRole,
+                    shape = MaterialTheme.shapes.medium,
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = null,
-                        tint = extended.onSecondaryFixedVariant,
-                    )
-                    SectionHeader(
-                        title = stringResource(R.string.role_banner_inactive_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = extended.onSecondaryFixed,
-                    )
+                    Text(text = stringResource(R.string.role_banner_set_default_cta))
                 }
-                Text(
-                    text =
-                        if (showHiddenInventoryDetails) {
-                            stringResource(
-                                R.string.role_banner_inactive_with_hidden_body,
-                                inventory.totalHiddenMessageCount,
-                            )
-                        } else {
-                            stringResource(R.string.role_banner_inactive_body)
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = extended.onSecondaryFixedVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PrivateSmsPrimaryButton(
-                        onClick = onRequestDefaultSmsRole,
-                        shape = MaterialTheme.shapes.medium,
+                if (showHiddenInventoryDetails) {
+                    TextButton(
+                        onClick = onOpenGuidedOffboarding,
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
-                        Text(text = stringResource(R.string.role_banner_set_default_cta))
-                    }
-                    if (showHiddenInventoryDetails) {
-                        TextButton(
-                            onClick = onOpenGuidedOffboarding,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.role_banner_review_hidden_cta),
-                                color = extended.onSecondaryFixedVariant,
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.role_banner_review_hidden_cta),
+                            color = extended.onSecondaryFixedVariant,
+                        )
                     }
                 }
-            }
-        }
+            },
+        )
     } else if (showHiddenInventoryDetails) {
         var isExpanded by rememberSaveable { mutableStateOf(false) }
+        val compactSummaryText =
+            stringResource(
+                R.string.role_banner_switch_guard_compact_summary,
+                inventory.vaultConversationCount,
+                inventory.recycleBinMessageCount,
+            )
         val toggleLabel =
             stringResource(
                 if (isExpanded) {
@@ -145,13 +128,22 @@ fun DefaultSmsRoleBanner(
             modifier =
                 modifier
                     .fillMaxWidth()
-                    .semantics { liveRegion = LiveRegionMode.Polite }
                     .testTag("role_banner_offboarding_guard"),
             shape = MaterialTheme.shapes.medium,
             color = extended.secondaryFixed.copy(alpha = 0.35f),
             border = BorderStroke(1.dp, extended.controlBorder),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(0.dp)
+                            .testTag("role_banner_offboarding_guard_status")
+                            .semantics {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = compactSummaryText
+                            },
+                )
                 FlowRow(
                     modifier =
                         Modifier
@@ -181,12 +173,7 @@ fun DefaultSmsRoleBanner(
                             tint = extended.onSecondaryFixedVariant,
                         )
                         Text(
-                            text =
-                                stringResource(
-                                    R.string.role_banner_switch_guard_compact_summary,
-                                    inventory.vaultConversationCount,
-                                    inventory.recycleBinMessageCount,
-                                ),
+                            text = compactSummaryText,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                             color = extended.onSecondaryFixed,
                             maxLines = 3,

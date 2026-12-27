@@ -215,22 +215,20 @@ class WaveN59InboxSendDelayAdjustabilityTest {
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag("conversation_delayed_send_banner")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        val initialAnnouncement = contentDescriptionOfTag("conversation_delayed_send_banner")
+        val statusTextTag = "send_delay_countdown_status"
+        assertDelayedSendLiveRegionIsolated(statusTextTag)
+        val initialAnnouncement = contentDescriptionOfTag(statusTextTag)
         assertTrue("Expected initial 8s announcement, was: $initialAnnouncement", initialAnnouncement.contains("8"))
 
         remaining = 7
         composeRule.waitForIdle()
         remaining = 6
         composeRule.waitForIdle()
-        assertEquals(initialAnnouncement, contentDescriptionOfTag("conversation_delayed_send_banner"))
+        assertEquals(initialAnnouncement, contentDescriptionOfTag(statusTextTag))
 
         remaining = 5
         composeRule.waitForIdle()
-        assertTrue(contentDescriptionOfTag("conversation_delayed_send_banner").contains("5"))
+        assertTrue(contentDescriptionOfTag(statusTextTag).contains("5"))
 
         composeRule
             .onNodeWithTag("conversation_delayed_send_pause_resume_button")
@@ -238,7 +236,7 @@ class WaveN59InboxSendDelayAdjustabilityTest {
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeRule.waitForIdle()
-        assertTrue(contentDescriptionOfTag("conversation_delayed_send_banner").contains("paused"))
+        assertTrue(contentDescriptionOfTag(statusTextTag).contains("paused"))
 
         composeRule
             .onNodeWithTag("conversation_delayed_send_extend_button")
@@ -247,7 +245,17 @@ class WaveN59InboxSendDelayAdjustabilityTest {
             .performClick()
         composeRule.waitForIdle()
         assertEquals(1, extendClicks)
-        assertTrue(contentDescriptionOfTag("conversation_delayed_send_banner").contains("15"))
+        assertTrue(contentDescriptionOfTag(statusTextTag).contains("15"))
+    }
+
+    private fun assertDelayedSendLiveRegionIsolated(statusTextTag: String) {
+        composeRule
+            .onNodeWithTag("conversation_delayed_send_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag(statusTextTag)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     private fun contentDescriptionOfTag(tag: String): String =

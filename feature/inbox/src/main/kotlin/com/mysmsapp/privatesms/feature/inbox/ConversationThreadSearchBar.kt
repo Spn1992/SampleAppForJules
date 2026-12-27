@@ -232,7 +232,7 @@ internal fun ConversationThreadSearchTopBar(
 }
 
 @Composable
-private fun ThreadSearchFullHistoryBanner(
+internal fun ThreadSearchFullHistoryBanner(
     isSearchingFullHistory: Boolean,
     isLoadingOlderMessages: Boolean,
     isJumpLoadCapped: Boolean,
@@ -283,9 +283,7 @@ private fun ThreadSearchFullHistoryBanner(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 2.dp)
-                    .semantics {
-                        liveRegion = LiveRegionMode.Polite
-                    }.testTag("conversation_thread_search_truncated"),
+                    .testTag("conversation_thread_search_truncated"),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
@@ -301,6 +299,10 @@ private fun ThreadSearchFullHistoryBanner(
                     ),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
+                modifier =
+                    Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
             )
             val actionClick = if (isJumpLoadCapped) onLoadOlderClick else onContinueSearchClick
             if (actionClick != null) {

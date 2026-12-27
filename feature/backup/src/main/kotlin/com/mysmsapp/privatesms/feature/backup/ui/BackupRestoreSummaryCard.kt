@@ -52,7 +52,6 @@ internal fun RestoreSummaryCard(
         modifier =
             modifier
                 .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("restore_summary_card"),
     ) {
         Column(
@@ -72,7 +71,13 @@ internal fun RestoreSummaryCard(
                             .padding(top = 2.dp)
                             .size(20.dp),
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("restore_summary_status_text"),
+                ) {
                     Text(
                         text = primarySummaryText,
                         style = MaterialTheme.typography.labelLarge,
