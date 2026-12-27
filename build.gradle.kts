@@ -671,7 +671,7 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
 
             alignments += pAlign
             val isPowerOfTwo = pAlign > 0 && (pAlign and (pAlign - 1)) == 0L
-            val isCongruent = pAlign > 0 && Math.floorMod(pVaddr - pOffset, pAlign) == 0L
+            val isCongruent = pAlign > 0 && (pVaddr - pOffset).mod(pAlign) == 0L
             if (pAlign < minAlignment || !isPowerOfTwo || !isCongruent) {
                 violations += "$artifactName!/$entryName: PT_LOAD[$i] has p_align=0x${pAlign.toString(16)} " +
                     "(p_vaddr=0x${pVaddr.toString(
