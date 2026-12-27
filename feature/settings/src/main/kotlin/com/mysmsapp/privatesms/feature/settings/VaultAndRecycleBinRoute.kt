@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,6 +60,8 @@ import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureMapper
+import com.mysmsapp.privatesms.core.telephony.custody.VaultSmsUriContract
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -772,27 +775,32 @@ private fun VaultDestinationContent(
             var isDefaultSmsApp by remember(roleController) {
                 mutableStateOf(runCatching { roleController.refreshRoleState().isDefaultSmsApp }.getOrDefault(false))
             }
+            var activeSims by remember(activeSimProvider) {
+                mutableStateOf(runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList()))
+            }
+            var defaultSmsSubId by remember(activeSimProvider) {
+                mutableIntStateOf(
+                    runCatching { activeSimProvider.getDefaultSmsSubscriptionId() }
+                        .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID),
+                )
+            }
             val lifecycleOwner = LocalLifecycleOwner.current
-            DisposableEffect(lifecycleOwner, roleController) {
+            DisposableEffect(lifecycleOwner, roleController, activeSimProvider) {
                 val observer =
                     LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             isDefaultSmsApp =
                                 runCatching { roleController.refreshRoleState().isDefaultSmsApp }.getOrDefault(false)
+                            activeSims =
+                                runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList())
+                            defaultSmsSubId =
+                                runCatching { activeSimProvider.getDefaultSmsSubscriptionId() }
+                                    .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
                         }
                     }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
-            val activeSims =
-                remember(activeSimProvider) {
-                    runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList())
-                }
-            val defaultSmsSubId =
-                remember(activeSimProvider) {
-                    runCatching { activeSimProvider.getDefaultSmsSubscriptionId() }
-                        .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-                }
             PrivateVaultManagementScreen(
                 isUnlocked = authUi.isVaultUnlocked,
                 isDecoyMode = authUi.isDecoyUnlocked,
@@ -953,6 +961,16 @@ private fun VaultDestinationContent(
                         normalizedAddress = thread.normalizedAddress,
                     )
                 },
+                onLoadSendFailureDetails =
+                    outboundSmsCustodyHandler?.let { handler ->
+                        { messageMetaId ->
+                            runVaultGuarded {
+                                withContext(Dispatchers.IO) {
+                                    handler.getRecordedSendFailure(VaultSmsUriContract.buildUri(messageMetaId))
+                                }
+                            }.getOrNull()
+                        }
+                    },
                 onSendVaultReply =
                     outboundSmsCustodyHandler?.let { handler ->
                         { thread, body, subId ->
@@ -960,14 +978,22 @@ private fun VaultDestinationContent(
                             if (!authSessionManager.isUnlocked.value) {
                                 OutboundSmsResult.Failed(emptyList(), "Vault locked")
                             } else {
-                                withContext(Dispatchers.IO) {
-                                    handler.sendVaultSmsSuspend(
-                                        threadId = thread.threadId,
-                                        recipient = thread.address,
-                                        displayTitle = thread.displayTitle,
-                                        body = body,
-                                        subId = subId,
-                                        timestampEpochMs = clockMillis(),
+                                runVaultGuarded {
+                                    withContext(Dispatchers.IO) {
+                                        handler.sendVaultSmsSuspend(
+                                            threadId = thread.threadId,
+                                            recipient = thread.address,
+                                            displayTitle = thread.displayTitle,
+                                            body = body,
+                                            subId = subId,
+                                            timestampEpochMs = clockMillis(),
+                                        )
+                                    }
+                                }.getOrElse { error ->
+                                    OutboundSmsResult.Failed(
+                                        failedUris = emptyList(),
+                                        reason = "Vault message failed to send",
+                                        failureDetails = SmsSendFailureMapper.fromDispatchException(error),
                                     )
                                 }
                             }
@@ -980,11 +1006,19 @@ private fun VaultDestinationContent(
                             if (!authSessionManager.isUnlocked.value) {
                                 OutboundSmsResult.Failed(emptyList(), "Vault locked")
                             } else {
-                                withContext(Dispatchers.IO) {
-                                    handler.retryVaultSmsSuspend(
-                                        messageMetaId = messageMetaId,
-                                        subIdOverride = subIdOverride,
-                                        timestampEpochMs = clockMillis(),
+                                runVaultGuarded {
+                                    withContext(Dispatchers.IO) {
+                                        handler.retryVaultSmsSuspend(
+                                            messageMetaId = messageMetaId,
+                                            subIdOverride = subIdOverride,
+                                            timestampEpochMs = clockMillis(),
+                                        )
+                                    }
+                                }.getOrElse { error ->
+                                    OutboundSmsResult.Failed(
+                                        failedUris = listOf(VaultSmsUriContract.buildUri(messageMetaId)),
+                                        reason = "Retry dispatch failed",
+                                        failureDetails = SmsSendFailureMapper.fromDispatchException(error),
                                     )
                                 }
                             }
