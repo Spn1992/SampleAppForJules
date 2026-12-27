@@ -4,11 +4,16 @@ import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.PassbookManualAccountEntity
+import com.mysmsapp.privatesms.core.database.PassbookNetWorthDao
+import com.mysmsapp.privatesms.core.database.PassbookNetWorthSnapshotEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.time.LocalDate
 import java.time.ZoneOffset
 
@@ -211,6 +217,295 @@ class WaveN712PassbookNetWorthModelsAndStoreTest {
         )
         assertFalse(viewModel.deleteManualAccount(requireNotNull(created).accountId))
     }
+
+    @Test
+    fun `computeNetWorthTrendSummary omits stale current month snapshot when hasAnyData is false`() {
+        val snapshots =
+            listOf("2026-10", "2026-11", "2026-12").mapIndexed { idx, month ->
+                val netWorth = (idx + 1) * 10_000_000L
+                PassbookNetWorthSnapshot(
+                    snapshotId = netWorthSnapshotIdForMonth(month),
+                    monthKey = month,
+                    liquidAssetsPaise = 0L,
+                    manualAssetsPaise = netWorth,
+                    cardDuesPaise = 0L,
+                    manualLiabilitiesPaise = 0L,
+                    netWorthPaise = netWorth,
+                    capturedAtEpochMillis = 1_000L + idx,
+                )
+            }
+        val dec2026Millis = utcEpochMillis(2026, 12, 18)
+
+        val trendWithHistory =
+            computeNetWorthTrendSummary(
+                snapshots = snapshots,
+                currentSummary = PassbookNetWorthSummary.EMPTY,
+                referenceTimeMillis = dec2026Millis,
+                maxMonths = 6,
+                zoneId = ZoneOffset.UTC,
+            )
+
+        assertEquals(listOf("2026-10", "2026-11"), trendWithHistory.points.map { it.monthKey })
+        assertTrue(trendWithHistory.points.none { it.isCurrentMonth })
+        assertEquals(20_000_000L, trendWithHistory.maxAbsNetWorthPaise)
+        assertEquals(10_000_000L, trendWithHistory.latestDeltaPaise)
+
+        val trendCurrentOnly =
+            computeNetWorthTrendSummary(
+                snapshots = listOf(snapshots.last()),
+                currentSummary = PassbookNetWorthSummary.EMPTY,
+                referenceTimeMillis = dec2026Millis,
+                maxMonths = 6,
+                zoneId = ZoneOffset.UTC,
+            )
+        assertTrue(trendCurrentOnly.isEmpty)
+        assertNull(trendCurrentOnly.latestDeltaPaise)
+    }
+
+    @Test
+    fun `deleteMonthlySnapshot removes target month while preserving prior months in both stores`() =
+        runTest {
+            val inMemory = InMemoryPassbookNetWorthStore()
+            inMemory.recordMonthlySnapshot("2026-11", 0L, 15_000_000L, 0L, 0L, 1_000L)
+            inMemory.recordMonthlySnapshot("2026-12", 0L, 25_000_000L, 0L, 0L, 2_000L)
+
+            assertFalse(inMemory.deleteMonthlySnapshot("   "))
+            assertFalse(inMemory.deleteMonthlySnapshot("2026-09"))
+            assertTrue(inMemory.deleteMonthlySnapshot(" 2026-12 "))
+            assertEquals(listOf("2026-11"), inMemory.snapshots.value.map { it.monthKey })
+            assertFalse(inMemory.deleteMonthlySnapshot("2026-12"))
+
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val dao = db.passbookNetWorthDao()
+                val roomStore = RoomPassbookNetWorthStore(dao = dao, ioDispatcher = Dispatchers.Unconfined)
+                roomStore.recordMonthlySnapshot("2026-11", 0L, 15_000_000L, 0L, 0L, 1_000L)
+                roomStore.recordMonthlySnapshot("2026-12", 0L, 25_000_000L, 0L, 0L, 2_000L)
+                roomStore.awaitPendingWrites()
+                assertEquals(listOf("2026-11", "2026-12"), dao.getAllSnapshotsSnapshot().map { it.monthKey })
+
+                assertFalse(roomStore.deleteMonthlySnapshot("   "))
+                assertFalse(roomStore.deleteMonthlySnapshot("2026-09"))
+                assertTrue(roomStore.deleteMonthlySnapshot("2026-12"))
+                roomStore.awaitPendingWrites()
+
+                assertEquals(listOf("2026-11"), roomStore.snapshots.value.map { it.monthKey })
+                assertEquals(listOf("2026-11"), dao.getAllSnapshotsSnapshot().map { it.monthKey })
+
+                val restartedStore = RoomPassbookNetWorthStore(dao = dao, ioDispatcher = Dispatchers.Unconfined)
+                assertTrue(restartedStore.isHydrated.value)
+                assertEquals(listOf("2026-11"), restartedStore.snapshots.value.map { it.monthKey })
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `PassbookViewModel clears current month snapshot when last account is hidden and restores fresh snapshot`() {
+        val dec2026Millis = utcEpochMillis(2026, 12, 18)
+        val netWorthStore = InMemoryPassbookNetWorthStore()
+        netWorthStore.recordMonthlySnapshot("2026-11", 0L, 10_000_000L, 0L, 0L, utcEpochMillis(2026, 11, 20))
+        val authSession = FinanceAuthSessionManager(pbkdf2Iterations = 10_000)
+        val viewModel =
+            PassbookViewModel(
+                initialReferenceTimeMillis = dec2026Millis,
+                financeAuthSessionManager = authSession,
+                netWorthStore = netWorthStore,
+            )
+
+        val account =
+            requireNotNull(
+                viewModel.createManualAccount(
+                    name = "Emergency FD",
+                    side = PassbookManualAccountSide.ASSET,
+                    category = PassbookManualAccountCategory.FIXED_DEPOSIT,
+                    currentBalancePaise = 50_000_000L,
+                ),
+            )
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf("2026-11", "2026-12"), netWorthStore.snapshots.value.map { it.monthKey })
+        assertEquals(
+            listOf("2026-11", "2026-12"),
+            viewModel.uiState.value.netWorthTrendSummary.points
+                .map { it.monthKey },
+        )
+
+        // Hiding the last manual account clears the current-month snapshot while preserving prior months.
+        assertTrue(viewModel.setManualAccountHidden(account.accountId, hidden = true))
+        ShadowLooper.idleMainLooper()
+        assertFalse(viewModel.uiState.value.netWorthSummary.hasAnyData)
+        assertEquals(listOf("2026-11"), netWorthStore.snapshots.value.map { it.monthKey })
+        assertEquals(
+            listOf("2026-11"),
+            viewModel.uiState.value.netWorthTrendSummary.points
+                .map { it.monthKey },
+        )
+
+        // Restoring the hidden account records a fresh current-month snapshot.
+        viewModel.restoreAllHiddenAccounts()
+        ShadowLooper.idleMainLooper()
+        assertTrue(viewModel.uiState.value.netWorthSummary.hasAnyData)
+        assertEquals(50_000_000L, viewModel.uiState.value.netWorthSummary.totalNetWorthPaise)
+        assertEquals(listOf("2026-11", "2026-12"), netWorthStore.snapshots.value.map { it.monthKey })
+        assertEquals(
+            50_000_000L,
+            netWorthStore.snapshots.value
+                .last()
+                .netWorthPaise,
+        )
+        assertEquals(
+            50_000_000L,
+            viewModel.uiState.value.netWorthTrendSummary.points
+                .last()
+                .netWorthPaise,
+        )
+    }
+
+    @Test
+    fun `PassbookViewModel clears current month snapshot on delete and records fresh snapshot on new account`() {
+        val dec2026Millis = utcEpochMillis(2026, 12, 18)
+        val store = InMemoryPassbookNetWorthStore()
+        store.recordMonthlySnapshot("2026-11", 0L, 10_000_000L, 0L, 0L, utcEpochMillis(2026, 11, 20))
+        val auth = FinanceAuthSessionManager(pbkdf2Iterations = 10_000)
+        val viewModel =
+            PassbookViewModel(initialReferenceTimeMillis = dec2026Millis, financeAuthSessionManager = auth, netWorthStore = store)
+
+        val account =
+            requireNotNull(
+                viewModel.createManualAccount(
+                    name = "Emergency FD",
+                    side = PassbookManualAccountSide.ASSET,
+                    category = PassbookManualAccountCategory.FIXED_DEPOSIT,
+                    currentBalancePaise = 50_000_000L,
+                ),
+            )
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf("2026-11", "2026-12"), store.snapshots.value.map { it.monthKey })
+
+        // Deleting the last manual account clears the current-month snapshot and persists across restart.
+        assertTrue(viewModel.deleteManualAccount(account.accountId))
+        ShadowLooper.idleMainLooper()
+        val afterDelete = viewModel.uiState.value
+        assertFalse(afterDelete.netWorthSummary.hasAnyData)
+        assertEquals(listOf("2026-11"), store.snapshots.value.map { it.monthKey })
+        assertEquals(listOf("2026-11"), afterDelete.netWorthTrendSummary.points.map { it.monthKey })
+
+        val restarted =
+            PassbookViewModel(initialReferenceTimeMillis = dec2026Millis, financeAuthSessionManager = auth, netWorthStore = store)
+        ShadowLooper.idleMainLooper()
+        val afterRestart = restarted.uiState.value
+        assertFalse(afterRestart.netWorthSummary.hasAnyData)
+        assertEquals(listOf("2026-11"), afterRestart.netWorthTrendSummary.points.map { it.monthKey })
+
+        // Adding a new account records a fresh current-month snapshot again.
+        assertNotNull(
+            restarted.createManualAccount(
+                name = "Gold ETF",
+                side = PassbookManualAccountSide.ASSET,
+                category = PassbookManualAccountCategory.GOLD,
+                currentBalancePaise = 12_500_000L,
+            ),
+        )
+        ShadowLooper.idleMainLooper()
+        val restoredTrend = restarted.uiState.value.netWorthTrendSummary.points
+        assertEquals(listOf("2026-11", "2026-12"), store.snapshots.value.map { it.monthKey })
+        assertEquals(
+            12_500_000L,
+            store.snapshots.value
+                .last()
+                .netWorthPaise,
+        )
+        assertEquals(12_500_000L, restoredTrend.last().netWorthPaise)
+    }
+
+    @Test
+    fun `PassbookViewModel does not delete current month snapshot while finance is locked`() {
+        val dec2026Millis = utcEpochMillis(2026, 12, 18)
+        val lockedStore = InMemoryPassbookNetWorthStore()
+        lockedStore.recordMonthlySnapshot("2026-12", 0L, 40_000_000L, 0L, 0L, dec2026Millis)
+        val lockedAuth = FinanceAuthSessionManager(pbkdf2Iterations = 10_000)
+        lockedAuth.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+        val lockedVm =
+            PassbookViewModel(
+                initialReferenceTimeMillis = dec2026Millis,
+                financeAuthSessionManager = lockedAuth,
+                netWorthStore = lockedStore,
+            )
+        ShadowLooper.idleMainLooper()
+        assertTrue(lockedVm.uiState.value.isFinanceLocked)
+        assertEquals(listOf("2026-12"), lockedStore.snapshots.value.map { it.monthKey })
+    }
+
+    @Test
+    fun `PassbookViewModel does not delete current month snapshot before Room store finishes hydrating`() =
+        runTest {
+            val dec2026Millis = utcEpochMillis(2026, 12, 18)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val baseDao = db.passbookNetWorthDao()
+                val manualAccountsFlow = MutableSharedFlow<List<PassbookManualAccountEntity>>(replay = 1)
+                val snapshotsFlow = MutableSharedFlow<List<PassbookNetWorthSnapshotEntity>>(replay = 1)
+                val gatedDao =
+                    object : PassbookNetWorthDao by baseDao {
+                        override fun observeAllManualAccounts(): Flow<List<PassbookManualAccountEntity>> = manualAccountsFlow
+
+                        override fun observeAllSnapshots(): Flow<List<PassbookNetWorthSnapshotEntity>> = snapshotsFlow
+                    }
+                val persistedAccount =
+                    PassbookManualAccountEntity(
+                        accountId = "m-1",
+                        name = "PPF",
+                        side = PassbookManualAccountSide.ASSET.storageValue,
+                        category = PassbookManualAccountCategory.EPF_PPF.storageValue,
+                        currentBalancePaise = 40_000_000L,
+                        createdAtEpochMillis = 1_000L,
+                        updatedAtEpochMillis = 1_000L,
+                    )
+                val persistedSnapshot =
+                    PassbookNetWorthSnapshotEntity(
+                        snapshotId = netWorthSnapshotIdForMonth("2026-12"),
+                        monthKey = "2026-12",
+                        liquidAssetsPaise = 0L,
+                        manualAssetsPaise = 40_000_000L,
+                        cardDuesPaise = 0L,
+                        manualLiabilitiesPaise = 0L,
+                        netWorthPaise = 40_000_000L,
+                        capturedAtEpochMillis = dec2026Millis,
+                    )
+                baseDao.upsertManualAccount(persistedAccount)
+                baseDao.upsertSnapshot(persistedSnapshot)
+
+                val roomStore = RoomPassbookNetWorthStore(dao = gatedDao, ioDispatcher = Dispatchers.Unconfined)
+                val hydratingVm =
+                    PassbookViewModel(
+                        initialReferenceTimeMillis = dec2026Millis,
+                        financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
+                        netWorthStore = roomStore,
+                    )
+                ShadowLooper.idleMainLooper()
+                assertFalse(roomStore.isHydrated.value)
+
+                // Emit snapshots stream BEFORE manual accounts stream arrives.
+                snapshotsFlow.emit(listOf(persistedSnapshot))
+                ShadowLooper.idleMainLooper()
+                assertFalse(roomStore.isHydrated.value)
+                assertEquals(listOf("2026-12"), roomStore.snapshots.value.map { it.monthKey })
+                assertEquals(listOf("2026-12"), baseDao.getAllSnapshotsSnapshot().map { it.monthKey })
+
+                // Now emit manual accounts stream — hydration completes and snapshot remains intact.
+                manualAccountsFlow.emit(listOf(persistedAccount))
+                ShadowLooper.idleMainLooper()
+                roomStore.awaitPendingWrites()
+                assertTrue(roomStore.isHydrated.value)
+                assertTrue(hydratingVm.uiState.value.netWorthSummary.hasAnyData)
+                assertEquals(listOf("2026-12"), roomStore.snapshots.value.map { it.monthKey })
+                assertEquals(listOf("2026-12"), baseDao.getAllSnapshotsSnapshot().map { it.monthKey })
+            } finally {
+                db.close()
+            }
+        }
 
     private fun sampleLiquidPositionSummary(): PassbookLiquidPositionSummary {
         val accounts =

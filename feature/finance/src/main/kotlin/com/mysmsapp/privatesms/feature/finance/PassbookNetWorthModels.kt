@@ -234,6 +234,8 @@ internal fun computeNetWorthTrendSummary(
                 netWorthPaise = currentSummary.totalNetWorthPaise,
                 capturedAtEpochMillis = existingCurrent?.capturedAtEpochMillis ?: referenceTimeMillis,
             )
+    } else {
+        byMonth.remove(currentMonthKey)
     }
 
     if (byMonth.isEmpty()) return PassbookNetWorthTrendSummary.EMPTY

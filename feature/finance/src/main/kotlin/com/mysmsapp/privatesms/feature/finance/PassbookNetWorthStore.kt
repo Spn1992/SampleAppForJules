@@ -25,6 +25,7 @@ import javax.inject.Singleton
 interface PassbookNetWorthStore {
     val manualAccounts: StateFlow<List<PassbookManualAccount>>
     val snapshots: StateFlow<List<PassbookNetWorthSnapshot>>
+    val isHydrated: StateFlow<Boolean>
 
     @Suppress("LongParameterList")
     fun createManualAccount(
@@ -65,6 +66,8 @@ interface PassbookNetWorthStore {
         manualLiabilitiesPaise: Long,
         capturedAtEpochMillis: Long? = null,
     ): PassbookNetWorthSnapshot?
+
+    fun deleteMonthlySnapshot(monthKey: String): Boolean
 }
 
 class InMemoryPassbookNetWorthStore(
@@ -78,6 +81,9 @@ class InMemoryPassbookNetWorthStore(
 
     private val _snapshots = MutableStateFlow(initialSnapshots.sortedSnapshots())
     override val snapshots: StateFlow<List<PassbookNetWorthSnapshot>> = _snapshots.asStateFlow()
+
+    private val _isHydrated = MutableStateFlow(true)
+    override val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
 
     override fun createManualAccount(
         name: String,
@@ -198,6 +204,18 @@ class InMemoryPassbookNetWorthStore(
         return transition.value
     }
 
+    override fun deleteMonthlySnapshot(monthKey: String): Boolean {
+        val transition =
+            PassbookNetWorthStateTransitions.deleteMonthlySnapshot(
+                snapshots = _snapshots.value,
+                monthKey = monthKey,
+            )
+        if (transition.deleted) {
+            _snapshots.value = transition.snapshots
+        }
+        return transition.deleted
+    }
+
     fun clearAllInMemory() {
         _manualAccounts.value = emptyList()
         _snapshots.value = emptyList()
@@ -216,6 +234,12 @@ class RoomPassbookNetWorthStore(
     private val _snapshots = MutableStateFlow<List<PassbookNetWorthSnapshot>>(emptyList())
     override val snapshots: StateFlow<List<PassbookNetWorthSnapshot>> = _snapshots.asStateFlow()
 
+    private val _isHydrated = MutableStateFlow(false)
+    override val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
+
+    private var manualAccountsHydrated: Boolean = false
+    private var snapshotsHydrated: Boolean = false
+
     private val coordinator =
         PassbookRoomStoreCoordinator(
             ioDispatcher = ioDispatcher,
@@ -230,14 +254,28 @@ class RoomPassbookNetWorthStore(
             flow = dao.observeAllManualAccounts(),
             fetchSnapshot = { dao.getAllManualAccountsSnapshot() },
             map = { entities -> entities.map { it.toDomain() }.sortedManualAccounts() },
-            applyLocked = { mapped -> _manualAccounts.value = mapped },
+            applyLocked = { mapped ->
+                _manualAccounts.value = mapped
+                manualAccountsHydrated = true
+                updateHydratedLocked()
+            },
         )
         coordinator.observeStream(
             flow = dao.observeAllSnapshots(),
             fetchSnapshot = { dao.getAllSnapshotsSnapshot() },
             map = { entities -> entities.map { it.toDomain() }.sortedSnapshots() },
-            applyLocked = { mapped -> _snapshots.value = mapped },
+            applyLocked = { mapped ->
+                _snapshots.value = mapped
+                snapshotsHydrated = true
+                updateHydratedLocked()
+            },
         )
+    }
+
+    private fun updateHydratedLocked() {
+        if (manualAccountsHydrated && snapshotsHydrated && !_isHydrated.value) {
+            _isHydrated.value = true
+        }
     }
 
     internal suspend fun awaitPendingWrites() {
@@ -373,6 +411,19 @@ class RoomPassbookNetWorthStore(
             }
             snapshot
         }
+
+    override fun deleteMonthlySnapshot(monthKey: String): Boolean =
+        coordinator.withLock {
+            val transition =
+                PassbookNetWorthStateTransitions.deleteMonthlySnapshot(
+                    snapshots = _snapshots.value,
+                    monthKey = monthKey,
+                )
+            if (!transition.deleted) return@withLock false
+            _snapshots.value = transition.snapshots
+            coordinator.enqueuePersistLocked { dao.deleteSnapshotsByIds(transition.deletedSnapshotIds) }
+            true
+        }
 }
 
 internal data class ManualAccountTransition<T>(
@@ -385,6 +436,14 @@ internal data class NetWorthSnapshotTransition(
     val value: PassbookNetWorthSnapshot?,
     val changed: Boolean,
 )
+
+internal data class DeleteNetWorthSnapshotTransition(
+    val snapshots: List<PassbookNetWorthSnapshot>,
+    val deletedSnapshotIds: List<String>,
+) {
+    val deleted: Boolean
+        get() = deletedSnapshotIds.isNotEmpty()
+}
 
 internal object PassbookNetWorthStateTransitions {
     @Suppress("LongParameterList")
@@ -552,6 +611,31 @@ internal object PassbookNetWorthStateTransitions {
             (snapshots.filterNot { it.monthKey == normalizedMonthKey } + upserted)
                 .sortedSnapshots()
         return NetWorthSnapshotTransition(snapshots = next, value = upserted, changed = true)
+    }
+
+    fun deleteMonthlySnapshot(
+        snapshots: List<PassbookNetWorthSnapshot>,
+        monthKey: String,
+    ): DeleteNetWorthSnapshotTransition {
+        val normalizedMonthKey = monthKey.trim()
+        if (normalizedMonthKey.isEmpty()) {
+            return DeleteNetWorthSnapshotTransition(
+                snapshots = snapshots,
+                deletedSnapshotIds = emptyList(),
+            )
+        }
+        val matching = snapshots.filter { it.monthKey == normalizedMonthKey }
+        if (matching.isEmpty()) {
+            return DeleteNetWorthSnapshotTransition(
+                snapshots = snapshots,
+                deletedSnapshotIds = emptyList(),
+            )
+        }
+        val remaining = snapshots.filterNot { it.monthKey == normalizedMonthKey }.sortedSnapshots()
+        return DeleteNetWorthSnapshotTransition(
+            snapshots = remaining,
+            deletedSnapshotIds = matching.map { it.snapshotId },
+        )
     }
 
     private fun normalizeCurrencyCode(raw: String): String = raw.trim().uppercase().takeIf { it.isNotEmpty() } ?: "INR"

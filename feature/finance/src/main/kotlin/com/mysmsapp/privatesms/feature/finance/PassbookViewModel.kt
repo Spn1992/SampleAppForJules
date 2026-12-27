@@ -3362,63 +3362,105 @@ class PassbookViewModel(
         }
     }
 
-    private data class NetWorthSnapshotTrigger(
-        val monthKey: String,
-        val liquidAssetsPaise: Long,
-        val manualAssetsPaise: Long,
-        val cardDuesPaise: Long,
-        val manualLiabilitiesPaise: Long,
-    )
+    private sealed interface NetWorthSnapshotSyncAction {
+        data class Record(
+            val monthKey: String,
+            val liquidAssetsPaise: Long,
+            val manualAssetsPaise: Long,
+            val cardDuesPaise: Long,
+            val manualLiabilitiesPaise: Long,
+        ) : NetWorthSnapshotSyncAction
+
+        data class Delete(
+            val monthKey: String,
+        ) : NetWorthSnapshotSyncAction
+    }
 
     private fun observeNetWorthStore() {
+        val netWorthUiHydrated = MutableStateFlow(netWorthStore.isHydrated.value)
         viewModelScope.launch {
-            netWorthStore.manualAccounts.collect { accounts ->
+            combine(
+                netWorthStore.manualAccounts,
+                netWorthStore.snapshots,
+                netWorthStore.isHydrated,
+            ) { accounts, snapshots, hydrated ->
+                Triple(accounts, snapshots, hydrated)
+            }.collect { (accounts, snapshots, hydrated) ->
                 _uiState.update { current ->
-                    if (current.manualAccounts == accounts) current else current.copy(manualAccounts = accounts)
-                }
-            }
-        }
-        viewModelScope.launch {
-            netWorthStore.snapshots.collect { snapshots ->
-                _uiState.update { current ->
-                    if (current.netWorthSnapshots == snapshots) {
+                    if (current.manualAccounts == accounts && current.netWorthSnapshots == snapshots) {
                         current
                     } else {
-                        current.copy(netWorthSnapshots = snapshots)
-                    }
-                }
-            }
-        }
-        viewModelScope.launch {
-            _uiState
-                .map { state -> buildNetWorthSnapshotTrigger(state) }
-                .distinctUntilChanged()
-                .collect { trigger ->
-                    if (trigger != null) {
-                        netWorthStore.recordMonthlySnapshot(
-                            monthKey = trigger.monthKey,
-                            liquidAssetsPaise = trigger.liquidAssetsPaise,
-                            manualAssetsPaise = trigger.manualAssetsPaise,
-                            cardDuesPaise = trigger.cardDuesPaise,
-                            manualLiabilitiesPaise = trigger.manualLiabilitiesPaise,
-                            capturedAtEpochMillis = _uiState.value.referenceTimeMillis,
+                        current.copy(
+                            manualAccounts = accounts,
+                            netWorthSnapshots = snapshots,
                         )
                     }
                 }
+                netWorthUiHydrated.value = hydrated
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                _uiState,
+                baseSummaryFlow.map { it.isHydrated }.distinctUntilChanged(),
+                netWorthUiHydrated,
+            ) { state, isLedgerHydrated, isNetWorthStoreHydrated ->
+                buildNetWorthSnapshotSyncAction(
+                    state = state,
+                    isLedgerHydrated = isLedgerHydrated,
+                    isNetWorthStoreHydrated = isNetWorthStoreHydrated,
+                )
+            }.distinctUntilChanged().collect { action ->
+                applyNetWorthSnapshotSyncAction(
+                    action = action,
+                    capturedAtEpochMillis = _uiState.value.referenceTimeMillis,
+                )
+            }
         }
     }
 
-    private fun buildNetWorthSnapshotTrigger(state: PassbookUiState): NetWorthSnapshotTrigger? {
-        if (state.isFinanceLocked) return null
+    private fun buildNetWorthSnapshotSyncAction(
+        state: PassbookUiState,
+        isLedgerHydrated: Boolean,
+        isNetWorthStoreHydrated: Boolean,
+    ): NetWorthSnapshotSyncAction? {
+        if (state.isFinanceLocked || isFinanceCurrentlyLocked()) return null
+        val monthKey = formatNetWorthMonthKey(state.referenceTimeMillis)
         val summary = state.netWorthSummary
-        if (!summary.hasAnyData) return null
-        return NetWorthSnapshotTrigger(
-            monthKey = formatNetWorthMonthKey(state.referenceTimeMillis),
-            liquidAssetsPaise = summary.liquidAssetsPaise,
-            manualAssetsPaise = summary.manualAssetsPaise,
-            cardDuesPaise = summary.cardDuesPaise,
-            manualLiabilitiesPaise = summary.manualLiabilitiesPaise,
-        )
+        return when {
+            summary.hasAnyData ->
+                NetWorthSnapshotSyncAction.Record(
+                    monthKey = monthKey,
+                    liquidAssetsPaise = summary.liquidAssetsPaise,
+                    manualAssetsPaise = summary.manualAssetsPaise,
+                    cardDuesPaise = summary.cardDuesPaise,
+                    manualLiabilitiesPaise = summary.manualLiabilitiesPaise,
+                )
+            state.isLoading || !isLedgerHydrated || !isNetWorthStoreHydrated -> null
+            else -> NetWorthSnapshotSyncAction.Delete(monthKey = monthKey)
+        }
+    }
+
+    private fun applyNetWorthSnapshotSyncAction(
+        action: NetWorthSnapshotSyncAction?,
+        capturedAtEpochMillis: Long,
+    ) {
+        when (action) {
+            is NetWorthSnapshotSyncAction.Record -> {
+                netWorthStore.recordMonthlySnapshot(
+                    monthKey = action.monthKey,
+                    liquidAssetsPaise = action.liquidAssetsPaise,
+                    manualAssetsPaise = action.manualAssetsPaise,
+                    cardDuesPaise = action.cardDuesPaise,
+                    manualLiabilitiesPaise = action.manualLiabilitiesPaise,
+                    capturedAtEpochMillis = capturedAtEpochMillis,
+                )
+            }
+            is NetWorthSnapshotSyncAction.Delete -> {
+                netWorthStore.deleteMonthlySnapshot(monthKey = action.monthKey)
+            }
+            null -> Unit
+        }
     }
 
     private fun syncNetWorthStateAndRecordSnapshot() {
@@ -3431,17 +3473,15 @@ class PassbookViewModel(
             }
         }
         val state = _uiState.value
-        val trigger = buildNetWorthSnapshotTrigger(state)
-        if (trigger != null) {
-            netWorthStore.recordMonthlySnapshot(
-                monthKey = trigger.monthKey,
-                liquidAssetsPaise = trigger.liquidAssetsPaise,
-                manualAssetsPaise = trigger.manualAssetsPaise,
-                cardDuesPaise = trigger.cardDuesPaise,
-                manualLiabilitiesPaise = trigger.manualLiabilitiesPaise,
-                capturedAtEpochMillis = state.referenceTimeMillis,
-            )
-        }
+        applyNetWorthSnapshotSyncAction(
+            action =
+                buildNetWorthSnapshotSyncAction(
+                    state = state,
+                    isLedgerHydrated = baseSummaryFlow.value.isHydrated,
+                    isNetWorthStoreHydrated = netWorthStore.isHydrated.value,
+                ),
+            capturedAtEpochMillis = state.referenceTimeMillis,
+        )
         val latestSnapshots = netWorthStore.snapshots.value
         _uiState.update { current ->
             if (current.netWorthSnapshots == latestSnapshots) {
