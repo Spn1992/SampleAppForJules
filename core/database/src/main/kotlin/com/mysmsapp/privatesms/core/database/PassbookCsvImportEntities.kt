@@ -10,6 +10,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -167,6 +168,18 @@ interface PassbookCsvImportDao {
             "ORDER BY imported_at_epoch_millis DESC, batch_id DESC LIMIT :limit",
     )
     suspend fun getRecentBatchesSnapshot(limit: Int = DEFAULT_RECENT_BATCH_LIMIT): List<ImportedStatementBatchEntity>
+
+    @Query(
+        "SELECT * FROM imported_statement_batches " +
+            "ORDER BY imported_at_epoch_millis DESC, batch_id DESC",
+    )
+    suspend fun getAllBatchesSnapshot(): List<ImportedStatementBatchEntity>
+
+    @Upsert
+    suspend fun upsertBatches(batches: List<ImportedStatementBatchEntity>)
+
+    @Upsert
+    suspend fun upsertTransactions(transactions: List<ImportedFinancialTransactionEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBatch(batch: ImportedStatementBatchEntity)

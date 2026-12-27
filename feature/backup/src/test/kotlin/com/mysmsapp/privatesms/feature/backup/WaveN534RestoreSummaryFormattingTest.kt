@@ -75,6 +75,10 @@ class WaveN534RestoreSummaryFormattingTest {
                 R.plurals.backup_restore_org_savings_goal_contributions,
                 R.plurals.backup_restore_org_iou_entries,
                 R.plurals.backup_restore_org_iou_settlements,
+                R.plurals.backup_restore_org_manual_accounts,
+                R.plurals.backup_restore_org_net_worth_snapshots,
+                R.plurals.backup_restore_org_csv_import_batches,
+                R.plurals.backup_restore_org_csv_imported_transactions,
                 R.plurals.backup_restore_summary_sorting_rules,
                 R.plurals.backup_restore_summary_reminders,
                 R.plurals.backup_restore_summary_finance_records,
@@ -259,6 +263,18 @@ class WaveN534RestoreSummaryFormattingTest {
                 "passbookIouEntriesRestored" to { n -> RestoredOrganizationCounts(passbookIouEntriesRestored = n) },
                 "passbookIouSettlementLinksRestored" to { n ->
                     RestoredOrganizationCounts(passbookIouSettlementLinksRestored = n)
+                },
+                "passbookManualAccountsRestored" to { n ->
+                    RestoredOrganizationCounts(passbookManualAccountsRestored = n)
+                },
+                "passbookNetWorthSnapshotsRestored" to { n ->
+                    RestoredOrganizationCounts(passbookNetWorthSnapshotsRestored = n)
+                },
+                "passbookCsvImportBatchesRestored" to { n ->
+                    RestoredOrganizationCounts(passbookCsvImportBatchesRestored = n)
+                },
+                "passbookCsvImportedTransactionsRestored" to { n ->
+                    RestoredOrganizationCounts(passbookCsvImportedTransactionsRestored = n)
                 },
                 "trai1909ReportsRestored" to { n -> RestoredOrganizationCounts(trai1909ReportsRestored = n) },
             )

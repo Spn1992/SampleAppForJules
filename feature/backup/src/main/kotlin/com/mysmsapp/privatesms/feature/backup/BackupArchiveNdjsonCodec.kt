@@ -248,6 +248,30 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("passbook_manual_account")
+    data class PassbookManualAccount(
+        val record: PassbookManualAccountBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("passbook_net_worth_snapshot")
+    data class PassbookNetWorthSnapshot(
+        val record: PassbookNetWorthSnapshotBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("passbook_csv_import_batch")
+    data class PassbookCsvImportBatch(
+        val record: PassbookCsvImportBatchBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("passbook_csv_imported_transaction")
+    data class PassbookCsvImportedTransaction(
+        val record: PassbookCsvImportedTransactionBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("passbook_smart_reminder")
     data class PassbookSmartReminder(
         val record: PassbookSmartReminderBackupRecord,
