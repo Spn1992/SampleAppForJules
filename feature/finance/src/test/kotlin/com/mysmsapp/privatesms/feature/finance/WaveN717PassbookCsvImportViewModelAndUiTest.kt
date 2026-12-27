@@ -1,4 +1,4 @@
-@file:Suppress("LongMethod", "LargeClass")
+@file:Suppress("LongMethod", "LargeClass", "TooManyFunctions")
 
 package com.mysmsapp.privatesms.feature.finance
 
@@ -6,6 +6,9 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -18,11 +21,13 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -707,6 +712,298 @@ class WaveN717PassbookCsvImportViewModelAndUiTest {
             "Expected decorative progress indicator hidden from accessibility in unmerged tree",
             decorativeSpinners.isNotEmpty(),
         )
+    }
+
+    @Test
+    fun viewModel_financeLockClearsCachedCsvRecordsAndFileName_andReturnToHomeResetsPreview() =
+        runTest(testDispatcher) {
+            val csvStore = InMemoryPassbookCsvImportStore()
+            val vm =
+                PassbookViewModel(
+                    defaultDispatcher = testDispatcher,
+                    ioDispatcher = testDispatcher,
+                    csvImportStore = csvStore,
+                )
+            advanceUntilIdle()
+
+            val csvPayload =
+                "Date,Merchant,Amount\n" +
+                    "2026-03-15,Blue Tokai,-450.00\n"
+
+            vm.openCsvImportSheet()
+            vm.loadCsvForImport("march_statement.csv") {
+                ByteArrayInputStream(csvPayload.toByteArray(StandardCharsets.UTF_8))
+            }
+            advanceUntilIdle()
+
+            assertTrue(vm.cachedCsvImportRecords.isNotEmpty())
+            assertEquals("march_statement.csv", vm.cachedCsvImportFileName)
+            assertEquals(CsvImportWizardStep.COLUMN_MAPPING, vm.uiState.value.csvImportState.step)
+
+            vm.returnToCsvImportHome()
+            assertEquals(CsvImportWizardStep.HOME, vm.uiState.value.csvImportState.step)
+            assertNull(vm.uiState.value.csvImportState.preview)
+            assertTrue(vm.cachedCsvImportRecords.isEmpty())
+            assertEquals("", vm.cachedCsvImportFileName)
+
+            vm.loadCsvForImport("sensitive_statement.csv") {
+                ByteArrayInputStream(csvPayload.toByteArray(StandardCharsets.UTF_8))
+            }
+            advanceUntilIdle()
+            assertTrue(vm.cachedCsvImportRecords.isNotEmpty())
+            assertEquals("sensitive_statement.csv", vm.cachedCsvImportFileName)
+
+            vm.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.isFinanceLocked)
+            assertNull(vm.uiState.value.csvImportState.preview)
+            assertTrue(vm.cachedCsvImportRecords.isEmpty())
+            assertEquals("", vm.cachedCsvImportFileName)
+        }
+
+    @Test
+    fun composeUi_columnMapping_masksSampleAmountsWhenHideBalancesTrue_usesLocalizedColumnFallback_andSwitchesFile() {
+        val preview =
+            CsvImportDryRunPreview(
+                fileName = "stmt_··3456.csv",
+                detectedPreset = CsvImportSourcePreset.CUSTOM_CSV,
+                headers = listOf("Date", "Merchant", "Amount", "", "ClosingBalance"),
+                sampleRows = listOf(listOf("2026-12-01", "Rent Payment", "-45000.00", "··3456", "987654.32")),
+                mapping =
+                    CsvColumnMapping(
+                        dateColumnIndex = 0,
+                        merchantColumnIndex = 1,
+                        amountColumnIndex = 2,
+                    ),
+                totalDataRows = 1,
+                candidates = emptyList(),
+                errors = emptyList(),
+            )
+        var pickFileCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState =
+                        CsvImportUiState(
+                            isSheetVisible = true,
+                            step = CsvImportWizardStep.COLUMN_MAPPING,
+                            preview = preview,
+                        ),
+                    hideBalances = true,
+                    onDismiss = {},
+                    onPickCsvFile = { pickFileCount++ },
+                    onDownloadTemplate = {},
+                    onUpdateMapping = {},
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = {},
+                )
+            }
+        }
+
+        // Headers remain visible for mapping, and blank header uses localized "Column 4" fallback.
+        composeRule.onNodeWithText("Date | Merchant | Amount |  | ClosingBalance").assertIsDisplayed()
+        composeRule.onNodeWithText("2026-12-01 | Rent Payment | Amount hidden | ··3456 | Amount hidden").assertIsDisplayed()
+        composeRule.onNodeWithText("-45000.00", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("987654.32", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Col 4").assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag(PassbookCsvImportTestTags.CHOOSE_ANOTHER_FILE_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, pickFileCount)
+    }
+
+    @Test
+    fun composeUi_previewStep_rendersReadyTransactions_masksErrors_andExpandsPast20DuplicatesAnd25Errors() {
+        val occurredAt =
+            LocalDate
+                .of(2026, 3, 15)
+                .atTime(10, 0)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val readyCandidates =
+            (1..12).map { index ->
+                CsvParsedRowCandidate(
+                    lineNumber = index + 1,
+                    occurredAtEpochMillis = occurredAt,
+                    merchantRaw = "Ready Merchant $index",
+                    merchantNormalized = "ready merchant $index",
+                    merchantDisplayName = "Ready Merchant $index",
+                    amountPaise = (index * 100_00L),
+                    direction = if (index % 2 == 0) TransactionDirection.CREDIT else TransactionDirection.DEBIT,
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    currencyCode = "INR",
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "4321",
+                    accountId = "bank_hdfc_4321",
+                    paymentRail = PaymentRail.UPI,
+                    duplicateReason = null,
+                    includeInImport = true,
+                )
+            }
+        val duplicateCandidates =
+            (1..22).map { index ->
+                CsvParsedRowCandidate(
+                    lineNumber = 100 + index,
+                    occurredAtEpochMillis = occurredAt,
+                    merchantRaw = "Dup Merchant $index",
+                    merchantNormalized = "dup merchant $index",
+                    merchantDisplayName = "Dup Merchant $index",
+                    amountPaise = 250_00L,
+                    direction = TransactionDirection.DEBIT,
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    currencyCode = "INR",
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "4321",
+                    accountId = "bank_hdfc_4321",
+                    paymentRail = PaymentRail.UPI,
+                    duplicateReason = CsvDuplicateMatchReason.RRN_MATCH,
+                    includeInImport = false,
+                )
+            }
+        val errors =
+            (1..27).map { index ->
+                CsvRowValidationError(
+                    lineNumber = 200 + index,
+                    reason = "Invalid or missing date: '45000.00'",
+                    rawRow = "45000.00,Bad Row $index,-100.00",
+                )
+            }
+        val preview =
+            CsvImportDryRunPreview(
+                fileName = "large.csv",
+                detectedPreset = CsvImportSourcePreset.PASSBOOK_EXPORT,
+                headers = listOf("Date", "Merchant", "Amount"),
+                sampleRows = emptyList(),
+                mapping = CsvColumnMapping(dateColumnIndex = 0, merchantColumnIndex = 1, amountColumnIndex = 2),
+                totalDataRows = readyCandidates.size + duplicateCandidates.size + errors.size,
+                candidates = readyCandidates + duplicateCandidates,
+                errors = errors,
+            )
+        var pickFileCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState =
+                        CsvImportUiState(
+                            isSheetVisible = true,
+                            step = CsvImportWizardStep.PREVIEW,
+                            preview = preview,
+                        ),
+                    hideBalances = true,
+                    onDismiss = {},
+                    onPickCsvFile = { pickFileCount++ },
+                    onDownloadTemplate = {},
+                    onUpdateMapping = {},
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = {},
+                )
+            }
+        }
+
+        // Plain-language copy replaces developer jargon.
+        composeRule.onNodeWithText("Import preview").assertIsDisplayed()
+        composeRule.onNodeWithText("Dry-run preview").assertDoesNotExist()
+        composeRule.onNodeWithText("Android Storage Access Framework", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Matched by RRN", substring = true).assertDoesNotExist()
+
+        // Ready-to-import transactions render before commit and expand past 10.
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.readyRow(2)).assertExists()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.readyRow(13)).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.READY_SHOW_MORE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.readyRow(13)).assertExists()
+
+        // Duplicates expand past 20 so row 21 & 22 become reachable.
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.duplicateCheckbox(101)).assertExists()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.duplicateCheckbox(122)).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.DUPLICATES_SHOW_MORE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.duplicateCheckbox(122)).assertExists()
+
+        // Errors suppress raw cell/monetary values when hideBalances = true and expand past 25.
+        composeRule
+            .onNodeWithTag(PassbookCsvImportTestTags.errorRow(201))
+            .assertTextContains("Line 201: Invalid or missing date")
+        composeRule.onNodeWithText("45000.00", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.errorRow(227)).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.ERRORS_SHOW_MORE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.errorRow(227)).assertExists()
+
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.CHOOSE_ANOTHER_FILE_BUTTON).performScrollTo().performClick()
+        assertEquals(1, pickFileCount)
+    }
+
+    @Test
+    fun composeUi_dismissGuards_ignoreWhileBusy_andPromptDiscardInMappingAndPreview() {
+        val preview = samplePreviewForUiTests()
+        var currentState by androidx.compose.runtime.mutableStateOf(
+            CsvImportUiState(
+                isSheetVisible = true,
+                step = CsvImportWizardStep.COLUMN_MAPPING,
+                isBusy = true,
+                preview = preview,
+            ),
+        )
+        var dismissCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState = currentState,
+                    hideBalances = false,
+                    onDismiss = { dismissCount++ },
+                    onPickCsvFile = {},
+                    onDownloadTemplate = {},
+                    onUpdateMapping = {},
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = {},
+                )
+            }
+        }
+
+        // Busy state ignores close button without showing discard dialog or dismissing.
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.CLOSE_BUTTON).performClick()
+        assertEquals(0, dismissCount)
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+
+        // Non-busy COLUMN_MAPPING prompts discard dialog; Keep editing preserves state.
+        currentState = currentState.copy(isBusy = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.CLOSE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(0, dismissCount)
+
+        // PREVIEW also prompts discard dialog; Discard invokes onDismiss.
+        currentState = currentState.copy(step = CsvImportWizardStep.PREVIEW)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookCsvImportTestTags.CLOSE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        assertEquals(1, dismissCount)
     }
 
     private fun samplePreviewForUiTests(): CsvImportDryRunPreview {

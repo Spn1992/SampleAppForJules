@@ -2958,10 +2958,12 @@ class PassbookViewModel(
     private var fullSettledExportCountJob: Job? = null
 
     @Volatile
-    private var cachedCsvImportRecords: List<CsvStreamRecord> = emptyList()
+    internal var cachedCsvImportRecords: List<CsvStreamRecord> = emptyList()
+        private set
 
     @Volatile
-    private var cachedCsvImportFileName: String = ""
+    internal var cachedCsvImportFileName: String = ""
+        private set
 
     private val _uiState: MutableStateFlow<PassbookUiState> =
         MutableStateFlow(
@@ -3152,6 +3154,8 @@ class PassbookViewModel(
             sourceSmsLookupJob?.cancel()
             fullSettledExportCountJob?.cancel()
             fullSettledExportCountJob = null
+            cachedCsvImportRecords = emptyList()
+            cachedCsvImportFileName = ""
         }
         val shouldStartLedger = !locked && repository != null && ledgerLoadJob?.isActive != true
         val shouldShowLoadingOnUnlock = shouldStartLedger && !baseSummaryFlow.value.isHydrated
@@ -6395,6 +6399,23 @@ class PassbookViewModel(
             if (current.csvImportState.preview == null) return@update current
             current.copy(
                 csvImportState = current.csvImportState.copy(step = CsvImportWizardStep.COLUMN_MAPPING),
+            )
+        }
+    }
+
+    fun returnToCsvImportHome() {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        cachedCsvImportRecords = emptyList()
+        cachedCsvImportFileName = ""
+        _uiState.update { current ->
+            current.copy(
+                csvImportState =
+                    current.csvImportState.copy(
+                        step = CsvImportWizardStep.HOME,
+                        isBusy = false,
+                        preview = null,
+                        feedback = null,
+                    ),
             )
         }
     }
