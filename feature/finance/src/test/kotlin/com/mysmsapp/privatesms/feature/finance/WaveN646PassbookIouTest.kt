@@ -425,7 +425,7 @@ class WaveN646PassbookIouTest {
     }
 
     @Test
-    fun `PassbookScreen Overview displays PassbookIouLedgerCard when scrolled`() {
+    fun `PassbookScreen Trackers displays PassbookIouLedgerCard when scrolled`() {
         val entry =
             PassbookIouEntry(
                 iouId = "iou-overview-1",
@@ -439,7 +439,7 @@ class WaveN646PassbookIouTest {
             PassbookUiState
                 .empty()
                 .copy(
-                    selectedTab = PassbookTab.OVERVIEW,
+                    selectedTab = PassbookTab.TRACKERS,
                     iouEntries = listOf(entry),
                 )
 
@@ -595,7 +595,7 @@ class WaveN646PassbookIouSettlementFlowTest {
             PassbookUiState
                 .empty()
                 .copy(
-                    selectedTab = PassbookTab.OVERVIEW,
+                    selectedTab = PassbookTab.TRACKERS,
                     iouEntries = listOf(entry),
                 )
 
@@ -661,7 +661,7 @@ class WaveN646PassbookIouSettlementFlowTest {
             PassbookUiState
                 .empty()
                 .copy(
-                    selectedTab = PassbookTab.OVERVIEW,
+                    selectedTab = PassbookTab.TRACKERS,
                     hideBalances = true,
                     iouEntries = listOf(entry),
                 )

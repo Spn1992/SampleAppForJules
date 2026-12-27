@@ -39,9 +39,6 @@ internal class PassbookOverviewTabSlots(
     val tagSpendBreakdown: @Composable LazyItemScope.() -> Unit,
     val spendTrendsCard: @Composable LazyItemScope.() -> Unit,
     val cashflowTrendCard: @Composable LazyItemScope.() -> Unit,
-    val iouLedgerCard: @Composable LazyItemScope.() -> Unit,
-    val netWorthSummaryCard: (@Composable LazyItemScope.() -> Unit)? = null,
-    val netWorthTrendCard: (@Composable LazyItemScope.() -> Unit)? = null,
 )
 
 @Suppress("LongParameterList")
@@ -50,10 +47,16 @@ internal class PassbookBudgetsAndBillsTabSlots(
     val budgetAlertBanner: @Composable LazyItemScope.(PassbookBudgetAlertBanner) -> Unit,
     val categoryBudgetsCard: @Composable LazyItemScope.() -> Unit,
     val upcomingAutoPayBanner: @Composable LazyItemScope.() -> Unit,
-    val savingsGoalsCard: @Composable LazyItemScope.() -> Unit,
     val recurringBillsCard: @Composable LazyItemScope.() -> Unit,
     val merchantBudgetsCard: (@Composable LazyItemScope.() -> Unit)? = null,
     val dueRecurringPromptCard: (@Composable LazyItemScope.() -> Unit)? = null,
+)
+
+internal class PassbookTrackersTabSlots(
+    val netWorthSummaryCard: @Composable LazyItemScope.() -> Unit,
+    val netWorthTrendCard: @Composable LazyItemScope.() -> Unit,
+    val iouLedgerCard: @Composable LazyItemScope.() -> Unit,
+    val savingsGoalsCard: @Composable LazyItemScope.() -> Unit,
 )
 
 internal fun LazyListScope.passbookTopHeaderAndBannerItems(
@@ -151,25 +154,29 @@ internal fun LazyListScope.passbookOverviewTabItems(
     )
     item(key = "spend_trends_card", contentType = PassbookListContentType.SPEND_TRENDS_CARD, content = slots.spendTrendsCard)
     item(key = "cashflow_trend_card", contentType = PassbookListContentType.CASHFLOW_TREND_CARD, content = slots.cashflowTrendCard)
-    item(key = "iou_ledger_card", contentType = PassbookListContentType.IOU_LEDGER_CARD, content = slots.iouLedgerCard)
-    passbookOverviewNetWorthItems(slots)
 }
 
-private fun LazyListScope.passbookOverviewNetWorthItems(slots: PassbookOverviewTabSlots) {
-    slots.netWorthSummaryCard?.let { content ->
-        item(
-            key = "net_worth_summary_card",
-            contentType = PassbookListContentType.NET_WORTH_SUMMARY_CARD,
-            content = content,
-        )
-    }
-    slots.netWorthTrendCard?.let { content ->
-        item(
-            key = "net_worth_trend_card",
-            contentType = PassbookListContentType.NET_WORTH_TREND_CARD,
-            content = content,
-        )
-    }
+internal fun LazyListScope.passbookTrackersTabItems(slots: PassbookTrackersTabSlots) {
+    item(
+        key = "net_worth_summary_card",
+        contentType = PassbookListContentType.NET_WORTH_SUMMARY_CARD,
+        content = slots.netWorthSummaryCard,
+    )
+    item(
+        key = "net_worth_trend_card",
+        contentType = PassbookListContentType.NET_WORTH_TREND_CARD,
+        content = slots.netWorthTrendCard,
+    )
+    item(
+        key = "iou_ledger_card",
+        contentType = PassbookListContentType.IOU_LEDGER_CARD,
+        content = slots.iouLedgerCard,
+    )
+    item(
+        key = "savings_goals_card",
+        contentType = PassbookListContentType.SAVINGS_GOALS_CARD,
+        content = slots.savingsGoalsCard,
+    )
 }
 
 internal fun LazyListScope.passbookBudgetsAndBillsTabItems(
@@ -220,11 +227,6 @@ internal fun LazyListScope.passbookBudgetsAndBillsTabItems(
             content = duePromptContent,
         )
     }
-    item(
-        key = "savings_goals_card",
-        contentType = PassbookListContentType.SAVINGS_GOALS_CARD,
-        content = slots.savingsGoalsCard,
-    )
     item(
         key = "recurring_bills_card",
         contentType = PassbookListContentType.RECURRING_BILLS_CARD,

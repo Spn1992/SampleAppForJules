@@ -1982,54 +1982,6 @@ fun PassbookScreen(
                                                         .padding(top = 12.dp),
                                             )
                                         },
-                                        iouLedgerCard = {
-                                            PassbookIouLedgerCard(
-                                                summary = effectiveState.iouLedgerSummary,
-                                                hideBalances = hideBalances,
-                                                onAddIouClick = {
-                                                    editingIouEntry = null
-                                                    iouEditorSourceTransaction = null
-                                                    showIouEditor = true
-                                                },
-                                                onOpenCounterparty = { counterparty ->
-                                                    activeIouSheet =
-                                                        PassbookIouSheetState.Counterparty(
-                                                            counterpartyKey = counterparty.normalizedCounterpartyKey,
-                                                        )
-                                                },
-                                                modifier =
-                                                    Modifier
-                                                        .padding(horizontal = 16.dp)
-                                                        .padding(top = 12.dp),
-                                            )
-                                        },
-                                        netWorthSummaryCard = {
-                                            PassbookNetWorthSummaryCard(
-                                                summary = effectiveState.netWorthSummary,
-                                                hideBalances = hideBalances,
-                                                onAddManualAccountClick = {
-                                                    if (!state.isFinanceLocked) {
-                                                        openManageAccountsInCashEditMode = false
-                                                        openManageAccountsInManualAddMode = true
-                                                        showManageAccountsSheet = true
-                                                    }
-                                                },
-                                                modifier =
-                                                    Modifier
-                                                        .padding(horizontal = 16.dp)
-                                                        .padding(top = 12.dp),
-                                            )
-                                        },
-                                        netWorthTrendCard = {
-                                            PassbookNetWorthTrendCard(
-                                                trend = effectiveState.netWorthTrendSummary,
-                                                hideBalances = hideBalances,
-                                                modifier =
-                                                    Modifier
-                                                        .padding(horizontal = 16.dp)
-                                                        .padding(top = 12.dp),
-                                            )
-                                        },
                                     ),
                             )
                         }
@@ -2285,30 +2237,6 @@ fun PassbookScreen(
                                             } else {
                                                 null
                                             },
-                                        savingsGoalsCard = {
-                                            PassbookSavingsGoalsCard(
-                                                goalProgresses = effectiveState.savingsGoalProgresses,
-                                                hideBalances = hideBalances,
-                                                onAddGoalClick = {
-                                                    editingSavingsGoal = null
-                                                    showSavingsGoalEditor = true
-                                                },
-                                                onContributeClick = { progress ->
-                                                    contributingGoalId = progress.goal.goalId
-                                                },
-                                                onEditGoalClick = { goal ->
-                                                    editingSavingsGoal = goal
-                                                    showSavingsGoalEditor = true
-                                                },
-                                                onToggleArchiveGoal = { goal ->
-                                                    effectiveOnSetSavingsGoalArchived(goal.goalId, !goal.isArchived)
-                                                },
-                                                modifier =
-                                                    Modifier
-                                                        .padding(horizontal = 16.dp)
-                                                        .padding(bottom = 12.dp),
-                                            )
-                                        },
                                         recurringBillsCard = {
                                             PassbookRecurringBillsCard(
                                                 summary =
@@ -2348,6 +2276,95 @@ fun PassbookScreen(
                                                     showManualRecurringSheet = true
                                                 },
                                                 modifier = Modifier.padding(horizontal = 16.dp),
+                                            )
+                                        },
+                                    ),
+                            )
+                        }
+
+                        PassbookTab.TRACKERS -> {
+                            passbookTrackersTabItems(
+                                slots =
+                                    PassbookTrackersTabSlots(
+                                        netWorthSummaryCard = {
+                                            PassbookNetWorthSummaryCard(
+                                                summary = effectiveState.netWorthSummary,
+                                                hideBalances = hideBalances,
+                                                onAddManualAccountClick = {
+                                                    if (!state.isFinanceLocked) {
+                                                        openManageAccountsInCashEditMode = false
+                                                        openManageAccountsInManualAddMode = true
+                                                        showManageAccountsSheet = true
+                                                    }
+                                                },
+                                                modifier = Modifier.padding(horizontal = 16.dp),
+                                            )
+                                        },
+                                        netWorthTrendCard = {
+                                            PassbookNetWorthTrendCard(
+                                                trend = effectiveState.netWorthTrendSummary,
+                                                hideBalances = hideBalances,
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
+                                        iouLedgerCard = {
+                                            PassbookIouLedgerCard(
+                                                summary = effectiveState.iouLedgerSummary,
+                                                hideBalances = hideBalances,
+                                                onAddIouClick = {
+                                                    if (!state.isFinanceLocked) {
+                                                        editingIouEntry = null
+                                                        iouEditorSourceTransaction = null
+                                                        showIouEditor = true
+                                                    }
+                                                },
+                                                onOpenCounterparty = { counterparty ->
+                                                    if (!state.isFinanceLocked) {
+                                                        activeIouSheet =
+                                                            PassbookIouSheetState.Counterparty(
+                                                                counterpartyKey = counterparty.normalizedCounterpartyKey,
+                                                            )
+                                                    }
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
+                                            )
+                                        },
+                                        savingsGoalsCard = {
+                                            PassbookSavingsGoalsCard(
+                                                goalProgresses = effectiveState.savingsGoalProgresses,
+                                                hideBalances = hideBalances,
+                                                onAddGoalClick = {
+                                                    if (!state.isFinanceLocked) {
+                                                        editingSavingsGoal = null
+                                                        showSavingsGoalEditor = true
+                                                    }
+                                                },
+                                                onContributeClick = { progress ->
+                                                    if (!state.isFinanceLocked) {
+                                                        contributingGoalId = progress.goal.goalId
+                                                    }
+                                                },
+                                                onEditGoalClick = { goal ->
+                                                    if (!state.isFinanceLocked) {
+                                                        editingSavingsGoal = goal
+                                                        showSavingsGoalEditor = true
+                                                    }
+                                                },
+                                                onToggleArchiveGoal = { goal ->
+                                                    if (!state.isFinanceLocked) {
+                                                        effectiveOnSetSavingsGoalArchived(goal.goalId, !goal.isArchived)
+                                                    }
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(top = 12.dp),
                                             )
                                         },
                                     ),
