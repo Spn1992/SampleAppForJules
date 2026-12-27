@@ -566,6 +566,26 @@ data class ComposeUiState(
             rawBodyWithSignature
         }
     }
+
+    internal fun toPendingSmsSendSignatureContext(): PendingSmsSendSignatureContext =
+        PendingSmsSendSignatureContext(
+            rawBody = body,
+            isSignatureEnabled = isSignatureEnabled,
+            globalSignature = globalSignature,
+            perSimSignatures = perSimSignatures,
+            isSignatureHiddenForSession = isSignatureHiddenForSession,
+            simpleCharactersEnabled = simpleCharactersEnabled,
+        )
+
+    internal fun smsBodyForSignatureOverride(
+        conversationOverride: ConversationSignatureOverride,
+        subscriptionId: Int = selectedSubscriptionId,
+    ): String =
+        toPendingSmsSendSignatureContext().toSmsBody(
+            conversationOverride = conversationOverride,
+            subscriptionId = subscriptionId,
+        )
+
     val parsedRecipients: List<String>
         get() {
             val combined = ArrayList<String>(selectedRecipients.size + 2)
@@ -3168,6 +3188,24 @@ class ComposeViewModel(
         nowEpochMillis: Long,
     ) {
         viewModelScope.launch {
+            val dao = appMetadataDao
+            val resolveSmsBodyForRecipient: (suspend (String) -> String)? =
+                if (recipientList.size > 1 && dao != null) {
+                    val targetSubId = effectiveSubId ?: snapshot.selectedSubscriptionId
+                    { recipient ->
+                        val override =
+                            resolveConversationSignatureOverrideForRecipient(
+                                recipient = recipient,
+                                dao = dao,
+                            )
+                        snapshot.smsBodyForSignatureOverride(
+                            conversationOverride = override,
+                            subscriptionId = targetSubId,
+                        )
+                    }
+                } else {
+                    null
+                }
             val outcome =
                 runCatching {
                     withContext(ioDispatcher) {
@@ -3183,6 +3221,7 @@ class ComposeViewModel(
                             attachmentUriLoader = mmsAttachmentUriLoader,
                             updateScheduledMessageAction = updaterOverride,
                             createScheduledMessageAction = creatorOverride,
+                            resolveSmsBodyForRecipient = resolveSmsBodyForRecipient,
                         )
                     }
                 }.onFailure { if (it is CancellationException) throw it }
@@ -3319,6 +3358,7 @@ class ComposeViewModel(
                 recipients = recipientList,
                 body = snapshot.effectiveBodyWithSignature,
                 subId = snapshot.selectedSubscriptionId,
+                signatureContext = snapshot.toPendingSmsSendSignatureContext(),
             )
         val observedDelaySeconds =
             resolveAccessibleSmsSendDelaySeconds(
@@ -3430,11 +3470,9 @@ class ComposeViewModel(
     private suspend fun flushUnpausedSmsSendOnExit(pending: PendingSmsSendSnapshot) {
         val result =
             runCatching {
-                outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
-                    recipients = pending.recipients,
-                    body = pending.body,
-                    subId = pending.subId,
-                )
+                withContext(ioDispatcher) {
+                    dispatchOutboundSmsPayload(pending)
+                }
             }.onFailure { if (it is CancellationException) throw it }.getOrNull()
         if (result is OutboundSmsResult.Sent) {
             runCatching { clearPersistedDraft(pending.recipients) }
@@ -3467,16 +3505,50 @@ class ComposeViewModel(
     private suspend fun executeOutboundSmsDispatch(payload: PendingSmsSendSnapshot) {
         val result =
             withContext(ioDispatcher) {
-                outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
-                    recipients = payload.recipients,
-                    body = payload.body,
-                    subId = payload.subId,
-                )
+                dispatchOutboundSmsPayload(payload)
             }
         if (result is OutboundSmsResult.Sent) {
             clearPersistedDraft(payload.recipients)
         }
         _uiState.update { ComposeViewModelHelpers.applySmsSubmissionResult(it, result) }
+    }
+
+    private suspend fun dispatchOutboundSmsPayload(payload: PendingSmsSendSnapshot): OutboundSmsResult {
+        val dao = appMetadataDao
+        val signatureContext = payload.signatureContext
+        if (payload.recipients.size <= 1 || dao == null || signatureContext == null) {
+            return outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
+                recipients = payload.recipients,
+                body = payload.body,
+                subId = payload.subId,
+            )
+        }
+        val recipientsByBody = LinkedHashMap<String, MutableList<String>>()
+        for (recipient in payload.recipients) {
+            val override =
+                resolveConversationSignatureOverrideForRecipient(
+                    recipient = recipient,
+                    dao = dao,
+                )
+            val resolvedBody =
+                signatureContext.toSmsBody(
+                    conversationOverride = override,
+                    subscriptionId = payload.subId,
+                )
+            recipientsByBody.getOrPut(resolvedBody) { ArrayList() }.add(recipient)
+        }
+        val results =
+            recipientsByBody.map { (resolvedBody, groupedRecipients) ->
+                outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
+                    recipients = groupedRecipients,
+                    body = resolvedBody,
+                    subId = payload.subId,
+                )
+            }
+        return mergeOutboundSmsResults(
+            results = results,
+            fallbackSubId = payload.subId,
+        )
     }
 
     override fun onCleared() {
@@ -3892,6 +3964,7 @@ internal object ComposeViewModelHelpers {
             (suspend (ScheduledMessageUpdateArgs) -> com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts?)? =
             null,
         createScheduledMessageAction: (suspend (ComposeViewModel.ScheduledMessageCreateArgs) -> Boolean)? = null,
+        resolveSmsBodyForRecipient: (suspend (String) -> String)? = null,
     ): Boolean {
         val editingUuid = snapshot.editingScheduleUuid?.takeIf { it.isNotBlank() }
         if (editingUuid != null) {
@@ -3942,6 +4015,7 @@ internal object ComposeViewModelHelpers {
             scheduledEpochMillis = scheduledEpochMillis,
             nowEpochMillis = nowEpochMillis,
             contactsResolver = contactsResolver,
+            resolveSmsBodyForRecipient = resolveSmsBodyForRecipient,
         )
         return true
     }
@@ -3956,6 +4030,7 @@ internal object ComposeViewModelHelpers {
         scheduledEpochMillis: Long,
         nowEpochMillis: Long,
         contactsResolver: ContactsResolver,
+        resolveSmsBodyForRecipient: (suspend (String) -> String)? = null,
     ) {
         val recurrenceEndEpochMillis =
             if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceEndEpochMillis
@@ -3963,12 +4038,18 @@ internal object ComposeViewModelHelpers {
             if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceMaxOccurrences
         recipientList.forEach { recipient ->
             val resolvedDisplayName = resolveRecipientDisplayName(contactsResolver, recipient)
+            val resolvedBodyText =
+                if (recipientList.size > 1 && resolveSmsBodyForRecipient != null) {
+                    resolveSmsBodyForRecipient(recipient)
+                } else {
+                    snapshot.smsBodyWithSignature
+                }
             dispatcher.scheduleMessage(
                 scheduleUuid = UUID.randomUUID().toString(),
                 conversationId = 0L,
                 recipientAddress = recipient,
                 recipientDisplayName = resolvedDisplayName,
-                bodyText = snapshot.smsBodyWithSignature,
+                bodyText = resolvedBodyText,
                 subId = effectiveSubId,
                 simLabel = simLabel,
                 scheduledForEpochMillis = scheduledEpochMillis,

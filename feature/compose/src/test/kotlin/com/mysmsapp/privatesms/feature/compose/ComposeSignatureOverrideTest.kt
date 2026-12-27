@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.compose
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -23,9 +24,15 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -51,6 +58,7 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("TooManyFunctions")
 class ComposeSignatureOverrideTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -275,6 +283,208 @@ class ComposeSignatureOverrideTest {
             composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_PREVIEW).assertIsDisplayed()
         }
 
+    @Test
+    fun composeViewModel_massSmsResolvesPerRecipientSignatureOverridesInOrderAndHandlesPartialFailure() =
+        runTest(testDispatcher) {
+            seedSignatureOverrides()
+            val threadRepo = mockMultiRecipientThreadRepo()
+            val dispatchedBatches = mutableListOf<Pair<List<String>, String>>()
+            val custodyHandler = mockk<OutboundSmsCustodyHandler>(relaxed = true)
+            coEvery { custodyHandler.sendAndPersistSmsSuspend(any(), any(), any(), any()) } answers {
+                val recipients = firstArg<List<String>>()
+                val body = secondArg<String>()
+                dispatchedBatches += recipients to body
+                OutboundSmsResult.Sent(listOf(Uri.parse("content://sms/${dispatchedBatches.size}")), resolvedSubId = 1)
+            }
+
+            val viewModel = buildComposeViewModel(threadRepository = threadRepo, custodyHandler = custodyHandler)
+            advanceUntilIdle()
+            viewModel.setMultiRecipientSendMode(MultiRecipientSendMode.MASS_SMS)
+            viewModel.onRecipientsChanged("56767, +919820100088, +919820100099, +919820100077")
+            viewModel.onBodyChanged("Hello all")
+            viewModel.onSendClicked()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(
+                    listOf("56767") to "Hello all",
+                    listOf("+919820100088") to "Hello all\n-- VIP Client",
+                    listOf("+919820100099", "+919820100077") to "Hello all\n-- Work SIM",
+                ),
+                dispatchedBatches,
+            )
+            assertTrue(viewModel.uiState.value.sentSuccessfully)
+            coVerify(exactly = 0) { threadRepo.resolveThreadId(any()) }
+
+            val failedUri = Uri.parse("content://sms/99")
+            val merged =
+                mergeOutboundSmsResults(
+                    results =
+                        listOf(
+                            OutboundSmsResult.Sent(listOf(Uri.parse("content://sms/1")), resolvedSubId = 1),
+                            OutboundSmsResult.Failed(listOf(failedUri), "Radio failed"),
+                        ),
+                    fallbackSubId = 1,
+                )
+            assertTrue(merged is OutboundSmsResult.Failed)
+            assertEquals(listOf(failedUri), (merged as OutboundSmsResult.Failed).failedUris)
+        }
+
+    @Test
+    fun composeViewModel_massSmsSendDelayExitFlushResolvesPerRecipientOverrides() =
+        runTest(testDispatcher) {
+            seedSignatureOverrides()
+            db.appMetadataDao().upsert(AppMetadataEntity(KEY_SMS_SEND_DELAY_SECONDS, "5", 1_000L, 1_000L))
+            val threadRepo = mockMultiRecipientThreadRepo()
+            val dispatchedBatches = mutableListOf<Pair<List<String>, String>>()
+            val custodyHandler = mockk<OutboundSmsCustodyHandler>(relaxed = true)
+            coEvery { custodyHandler.sendAndPersistSmsSuspend(any(), any(), any(), any()) } answers {
+                dispatchedBatches += firstArg<List<String>>() to secondArg<String>()
+                OutboundSmsResult.Sent(listOf(Uri.parse("content://sms/${dispatchedBatches.size}")), resolvedSubId = 1)
+            }
+
+            val viewModel = buildComposeViewModel(threadRepository = threadRepo, custodyHandler = custodyHandler)
+            advanceUntilIdle()
+            viewModel.setMultiRecipientSendMode(MultiRecipientSendMode.MASS_SMS)
+            viewModel.onRecipientsChanged("56767, +919820100088, +919820100099")
+            viewModel.onBodyChanged("Flush me")
+            viewModel.onSendClicked()
+            runCurrent()
+
+            assertTrue(viewModel.uiState.value.isSendCountdownActive)
+            assertTrue(dispatchedBatches.isEmpty())
+
+            viewModel.flushPendingSmsSendOnExit()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(
+                    listOf("56767") to "Flush me",
+                    listOf("+919820100088") to "Flush me\n-- VIP Client",
+                    listOf("+919820100099") to "Flush me\n-- Work SIM",
+                ),
+                dispatchedBatches,
+            )
+            coVerify(exactly = 0) { threadRepo.resolveThreadId(any()) }
+        }
+
+    @Test
+    fun composeViewModel_massSmsSessionHideSuppressesCustomAndInheritedOverrides() =
+        runTest(testDispatcher) {
+            seedSignatureOverrides()
+            val threadRepo = mockMultiRecipientThreadRepo()
+            val dispatchedBatches = mutableListOf<Pair<List<String>, String>>()
+            val custodyHandler = mockk<OutboundSmsCustodyHandler>(relaxed = true)
+            coEvery { custodyHandler.sendAndPersistSmsSuspend(any(), any(), any(), any()) } answers {
+                dispatchedBatches += firstArg<List<String>>() to secondArg<String>()
+                OutboundSmsResult.Sent(listOf(Uri.parse("content://sms/1")), resolvedSubId = 1)
+            }
+
+            val viewModel = buildComposeViewModel(threadRepository = threadRepo, custodyHandler = custodyHandler)
+            advanceUntilIdle()
+            viewModel.setMultiRecipientSendMode(MultiRecipientSendMode.MASS_SMS)
+            viewModel.onRecipientsChanged("56767, +919820100088, +919820100099")
+            viewModel.onBodyChanged("No sig")
+            viewModel.setSignatureEnabled(false)
+            viewModel.onSendClicked()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(listOf("56767", "+919820100088", "+919820100099") to "No sig"),
+                dispatchedBatches,
+            )
+            coVerify(exactly = 0) { threadRepo.resolveThreadId(any()) }
+        }
+
+    @Test
+    fun composeViewModel_multiRecipientScheduledSmsResolvesPerRecipientOverrides() =
+        runTest(testDispatcher) {
+            seedSignatureOverrides()
+            val threadRepo = mockMultiRecipientThreadRepo()
+            val scheduledBodies = mutableListOf<Pair<String, String>>()
+            val scheduler = mockk<ScheduledSmsRadioDispatcher>(relaxed = true)
+            coEvery {
+                scheduler.scheduleMessage(
+                    scheduleUuid = any(),
+                    conversationId = any(),
+                    recipientAddress = any(),
+                    recipientDisplayName = any(),
+                    bodyText = any(),
+                    subId = any(),
+                    simLabel = any(),
+                    scheduledForEpochMillis = any(),
+                    nowEpochMillis = any(),
+                    recurrenceRule = any(),
+                    recurrenceEndEpochMillis = any(),
+                    recurrenceMaxOccurrences = any(),
+                )
+            } answers {
+                scheduledBodies += arg<String>(2) to arg<String>(4)
+                mockk(relaxed = true)
+            }
+
+            val viewModel = buildComposeViewModel(threadRepository = threadRepo, scheduledSmsRadioDispatcher = scheduler)
+            advanceUntilIdle()
+            viewModel.setMultiRecipientSendMode(MultiRecipientSendMode.MASS_SMS)
+            viewModel.onRecipientsChanged("56767, +919820100088, +919820100099")
+            viewModel.onBodyChanged("Hello later")
+            viewModel.onConfirmScheduleClicked(nowEpochMillis = 1_700_000_000_000L)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(
+                    "56767" to "Hello later",
+                    "+919820100088" to "Hello later\n-- VIP Client",
+                    "+919820100099" to "Hello later\n-- Work SIM",
+                ),
+                scheduledBodies,
+            )
+            assertTrue(viewModel.uiState.value.scheduledSuccessfully)
+            coVerify(exactly = 0) { threadRepo.resolveThreadId(any()) }
+        }
+
+    @Test
+    fun composeViewModel_groupMmsKeepsSharedBodyAcrossPerRecipientOverrides() =
+        runTest(testDispatcher) {
+            seedSignatureOverrides()
+            val threadRepo = mockMultiRecipientThreadRepo()
+            val custodyHandler = mockk<OutboundSmsCustodyHandler>(relaxed = true)
+            val mmsCoordinator = mockk<MmsTransportCoordinator>(relaxed = true)
+            val requestSlot = slot<OutboundMmsRequest>()
+            coEvery { mmsCoordinator.sendMultimediaMessage(capture(requestSlot)) } returns
+                MmsSubmissionResult.InFlight(
+                    transferId = "mms-transfer-1",
+                    mmsId = 1L,
+                    stagedContentUri = Uri.parse("content://mms/1"),
+                    slotId = "sim-1",
+                )
+
+            val viewModel =
+                buildComposeViewModel(
+                    threadRepository = threadRepo,
+                    custodyHandler = custodyHandler,
+                    mmsTransportCoordinator = mmsCoordinator,
+                )
+            advanceUntilIdle()
+            viewModel.setMultiRecipientSendMode(MultiRecipientSendMode.GROUP_MMS)
+            viewModel.onRecipientsChanged("56767, +919820100088, +919820100099")
+            viewModel.onBodyChanged("Hello group")
+            viewModel.onSendClicked()
+            advanceUntilIdle()
+
+            assertEquals(listOf("56767", "+919820100088", "+919820100099"), requestSlot.captured.recipients)
+            assertEquals("Hello group\n-- Work SIM", requestSlot.captured.textBody)
+            coVerify(exactly = 0) { custodyHandler.sendAndPersistSmsSuspend(any(), any(), any(), any()) }
+        }
+
+    private fun mockMultiRecipientThreadRepo(): TelephonyThreadRepository {
+        val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
+        coEvery { threadRepo.findExistingThreadId(any()) } returns null
+        coEvery { threadRepo.findExistingThreadId("+919820100088") } returns 88L
+        coEvery { threadRepo.loadMessagesForThread(any(), any()) } returns emptyList<ThreadSmsRecord>()
+        return threadRepo
+    }
+
     private fun setComposeScreenContent(viewModel: ComposeViewModel) {
         composeRule.setContent {
             val uiState by viewModel.uiState.collectAsState()
@@ -317,6 +527,8 @@ class ComposeSignatureOverrideTest {
     private fun buildComposeViewModel(
         threadRepository: TelephonyThreadRepository,
         custodyHandler: OutboundSmsCustodyHandler = mockk<OutboundSmsCustodyHandler>(relaxed = true),
+        mmsTransportCoordinator: MmsTransportCoordinator? = null,
+        scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
     ): ComposeViewModel {
         val simProvider =
             object : ActiveSimProvider {
@@ -346,6 +558,8 @@ class ComposeSignatureOverrideTest {
             smsRoleController = roleController,
             outboundSmsCustodyHandler = custodyHandler,
             activeSimProvider = simProvider,
+            mmsTransportCoordinator = mmsTransportCoordinator,
+            scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
             scheduledMessageLedgerDao = db.scheduledMessageLedgerDao(),
             appMetadataDao = db.appMetadataDao(),
             telephonyThreadRepository = threadRepository,
