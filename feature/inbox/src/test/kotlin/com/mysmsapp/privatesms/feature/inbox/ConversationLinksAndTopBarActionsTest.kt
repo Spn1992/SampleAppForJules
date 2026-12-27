@@ -282,6 +282,8 @@ class ConversationLinksAndTopBarActionsTest {
         }
 
         composeRule.onNodeWithTag("sms_bubble_m1").performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
         assertEquals("m1", selectedId)
 
         composeRule.onNodeWithTag("sms_bubble_m1").performTouchInput { longClick() }
