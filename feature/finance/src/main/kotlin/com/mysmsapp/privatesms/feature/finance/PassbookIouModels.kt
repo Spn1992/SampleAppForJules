@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.util.Locale
 
 enum class PassbookIouDirection {
@@ -86,6 +88,13 @@ data class PassbookIouCounterpartyBalance(
     val entries: List<PassbookIouEntrySummary>,
 )
 
+data class PassbookIouCurrencyTotals(
+    val currencyCode: String,
+    val totalOwedToUserPaise: Long = 0L,
+    val totalUserOwesPaise: Long = 0L,
+    val netBalancePaise: Long = 0L,
+)
+
 data class PassbookIouLedgerSummary(
     val totalOwedToUserPaise: Long = 0L,
     val totalUserOwesPaise: Long = 0L,
@@ -94,12 +103,16 @@ data class PassbookIouLedgerSummary(
     val entriesBySourceTransactionId: Map<String, PassbookIouEntrySummary> = emptyMap(),
     /**
      * Primary display currency code derived from ledger entries (falls back to "INR" when empty).
-     * Mixed-currency aggregation across distinct currencies is not converted; the primary entry currency is displayed.
+     * Scalar totals mirror the primary currency only and never sum across distinct currencies.
      */
     val currencyCode: String = "INR",
+    val currencyTotals: List<PassbookIouCurrencyTotals> = emptyList(),
 ) {
     val hasAnyEntries: Boolean
         get() = counterparties.isNotEmpty()
+
+    val isMultiCurrency: Boolean
+        get() = currencyTotals.size > 1
 
     val openCounterpartyCount: Int
         get() = counterparties.count { !it.isSettled }
@@ -148,6 +161,34 @@ object PassbookIouCalculator {
             ?.uppercase(Locale.ROOT)
             ?.takeIf { it.length == 3 && it.all(Char::isLetter) }
             ?: "INR"
+
+    fun isCompatibleRepaymentTransaction(
+        entry: PassbookIouEntry,
+        transaction: FinancialTransaction,
+    ): Boolean =
+        transaction.id != entry.sourceTransactionId &&
+            normalizeCurrencyCode(transaction.currencyCode) == normalizeCurrencyCode(entry.currencyCode)
+
+    fun filterRepaymentCandidates(
+        entry: PassbookIouEntry,
+        candidateTransactions: List<FinancialTransaction>,
+        limit: Int = DEFAULT_MAX_REPAYMENT_CANDIDATES,
+    ): List<FinancialTransaction> {
+        val preferredDirection =
+            if (entry.direction == PassbookIouDirection.LENT) {
+                TransactionDirection.CREDIT
+            } else {
+                TransactionDirection.DEBIT
+            }
+        return candidateTransactions
+            .asSequence()
+            .filter { isCompatibleRepaymentTransaction(entry, it) }
+            .sortedWith(
+                compareByDescending<FinancialTransaction> { it.direction == preferredDirection }
+                    .thenByDescending { it.occurredAtEpochMillis },
+            ).take(limit)
+            .toList()
+    }
 
     fun evaluateEntry(
         entry: PassbookIouEntry,
@@ -217,39 +258,48 @@ object PassbookIouCalculator {
                 }.toMap()
 
         val counterparties = buildCounterpartyBalances(entrySummaries)
-
-        val totalOwedToUserPaise =
-            counterparties
-                .filter { it.netBalancePaise > 0L }
-                .sumOf { it.netBalancePaise }
-        val totalUserOwesPaise =
-            counterparties
-                .filter { it.netBalancePaise < 0L }
-                .sumOf { -it.netBalancePaise }
-
-        val displayCurrencyCode =
-            normalizeCurrencyCode(
-                entrySummaries.firstOrNull()?.entry?.currencyCode,
-            )
+        val currencyTotals = buildCurrencyTotals(counterparties)
+        val primaryTotals = currencyTotals.firstOrNull()
 
         return PassbookIouLedgerSummary(
-            totalOwedToUserPaise = totalOwedToUserPaise,
-            totalUserOwesPaise = totalUserOwesPaise,
-            netBalancePaise = totalOwedToUserPaise - totalUserOwesPaise,
+            totalOwedToUserPaise = primaryTotals?.totalOwedToUserPaise ?: 0L,
+            totalUserOwesPaise = primaryTotals?.totalUserOwesPaise ?: 0L,
+            netBalancePaise = primaryTotals?.netBalancePaise ?: 0L,
             counterparties = counterparties,
             entriesBySourceTransactionId = entriesBySourceTransactionId,
-            currencyCode = displayCurrencyCode,
+            currencyCode = primaryTotals?.currencyCode ?: "INR",
+            currencyTotals = currencyTotals,
         )
+    }
+
+    private fun buildCurrencyTotals(counterparties: List<PassbookIouCounterpartyBalance>): List<PassbookIouCurrencyTotals> {
+        val grouped = counterparties.groupBy { normalizeCurrencyCode(it.currencyCode) }
+        val sortedCodes =
+            grouped.keys.sortedWith(
+                compareBy<String> { it != FinancialTransaction.DEFAULT_CURRENCY_CODE }
+                    .thenBy { it },
+            )
+        return sortedCodes.map { code ->
+            val group = grouped[code].orEmpty()
+            val owed = group.filter { it.netBalancePaise > 0L }.sumOf { it.netBalancePaise }
+            val owes = group.filter { it.netBalancePaise < 0L }.sumOf { -it.netBalancePaise }
+            PassbookIouCurrencyTotals(
+                currencyCode = code,
+                totalOwedToUserPaise = owed,
+                totalUserOwesPaise = owes,
+                netBalancePaise = owed - owes,
+            )
+        }
     }
 
     private fun buildCounterpartyBalances(entrySummaries: List<PassbookIouEntrySummary>): List<PassbookIouCounterpartyBalance> =
         entrySummaries
-            .groupBy { it.entry.normalizedCounterpartyKey }
-            .map { (normalizedKey, group) ->
+            .groupBy { it.entry.normalizedCounterpartyKey to normalizeCurrencyCode(it.entry.currencyCode) }
+            .map { (groupKey, group) ->
+                val (normalizedKey, currencyCode) = groupKey
                 val displayName =
                     group.maxByOrNull { it.entry.updatedAtEpochMillis }?.entry?.counterpartyName
                         ?: normalizedKey
-                val currencyCode = normalizeCurrencyCode(group.firstOrNull()?.entry?.currencyCode)
                 val owedToUserPaise =
                     group
                         .filter { it.entry.direction == PassbookIouDirection.LENT }
@@ -280,9 +330,11 @@ object PassbookIouCalculator {
             }.sortedWith(
                 compareBy<PassbookIouCounterpartyBalance> { it.isSettled }
                     .thenByDescending { kotlin.math.abs(it.netBalancePaise) }
-                    .thenBy { it.displayName.lowercase(Locale.ROOT) },
+                    .thenBy { it.displayName.lowercase(Locale.ROOT) }
+                    .thenBy { it.currencyCode },
             )
 
     const val MAX_COUNTERPARTY_NAME_LENGTH = 80
     const val MAX_IOU_NOTE_LENGTH = 240
+    const val DEFAULT_MAX_REPAYMENT_CANDIDATES = 12
 }

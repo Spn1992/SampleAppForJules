@@ -5167,7 +5167,7 @@ class PassbookViewModel(
         targetAmountPaise: Long,
         targetDateEpochMillis: Long? = null,
         note: String? = null,
-        currencyCode: String = "INR",
+        currencyCode: String? = null,
     ): Boolean {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
         val updated =
@@ -5273,7 +5273,7 @@ class PassbookViewModel(
         principalAmountPaise: Long,
         dueDateEpochMillis: Long? = null,
         note: String? = null,
-        currencyCode: String = "INR",
+        currencyCode: String? = null,
     ): Boolean {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
         val updated =
@@ -5305,13 +5305,20 @@ class PassbookViewModel(
         settledAtEpochMillis: Long? = null,
     ): PassbookIouSettlementLink? {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return null
+        val normalizedRepaymentTxId = repaymentTransactionId?.trim()?.takeIf { it.isNotEmpty() }
+        val linkedTransaction =
+            normalizedRepaymentTxId?.let { txId ->
+                _uiState.value.summary.allTransactions
+                    .firstOrNull { it.id == txId }
+            }
         val recorded =
             iouStore.recordSettlement(
                 iouId = iouId,
                 amountPaise = amountPaise,
-                repaymentTransactionId = repaymentTransactionId,
+                repaymentTransactionId = normalizedRepaymentTxId,
                 note = note,
                 settledAtEpochMillis = settledAtEpochMillis,
+                repaymentCurrencyCode = linkedTransaction?.currencyCode,
             )
         syncIouState()
         return recorded

@@ -276,14 +276,14 @@ fun PassbookScreen(
     onToggleCalendarDate: ((LocalDate) -> Unit)? = null,
     onClearCalendarDate: (() -> Unit)? = null,
     onNavigateCalendarMonth: ((Int) -> Unit)? = null,
-    onCreateSavingsGoal: ((String, Long, Long?, String?) -> Unit)? = null,
-    onUpdateSavingsGoal: ((String, String, Long, Long?, String?) -> Unit)? = null,
+    onCreateSavingsGoal: ((String, Long, Long?, String?, String) -> Unit)? = null,
+    onUpdateSavingsGoal: ((String, String, Long, Long?, String?, String) -> Unit)? = null,
     onSetSavingsGoalArchived: ((String, Boolean) -> Unit)? = null,
     onDeleteSavingsGoal: ((String) -> Unit)? = null,
     onLogSavingsGoalContribution: ((String, Long, String?) -> Unit)? = null,
     onDeleteSavingsGoalContribution: ((String) -> Unit)? = null,
-    onCreateIouEntry: ((String, PassbookIouDirection, Long, String?, Long?, String?) -> Unit)? = null,
-    onUpdateIouEntry: ((String, String, PassbookIouDirection, Long, Long?, String?) -> Unit)? = null,
+    onCreateIouEntry: ((String, PassbookIouDirection, Long, String?, Long?, String?, String) -> Unit)? = null,
+    onUpdateIouEntry: ((String, String, PassbookIouDirection, Long, Long?, String?, String) -> Unit)? = null,
     onDeleteIouEntry: ((String) -> Unit)? = null,
     onRecordIouSettlement: ((String, Long, String?, String?) -> Unit)? = null,
     onDeleteIouSettlement: ((String) -> Unit)? = null,
@@ -838,21 +838,23 @@ fun PassbookScreen(
     var showSavingsGoalEditor by remember { mutableStateOf(false) }
     var editingSavingsGoal by remember { mutableStateOf<PassbookSavingsGoal?>(null) }
     var contributingGoalId by remember { mutableStateOf<String?>(null) }
-    val effectiveOnCreateSavingsGoal: (String, Long, Long?, String?) -> Unit =
-        onCreateSavingsGoal ?: { name, targetPaise, targetDateMillis, note ->
+    val effectiveOnCreateSavingsGoal: (String, Long, Long?, String?, String) -> Unit =
+        onCreateSavingsGoal ?: { name, targetPaise, targetDateMillis, note, currencyCode ->
             PassbookSavingsGoalStoreRegistry.getOrCreate(context).createGoal(
                 name = name,
                 targetAmountPaise = targetPaise,
+                currencyCode = currencyCode,
                 targetDateEpochMillis = targetDateMillis,
                 note = note,
             )
         }
-    val effectiveOnUpdateSavingsGoal: (String, String, Long, Long?, String?) -> Unit =
-        onUpdateSavingsGoal ?: { goalId, name, targetPaise, targetDateMillis, note ->
+    val effectiveOnUpdateSavingsGoal: (String, String, Long, Long?, String?, String) -> Unit =
+        onUpdateSavingsGoal ?: { goalId, name, targetPaise, targetDateMillis, note, currencyCode ->
             PassbookSavingsGoalStoreRegistry.getOrCreate(context).updateGoal(
                 goalId = goalId,
                 name = name,
                 targetAmountPaise = targetPaise,
+                currencyCode = currencyCode,
                 targetDateEpochMillis = targetDateMillis,
                 note = note,
             )
@@ -881,24 +883,26 @@ fun PassbookScreen(
     var editingIouEntry by remember { mutableStateOf<PassbookIouEntry?>(null) }
     var iouEditorSourceTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
     var activeIouSheet by remember { mutableStateOf<PassbookIouSheetState?>(null) }
-    val effectiveOnCreateIouEntry: (String, PassbookIouDirection, Long, String?, Long?, String?) -> Unit =
-        onCreateIouEntry ?: { counterpartyName, direction, principalPaise, sourceTransactionId, dueDateMillis, note ->
+    val effectiveOnCreateIouEntry: (String, PassbookIouDirection, Long, String?, Long?, String?, String) -> Unit =
+        onCreateIouEntry ?: { counterpartyName, direction, principalPaise, sourceTransactionId, dueDateMillis, note, currencyCode ->
             PassbookIouStoreRegistry.getOrCreate(context).createEntry(
                 counterpartyName = counterpartyName,
                 direction = direction,
                 principalAmountPaise = principalPaise,
+                currencyCode = currencyCode,
                 sourceTransactionId = sourceTransactionId,
                 dueDateEpochMillis = dueDateMillis,
                 note = note,
             )
         }
-    val effectiveOnUpdateIouEntry: (String, String, PassbookIouDirection, Long, Long?, String?) -> Unit =
-        onUpdateIouEntry ?: { iouId, counterpartyName, direction, principalPaise, dueDateMillis, note ->
+    val effectiveOnUpdateIouEntry: (String, String, PassbookIouDirection, Long, Long?, String?, String) -> Unit =
+        onUpdateIouEntry ?: { iouId, counterpartyName, direction, principalPaise, dueDateMillis, note, currencyCode ->
             PassbookIouStoreRegistry.getOrCreate(context).updateEntry(
                 iouId = iouId,
                 counterpartyName = counterpartyName,
                 direction = direction,
                 principalAmountPaise = principalPaise,
+                currencyCode = currencyCode,
                 dueDateEpochMillis = dueDateMillis,
                 note = note,
             )
@@ -951,11 +955,18 @@ fun PassbookScreen(
         }
     val effectiveOnRecordIouSettlement: (String, Long, String?, String?) -> Unit =
         onRecordIouSettlement ?: { iouId, amountPaise, repaymentTransactionId, note ->
+            val linkedCurrencyCode =
+                repaymentTransactionId?.let { txId ->
+                    state.summary.allTransactions
+                        .firstOrNull { it.id == txId }
+                        ?.currencyCode
+                }
             PassbookIouStoreRegistry.getOrCreate(context).recordSettlement(
                 iouId = iouId,
                 amountPaise = amountPaise,
                 repaymentTransactionId = repaymentTransactionId,
                 note = note,
+                repaymentCurrencyCode = linkedCurrencyCode,
             )
         }
     val effectiveOnDeleteIouSettlement: (String) -> Unit =
@@ -2326,6 +2337,7 @@ fun PassbookScreen(
                                                         activeIouSheet =
                                                             PassbookIouSheetState.Counterparty(
                                                                 counterpartyKey = counterparty.normalizedCounterpartyKey,
+                                                                currencyCode = counterparty.currencyCode,
                                                             )
                                                     }
                                                 },
@@ -2508,9 +2520,16 @@ fun PassbookScreen(
                 },
                 onSave = { name, targetPaise, targetDateMillis, note ->
                     if (targetGoal == null) {
-                        effectiveOnCreateSavingsGoal(name, targetPaise, targetDateMillis, note)
+                        effectiveOnCreateSavingsGoal(name, targetPaise, targetDateMillis, note, "INR")
                     } else {
-                        effectiveOnUpdateSavingsGoal(targetGoal.goalId, name, targetPaise, targetDateMillis, note)
+                        effectiveOnUpdateSavingsGoal(
+                            targetGoal.goalId,
+                            name,
+                            targetPaise,
+                            targetDateMillis,
+                            note,
+                            targetGoal.currencyCode,
+                        )
                     }
                 },
                 onDelete =
@@ -2548,7 +2567,8 @@ fun PassbookScreen(
                 is PassbookIouSheetState.Counterparty -> {
                     val activeIouCounterparty =
                         effectiveState.iouLedgerSummary.counterparties.firstOrNull {
-                            it.normalizedCounterpartyKey == iouSheet.counterpartyKey
+                            it.normalizedCounterpartyKey == iouSheet.counterpartyKey &&
+                                it.currencyCode == iouSheet.currencyCode
                         }
                     if (activeIouCounterparty != null) {
                         PassbookIouCounterpartySheet(
@@ -2565,6 +2585,7 @@ fun PassbookScreen(
                                     PassbookIouSheetState.Settlement(
                                         iouId = entrySummary.entry.iouId,
                                         returnCounterpartyKey = iouSheet.counterpartyKey,
+                                        returnCurrencyCode = iouSheet.currencyCode,
                                     )
                             },
                         )
@@ -2584,7 +2605,10 @@ fun PassbookScreen(
                             onDismiss = {
                                 activeIouSheet =
                                     iouSheet.returnCounterpartyKey?.let { returnKey ->
-                                        PassbookIouSheetState.Counterparty(counterpartyKey = returnKey)
+                                        PassbookIouSheetState.Counterparty(
+                                            counterpartyKey = returnKey,
+                                            currencyCode = iouSheet.returnCurrencyCode ?: activeSettlingEntry.entry.currencyCode,
+                                        )
                                     }
                             },
                             onRecordSettlement = { iouId, amountPaise, repaymentTxId, note ->
@@ -2635,6 +2659,7 @@ fun PassbookScreen(
                         PassbookIouDirection.LENT
                     },
                 prefillAmountPaise = sourceTx?.amountPaise,
+                prefillCurrencyCode = sourceTx?.currencyCode ?: "INR",
                 hideBalances = hideBalances,
                 referenceTimeMillis = effectiveState.referenceTimeMillis,
                 onDismiss = {
@@ -2651,6 +2676,7 @@ fun PassbookScreen(
                             sourceTx?.id,
                             dueDateMillis,
                             note,
+                            PassbookIouCalculator.normalizeCurrencyCode(sourceTx?.currencyCode),
                         )
                     } else {
                         effectiveOnUpdateIouEntry(
@@ -2660,6 +2686,7 @@ fun PassbookScreen(
                             principalPaise,
                             dueDateMillis,
                             note,
+                            targetEntry.currencyCode,
                         )
                     }
                 },
@@ -2671,7 +2698,10 @@ fun PassbookScreen(
                             if (currentSheet is PassbookIouSheetState.Settlement && currentSheet.iouId == iouId) {
                                 activeIouSheet =
                                     currentSheet.returnCounterpartyKey?.let { returnKey ->
-                                        PassbookIouSheetState.Counterparty(counterpartyKey = returnKey)
+                                        PassbookIouSheetState.Counterparty(
+                                            counterpartyKey = returnKey,
+                                            currencyCode = currentSheet.returnCurrencyCode ?: targetEntry.currencyCode,
+                                        )
                                     }
                             }
                         }
@@ -7255,10 +7285,12 @@ private fun localizedTransactionStateLabel(state: FinancialTransactionState): St
 private sealed interface PassbookIouSheetState {
     data class Counterparty(
         val counterpartyKey: String,
+        val currencyCode: String,
     ) : PassbookIouSheetState
 
     data class Settlement(
         val iouId: String,
         val returnCounterpartyKey: String? = null,
+        val returnCurrencyCode: String? = null,
     ) : PassbookIouSheetState
 }
