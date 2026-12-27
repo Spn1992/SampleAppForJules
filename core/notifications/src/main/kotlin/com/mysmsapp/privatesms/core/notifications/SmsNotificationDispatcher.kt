@@ -344,6 +344,33 @@ interface SmsNotificationDispatcher {
         senderDisplayName = senderDisplayName,
     )
 
+    @Suppress("LongParameterList")
+    fun notifyInlineReplyFailed(
+        notificationId: Int,
+        sender: String,
+        threadId: Long? = null,
+        senderDisplayName: String? = null,
+        failureReason: String? = null,
+        failedMessageUri: Uri? = null,
+    ) = Unit
+
+    @Suppress("LongParameterList")
+    suspend fun notifyInlineReplyFailedSuspend(
+        notificationId: Int,
+        sender: String,
+        threadId: Long? = null,
+        senderDisplayName: String? = null,
+        failureReason: String? = null,
+        failedMessageUri: Uri? = null,
+    ) = notifyInlineReplyFailed(
+        notificationId = notificationId,
+        sender = sender,
+        threadId = threadId,
+        senderDisplayName = senderDisplayName,
+        failureReason = failureReason,
+        failedMessageUri = failedMessageUri,
+    )
+
     fun cancelThreadNotification(notificationId: Int) = Unit
 
     fun cancelConversationNotification(
@@ -1900,6 +1927,164 @@ class AndroidSmsNotificationDispatcher private constructor(
             recipientDisplayName = recipientDisplayName,
             isRedacted = isRedacted,
         )
+    }
+
+    override suspend fun notifyInlineReplyFailedSuspend(
+        notificationId: Int,
+        sender: String,
+        threadId: Long?,
+        senderDisplayName: String?,
+        failureReason: String?,
+        failedMessageUri: Uri?,
+    ) {
+        if (!isFailedMessageNotificationPermittedSuspend(
+                threadId = threadId,
+                recipient = sender,
+                messageUri = failedMessageUri,
+            )
+        ) {
+            if (notificationId > 0) {
+                cancelThreadNotification(notificationId)
+            }
+            cancelFailedMessageNotification(failedMessageUri)
+            return
+        }
+        val existing = if (notificationId > 0) threadStates.remove(notificationId) else null
+        if (notificationId > 0) {
+            redactedRepeatContexts.remove(notificationId)
+            resolveRepeatAlertScheduler().cancelRepeat(notificationId)
+        }
+        ensureChannelsRegistered()
+        if (!NotificationChannelSupport.canPostNotifications(context)) return
+
+        val effectiveSender = sender.ifBlank { existing?.sender.orEmpty() }
+        val effectiveThreadId = threadId?.takeIf { it > 0L } ?: existing?.threadId
+        val effectiveDisplayName =
+            senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: existing?.senderDisplayName?.takeIf { it.isNotBlank() }
+        val isRedacted =
+            isWholeAppLocked() ||
+                resolvePreviewPrivacyModeSuspend() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+        val targetNotificationId =
+            if (notificationId > 0) {
+                cancelFailedMessageNotification(failedMessageUri)
+                notificationId
+            } else {
+                notificationIdFor(failedMessageUri, "failed")
+            }
+        postInlineReplyFailedNotification(
+            targetNotificationId = targetNotificationId,
+            recipient = effectiveSender,
+            threadId = effectiveThreadId,
+            recipientDisplayName = effectiveDisplayName,
+            failureReason = failureReason,
+            isRedacted = isRedacted,
+        )
+        context.getSystemService(NotificationManager::class.java)?.let { manager ->
+            cancelGroupSummaryIfNoChildrenRemaining(manager)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    override fun notifyInlineReplyFailed(
+        notificationId: Int,
+        sender: String,
+        threadId: Long?,
+        senderDisplayName: String?,
+        failureReason: String?,
+        failedMessageUri: Uri?,
+    ) {
+        runBlocking(Dispatchers.IO) {
+            notifyInlineReplyFailedSuspend(
+                notificationId = notificationId,
+                sender = sender,
+                threadId = threadId,
+                senderDisplayName = senderDisplayName,
+                failureReason = failureReason,
+                failedMessageUri = failedMessageUri,
+            )
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun postInlineReplyFailedNotification(
+        targetNotificationId: Int,
+        recipient: String,
+        threadId: Long?,
+        recipientDisplayName: String?,
+        failureReason: String?,
+        isRedacted: Boolean,
+    ) {
+        val channelId = NotificationChannelRouter.CHANNEL_FAILED
+        val displayRecipient =
+            recipientDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: recipient.trim()
+        val failedTitle = context.getString(R.string.notification_failed_message_title)
+        val contentText =
+            if (isRedacted) {
+                failedTitle
+            } else {
+                resolveInlineReplyFailedBody(
+                    displayRecipient = displayRecipient,
+                    failureReason = failureReason,
+                )
+            }
+        val publicRedacted =
+            buildRedactedPublicNotification(
+                channelId = channelId,
+                redactedText = failedTitle,
+            )
+        val notification =
+            NotificationCompat
+                .Builder(context, channelId)
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setContentTitle(if (isRedacted) AppBrandConfig.DEFAULT_APP_NAME else failedTitle)
+                .setContentText(contentText)
+                .setCategory(NotificationCompat.CATEGORY_ERROR)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicRedacted)
+                .setAutoCancel(true)
+                .apply {
+                    if (!isRedacted) {
+                        setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+                    }
+                    buildLaunchPendingIntent(
+                        requestCode = targetNotificationId,
+                        sender = if (isRedacted) null else recipient.takeIf { it.isNotBlank() },
+                        threadId = if (isRedacted) null else threadId,
+                    )?.let {
+                        setContentIntent(it)
+                    }
+                }.build()
+
+        postSafely(targetNotificationId, notification)
+    }
+
+    private fun resolveInlineReplyFailedBody(
+        displayRecipient: String,
+        failureReason: String?,
+    ): String {
+        val normalizedReason = failureReason?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val hasRecipient = displayRecipient.isNotBlank()
+        return when {
+            normalizedReason.contains("default sms role") || normalizedReason.contains("role_sms") ->
+                if (hasRecipient) {
+                    context.getString(R.string.notification_failed_reply_default_role_to_recipient, displayRecipient)
+                } else {
+                    context.getString(R.string.notification_failed_reply_default_role_body)
+                }
+            normalizedReason.contains("sim") &&
+                (normalizedReason.contains("active") || normalizedReason.contains("inactive")) ->
+                if (hasRecipient) {
+                    context.getString(R.string.notification_failed_reply_inactive_sim_to_recipient, displayRecipient)
+                } else {
+                    context.getString(R.string.notification_failed_reply_inactive_sim_body)
+                }
+            hasRecipient ->
+                context.getString(R.string.notification_failed_reply_to_recipient, displayRecipient)
+            else ->
+                context.getString(R.string.notification_failed_message_body)
+        }
     }
 
     private fun cancelFailedMessageNotification(messageUri: Uri?) {

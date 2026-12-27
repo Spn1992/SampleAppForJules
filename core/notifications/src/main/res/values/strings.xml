@@ -43,6 +43,10 @@
     <string name="notification_failed_message_title">Message not sent</string>
     <string name="notification_failed_reply_to_recipient">Tap to review failed reply to %1$s</string>
     <string name="notification_failed_message_body">Tap to review failed message</string>
+    <string name="notification_failed_reply_default_role_to_recipient">Set this app as your default SMS app to reply to %1$s</string>
+    <string name="notification_failed_reply_default_role_body">Set this app as your default SMS app to send replies</string>
+    <string name="notification_failed_reply_inactive_sim_to_recipient">Selected SIM is unavailable. Tap to review failed reply to %1$s</string>
+    <string name="notification_failed_reply_inactive_sim_body">Selected SIM is unavailable. Tap to review failed reply</string>
     <string name="notification_self_person_name">Me</string>
     <string name="notification_group_summary_text">New messages</string>
 
