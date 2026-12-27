@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -19,12 +20,17 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +63,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -131,6 +139,7 @@ internal fun LazyListScope.settledActivityItems(
     topPadding: Dp,
     searchQuery: String = "",
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
+    activitySortOrder: PassbookActivitySortOrder = PassbookActivitySortOrder.NEWEST_FIRST,
     availableCurrencyCodes: List<String> = emptyList(),
     selectedCurrencyCode: String? = null,
     availableTags: List<String> = emptyList(),
@@ -157,6 +166,7 @@ internal fun LazyListScope.settledActivityItems(
     hasNonCalendarFilters: Boolean = hasActiveFilters,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
+    onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit = {},
     onToggleCurrencyFilter: (String) -> Unit = {},
     onClearCurrencyFilter: () -> Unit = {},
     onToggleTagFilter: (String) -> Unit = {},
@@ -260,6 +270,7 @@ internal fun LazyListScope.settledActivityItems(
         PassbookActivityFiltersBar(
             searchQuery = searchQuery,
             directionFilter = directionFilter,
+            activitySortOrder = activitySortOrder,
             availableCurrencyCodes = availableCurrencyCodes,
             selectedCurrencyCode = selectedCurrencyCode,
             availableTags = availableTags,
@@ -271,6 +282,7 @@ internal fun LazyListScope.settledActivityItems(
             hideBalances = hideBalances,
             onSearchQueryChange = onSearchQueryChange,
             onSelectDirectionFilter = onSelectDirectionFilter,
+            onSelectActivitySortOrder = onSelectActivitySortOrder,
             onToggleCurrencyFilter = onToggleCurrencyFilter,
             onToggleTagFilter = onToggleTagFilter,
             onToggleCategoryKeyFilter = toggleCategoryKey,
@@ -482,6 +494,7 @@ private fun SettledActivityRowSelectionSlot(
 private fun PassbookActivityFiltersBar(
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
+    activitySortOrder: PassbookActivitySortOrder,
     availableCurrencyCodes: List<String>,
     selectedCurrencyCode: String?,
     availableTags: List<String>,
@@ -493,6 +506,7 @@ private fun PassbookActivityFiltersBar(
     hideBalances: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
+    onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit,
     onToggleCurrencyFilter: (String) -> Unit,
     onToggleTagFilter: (String) -> Unit,
     onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
@@ -624,6 +638,95 @@ private fun PassbookActivityFiltersBar(
                                 }.testTag("passbook_tag_filter_${tag.lowercase(Locale.ROOT)}"),
                     )
                 }
+            }
+        }
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PassbookActivitySortChip(
+                activitySortOrder = activitySortOrder,
+                onSelectActivitySortOrder = onSelectActivitySortOrder,
+            )
+        }
+        if (activitySortOrder.isAmountSort && availableCurrencyCodes.size > 1 && selectedCurrencyCode == null) {
+            Text(
+                text = stringResource(R.string.passbook_sort_multi_currency_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .testTag("passbook_sort_multi_currency_note"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PassbookActivitySortChip(
+    activitySortOrder: PassbookActivitySortOrder,
+    onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit,
+) {
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    val currentSortLabel = stringResource(activitySortOrder.labelResId)
+    val sortChipLabel = stringResource(R.string.passbook_sort_chip_label, currentSortLabel)
+    val sortChipCd = stringResource(R.string.passbook_sort_chip_cd, currentSortLabel)
+    Box {
+        PrivateSmsFilterChip(
+            selected = activitySortOrder != PassbookActivitySortOrder.NEWEST_FIRST,
+            onClick = { sortMenuExpanded = true },
+            label = { Text(sortChipLabel) },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.ArrowDropDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                )
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = sortChipCd
+                    }.testTag("passbook_activity_sort_chip"),
+        )
+        DropdownMenu(
+            expanded = sortMenuExpanded,
+            onDismissRequest = { sortMenuExpanded = false },
+        ) {
+            PassbookActivitySortOrder.entries.forEach { option ->
+                val isSelected = option == activitySortOrder
+                DropdownMenuItem(
+                    text = { Text(stringResource(option.labelResId)) },
+                    leadingIcon =
+                        if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    onClick = {
+                        sortMenuExpanded = false
+                        onSelectActivitySortOrder(option)
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                role = Role.RadioButton
+                                selected = isSelected
+                            }.testTag("passbook_sort_option_${option.name}"),
+                )
             }
         }
     }

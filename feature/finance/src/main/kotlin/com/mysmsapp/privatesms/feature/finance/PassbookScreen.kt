@@ -198,6 +198,7 @@ fun PassbookScreen(
     onNextMonthClick: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
+    onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit = {},
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onClearAllFilters: () -> Unit = {},
     onRequestExportCsv: (() -> Unit)? = null,
@@ -1964,6 +1965,7 @@ fun PassbookScreen(
                                 topPadding = 4.dp,
                                 searchQuery = state.searchQuery,
                                 directionFilter = state.directionFilter,
+                                activitySortOrder = effectiveState.activitySortOrder,
                                 availableCurrencyCodes = effectiveState.availableCurrencyCodes,
                                 selectedCurrencyCode = effectiveState.selectedCurrencyCode,
                                 availableTags = effectiveState.availableTags,
@@ -1989,6 +1991,7 @@ fun PassbookScreen(
                                 hasNonCalendarFilters = effectiveState.hasNonCalendarActivityFilters,
                                 onSearchQueryChange = onSearchQueryChange,
                                 onSelectDirectionFilter = onSelectDirectionFilter,
+                                onSelectActivitySortOrder = onSelectActivitySortOrder,
                                 onToggleCurrencyFilter = effectiveOnToggleCurrencyFilter,
                                 onClearCurrencyFilter = {
                                     effectiveState.selectedCurrencyCode?.let(effectiveOnToggleCurrencyFilter)

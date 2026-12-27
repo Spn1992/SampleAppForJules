@@ -14,6 +14,65 @@ enum class PassbookDirectionFilter(
     CREDIT("Credits", R.string.passbook_direction_credit),
 }
 
+enum class PassbookActivitySortOrder(
+    val label: String,
+    @StringRes val labelResId: Int,
+) {
+    NEWEST_FIRST("Newest first", R.string.passbook_sort_newest_first),
+    OLDEST_FIRST("Oldest first", R.string.passbook_sort_oldest_first),
+    AMOUNT_HIGH_TO_LOW("Amount: high to low", R.string.passbook_sort_amount_high_to_low),
+    AMOUNT_LOW_TO_HIGH("Amount: low to high", R.string.passbook_sort_amount_low_to_high),
+    MERCHANT_A_TO_Z("Merchant: A to Z", R.string.passbook_sort_merchant_a_to_z),
+    ;
+
+    val isAmountSort: Boolean
+        get() = this == AMOUNT_HIGH_TO_LOW || this == AMOUNT_LOW_TO_HIGH
+}
+
+private val PASSBOOK_NEWEST_FIRST_COMPARATOR: Comparator<FinancialTransaction> =
+    compareByDescending<FinancialTransaction> { it.occurredAtEpochMillis }
+        .thenBy { it.id }
+
+private val PASSBOOK_OLDEST_FIRST_COMPARATOR: Comparator<FinancialTransaction> =
+    compareBy<FinancialTransaction> { it.occurredAtEpochMillis }
+        .thenBy { it.id }
+
+private val PASSBOOK_AMOUNT_HIGH_TO_LOW_COMPARATOR: Comparator<FinancialTransaction> =
+    compareByDescending<FinancialTransaction> { it.isInr }
+        .thenBy { it.currencyCode.trim().uppercase(Locale.ROOT) }
+        .thenByDescending { it.amountPaise }
+        .thenByDescending { it.occurredAtEpochMillis }
+        .thenBy { it.id }
+
+private val PASSBOOK_AMOUNT_LOW_TO_HIGH_COMPARATOR: Comparator<FinancialTransaction> =
+    compareByDescending<FinancialTransaction> { it.isInr }
+        .thenBy { it.currencyCode.trim().uppercase(Locale.ROOT) }
+        .thenBy { it.amountPaise }
+        .thenByDescending { it.occurredAtEpochMillis }
+        .thenBy { it.id }
+
+private val PASSBOOK_MERCHANT_A_TO_Z_COMPARATOR: Comparator<FinancialTransaction> =
+    compareBy<FinancialTransaction> { it.merchantDisplayName.isBlank() }
+        .thenBy { it.merchantDisplayName.trim().lowercase(Locale.ROOT) }
+        .thenByDescending { it.occurredAtEpochMillis }
+        .thenBy { it.id }
+
+fun sortPassbookTransactions(
+    transactions: List<FinancialTransaction>,
+    sortOrder: PassbookActivitySortOrder,
+): List<FinancialTransaction> {
+    if (transactions.size <= 1) return transactions
+    val comparator =
+        when (sortOrder) {
+            PassbookActivitySortOrder.NEWEST_FIRST -> PASSBOOK_NEWEST_FIRST_COMPARATOR
+            PassbookActivitySortOrder.OLDEST_FIRST -> PASSBOOK_OLDEST_FIRST_COMPARATOR
+            PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW -> PASSBOOK_AMOUNT_HIGH_TO_LOW_COMPARATOR
+            PassbookActivitySortOrder.AMOUNT_LOW_TO_HIGH -> PASSBOOK_AMOUNT_LOW_TO_HIGH_COMPARATOR
+            PassbookActivitySortOrder.MERCHANT_A_TO_Z -> PASSBOOK_MERCHANT_A_TO_Z_COMPARATOR
+        }
+    return transactions.sortedWith(comparator)
+}
+
 enum class PassbookExpenseCategory(
     val label: String,
     @StringRes val labelResId: Int,

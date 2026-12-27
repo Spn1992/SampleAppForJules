@@ -385,6 +385,7 @@ internal fun FinancePassbookSection(
             },
             onSearchQueryChange = passbookViewModel::setSearchQuery,
             onSelectDirectionFilter = passbookViewModel::setDirectionFilter,
+            onSelectActivitySortOrder = passbookViewModel::setActivitySortOrder,
             onToggleCategoryFilter = passbookViewModel::toggleCategoryFilter,
             onToggleCategoryKeyFilter = passbookViewModel::toggleCategoryKeyFilter,
             onToggleCurrencyFilter = passbookViewModel::toggleCurrencyFilter,

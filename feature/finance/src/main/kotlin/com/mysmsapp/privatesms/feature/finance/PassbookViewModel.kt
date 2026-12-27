@@ -1150,13 +1150,25 @@ class PassbookDerivedCache {
     internal fun calendarBaseSettledActivity(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).settled
 
     internal fun filteredSettledActivity(state: PassbookUiState): List<FinancialTransaction> {
-        val targetDate = state.selectedCalendarDate ?: return filteredResult(state).settled
-        return dateFilteredResult(state, targetDate).settled
+        val base =
+            state.selectedCalendarDate?.let { targetDate ->
+                dateFilteredResult(state, targetDate).settled
+            } ?: filteredResult(state).settled
+        if (state.activitySortOrder == PassbookActivitySortOrder.NEWEST_FIRST) {
+            return base
+        }
+        return sortPassbookTransactions(base, state.activitySortOrder)
     }
 
     internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> {
-        val targetDate = state.selectedCalendarDate ?: return filteredResult(state).mandateCaps
-        return dateFilteredResult(state, targetDate).mandateCaps
+        val base =
+            state.selectedCalendarDate?.let { targetDate ->
+                dateFilteredResult(state, targetDate).mandateCaps
+            } ?: filteredResult(state).mandateCaps
+        if (state.activitySortOrder == PassbookActivitySortOrder.NEWEST_FIRST) {
+            return base
+        }
+        return sortPassbookTransactions(base, state.activitySortOrder)
     }
 
     private fun buildCalendarBaseIndexKey(state: PassbookUiState): CalendarBaseIndexKey =
@@ -2402,6 +2414,7 @@ data class PassbookUiState(
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
+    val activitySortOrder: PassbookActivitySortOrder = PassbookActivitySortOrder.NEWEST_FIRST,
     val selectedCurrencyCode: String? = null,
     val selectedTag: String? = null,
     val selectedCategory: PassbookExpenseCategory? = null,
@@ -4493,6 +4506,16 @@ class PassbookViewModel(
 
     fun setDirectionFilter(filter: PassbookDirectionFilter) {
         _uiState.update { it.copy(directionFilter = filter) }
+    }
+
+    fun setActivitySortOrder(sortOrder: PassbookActivitySortOrder) {
+        _uiState.update { current ->
+            if (current.activitySortOrder == sortOrder) {
+                current
+            } else {
+                current.copy(activitySortOrder = sortOrder)
+            }
+        }
     }
 
     fun toggleCategoryFilter(category: PassbookExpenseCategory) {
