@@ -1,12 +1,17 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -17,18 +22,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlin.math.abs
 
@@ -209,7 +216,7 @@ private fun CashflowTrendMonthRow(
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
                 .testTag(PassbookAnalyticsTestTags.cashflowMonthRow(point.yearMonth.toString()))
-                .semantics(mergeDescendants = true) {
+                .clearAndSetSemantics {
                     contentDescription = rowCd
                 },
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -250,25 +257,48 @@ private fun CashflowTrendMonthRow(
             )
         }
         if (!hideBalances) {
-            AccessibleProgressIndicator(
-                contentDescription = rowCd,
-                variant = AccessibleProgressIndicatorVariant.Linear,
-                progress = { incomeFraction },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(6.dp),
+            CashflowDecorativeProgressBar(
+                progress = incomeFraction,
                 color = MaterialTheme.colorScheme.primary,
-            )
-            AccessibleProgressIndicator(
-                contentDescription = rowCd,
-                variant = AccessibleProgressIndicatorVariant.Linear,
-                progress = { spendFraction },
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .height(6.dp),
+            )
+            CashflowDecorativeProgressBar(
+                progress = spendFraction,
                 color = MaterialTheme.colorScheme.secondary,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CashflowDecorativeProgressBar(
+    progress: Float,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    Box(
+        modifier =
+            modifier
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder, CircleShape)
+                .decorativeSemantics(),
+    ) {
+        if (clampedProgress > 0f) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(clampedProgress)
+                        .background(color, CircleShape),
             )
         }
     }

@@ -525,7 +525,7 @@ private fun PassbookSavingsGoalItemCard(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Edit,
-                        contentDescription = stringResource(R.string.passbook_savings_goal_edit_cta),
+                        contentDescription = stringResource(R.string.passbook_savings_goal_edit_cd, goal.name),
                     )
                 }
                 if (!goal.isArchived) {
@@ -1013,6 +1013,13 @@ private fun PassbookSavingsGoalContributionHistorySection(
                     .atZone(ZoneId.systemDefault())
                     .toLocalDate()
                     .format(DISPLAY_DATE_FORMATTER)
+            val entryDisplay =
+                passbookMaskedAmountDisplay(
+                    paise = kotlin.math.abs(entry.amountPaise),
+                    hideBalances = hideBalances,
+                    showNegativeSign = entry.amountPaise < 0L,
+                    currencyCode = currencyCode,
+                )
             AdaptiveKeyValueRow(
                 labelContent = { labelModifier ->
                     Column(modifier = labelModifier) {
@@ -1047,7 +1054,12 @@ private fun PassbookSavingsGoalContributionHistorySection(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = stringResource(R.string.passbook_savings_goal_contribution_delete_cd),
+                            contentDescription =
+                                stringResource(
+                                    R.string.passbook_savings_goal_contribution_delete_cd,
+                                    entryDisplay.spokenText,
+                                    entryDate,
+                                ),
                         )
                     }
                 },

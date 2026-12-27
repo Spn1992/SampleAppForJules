@@ -39,12 +39,14 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlin.math.abs
 
 object PassbookRecurringCommitmentsTestTags {
+    const val FILTER_GROUP = "passbook_recurring_filter_group"
     const val FILTER_EMPTY_STATE = "passbook_recurring_filter_empty"
     const val FILTER_SHOW_ALL_BUTTON = "passbook_recurring_filter_show_all"
 
@@ -286,12 +288,14 @@ private fun RecurringGroupFilterRow(
     selectedKind: PassbookCommitmentKind?,
     onSelectKind: (PassbookCommitmentKind?) -> Unit,
 ) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        groupModifier = Modifier.testTag(PassbookRecurringCommitmentsTestTags.FILTER_GROUP),
+        horizontalSpacing = 6.dp,
+        verticalSpacing = 6.dp,
     ) {
         val allLabel = stringResource(R.string.passbook_recurring_group_all)
-        PrivateSmsFilterChip(
+        RadioChip(
             selected = selectedKind == null,
             onClick = { onSelectKind(null) },
             label = { Text(text = allLabel) },
@@ -299,7 +303,7 @@ private fun RecurringGroupFilterRow(
         )
         groups.forEach { group ->
             val groupLabel = "${stringResource(group.kind.labelResId)} (${group.items.size})"
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = selectedKind == group.kind,
                 onClick = { onSelectKind(if (selectedKind == group.kind) null else group.kind) },
                 label = { Text(text = groupLabel) },

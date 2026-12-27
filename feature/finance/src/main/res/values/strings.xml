@@ -826,7 +826,7 @@
     <string name="passbook_savings_goal_progress_cd">%1$s, %2$d percent complete, %3$s</string>
     <string name="passbook_savings_goal_progress_masked_cd">%1$s, progress hidden</string>
     <string name="passbook_savings_goal_contribute_cta">Contribute</string>
-    <string name="passbook_savings_goal_edit_cta">Edit</string>
+    <string name="passbook_savings_goal_edit_cd">Edit savings goal %1$s</string>
     <string name="passbook_savings_goal_archive_cta">Archive</string>
     <string name="passbook_savings_goal_unarchive_cta">Unarchive</string>
     <string name="passbook_savings_goal_delete_cta">Delete</string>
@@ -872,7 +872,7 @@
     <string name="passbook_savings_goal_contribution_history_empty">No contributions logged yet.</string>
     <string name="passbook_savings_goal_contribution_history_show_all">Show all (%1$d)</string>
     <string name="passbook_savings_goal_contribution_history_show_less">Show fewer</string>
-    <string name="passbook_savings_goal_contribution_delete_cd">Delete contribution entry</string>
+    <string name="passbook_savings_goal_contribution_delete_cd">Delete %1$s contribution entry from %2$s</string>
     <string name="passbook_savings_goal_contribution_delete_confirm_title">Delete entry?</string>
     <string name="passbook_savings_goal_contribution_delete_confirm_message">Remove the %1$s entry from %2$s? This updates your savings goal progress.</string>
 
@@ -952,7 +952,7 @@
     <string name="passbook_iou_settlement_history_empty">No settlements recorded yet.</string>
     <string name="passbook_iou_settlement_method_cash">Cash settlement</string>
     <string name="passbook_iou_settlement_method_tx">Linked repayment transaction</string>
-    <string name="passbook_iou_settlement_delete_cd">Delete settlement entry</string>
+    <string name="passbook_iou_settlement_delete_cd">Delete %1$s %2$s for %3$s</string>
     <string name="passbook_iou_settlement_delete_confirm_title">Delete settlement?</string>
     <string name="passbook_iou_settlement_delete_confirm_message">Deleting this %1$s settlement for %2$s will reopen the remaining balance on this IOU. SMS messages and Passbook transactions are never modified.</string>
     <string name="passbook_detail_iou_section_title">IOU (Lent or Borrowed)</string>
