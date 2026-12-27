@@ -3,11 +3,17 @@ package com.mysmsapp.privatesms.feature.scheduler
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -94,6 +100,57 @@ class SchedulerChipFlowReflowTest {
         assertSchedulerRowsWrapped(sims, "320dp/2.0x")
     }
 
+    @Test
+    fun statusFilterRow_wrapsAllSixChipsWithin320dpAt1xAnd2xFontScaleAndExposesRadioGroup() {
+        var fontScale by mutableStateOf(1.0f)
+        val counts =
+            SchedulerFilterCounts(
+                all = 12,
+                needsAttention = 3,
+                upcoming = 4,
+                paused = 2,
+                recurring = 5,
+                sent = 3,
+            )
+        val filterChipTags = SchedulerStatusFilter.entries.map { SchedulerTestTags.filterChip(it) }
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = fontScale)) {
+                MySmsTheme {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                    ) {
+                        SchedulerStatusFilterRow(
+                            selectedFilter = SchedulerStatusFilter.ALL,
+                            counts = counts,
+                            onSelectFilter = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertRowWrappedAndSelectable(
+            rowTag = SchedulerTestTags.FILTER_ROW,
+            chipTags = filterChipTags,
+            caseLabel = "320dp/1.0x/statusFilterRow",
+            verifyRadioRole = true,
+        )
+
+        fontScale = 2.0f
+        composeRule.waitForIdle()
+        assertRowWrappedAndSelectable(
+            rowTag = SchedulerTestTags.FILTER_ROW,
+            chipTags = filterChipTags,
+            caseLabel = "320dp/2.0x/statusFilterRow",
+            verifyRadioRole = true,
+        )
+    }
+
     private fun assertSchedulerRowsWrapped(
         sims: List<ActiveSimSlot>,
         caseLabel: String,
@@ -124,6 +181,7 @@ class SchedulerChipFlowReflowTest {
         rowTag: String,
         chipTags: List<String>,
         caseLabel: String,
+        verifyRadioRole: Boolean = false,
     ) {
         val maxViewportPx = with(composeRule.density) { 320.dp.toPx() }
         composeRule
@@ -133,11 +191,15 @@ class SchedulerChipFlowReflowTest {
         val rowBounds = composeRule.onNodeWithTag(rowTag).fetchSemanticsNode().boundsInRoot
         val boundsList =
             chipTags.map { tag ->
-                composeRule
-                    .onNodeWithTag(tag)
-                    .performScrollTo()
-                    .assertIsDisplayed()
-                    .assertHeightIsAtLeast(48.dp)
+                val node =
+                    composeRule
+                        .onNodeWithTag(tag)
+                        .performScrollTo()
+                        .assertIsDisplayed()
+                        .assertHeightIsAtLeast(48.dp)
+                if (verifyRadioRole) {
+                    node.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                }
                 composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
             }
         boundsList.forEachIndexed { index, bounds ->
