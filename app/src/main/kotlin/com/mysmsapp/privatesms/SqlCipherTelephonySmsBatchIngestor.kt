@@ -26,8 +26,8 @@ import com.mysmsapp.privatesms.core.telephony.schedule.AutoReconciledBillPayment
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExtractedReminderRequest
 import com.mysmsapp.privatesms.intelligence.extractors.BillReminderReconciler
+import com.mysmsapp.privatesms.intelligence.extractors.DeliveryReminderReconciler
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicSmartCardExtractor
-import com.mysmsapp.privatesms.intelligence.extractors.ExtractionConfidence
 import com.mysmsapp.privatesms.intelligence.extractors.OpenBillReminderCandidate
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundary
@@ -36,7 +36,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.time.ZoneId
 import java.util.Locale
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -112,6 +111,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val lastPruneReconcileEpochMs = AtomicLong(Long.MIN_VALUE)
     private val pruneSweepCursor = AtomicReference("")
     private val billReminderReconciler = BillReminderReconciler()
+    private val deliveryReminderReconciler = DeliveryReminderReconciler()
 
     override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
         if (messages.isEmpty()) return emptyMap()
@@ -139,6 +139,13 @@ class SqlCipherTelephonySmsBatchIngestor(
         recordPassbookDirtyState(evaluated, previouslyFinancialSmsIds)
         autoUnarchiveThreadsForNewMessages(visibleMessages, nowMs)
         extractSmartCards(evaluated, nowMs)
+        reconcileDeliveredPackageReminders(
+            coordinator = scheduleCoordinator,
+            offlinePassbookRepository = offlinePassbookRepository,
+            deliveryReminderReconciler = deliveryReminderReconciler,
+            evaluated = evaluated,
+            nowMs = nowMs,
+        )
         return decisionById
     }
 
@@ -276,30 +283,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                         ),
                     nowEpochMillis = nowMs,
                 ) ?: continue
-
-            val reminderId =
-                UUID
-                    .nameUUIDFromBytes(
-                        "privatesms:smart-card:${extracted.sourceSmsId}:${extracted.category.name}".toByteArray(),
-                    ).toString()
-            val status =
-                when (extracted.confidence) {
-                    ExtractionConfidence.HIGH -> ReminderStatus.ACTIVE
-                    ExtractionConfidence.MEDIUM -> ReminderStatus.SUGGESTED
-                }
-            requests +=
-                ExtractedReminderRequest(
-                    reminderId = reminderId,
-                    sourceMessageId = extracted.sourceMessageNumericId,
-                    reminderType = extracted.reminderType,
-                    title = extracted.title,
-                    providerName = extracted.providerName,
-                    eventEpochMillis = extracted.eventEpochMillis,
-                    triggerEpochMillisList = extracted.alertTriggerEpochMillis,
-                    amountPaise = extracted.amountPaise,
-                    referenceCode = extracted.referenceCode,
-                    status = status,
-                )
+            requests += buildExtractedReminderRequest(extracted, record.sms.timestampEpochMs)
         }
         if (requests.isEmpty()) return
         runCatching {

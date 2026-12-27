@@ -84,6 +84,7 @@ data class ExtractedReminderRequest(
     val amountPaise: Long? = null,
     val referenceCode: String? = null,
     val status: ReminderStatus = ReminderStatus.ACTIVE,
+    val sourceMessageTimestampEpochMillis: Long? = null,
 )
 
 data class AutoReconciledBillPayment(
@@ -542,6 +543,98 @@ class DirectBootScheduleCoordinator(
             if (!userUnlockedChecker.isUserUnlocked()) return@withContext emptyList()
             reminderDaoProvider.get().getOpenBillReminders()
         }
+
+    /**
+     * Returns open (`ACTIVE` or `SUGGESTED`) package delivery reminders eligible for delivered
+     * SMS reconciliation, excluding `VAULT_OWNED` and `TRASH_OWNED` rows. Returns an empty list
+     * before user unlock (Direct Boot).
+     */
+    suspend fun getOpenDeliveryRemindersForReconciliation(): List<ReminderEntity> =
+        withContext(ioDispatcher) {
+            if (!userUnlockedChecker.isUserUnlocked()) return@withContext emptyList()
+            reminderDaoProvider.get().getOpenDeliveryReminders()
+        }
+
+    /**
+     * Batch-completes open package delivery reminders auto-reconciled against incoming delivered
+     * confirmation SMS messages, cancelling pending OS alarms, Direct Boot triggers, and posted
+     * notifications before reconciling once.
+     */
+    suspend fun completeAutoReconciledDeliveries(
+        reminderIds: Collection<String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        if (reminderIds.isEmpty()) return 0
+        val completedCount =
+            withContext(ioDispatcher) {
+                if (!userUnlockedChecker.isUserUnlocked()) return@withContext 0
+                val reminderDao = reminderDaoProvider.get()
+                val canonicalIds = reminderIds.mapTo(LinkedHashSet(reminderIds.size)) { it.lowercase() }
+                val existingById = loadExistingRemindersById(reminderDao, canonicalIds)
+                val eligibleReminders = selectEligibleAutoReconciledDeliveries(canonicalIds, existingById)
+                if (eligibleReminders.isEmpty()) return@withContext 0
+
+                val schedulesByReminderId =
+                    loadExistingSchedulesByReminderId(
+                        reminderDao = reminderDao,
+                        reminderIds = eligibleReminders.map { it.reminderId },
+                    )
+                cancelAutoReconciledDeliverySchedules(eligibleReminders, schedulesByReminderId, nowEpochMillis)
+                val completedEntities =
+                    eligibleReminders.map { reminder ->
+                        reminder.copy(
+                            status = ReminderStatus.COMPLETED.name,
+                            updatedAtEpochMillis = nowEpochMillis,
+                        )
+                    }
+                persistExtractedRemindersAtomically(
+                    reminderDao = reminderDao,
+                    remindersToUpsert = completedEntities,
+                    schedulesToUpsert = emptyList(),
+                    staleScheduleIdsToDelete = emptyList(),
+                )
+                completedEntities.size
+            }
+        if (completedCount > 0) {
+            reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+        }
+        return completedCount
+    }
+
+    private fun selectEligibleAutoReconciledDeliveries(
+        canonicalIds: Set<String>,
+        existingById: Map<String, ReminderEntity>,
+    ): List<ReminderEntity> =
+        canonicalIds.mapNotNull { canonicalId ->
+            val reminder = existingById[canonicalId] ?: return@mapNotNull null
+            val isOpen =
+                reminder.status == ReminderStatus.ACTIVE.name ||
+                    reminder.status == ReminderStatus.SUGGESTED.name
+            if (isOpen && reminder.reminderType == ReminderType.DELIVERY.name) reminder else null
+        }
+
+    private suspend fun cancelAutoReconciledDeliverySchedules(
+        eligibleReminders: List<ReminderEntity>,
+        schedulesByReminderId: Map<String, List<ReminderScheduleEntity>>,
+        nowEpochMillis: Long,
+    ) {
+        val directBootKeysToRemove = mutableListOf<Pair<DirectBootItemType, String>>()
+        val scheduleIdsToCancelNotifications = mutableListOf<String>()
+        for (reminder in eligibleReminders) {
+            val existingSchedules = schedulesByReminderId[reminder.reminderId.lowercase()].orEmpty()
+            if (existingSchedules.isNotEmpty()) {
+                cancelReminderScheduleAlarms(reminder.reminderType, existingSchedules)
+                collectDirectBootRemovalKeys(reminder.reminderType, existingSchedules, directBootKeysToRemove)
+                existingSchedules.mapTo(scheduleIdsToCancelNotifications) { it.scheduleId.lowercase() }
+            }
+        }
+        if (directBootKeysToRemove.isNotEmpty()) {
+            directBootIndexStore.removeEntries(directBootKeysToRemove, nowEpochMillis)
+        }
+        if (scheduleIdsToCancelNotifications.isNotEmpty()) {
+            notificationHelper.cancelReminderNotifications(scheduleIdsToCancelNotifications)
+        }
+    }
 
     /**
      * Marks a reminder as [ReminderStatus.COMPLETED] on [ioDispatcher] (or advances a recurring
@@ -1306,13 +1399,19 @@ class DirectBootScheduleCoordinator(
             ) {
                 continue
             }
+            if (isStaleDeliveryUpdateForExisting(existing, request)) {
+                continue
+            }
             val previousInBatch = acceptedById[canonicalId]
             if (
                 previousInBatch != null &&
-                shouldSkipExtractedReminder(
-                    existingStatus = previousInBatch.status.name,
-                    existingUserModifiedAtEpochMillis = null,
-                    incomingStatus = request.status,
+                (
+                    shouldSkipExtractedReminder(
+                        existingStatus = previousInBatch.status.name,
+                        existingUserModifiedAtEpochMillis = null,
+                        incomingStatus = request.status,
+                    ) ||
+                        isOlderIntraBatchDeliveryUpdate(previousInBatch, request)
                 )
             ) {
                 continue
@@ -1320,6 +1419,37 @@ class DirectBootScheduleCoordinator(
             acceptedById[canonicalId] = request
         }
         return acceptedById
+    }
+
+    private fun isStaleDeliveryUpdateForExisting(
+        existing: ReminderEntity?,
+        incoming: ExtractedReminderRequest,
+    ): Boolean {
+        if (existing == null || incoming.reminderType != ReminderType.DELIVERY) return false
+        if (existing.reminderType != ReminderType.DELIVERY.name) return false
+        val existingSourceId = existing.sourceMessageId ?: return false
+        val incomingSourceId = incoming.sourceMessageId ?: return false
+        return incomingSourceId < existingSourceId
+    }
+
+    private fun isOlderIntraBatchDeliveryUpdate(
+        previousInBatch: ExtractedReminderRequest,
+        incoming: ExtractedReminderRequest,
+    ): Boolean {
+        if (incoming.reminderType != ReminderType.DELIVERY || previousInBatch.reminderType != ReminderType.DELIVERY) {
+            return false
+        }
+        val prevTs = previousInBatch.sourceMessageTimestampEpochMillis
+        val incomingTs = incoming.sourceMessageTimestampEpochMillis
+        if (prevTs != null && incomingTs != null && incomingTs != prevTs) {
+            return incomingTs < prevTs
+        }
+        val prevSourceId = previousInBatch.sourceMessageId
+        val incomingSourceId = incoming.sourceMessageId
+        if (prevSourceId != null && incomingSourceId != null && incomingSourceId != prevSourceId) {
+            return incomingSourceId < prevSourceId
+        }
+        return false
     }
 
     private fun shouldSkipExtractedReminder(

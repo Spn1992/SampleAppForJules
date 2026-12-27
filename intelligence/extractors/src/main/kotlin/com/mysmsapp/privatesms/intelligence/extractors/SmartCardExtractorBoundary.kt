@@ -57,6 +57,7 @@ data class ExtractedSmartCard(
     val sourceSmsId: String,
     val sourceMessageNumericId: Long? = null,
     val alertTriggerEpochMillis: List<Long> = listOf(eventEpochMillis),
+    val shipmentGroupingKey: String? = null,
 )
 
 interface SmartCardExtractorBoundary {
