@@ -171,6 +171,14 @@ interface AppMetadataDao {
     @Query("DELETE FROM app_metadata WHERE metadata_key = :key")
     suspend fun deleteByKey(key: String)
 
+    suspend fun deleteByKeys(keys: List<String>) {
+        val distinctKeys = keys.distinct()
+        if (distinctKeys.isEmpty()) return
+        for (key in distinctKeys) {
+            deleteByKey(key)
+        }
+    }
+
     fun observeByKeyPrefix(prefixPattern: String): Flow<List<AppMetadataEntity>> = flowOf(emptyList())
 }
 
@@ -182,6 +190,22 @@ internal interface RoomAppMetadataDao : AppMetadataDao {
 
     @Query("SELECT * FROM app_metadata WHERE metadata_key IN (:keys) ORDER BY metadata_key ASC")
     suspend fun getByKeysChunk(keys: List<String>): List<AppMetadataEntity>
+
+    @Query("DELETE FROM app_metadata WHERE metadata_key IN (:keys)")
+    suspend fun deleteByKeysChunk(keys: List<String>)
+
+    @Transaction
+    override suspend fun deleteByKeys(keys: List<String>) {
+        val distinctKeys = keys.distinct()
+        if (distinctKeys.isEmpty()) return
+        if (distinctKeys.size <= APP_METADATA_BATCH_CHUNK_SIZE) {
+            deleteByKeysChunk(distinctKeys)
+        } else {
+            for (chunk in distinctKeys.chunked(APP_METADATA_BATCH_CHUNK_SIZE)) {
+                deleteByKeysChunk(chunk)
+            }
+        }
+    }
 
     @Query(
         """
@@ -264,6 +288,11 @@ private class DeduplicatingAppMetadataDao(
 
     override suspend fun deleteByKey(key: String) = delegate.deleteByKey(key)
 
+    override suspend fun deleteByKeys(keys: List<String>) {
+        if (keys.isEmpty()) return
+        delegate.deleteByKeys(keys)
+    }
+
     override fun observeByKeyPrefix(prefixPattern: String): Flow<List<AppMetadataEntity>> {
         val literalPrefix = extractLiteralPrefixFromLikePattern(prefixPattern)
         return if (literalPrefix != null) {
@@ -274,9 +303,11 @@ private class DeduplicatingAppMetadataDao(
     }
 
     private companion object {
-        const val BATCH_CHUNK_SIZE: Int = 500
+        const val BATCH_CHUNK_SIZE: Int = APP_METADATA_BATCH_CHUNK_SIZE
     }
 }
+
+private const val APP_METADATA_BATCH_CHUNK_SIZE: Int = 500
 
 /**
  * Explicit Room migration registry.

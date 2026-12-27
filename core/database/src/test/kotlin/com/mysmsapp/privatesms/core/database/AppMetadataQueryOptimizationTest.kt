@@ -155,6 +155,29 @@ class AppMetadataQueryOptimizationTest {
         }
 
     @Test
+    fun `deleteByKeys handles empty lists, duplicates, and multi-chunk batches larger than 500 keys`() =
+        runTest {
+            val dao = db.appMetadataDao()
+            val totalRows = 525
+            val entities =
+                (1..totalRows).map { index ->
+                    val key = "delete_batch_key_${index.toString().padStart(4, '0')}"
+                    AppMetadataEntity(key, "val_$index", 100L, 100L)
+                }
+            val keepEntity = AppMetadataEntity("delete_batch_keep", "keep_val", 100L, 100L)
+            dao.upsertAll(entities + keepEntity)
+
+            dao.deleteByKeys(emptyList())
+            assertEquals(totalRows + 1, dao.getByKeys(entities.map { it.metadataKey } + keepEntity.metadataKey).size)
+
+            val keysToDelete = entities.map { it.metadataKey } + listOf("delete_batch_key_0001", "delete_batch_missing")
+            dao.deleteByKeys(keysToDelete)
+
+            assertTrue(dao.getByKeys(entities.map { it.metadataKey }).isEmpty())
+            assertEquals("keep_val", dao.getByKey(keepEntity.metadataKey)?.metadataValue)
+        }
+
+    @Test
     fun `observeByKey and observeByKeys suppress duplicate emissions on unrelated writes`() =
         runTest {
             val dao = db.appMetadataDao()
