@@ -496,41 +496,40 @@ class PerThreadNotificationChannelManager
                 sender: String?,
                 nowMillis: Long,
             ) {
-                val clearedKeys = HashSet<String>()
-                for (key in candidateKeys) {
-                    val existing =
-                        runCatching { threadTriageStateDao.getByThreadKey(key) }
+                if (candidateKeys.isEmpty()) return
+                val trimmedSender = sender.orEmpty().trim()
+                val candidateKeySet = candidateKeys.toSet()
+                val matchedRows =
+                    if (trimmedSender.isEmpty()) {
+                        runCatching { threadTriageStateDao.getByThreadKeys(candidateKeys) }
                             .onFailure { throwable ->
                                 if (throwable is CancellationException) throw throwable
-                            }.getOrNull()
-                    if (existing != null && existing.isMuted) {
-                        runCatching {
-                            threadTriageStateDao.upsert(existing.copy(isMuted = false, updatedAtMillis = nowMillis))
-                        }.onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }
-                        clearedKeys.add(existing.threadKey)
+                            }.getOrDefault(emptyList())
+                            .filter { row -> row.isMuted && row.threadKey in candidateKeySet }
+                    } else {
+                        val lowerSender = trimmedSender.lowercase(Locale.ROOT)
+                        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+                        runCatching { threadTriageStateDao.getMutedByThreadKeysOrNonThreadRows(candidateKeys) }
+                            .onFailure { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                            }.getOrDefault(emptyList())
+                            .filter { row ->
+                                row.isMuted &&
+                                    (
+                                        row.threadKey in candidateKeySet ||
+                                            matchesMutedSenderKey(row.threadKey, lowerSender, normalizedSender)
+                                    )
+                            }
                     }
-                }
-                val trimmedSender = sender.orEmpty().trim()
-                if (trimmedSender.isEmpty()) return
-                val lowerSender = trimmedSender.lowercase(Locale.ROOT)
-                val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-                val mutedRows =
-                    runCatching { threadTriageStateDao.getMutedStates() }
-                        .onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.getOrDefault(emptyList())
-                for (row in mutedRows) {
-                    if (row.threadKey in clearedKeys) continue
-                    if (matchesMutedSenderKey(row.threadKey, lowerSender, normalizedSender)) {
-                        runCatching {
-                            threadTriageStateDao.upsert(row.copy(isMuted = false, updatedAtMillis = nowMillis))
-                        }.onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }
+                val updates =
+                    matchedRows
+                        .distinctBy { it.threadKey }
+                        .map { row -> row.copy(isMuted = false, updatedAtMillis = nowMillis) }
+                if (updates.isEmpty()) return
+                runCatching { threadTriageStateDao.upsertAll(updates) }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
                     }
-                }
             }
 
             private suspend fun clearLeakedPreferenceMuteState(
@@ -539,6 +538,7 @@ class PerThreadNotificationChannelManager
                 nowMillis: Long,
             ): List<ConversationNotificationPreferenceEntity> {
                 val updatedPrefs = ArrayList<ConversationNotificationPreferenceEntity>(prefs.size)
+                val rowsToPersist = ArrayList<ConversationNotificationPreferenceEntity>()
                 for (pref in prefs) {
                     val hasExpiredTimedMute = pref.isTimedMuteExpired(nowMillis)
                     if (!hasExpiredTimedMute && resolveEffectiveAlertLevel(pref) != ConversationAlertLevel.MUTED && !pref.isMuted) {
@@ -558,15 +558,17 @@ class PerThreadNotificationChannelManager
                             mutedUntilEpochMillis = null,
                             updatedAtEpochMillis = nowMillis,
                         )
-                    val succeeded =
-                        runCatching {
-                            conversationNotificationPreferenceDao.upsert(clearedPref)
-                        }.onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.isSuccess
-                    updatedPrefs += if (succeeded) clearedPref else pref
+                    rowsToPersist += clearedPref
+                    updatedPrefs += clearedPref
                 }
-                return updatedPrefs
+                if (rowsToPersist.isEmpty()) return prefs
+                val succeeded =
+                    runCatching {
+                        conversationNotificationPreferenceDao.upsertAll(rowsToPersist)
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.isSuccess
+                return if (succeeded) updatedPrefs else prefs
             }
 
             /**
@@ -889,12 +891,11 @@ private suspend fun deleteExpiredSnoozeKeys(
     appMetadataDao: AppMetadataDao?,
     expiredKeys: List<String>,
 ) {
-    for (expiredKey in expiredKeys) {
-        runCatching { appMetadataDao?.deleteByKey(expiredKey) }
-            .onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-            }
-    }
+    if (appMetadataDao == null || expiredKeys.isEmpty()) return
+    runCatching { appMetadataDao.deleteByKeys(expiredKeys) }
+        .onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }
 }
 
 private const val CHANNEL_HASH_HEX_LENGTH: Int = 16

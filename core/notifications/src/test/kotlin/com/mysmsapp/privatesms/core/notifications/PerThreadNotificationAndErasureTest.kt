@@ -11,10 +11,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -344,9 +346,11 @@ class PerThreadNotificationAndErasureTest {
             assertNotNull(realMetadataDao.getByKey(snoozeKeys[0]))
             assertNotNull(realMetadataDao.getByKey(snoozeKeys[1]))
 
-            // Case 2: All snooze keys expired -> single getByKeys, deletes expired keys and clears leaked mute state
+            // Case 2: All snooze keys expired -> batched deleteByKeys, triage query/upsertAll, and pref upsertAll
             realMetadataDao.upsertValue(snoozeKeys[1], (now - 1_000L).toString(), now)
             triageDao.upsert(ThreadTriageStateEntity(threadKey = "thread:$threadId", isMuted = true, updatedAtMillis = now - 5_000L))
+            triageDao.upsert(ThreadTriageStateEntity(threadKey = "sender:$sender", isMuted = true, updatedAtMillis = now - 5_000L))
+            triageDao.upsert(ThreadTriageStateEntity(threadKey = "thread:999", isMuted = true, updatedAtMillis = now - 5_000L))
             prefDao.upsert(
                 ConversationNotificationPreferenceEntity(
                     threadKey = "thread:$threadId",
@@ -355,9 +359,19 @@ class PerThreadNotificationAndErasureTest {
                     updatedAtEpochMillis = now - 5_000L,
                 ),
             )
+            prefDao.upsert(
+                ConversationNotificationPreferenceEntity(
+                    threadKey = "sender:$sender",
+                    alertLevel = ConversationAlertLevel.MUTED.name,
+                    isMuted = true,
+                    updatedAtEpochMillis = now - 5_000L,
+                ),
+            )
 
             val expiredGetByKeyCount = AtomicInteger(0)
             val expiredGetByKeysCount = AtomicInteger(0)
+            val expiredDeleteByKeyCount = AtomicInteger(0)
+            val expiredDeleteByKeysCount = AtomicInteger(0)
             val expiredCountingDao =
                 object : AppMetadataDao by realMetadataDao {
                     override suspend fun getByKey(key: String): AppMetadataEntity? {
@@ -369,13 +383,71 @@ class PerThreadNotificationAndErasureTest {
                         expiredGetByKeysCount.incrementAndGet()
                         return realMetadataDao.getByKeys(keys)
                     }
+
+                    override suspend fun deleteByKey(key: String) {
+                        expiredDeleteByKeyCount.incrementAndGet()
+                        realMetadataDao.deleteByKey(key)
+                    }
+
+                    override suspend fun deleteByKeys(keys: List<String>) {
+                        expiredDeleteByKeysCount.incrementAndGet()
+                        realMetadataDao.deleteByKeys(keys)
+                    }
+                }
+
+            val triageGetByKeyCount = AtomicInteger(0)
+            val triageGetMutedStatesCount = AtomicInteger(0)
+            val triageGetMutedOrNonThreadCount = AtomicInteger(0)
+            val triageUpsertCount = AtomicInteger(0)
+            val triageUpsertAllCount = AtomicInteger(0)
+            val countingTriageDao =
+                object : ThreadTriageStateDao by triageDao {
+                    override suspend fun getByThreadKey(threadKey: String): ThreadTriageStateEntity? {
+                        triageGetByKeyCount.incrementAndGet()
+                        return triageDao.getByThreadKey(threadKey)
+                    }
+
+                    override suspend fun getMutedStates(): List<ThreadTriageStateEntity> {
+                        triageGetMutedStatesCount.incrementAndGet()
+                        return triageDao.getMutedStates()
+                    }
+
+                    override suspend fun getMutedByThreadKeysOrNonThreadRows(threadKeys: List<String>): List<ThreadTriageStateEntity> {
+                        triageGetMutedOrNonThreadCount.incrementAndGet()
+                        return triageDao.getMutedByThreadKeysOrNonThreadRows(threadKeys)
+                    }
+
+                    override suspend fun upsert(entity: ThreadTriageStateEntity) {
+                        triageUpsertCount.incrementAndGet()
+                        triageDao.upsert(entity)
+                    }
+
+                    override suspend fun upsertAll(entities: List<ThreadTriageStateEntity>) {
+                        triageUpsertAllCount.incrementAndGet()
+                        triageDao.upsertAll(entities)
+                    }
+                }
+
+            val prefUpsertCount = AtomicInteger(0)
+            val prefUpsertAllCount = AtomicInteger(0)
+            val countingPrefDao =
+                object : ConversationNotificationPreferenceDao by prefDao {
+                    override suspend fun upsert(entity: ConversationNotificationPreferenceEntity) {
+                        prefUpsertCount.incrementAndGet()
+                        prefDao.upsert(entity)
+                    }
+
+                    override suspend fun upsertAll(entities: List<ConversationNotificationPreferenceEntity>) {
+                        prefUpsertAllCount.incrementAndGet()
+                        prefDao.upsertAll(entities)
+                    }
                 }
 
             val expiredStatus =
                 PerThreadNotificationChannelManager.reconcileChatSnoozeState(
                     appMetadataDao = expiredCountingDao,
-                    threadTriageStateDao = triageDao,
-                    conversationNotificationPreferenceDao = prefDao,
+                    threadTriageStateDao = countingTriageDao,
+                    conversationNotificationPreferenceDao = countingPrefDao,
                     threadId = threadId,
                     sender = sender,
                     nowMillis = now,
@@ -383,10 +455,22 @@ class PerThreadNotificationAndErasureTest {
             assertEquals(ChatSnoozeStatus.EXPIRED_AND_CLEARED, expiredStatus)
             assertEquals(0, expiredGetByKeyCount.get())
             assertEquals(1, expiredGetByKeysCount.get())
+            assertEquals(0, expiredDeleteByKeyCount.get())
+            assertEquals(1, expiredDeleteByKeysCount.get())
+            assertEquals(0, triageGetByKeyCount.get())
+            assertEquals(0, triageGetMutedStatesCount.get())
+            assertEquals(1, triageGetMutedOrNonThreadCount.get())
+            assertEquals(0, triageUpsertCount.get())
+            assertEquals(1, triageUpsertAllCount.get())
+            assertEquals(0, prefUpsertCount.get())
+            assertEquals(1, prefUpsertAllCount.get())
             assertNull(realMetadataDao.getByKey(snoozeKeys[0]))
             assertNull(realMetadataDao.getByKey(snoozeKeys[1]))
             assertFalse(triageDao.getByThreadKey("thread:$threadId")?.isMuted ?: false)
+            assertFalse(triageDao.getByThreadKey("sender:$sender")?.isMuted ?: false)
+            assertTrue(triageDao.getByThreadKey("thread:999")?.isMuted ?: false)
             assertFalse(prefDao.getByThreadKey("thread:$threadId")?.isMuted ?: false)
+            assertFalse(prefDao.getByThreadKey("sender:$sender")?.isMuted ?: false)
         }
 
     @Test
