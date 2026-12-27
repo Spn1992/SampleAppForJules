@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
@@ -555,6 +556,8 @@ internal fun PassbookSavingsGoalEditorDialog(
     onDelete: ((String) -> Unit)? = null,
 ) {
     val systemZone = ZoneId.systemDefault()
+    val effectiveCurrencyCode = PassbookSavingsGoalCalculator.normalizeCurrencyCode(existingGoal?.currencyCode)
+    val targetCurrencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(effectiveCurrencyCode).trim()
     val initialName = existingGoal?.name.orEmpty()
     var name by remember(existingGoal?.goalId) { mutableStateOf(initialName) }
     val targetAmountState =
@@ -641,7 +644,7 @@ internal fun PassbookSavingsGoalEditorDialog(
 
             PassbookPrivacyAmountField(
                 state = targetAmountState,
-                label = stringResource(R.string.passbook_savings_goal_target_label),
+                label = stringResource(R.string.passbook_savings_goal_target_label, targetCurrencyLabel),
                 placeholder = stringResource(R.string.passbook_savings_goal_target_placeholder),
                 privacyHint = stringResource(R.string.passbook_savings_goal_target_privacy_hint),
                 revealContentDescription = stringResource(R.string.passbook_savings_goal_target_reveal_cd),
@@ -830,6 +833,7 @@ internal fun PassbookSavingsGoalContributionSheet(
     }
 
     val invalidAmountError = stringResource(R.string.passbook_savings_goal_contribution_amount_invalid)
+    val contributionCurrencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(progress.goal.currencyCode).trim()
     val availableSavedPaise = progress.savedPaise.coerceAtLeast(0L)
     val availableSavedDisplay =
         passbookMaskedAmountDisplay(
@@ -897,7 +901,7 @@ internal fun PassbookSavingsGoalContributionSheet(
 
             PassbookPrivacyAmountField(
                 state = amountState,
-                label = stringResource(R.string.passbook_savings_goal_contribution_amount_label),
+                label = stringResource(R.string.passbook_savings_goal_contribution_amount_label, contributionCurrencyLabel),
                 placeholder = stringResource(R.string.passbook_savings_goal_contribution_amount_placeholder),
                 privacyHint = stringResource(R.string.passbook_savings_goal_contribution_privacy_hint),
                 revealContentDescription = stringResource(R.string.passbook_savings_goal_target_reveal_cd),

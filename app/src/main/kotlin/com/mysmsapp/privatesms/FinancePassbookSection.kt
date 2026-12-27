@@ -437,21 +437,23 @@ internal fun FinancePassbookSection(
             onToggleCalendarDate = passbookViewModel::toggleCalendarDateSelection,
             onClearCalendarDate = passbookViewModel::clearCalendarDateSelection,
             onNavigateCalendarMonth = passbookViewModel::navigateCalendarMonth,
-            onCreateSavingsGoal = { name, targetPaise, targetDateMillis, note ->
+            onCreateSavingsGoal = { name, targetPaise, targetDateMillis, note, currencyCode ->
                 passbookViewModel.createSavingsGoal(
                     name = name,
                     targetAmountPaise = targetPaise,
                     targetDateEpochMillis = targetDateMillis,
                     note = note,
+                    currencyCode = currencyCode,
                 )
             },
-            onUpdateSavingsGoal = { goalId, name, targetPaise, targetDateMillis, note ->
+            onUpdateSavingsGoal = { goalId, name, targetPaise, targetDateMillis, note, currencyCode ->
                 passbookViewModel.updateSavingsGoal(
                     goalId = goalId,
                     name = name,
                     targetAmountPaise = targetPaise,
                     targetDateEpochMillis = targetDateMillis,
                     note = note,
+                    currencyCode = currencyCode,
                 )
             },
             onSetSavingsGoalArchived = { goalId, archived ->
@@ -470,7 +472,7 @@ internal fun FinancePassbookSection(
             onDeleteSavingsGoalContribution = { contributionId ->
                 passbookViewModel.deleteSavingsGoalContribution(contributionId = contributionId)
             },
-            onCreateIouEntry = { counterpartyName, direction, principalPaise, sourceTxId, dueDateMillis, note ->
+            onCreateIouEntry = { counterpartyName, direction, principalPaise, sourceTxId, dueDateMillis, note, currencyCode ->
                 passbookViewModel.createIouEntry(
                     counterpartyName = counterpartyName,
                     direction = direction,
@@ -478,9 +480,10 @@ internal fun FinancePassbookSection(
                     sourceTransactionId = sourceTxId,
                     dueDateEpochMillis = dueDateMillis,
                     note = note,
+                    currencyCode = currencyCode,
                 )
             },
-            onUpdateIouEntry = { iouId, counterpartyName, direction, principalPaise, dueDateMillis, note ->
+            onUpdateIouEntry = { iouId, counterpartyName, direction, principalPaise, dueDateMillis, note, currencyCode ->
                 passbookViewModel.updateIouEntry(
                     iouId = iouId,
                     counterpartyName = counterpartyName,
@@ -488,6 +491,7 @@ internal fun FinancePassbookSection(
                     principalAmountPaise = principalPaise,
                     dueDateEpochMillis = dueDateMillis,
                     note = note,
+                    currencyCode = currencyCode,
                 )
             },
             onDeleteIouEntry = { iouId ->

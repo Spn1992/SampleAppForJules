@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
@@ -57,7 +58,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
-import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -102,7 +102,16 @@ object PassbookIouTestTags {
     const val DETAIL_MARK_IOU_BUTTON = "passbook_detail_mark_iou_button"
     const val DETAIL_IOU_SUMMARY = "passbook_detail_iou_summary"
 
+    fun owedToYouValue(currencyCode: String): String = "${OWED_TO_YOU_VALUE}_${PassbookIouCalculator.normalizeCurrencyCode(currencyCode)}"
+
+    fun youOweValue(currencyCode: String): String = "${YOU_OWE_VALUE}_${PassbookIouCalculator.normalizeCurrencyCode(currencyCode)}"
+
     fun counterpartyRow(normalizedKey: String): String = "passbook_iou_counterparty_$normalizedKey"
+
+    fun counterpartyRow(
+        normalizedKey: String,
+        currencyCode: String,
+    ): String = "passbook_iou_counterparty_${normalizedKey}_${PassbookIouCalculator.normalizeCurrencyCode(currencyCode)}"
 
     fun entryCard(iouId: String): String = "passbook_iou_entry_$iouId"
 
@@ -133,6 +142,13 @@ internal fun PassbookIouLedgerCard(
     val filteredCounterparties =
         remember(summary, selectedFilter) {
             summary.filterCounterparties(selectedFilter)
+        }
+    val multiCurrencyCounterpartyKeys =
+        remember(summary.counterparties) {
+            summary.counterparties
+                .groupBy { it.normalizedCounterpartyKey }
+                .filterValues { it.size > 1 }
+                .keys
         }
 
     Surface(
@@ -203,10 +219,19 @@ internal fun PassbookIouLedgerCard(
                     )
                 }
             } else {
+                val effectiveCurrencyTotals =
+                    summary.currencyTotals.ifEmpty {
+                        listOf(
+                            PassbookIouCurrencyTotals(
+                                currencyCode = summary.currencyCode,
+                                totalOwedToUserPaise = summary.totalOwedToUserPaise,
+                                totalUserOwesPaise = summary.totalUserOwesPaise,
+                                netBalancePaise = summary.netBalancePaise,
+                            ),
+                        )
+                    }
                 PassbookIouTotalsRow(
-                    totalOwedToUserPaise = summary.totalOwedToUserPaise,
-                    totalUserOwesPaise = summary.totalUserOwesPaise,
-                    currencyCode = summary.currencyCode,
+                    currencyTotals = effectiveCurrencyTotals,
                     hideBalances = hideBalances,
                 )
 
@@ -255,8 +280,10 @@ internal fun PassbookIouLedgerCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         filteredCounterparties.forEach { counterparty ->
+                            val hasMultipleCurrencies = counterparty.normalizedCounterpartyKey in multiCurrencyCounterpartyKeys
                             PassbookIouCounterpartyRow(
                                 counterparty = counterparty,
+                                showCurrencyBadge = hasMultipleCurrencies,
                                 hideBalances = hideBalances,
                                 onClick = { onOpenCounterparty(counterparty) },
                             )
@@ -270,23 +297,9 @@ internal fun PassbookIouLedgerCard(
 
 @Composable
 private fun PassbookIouTotalsRow(
-    totalOwedToUserPaise: Long,
-    totalUserOwesPaise: Long,
-    currencyCode: String,
+    currencyTotals: List<PassbookIouCurrencyTotals>,
     hideBalances: Boolean,
 ) {
-    val owedDisplay =
-        passbookMaskedAmountDisplay(
-            paise = totalOwedToUserPaise,
-            hideBalances = hideBalances,
-            currencyCode = currencyCode,
-        )
-    val owesDisplay =
-        passbookMaskedAmountDisplay(
-            paise = totalUserOwesPaise,
-            hideBalances = hideBalances,
-            currencyCode = currencyCode,
-        )
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -306,14 +319,45 @@ private fun PassbookIouTotalsRow(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                PassbookMaskedText(
-                    visualText = owedDisplay.visualText,
-                    spokenText = owedDisplay.spokenText,
-                    isMasked = hideBalances,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag(PassbookIouTestTags.OWED_TO_YOU_VALUE),
-                )
+                if (currencyTotals.size <= 1) {
+                    val single = currencyTotals.firstOrNull() ?: PassbookIouCurrencyTotals(currencyCode = "INR")
+                    val owedDisplay =
+                        passbookMaskedAmountDisplay(
+                            paise = single.totalOwedToUserPaise,
+                            hideBalances = hideBalances,
+                            currencyCode = single.currencyCode,
+                        )
+                    PassbookMaskedText(
+                        visualText = owedDisplay.visualText,
+                        spokenText = owedDisplay.spokenText,
+                        isMasked = hideBalances,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag(PassbookIouTestTags.OWED_TO_YOU_VALUE),
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.testTag(PassbookIouTestTags.OWED_TO_YOU_VALUE),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        currencyTotals.forEach { totals ->
+                            val owedDisplay =
+                                passbookMaskedAmountDisplay(
+                                    paise = totals.totalOwedToUserPaise,
+                                    hideBalances = hideBalances,
+                                    currencyCode = totals.currencyCode,
+                                )
+                            PassbookMaskedText(
+                                visualText = owedDisplay.visualText,
+                                spokenText = owedDisplay.spokenText,
+                                isMasked = hideBalances,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag(PassbookIouTestTags.owedToYouValue(totals.currencyCode)),
+                            )
+                        }
+                    }
+                }
             }
         }
         Surface(
@@ -331,14 +375,45 @@ private fun PassbookIouTotalsRow(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                PassbookMaskedText(
-                    visualText = owesDisplay.visualText,
-                    spokenText = owesDisplay.spokenText,
-                    isMasked = hideBalances,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag(PassbookIouTestTags.YOU_OWE_VALUE),
-                )
+                if (currencyTotals.size <= 1) {
+                    val single = currencyTotals.firstOrNull() ?: PassbookIouCurrencyTotals(currencyCode = "INR")
+                    val owesDisplay =
+                        passbookMaskedAmountDisplay(
+                            paise = single.totalUserOwesPaise,
+                            hideBalances = hideBalances,
+                            currencyCode = single.currencyCode,
+                        )
+                    PassbookMaskedText(
+                        visualText = owesDisplay.visualText,
+                        spokenText = owesDisplay.spokenText,
+                        isMasked = hideBalances,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag(PassbookIouTestTags.YOU_OWE_VALUE),
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.testTag(PassbookIouTestTags.YOU_OWE_VALUE),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        currencyTotals.forEach { totals ->
+                            val owesDisplay =
+                                passbookMaskedAmountDisplay(
+                                    paise = totals.totalUserOwesPaise,
+                                    hideBalances = hideBalances,
+                                    currencyCode = totals.currencyCode,
+                                )
+                            PassbookMaskedText(
+                                visualText = owesDisplay.visualText,
+                                spokenText = owesDisplay.spokenText,
+                                isMasked = hideBalances,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag(PassbookIouTestTags.youOweValue(totals.currencyCode)),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -347,6 +422,7 @@ private fun PassbookIouTotalsRow(
 @Composable
 private fun PassbookIouCounterpartyRow(
     counterparty: PassbookIouCounterpartyBalance,
+    showCurrencyBadge: Boolean,
     hideBalances: Boolean,
     onClick: () -> Unit,
 ) {
@@ -357,38 +433,41 @@ private fun PassbookIouCounterpartyRow(
             hideBalances = hideBalances,
             currencyCode = counterparty.currencyCode,
         )
-    val balanceLabel =
+    val (balanceLabel, talkBackDescription, balanceColor) =
         when {
             counterparty.isSettled || counterparty.netBalancePaise == 0L ->
-                stringResource(R.string.passbook_iou_counterparty_even)
+                Triple(
+                    stringResource(R.string.passbook_iou_counterparty_even),
+                    stringResource(R.string.passbook_iou_counterparty_cd_settled, counterparty.displayName),
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             counterparty.netBalancePaise > 0L ->
-                stringResource(R.string.passbook_iou_counterparty_owes_you, amountDisplay.visualText)
-            else ->
-                stringResource(R.string.passbook_iou_counterparty_you_owe, amountDisplay.visualText)
-        }
-    val talkBackDescription =
-        when {
-            counterparty.isSettled || counterparty.netBalancePaise == 0L ->
-                stringResource(R.string.passbook_iou_counterparty_cd_settled, counterparty.displayName)
-            counterparty.netBalancePaise > 0L ->
-                stringResource(
-                    R.string.passbook_iou_counterparty_cd_owes_you,
-                    counterparty.displayName,
-                    amountDisplay.spokenText,
+                Triple(
+                    stringResource(R.string.passbook_iou_counterparty_owes_you, amountDisplay.visualText),
+                    stringResource(
+                        R.string.passbook_iou_counterparty_cd_owes_you,
+                        counterparty.displayName,
+                        amountDisplay.spokenText,
+                    ),
+                    MaterialTheme.colorScheme.primary,
                 )
             else ->
-                stringResource(
-                    R.string.passbook_iou_counterparty_cd_you_owe,
-                    counterparty.displayName,
-                    amountDisplay.spokenText,
+                Triple(
+                    stringResource(R.string.passbook_iou_counterparty_you_owe, amountDisplay.visualText),
+                    stringResource(
+                        R.string.passbook_iou_counterparty_cd_you_owe,
+                        counterparty.displayName,
+                        amountDisplay.spokenText,
+                    ),
+                    MaterialTheme.colorScheme.error,
                 )
         }
-    val balanceColor =
-        when {
-            counterparty.isSettled || counterparty.netBalancePaise == 0L ->
-                MaterialTheme.colorScheme.onSurfaceVariant
-            counterparty.netBalancePaise > 0L -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.error
+
+    val rowTestTag =
+        if (showCurrencyBadge) {
+            PassbookIouTestTags.counterpartyRow(counterparty.normalizedCounterpartyKey, counterparty.currencyCode)
+        } else {
+            PassbookIouTestTags.counterpartyRow(counterparty.normalizedCounterpartyKey)
         }
 
     PrivateSmsInteractiveRowSurface(
@@ -401,7 +480,7 @@ private fun PassbookIouCounterpartyRow(
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
                     contentDescription = talkBackDescription
-                }.testTag(PassbookIouTestTags.counterpartyRow(counterparty.normalizedCounterpartyKey)),
+                }.testTag(rowTestTag),
     ) {
         AdaptiveKeyValueRow(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -418,11 +497,20 @@ private fun PassbookIouCounterpartyRow(
                     )
                     Text(
                         text =
-                            stringResource(
-                                R.string.passbook_iou_counterparty_entries_meta,
-                                counterparty.openEntryCount,
-                                counterparty.settledEntryCount,
-                            ),
+                            if (showCurrencyBadge) {
+                                stringResource(
+                                    R.string.passbook_iou_counterparty_entries_meta_with_currency,
+                                    counterparty.currencyCode,
+                                    counterparty.openEntryCount,
+                                    counterparty.settledEntryCount,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.passbook_iou_counterparty_entries_meta,
+                                    counterparty.openEntryCount,
+                                    counterparty.settledEntryCount,
+                                )
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -623,6 +711,7 @@ internal fun PassbookIouEditorDialog(
     prefillCounterpartyName: String = "",
     prefillDirection: PassbookIouDirection = PassbookIouDirection.LENT,
     prefillAmountPaise: Long? = null,
+    prefillCurrencyCode: String = "INR",
     hideBalances: Boolean,
     onDismiss: () -> Unit,
     onSave: (String, PassbookIouDirection, Long, Long?, String?) -> Unit,
@@ -630,6 +719,9 @@ internal fun PassbookIouEditorDialog(
     referenceTimeMillis: Long = System.currentTimeMillis(),
 ) {
     val systemZone = ZoneId.systemDefault()
+    val effectiveCurrencyCode =
+        PassbookIouCalculator.normalizeCurrencyCode(existingEntry?.currencyCode ?: prefillCurrencyCode)
+    val amountCurrencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(effectiveCurrencyCode).trim()
     val initialCounterparty = existingEntry?.counterpartyName ?: prefillCounterpartyName
     var counterpartyInput by remember(existingEntry?.iouId, prefillCounterpartyName) {
         mutableStateOf(initialCounterparty)
@@ -740,7 +832,7 @@ internal fun PassbookIouEditorDialog(
 
             PassbookPrivacyAmountField(
                 state = amountState,
-                label = stringResource(R.string.passbook_iou_editor_amount_label),
+                label = stringResource(R.string.passbook_iou_editor_amount_label, amountCurrencyLabel),
                 placeholder = stringResource(R.string.passbook_iou_editor_amount_placeholder),
                 privacyHint = stringResource(R.string.passbook_iou_editor_amount_privacy_hint),
                 revealContentDescription = stringResource(R.string.passbook_iou_editor_amount_reveal_cd),
@@ -922,22 +1014,20 @@ internal fun PassbookIouSettlementSheet(
     }
 
     val repaymentCandidates =
-        remember(candidateTransactions, entry.iouId, entry.sourceTransactionId, entry.direction) {
-            val preferredDirection =
-                if (entry.direction == PassbookIouDirection.LENT) {
-                    TransactionDirection.CREDIT
-                } else {
-                    TransactionDirection.DEBIT
-                }
-            candidateTransactions
-                .asSequence()
-                .filter { it.id != entry.sourceTransactionId }
-                .sortedWith(
-                    compareByDescending<FinancialTransaction> { it.direction == preferredDirection }
-                        .thenByDescending { it.occurredAtEpochMillis },
-                ).take(MAX_REPAYMENT_CANDIDATES)
-                .toList()
+        remember(
+            candidateTransactions,
+            entry.iouId,
+            entry.sourceTransactionId,
+            entry.direction,
+            entry.currencyCode,
+        ) {
+            PassbookIouCalculator.filterRepaymentCandidates(
+                entry = entry,
+                candidateTransactions = candidateTransactions,
+                limit = MAX_REPAYMENT_CANDIDATES,
+            )
         }
+    val settlementCurrencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(entry.currencyCode).trim()
 
     val errorInvalidAmount = stringResource(R.string.passbook_iou_settlement_error_amount)
     val errorTxRequired = stringResource(R.string.passbook_iou_settlement_error_tx_required)
@@ -1145,7 +1235,7 @@ internal fun PassbookIouSettlementSheet(
                         amountInput = it
                         amountError = null
                     },
-                    label = stringResource(R.string.passbook_iou_settlement_amount_label),
+                    label = stringResource(R.string.passbook_iou_settlement_amount_label, settlementCurrencyLabel),
                     placeholder = stringResource(R.string.passbook_iou_settlement_amount_placeholder),
                     errorMessage = amountError,
                     errorTestTag = PassbookIouTestTags.SETTLEMENT_ERROR,
@@ -1192,7 +1282,9 @@ internal fun PassbookIouSettlementSheet(
                             transactionError = null
                             return@PassbookSheetActionFooter
                         }
-                        if (linkTransactionMode && selectedTxId.isNullOrBlank()) {
+                        if (linkTransactionMode &&
+                            (selectedTxId.isNullOrBlank() || repaymentCandidates.none { it.id == selectedTxId })
+                        ) {
                             amountError = null
                             transactionError = errorTxRequired
                             return@PassbookSheetActionFooter

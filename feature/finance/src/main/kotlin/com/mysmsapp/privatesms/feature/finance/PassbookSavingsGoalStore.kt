@@ -38,7 +38,7 @@ interface PassbookSavingsGoalStore {
         goalId: String,
         name: String,
         targetAmountPaise: Long,
-        currencyCode: String = "INR",
+        currencyCode: String? = null,
         targetDateEpochMillis: Long? = null,
         note: String? = null,
     ): Boolean
@@ -101,7 +101,7 @@ class InMemoryPassbookSavingsGoalStore(
         goalId: String,
         name: String,
         targetAmountPaise: Long,
-        currencyCode: String,
+        currencyCode: String?,
         targetDateEpochMillis: Long?,
         note: String?,
     ): Boolean {
@@ -281,7 +281,7 @@ class RoomPassbookSavingsGoalStore(
         goalId: String,
         name: String,
         targetAmountPaise: Long,
-        currencyCode: String,
+        currencyCode: String?,
         targetDateEpochMillis: Long?,
         note: String?,
     ): Boolean {
@@ -488,7 +488,7 @@ private object PassbookSavingsGoalStateTransitions {
         goalId: String,
         name: String,
         targetAmountPaise: Long,
-        currencyCode: String,
+        currencyCode: String?,
         targetDateEpochMillis: Long?,
         note: String?,
     ): SavingsGoalTransitionResult<Boolean> {
@@ -498,11 +498,14 @@ private object PassbookSavingsGoalStateTransitions {
         val existing =
             goals.firstOrNull { it.goalId == normalizedId }
                 ?: return SavingsGoalTransitionResult(goals, contributions, false)
+        val resolvedCurrencyCode =
+            currencyCode?.let(PassbookSavingsGoalCalculator::normalizeCurrencyCode)
+                ?: PassbookSavingsGoalCalculator.normalizeCurrencyCode(existing.currencyCode)
         val updated =
             existing.copy(
                 name = sanitizedName,
                 targetAmountPaise = targetAmountPaise,
-                currencyCode = PassbookSavingsGoalCalculator.normalizeCurrencyCode(currencyCode),
+                currencyCode = resolvedCurrencyCode,
                 targetDateEpochMillis = targetDateEpochMillis,
                 note = PassbookSavingsGoalCalculator.sanitizeNote(note),
                 updatedAtEpochMillis = clockMillis(),

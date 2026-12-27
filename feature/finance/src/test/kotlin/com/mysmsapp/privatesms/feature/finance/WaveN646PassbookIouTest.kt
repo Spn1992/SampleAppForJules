@@ -376,7 +376,7 @@ class WaveN646PassbookIouTest {
                     onSelectTransaction = {},
                     onApplyOverride = { _, _, _ -> },
                     onOpenSourceSms = {},
-                    onCreateIouEntry = { name, direction, amountPaise, sourceTxId, _, _ ->
+                    onCreateIouEntry = { name, direction, amountPaise, sourceTxId, _, _, _ ->
                         createdCounterparty = name
                         createdDirection = direction
                         createdAmountPaise = amountPaise

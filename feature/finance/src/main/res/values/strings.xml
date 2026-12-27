@@ -842,7 +842,7 @@
     <string name="passbook_savings_goal_editor_edit_title">Edit Savings Goal</string>
     <string name="passbook_savings_goal_name_label">Goal name</string>
     <string name="passbook_savings_goal_name_placeholder">Emergency fund, Vacation…</string>
-    <string name="passbook_savings_goal_target_label">Target amount (₹)</string>
+    <string name="passbook_savings_goal_target_label">Target amount (%1$s)</string>
     <string name="passbook_savings_goal_target_placeholder">e.g. 50000</string>
     <string name="passbook_savings_goal_target_privacy_hint">Target amount hidden. Tap eye icon to reveal or type a new target.</string>
     <string name="passbook_savings_goal_target_reveal_cd">Reveal saved target amount</string>
@@ -865,7 +865,7 @@
     <string name="passbook_savings_goal_contribution_sheet_title">Log activity for %1$s</string>
     <string name="passbook_savings_goal_contribution_mode_add">Add</string>
     <string name="passbook_savings_goal_contribution_mode_withdraw">Withdraw</string>
-    <string name="passbook_savings_goal_contribution_amount_label">Amount (₹)</string>
+    <string name="passbook_savings_goal_contribution_amount_label">Amount (%1$s)</string>
     <string name="passbook_savings_goal_contribution_amount_placeholder">e.g. 5000</string>
     <string name="passbook_savings_goal_contribution_privacy_hint">Amounts are masked in Passbook privacy mode.</string>
     <string name="passbook_savings_goal_contribution_amount_invalid">Enter a positive amount.</string>
@@ -905,6 +905,7 @@
     <string name="passbook_iou_counterparty_cd_you_owe">%1$s, you owe %2$s, open balance</string>
     <string name="passbook_iou_counterparty_cd_settled">%1$s, settled, zero balance</string>
     <string name="passbook_iou_counterparty_entries_meta">%1$d open · %2$d settled</string>
+    <string name="passbook_iou_counterparty_entries_meta_with_currency">%1$s · %2$d open · %3$d settled</string>
     <string name="passbook_iou_detail_sheet_title">IOUs with %1$s</string>
     <string name="passbook_iou_entry_remaining">Remaining %1$s of %2$s</string>
     <string name="passbook_iou_entry_due_date">Due %1$s</string>
@@ -916,7 +917,7 @@
     <string name="passbook_iou_editor_edit_title">Edit IOU</string>
     <string name="passbook_iou_editor_counterparty_label">Friend or counterparty</string>
     <string name="passbook_iou_editor_counterparty_placeholder">e.g. Rahul Sharma</string>
-    <string name="passbook_iou_editor_amount_label">Amount (₹)</string>
+    <string name="passbook_iou_editor_amount_label">Amount (%1$s)</string>
     <string name="passbook_iou_editor_amount_placeholder">e.g. 1500</string>
     <string name="passbook_iou_editor_amount_privacy_hint">Amount hidden. Tap eye icon to reveal or enter a new amount.</string>
     <string name="passbook_iou_editor_amount_reveal_cd">Reveal saved IOU amount</string>
@@ -938,7 +939,7 @@
     <string name="passbook_iou_settlement_settled_notice">This IOU is fully settled. You can review or remove recorded settlements below.</string>
     <string name="passbook_iou_settlement_mode_cash">Cash settlement</string>
     <string name="passbook_iou_settlement_mode_tx">Link transaction</string>
-    <string name="passbook_iou_settlement_amount_label">Settlement amount (₹)</string>
+    <string name="passbook_iou_settlement_amount_label">Settlement amount (%1$s)</string>
     <string name="passbook_iou_settlement_amount_placeholder">e.g. 500</string>
     <string name="passbook_iou_settlement_full_cta">Fill remaining</string>
     <string name="passbook_iou_settlement_note_label">Note (optional)</string>

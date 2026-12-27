@@ -42,19 +42,21 @@ interface PassbookIouStore {
         counterpartyName: String,
         direction: PassbookIouDirection,
         principalAmountPaise: Long,
-        currencyCode: String = "INR",
+        currencyCode: String? = null,
         dueDateEpochMillis: Long? = null,
         note: String? = null,
     ): Boolean
 
     fun deleteEntry(iouId: String): Boolean
 
+    @Suppress("LongParameterList")
     fun recordSettlement(
         iouId: String,
         amountPaise: Long,
         repaymentTransactionId: String? = null,
         note: String? = null,
         settledAtEpochMillis: Long? = null,
+        repaymentCurrencyCode: String? = null,
     ): PassbookIouSettlementLink?
 
     fun deleteSettlement(settlementId: String): Boolean
@@ -106,7 +108,7 @@ class InMemoryPassbookIouStore(
         counterpartyName: String,
         direction: PassbookIouDirection,
         principalAmountPaise: Long,
-        currencyCode: String,
+        currencyCode: String?,
         dueDateEpochMillis: Long?,
         note: String?,
     ): Boolean {
@@ -152,6 +154,7 @@ class InMemoryPassbookIouStore(
         repaymentTransactionId: String?,
         note: String?,
         settledAtEpochMillis: Long?,
+        repaymentCurrencyCode: String?,
     ): PassbookIouSettlementLink? {
         val transition =
             PassbookIouStateTransitions.recordSettlement(
@@ -164,6 +167,7 @@ class InMemoryPassbookIouStore(
                 repaymentTransactionId = repaymentTransactionId,
                 note = note,
                 settledAtEpochMillis = settledAtEpochMillis,
+                repaymentCurrencyCode = repaymentCurrencyCode,
             )
         if (transition.value != null) {
             _settlementLinks.value = transition.settlementLinks
@@ -278,7 +282,7 @@ class RoomPassbookIouStore(
         counterpartyName: String,
         direction: PassbookIouDirection,
         principalAmountPaise: Long,
-        currencyCode: String,
+        currencyCode: String?,
         dueDateEpochMillis: Long?,
         note: String?,
     ): Boolean {
@@ -338,6 +342,7 @@ class RoomPassbookIouStore(
         repaymentTransactionId: String?,
         note: String?,
         settledAtEpochMillis: Long?,
+        repaymentCurrencyCode: String?,
     ): PassbookIouSettlementLink? {
         if (iouId.trim().isEmpty() || amountPaise <= 0L) return null
         return coordinator.withLock {
@@ -352,6 +357,7 @@ class RoomPassbookIouStore(
                     repaymentTransactionId = repaymentTransactionId,
                     note = note,
                     settledAtEpochMillis = settledAtEpochMillis,
+                    repaymentCurrencyCode = repaymentCurrencyCode,
                 )
             val updatedEntry = transition.affectedEntry ?: return@withLock null
             val settlement = transition.affectedSettlementLink ?: return@withLock null
@@ -492,7 +498,7 @@ private object PassbookIouStateTransitions {
         counterpartyName: String,
         direction: PassbookIouDirection,
         principalAmountPaise: Long,
-        currencyCode: String,
+        currencyCode: String?,
         dueDateEpochMillis: Long?,
         note: String?,
     ): IouTransitionResult<Boolean> {
@@ -503,13 +509,16 @@ private object PassbookIouStateTransitions {
             entries.firstOrNull { it.iouId == normalizedId }
                 ?: return IouTransitionResult(entries, settlementLinks, false)
         val recomputedStatus = recomputeSettlementStatus(settlementLinks, normalizedId, principalAmountPaise)
+        val resolvedCurrencyCode =
+            currencyCode?.let(PassbookIouCalculator::normalizeCurrencyCode)
+                ?: PassbookIouCalculator.normalizeCurrencyCode(existing.currencyCode)
         val updated =
             existing.copy(
                 counterpartyName = sanitizedName,
                 normalizedCounterpartyKey = normalizedKey,
                 direction = direction,
                 principalAmountPaise = principalAmountPaise,
-                currencyCode = PassbookIouCalculator.normalizeCurrencyCode(currencyCode),
+                currencyCode = resolvedCurrencyCode,
                 dueDateEpochMillis = dueDateEpochMillis,
                 note = PassbookIouCalculator.sanitizeNote(note),
                 settlementStatus = recomputedStatus,
@@ -555,6 +564,7 @@ private object PassbookIouStateTransitions {
         repaymentTransactionId: String?,
         note: String?,
         settledAtEpochMillis: Long?,
+        repaymentCurrencyCode: String? = null,
     ): IouTransitionResult<PassbookIouSettlementLink?> {
         val normalizedIouId = iouId.trim()
         if (normalizedIouId.isEmpty() || amountPaise <= 0L) {
@@ -563,6 +573,12 @@ private object PassbookIouStateTransitions {
         val entry =
             entries.firstOrNull { it.iouId == normalizedIouId }
                 ?: return IouTransitionResult(entries, settlementLinks, null)
+        if (repaymentCurrencyCode != null &&
+            PassbookIouCalculator.normalizeCurrencyCode(repaymentCurrencyCode) !=
+            PassbookIouCalculator.normalizeCurrencyCode(entry.currencyCode)
+        ) {
+            return IouTransitionResult(entries, settlementLinks, null)
+        }
         val now = clockMillis()
         val settlement =
             PassbookIouSettlementLink(
