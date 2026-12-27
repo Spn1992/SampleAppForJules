@@ -166,8 +166,6 @@ class MmsNotificationThumbnailStagingAndCoordinatorTest {
         override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = MutableStateFlow(mode)
 
         override suspend fun getMode(): NotificationPreviewPrivacyMode = mode
-
-        override suspend fun setMode(mode: NotificationPreviewPrivacyMode) = Unit
     }
 
     private fun createDispatcher(

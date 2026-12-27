@@ -141,10 +141,6 @@ class FailedNotificationSuspendTest {
                         yield()
                         throw CancellationException("caller cancelled")
                     }
-
-                    override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
-                        // no-op
-                    }
                 }
             val dispatcher =
                 AndroidSmsNotificationDispatcher(
@@ -567,10 +563,6 @@ class FailedNotificationSuspendTest {
             yield()
             getModeCalls += 1
             return mode
-        }
-
-        override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
-            // no-op
         }
     }
 }

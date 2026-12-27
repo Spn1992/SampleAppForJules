@@ -341,15 +341,25 @@ class WaveAw3NotificationsKeywordRoutingTest {
     @Test
     fun `preview privacy store preserves createdAt timestamp via AppMetadataDao upsertValue`() =
         runBlocking {
-            val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
-            store.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            val dao = db.appMetadataDao()
+            val store = AppMetadataNotificationPreviewPreferencesStore(dao)
+            dao.upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS.name,
+                nowMillis = 1_000L,
+            )
             val firstRecord =
-                db.appMetadataDao().getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)!!
+                dao.getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)!!
 
-            store.setMode(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+            dao.upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT.name,
+                nowMillis = 2_000L,
+            )
             val updatedRecord =
-                db.appMetadataDao().getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)!!
+                dao.getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)!!
 
+            assertEquals(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT, store.getMode())
             assertEquals(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT.name, updatedRecord.metadataValue)
             assertEquals(firstRecord.createdAtEpochMillis, updatedRecord.createdAtEpochMillis)
             assertTrue(updatedRecord.updatedAtEpochMillis >= firstRecord.updatedAtEpochMillis)

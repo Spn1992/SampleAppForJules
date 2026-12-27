@@ -359,7 +359,11 @@ class WaveN60BudgetAlertIngestorAndNavigationTest {
     @Test
     fun `HIDE_SENDER_AND_CONTENT redacts post-sync budget alert notification`() =
         runTest {
-            previewStore.setMode(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+            database.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT.name,
+                nowMillis = currentTimeMillis,
+            )
             database.passbookMonthlyBudgetDao().upsert(
                 PassbookMonthlyBudgetEntity(
                     scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.FOOD_AND_DINING.name),

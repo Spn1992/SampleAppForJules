@@ -121,7 +121,6 @@ class NotificationActionSlotsAndDispatcherTest {
 
         // Swapping MARK_AS_READ from slot 2 into slot 1 reports slot 2 and displaced REPLY.
         val swapped = initial.assignSlot(0, NotificationActionSlotOption.MARK_AS_READ)
-        assertTrue(swapped.didSwap)
         assertEquals(NotificationActionSlotsConfig.SLOT_INDEX_2, swapped.swappedSlotIndex)
         assertEquals(NotificationActionSlotOption.REPLY, swapped.displacedAction)
         assertEquals(
@@ -135,7 +134,6 @@ class NotificationActionSlotsAndDispatcherTest {
 
         // Assigning an unassigned action (MUTE) to slot 3 does not report a swap and sets hasMuteAction.
         val assignedMute = initial.assignSlot(2, NotificationActionSlotOption.MUTE)
-        assertFalse(assignedMute.didSwap)
         assertEquals(null, assignedMute.swappedSlotIndex)
         assertEquals(null, assignedMute.displacedAction)
         assertTrue(assignedMute.config.hasMuteAction)
@@ -143,17 +141,16 @@ class NotificationActionSlotsAndDispatcherTest {
         // Assigning NONE does not swap even when another slot already has NONE.
         val withOneNone = initial.assignSlot(1, NotificationActionSlotOption.NONE).config
         val withTwoNones = withOneNone.assignSlot(2, NotificationActionSlotOption.NONE)
-        assertFalse(withTwoNones.didSwap)
         assertEquals(null, withTwoNones.swappedSlotIndex)
         assertEquals(null, withTwoNones.displacedAction)
 
         // Re-selecting the same action or passing an out-of-range slot index is a non-swap no-op.
         val sameAction = initial.assignSlot(0, NotificationActionSlotOption.REPLY)
-        assertFalse(sameAction.didSwap)
+        assertEquals(null, sameAction.swappedSlotIndex)
         assertEquals(initial, sameAction.config)
 
         val invalidSlot = initial.assignSlot(99, NotificationActionSlotOption.ARCHIVE)
-        assertFalse(invalidSlot.didSwap)
+        assertEquals(null, invalidSlot.swappedSlotIndex)
         assertEquals(initial, invalidSlot.config)
     }
 

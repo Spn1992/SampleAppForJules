@@ -66,10 +66,6 @@ class ScheduleNotificationPreviewPrivacyModeTest {
             override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = flow
 
             override suspend fun getMode(): NotificationPreviewPrivacyMode = flow.value
-
-            override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
-                flow.value = mode
-            }
         }
 
     private fun unlockedVaultAuth(): VaultAuthSessionManager =
@@ -219,8 +215,6 @@ class ScheduleNotificationPreviewPrivacyModeTest {
                         MutableStateFlow(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
 
                     override suspend fun getMode(): NotificationPreviewPrivacyMode = throw IOException("Encrypted DB unavailable")
-
-                    override suspend fun setMode(mode: NotificationPreviewPrivacyMode) = Unit
                 }
             val helper =
                 ScheduleNotificationHelper(
@@ -327,8 +321,6 @@ class ScheduleNotificationPreviewPrivacyModeTest {
                         MutableStateFlow(NotificationPreviewPrivacyMode.DEFAULT)
 
                     override suspend fun getMode(): NotificationPreviewPrivacyMode = throw CancellationException("Cancelled")
-
-                    override suspend fun setMode(mode: NotificationPreviewPrivacyMode) = Unit
                 }
             val helper =
                 ScheduleNotificationHelper(

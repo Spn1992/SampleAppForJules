@@ -480,8 +480,6 @@ class WaveN17RepeatingUnreadAlertsTest {
                         flowOf(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
 
                     override suspend fun getMode(): NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
-
-                    override suspend fun setMode(mode: NotificationPreviewPrivacyMode) = Unit
                 }
             val dispatcher =
                 AndroidSmsNotificationDispatcher(

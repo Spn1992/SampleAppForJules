@@ -276,7 +276,11 @@ class SmsMmsDispatchPipelineParityTest {
     fun `hide sender and content redacts SMS and MMS while preserving isMms on repeat alerts`() =
         runTest {
             val previewStore = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
-            previewStore.setMode(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT.name,
+                nowMillis = 1L,
+            )
             db.appMetadataDao().upsertValue(NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES, "5", 1L)
             db.appMetadataDao().upsertValue(NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_MAX_COUNT, "2", 1L)
             val repeatScheduler = RecordingRepeatScheduler()
