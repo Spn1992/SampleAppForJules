@@ -591,4 +591,55 @@ class WaveN717PassbookCsvImporterEngineTest {
         assertEquals(rowCount, scalePreview.candidates.size)
         assertTrue("Expected fast near-linear preview for $rowCount rows, took ${elapsedMillis}ms", elapsedMillis < 10_000L)
     }
+
+    @Test
+    fun buildDryRunPreview_redactsAccountRunsInHeadersSampleRowsAndErrorReasons() {
+        val acct = "1234567890123456"
+        val csv =
+            "TxnDate,AccountNo_$acct,Narration,Amount,ClosingBalance\n" +
+                "2026-12-01,$acct,Rent Payment,-45000.00,987654.32\n" +
+                "$acct,$acct,Bad Date Row,-100.00,987554.32\n"
+
+        val records =
+            Rfc4180StreamingCsvReader.readAll(
+                ByteArrayInputStream(csv.toByteArray(StandardCharsets.UTF_8)),
+            )
+        val preview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "stmt_$acct.csv",
+                records = records,
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+
+        assertFalse(preview.fileName.contains(acct))
+        assertTrue(preview.fileName.contains("··3456"))
+
+        assertTrue(preview.headers.none { it.contains(acct) })
+        assertTrue(preview.headers.any { it.contains("··3456") })
+
+        assertEquals(2, preview.sampleRows.size)
+        preview.sampleRows.forEach { row ->
+            assertTrue("Expected no unredacted account number in sample row: $row", row.none { it.contains(acct) })
+        }
+        assertTrue(preview.sampleRows[0].any { it.contains("··3456") })
+
+        assertEquals(1, preview.errors.size)
+        val error = preview.errors.single()
+        assertFalse(error.reason.contains(acct))
+        assertTrue(error.reason.contains("··3456"))
+        assertFalse(error.rawRow.contains(acct))
+
+        // Parsing still operates on unredacted numeric values from records.
+        assertEquals(1, preview.candidates.size)
+        val candidate = preview.candidates.single()
+        assertEquals(45000_00L, candidate.amountPaise)
+        assertEquals(TransactionDirection.DEBIT, candidate.direction)
+        assertEquals("Rent Payment", candidate.merchantDisplayName)
+
+        val errorCsvOut = ByteArrayOutputStream()
+        PassbookCsvImportEngine.writeErrorReportToStream(preview.errors, errorCsvOut)
+        val exportedErrors = errorCsvOut.toString(StandardCharsets.UTF_8.name())
+        assertFalse(exportedErrors.contains(acct))
+    }
 }

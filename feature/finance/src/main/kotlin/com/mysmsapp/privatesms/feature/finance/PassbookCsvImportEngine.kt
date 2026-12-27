@@ -142,11 +142,15 @@ object PassbookCsvImportEngine {
             )
         }
         val headerRecord = records.first()
-        val headers = headerRecord.fields.map { it.trim() }
-        val (detectedPreset, detectedMapping) = detectPresetAndMapping(headers)
+        val rawHeaders = headerRecord.fields.map { it.trim() }
+        val (detectedPreset, detectedMapping) = detectPresetAndMapping(rawHeaders)
+        val headers = rawHeaders.map { AccountMaskValidator.redactAccountRuns(it) }
         val activeMapping = mappingOverride ?: detectedMapping
         val dataRecords = records.drop(1)
-        val sampleRows = dataRecords.take(SAMPLE_PREVIEW_ROW_LIMIT).map { it.fields }
+        val sampleRows =
+            dataRecords.take(SAMPLE_PREVIEW_ROW_LIMIT).map { row ->
+                row.fields.map { AccountMaskValidator.redactAccountRuns(it) }
+            }
 
         val existingIndex = DuplicateLookupIndex.fromTransactions(existingTransactions, zoneId)
         val intraFileIndex = DuplicateLookupIndex()
@@ -181,7 +185,7 @@ object PassbookCsvImportEngine {
                     errors.add(
                         CsvRowValidationError(
                             lineNumber = record.lineNumber,
-                            reason = parsed.reason,
+                            reason = AccountMaskValidator.redactAccountRuns(parsed.reason),
                             rawRow = AccountMaskValidator.redactAccountRuns(record.rawRecord),
                         ),
                     )
@@ -431,7 +435,9 @@ object PassbookCsvImportEngine {
         val dateRaw = fieldAt(record.fields, mapping.dateColumnIndex)
         val occurredAt =
             parseDateToEpochMillis(dateRaw, zoneId)
-                ?: return RowParseOutcome.Error("Invalid or missing date: '${dateRaw.take(40)}'")
+                ?: return RowParseOutcome.Error(
+                    "Invalid or missing date: '${AccountMaskValidator.redactAccountRuns(dateRaw).take(40)}'",
+                )
 
         val merchantRawInput = stripCsvFormulaQuote(fieldAt(record.fields, mapping.merchantColumnIndex)).trim()
         if (merchantRawInput.isEmpty()) {

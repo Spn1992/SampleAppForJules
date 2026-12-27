@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,14 +60,26 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+
+private const val READY_PREVIEW_PAGE_SIZE = 10
+private const val DUPLICATES_PREVIEW_PAGE_SIZE = 20
+private const val ERRORS_PREVIEW_PAGE_SIZE = 25
+private val ERROR_NUMERIC_AMOUNT_REGEX =
+    Regex("(?:rs\\.?|inr|usd|eur|gbp|₹|\\$|€|£|¥|₩|₫)?\\s*[+-]?\\d[\\d,]*(?:\\.\\d+)?", RegexOption.IGNORE_CASE)
 
 internal object PassbookCsvImportTestTags {
     const val SHEET = "passbook_csv_import_sheet"
+    const val CLOSE_BUTTON = "passbook_csv_import_close_btn"
     const val PICK_FILE_BUTTON = "passbook_csv_import_pick_file_btn"
+    const val CHOOSE_ANOTHER_FILE_BUTTON = "passbook_csv_import_choose_another_file_btn"
     const val TEMPLATE_BUTTON = "passbook_csv_import_template_btn"
     const val FEEDBACK_BANNER = "passbook_csv_import_feedback_banner"
     const val PREVIEW_BUTTON = "passbook_csv_import_preview_btn"
     const val EDIT_MAPPING_BUTTON = "passbook_csv_import_edit_mapping_btn"
+    const val READY_SHOW_MORE_BUTTON = "passbook_csv_import_ready_show_more_btn"
+    const val DUPLICATES_SHOW_MORE_BUTTON = "passbook_csv_import_duplicates_show_more_btn"
+    const val ERRORS_SHOW_MORE_BUTTON = "passbook_csv_import_errors_show_more_btn"
     const val COMMIT_BUTTON = "passbook_csv_import_commit_btn"
     const val EXPORT_ERRORS_BUTTON = "passbook_csv_import_export_errors_btn"
     const val RESULT_SUMMARY = "passbook_csv_import_result_summary"
@@ -75,7 +88,11 @@ internal object PassbookCsvImportTestTags {
 
     fun undoBatchButton(batchId: String): String = "passbook_csv_import_undo_$batchId"
 
+    fun readyRow(lineNumber: Int): String = "passbook_csv_import_ready_row_$lineNumber"
+
     fun duplicateCheckbox(lineNumber: Int): String = "passbook_csv_import_dup_checkbox_$lineNumber"
+
+    fun errorRow(lineNumber: Int): String = "passbook_csv_import_error_row_$lineNumber"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,9 +113,22 @@ internal fun PassbookCsvImportSheet(
     onDismissFeedback: () -> Unit,
 ) {
     var pendingUndoBatch by remember { mutableStateOf<CsvImportBatchSummary?>(null) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val hasUnsavedImportState =
+        uiState.step == CsvImportWizardStep.COLUMN_MAPPING ||
+            uiState.step == CsvImportWizardStep.PREVIEW
+    val requestDismiss: () -> Unit = {
+        when {
+            uiState.isBusy -> Unit
+            hasUnsavedImportState -> showDiscardConfirm = true
+            else -> onDismiss()
+        }
+    }
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
+        allowScrimDismiss = !uiState.isBusy,
         testTag = PassbookCsvImportTestTags.SHEET,
         securePolicy = SecureFlagPolicy.SecureOn,
         scrollable = true,
@@ -122,8 +152,12 @@ internal fun PassbookCsvImportSheet(
                     modifier = Modifier.weight(1f).semantics { heading() },
                 )
                 IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(48.dp),
+                    onClick = requestDismiss,
+                    enabled = !uiState.isBusy,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag(PassbookCsvImportTestTags.CLOSE_BUTTON),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
@@ -188,8 +222,10 @@ internal fun PassbookCsvImportSheet(
                     uiState.preview?.let { preview ->
                         CsvImportColumnMappingStep(
                             preview = preview,
+                            hideBalances = hideBalances,
                             isBusy = uiState.isBusy,
                             onUpdateMapping = onUpdateMapping,
+                            onChooseAnotherFile = onPickCsvFile,
                             onProceedToPreview = onProceedToPreview,
                         )
                     }
@@ -201,6 +237,7 @@ internal fun PassbookCsvImportSheet(
                             hideBalances = hideBalances,
                             isBusy = uiState.isBusy,
                             onReturnToMapping = onReturnToMapping,
+                            onChooseAnotherFile = onPickCsvFile,
                             onToggleDuplicateInclusion = onToggleDuplicateInclusion,
                             onExportErrorReport = onExportErrorReport,
                             onConfirmCommit = onConfirmCommit,
@@ -220,6 +257,16 @@ internal fun PassbookCsvImportSheet(
                     }
             }
         }
+    }
+
+    if (showDiscardConfirm && !uiState.isBusy) {
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { showDiscardConfirm = false },
+            onDiscard = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+        )
     }
 
     pendingUndoBatch?.let { batch ->
@@ -452,11 +499,14 @@ private fun CsvImportHomeStep(
 @Composable
 private fun CsvImportColumnMappingStep(
     preview: CsvImportDryRunPreview,
+    hideBalances: Boolean,
     isBusy: Boolean,
     onUpdateMapping: (CsvColumnMapping) -> Unit,
+    onChooseAnotherFile: () -> Unit,
     onProceedToPreview: () -> Unit,
 ) {
     val mapping = preview.mapping
+    val hiddenAmountLabel = passbookHiddenAmountLabel()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = stringResource(R.string.passbook_csv_import_mapping_title),
@@ -496,8 +546,15 @@ private fun CsvImportColumnMappingStep(
                         overflow = TextOverflow.Ellipsis,
                     )
                     preview.sampleRows.take(2).forEach { row ->
+                        val displayedRow =
+                            formatSampleRowForDisplay(
+                                row = row,
+                                mapping = mapping,
+                                hideBalances = hideBalances,
+                                hiddenAmountLabel = hiddenAmountLabel,
+                            )
                         Text(
-                            text = row.joinToString(" | "),
+                            text = displayedRow.joinToString(" | "),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
@@ -610,6 +667,18 @@ private fun CsvImportColumnMappingStep(
             onSelect = { onUpdateMapping(mapping.copy(noteColumnIndex = it)) },
         )
 
+        OutlinedButton(
+            onClick = onChooseAnotherFile,
+            enabled = !isBusy,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(PassbookCsvImportTestTags.CHOOSE_ANOTHER_FILE_BUTTON),
+        ) {
+            Text(stringResource(R.string.passbook_csv_import_choose_another_file_cta))
+        }
+
         Button(
             onClick = onProceedToPreview,
             enabled = !isBusy && mapping.isReadyForPreview,
@@ -651,7 +720,10 @@ private fun CsvColumnPickerRow(
                 )
             }
             headers.forEachIndexed { index, header ->
-                val chipLabel = header.ifBlank { "Col ${index + 1}" }
+                val chipLabel =
+                    header.ifBlank {
+                        stringResource(R.string.passbook_csv_import_column_fallback, index + 1)
+                    }
                 PrivateSmsFilterChip(
                     selected = selectedIndex == index,
                     onClick = { onSelect(index) },
@@ -668,11 +740,17 @@ private fun CsvImportPreviewStep(
     hideBalances: Boolean,
     isBusy: Boolean,
     onReturnToMapping: () -> Unit,
+    onChooseAnotherFile: () -> Unit,
     onToggleDuplicateInclusion: (Int, Boolean) -> Unit,
     onExportErrorReport: () -> Unit,
     onConfirmCommit: () -> Unit,
 ) {
+    val readyCandidates = remember(preview.candidates) { preview.candidates.filter { !it.isProbableDuplicate } }
     val duplicates = remember(preview.candidates) { preview.candidates.filter { it.isProbableDuplicate } }
+    var visibleReadyCount by remember(preview) { mutableIntStateOf(READY_PREVIEW_PAGE_SIZE) }
+    var visibleDuplicatesCount by remember(preview) { mutableIntStateOf(DUPLICATES_PREVIEW_PAGE_SIZE) }
+    var visibleErrorsCount by remember(preview) { mutableIntStateOf(ERRORS_PREVIEW_PAGE_SIZE) }
+    val hiddenAmountLabel = passbookHiddenAmountLabel()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -729,13 +807,40 @@ private fun CsvImportPreviewStep(
             )
         }
 
+        if (readyCandidates.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.passbook_csv_import_ready_title, readyCandidates.size),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
+            readyCandidates.take(visibleReadyCount).forEach { candidate ->
+                CsvPreviewReadyRow(
+                    candidate = candidate,
+                    hideBalances = hideBalances,
+                )
+            }
+            if (readyCandidates.size > visibleReadyCount) {
+                val remaining = readyCandidates.size - visibleReadyCount
+                TextButton(
+                    onClick = { visibleReadyCount += READY_PREVIEW_PAGE_SIZE },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookCsvImportTestTags.READY_SHOW_MORE_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_csv_import_show_more_rows, remaining))
+                }
+            }
+        }
+
         if (duplicates.isNotEmpty()) {
             Text(
                 text = stringResource(R.string.passbook_csv_import_duplicates_title),
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() },
             )
-            duplicates.take(20).forEach { candidate ->
+            duplicates.take(visibleDuplicatesCount).forEach { candidate ->
                 val amountDisplay =
                     passbookMaskedAmountDisplay(
                         paise = candidate.amountPaise,
@@ -754,7 +859,12 @@ private fun CsvImportPreviewStep(
                             stringResource(R.string.passbook_csv_import_duplicate_reason_intra)
                         null -> ""
                     }
-                val titleText = "Line ${candidate.lineNumber} · ${candidate.merchantDisplayName}"
+                val titleText =
+                    stringResource(
+                        R.string.passbook_csv_import_row_line_merchant,
+                        candidate.lineNumber,
+                        candidate.merchantDisplayName,
+                    )
                 val visualSubtitle =
                     if (reasonLabel.isNotBlank()) {
                         "${amountDisplay.visualText} · $reasonLabel"
@@ -816,6 +926,19 @@ private fun CsvImportPreviewStep(
                     }
                 }
             }
+            if (duplicates.size > visibleDuplicatesCount) {
+                val remaining = duplicates.size - visibleDuplicatesCount
+                TextButton(
+                    onClick = { visibleDuplicatesCount += DUPLICATES_PREVIEW_PAGE_SIZE },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookCsvImportTestTags.DUPLICATES_SHOW_MORE_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_csv_import_show_more_rows, remaining))
+                }
+            }
         }
 
         if (preview.errors.isNotEmpty()) {
@@ -834,18 +957,41 @@ private fun CsvImportPreviewStep(
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    preview.errors.take(25).forEach { error ->
+                    preview.errors.take(visibleErrorsCount).forEach { error ->
+                        val displayedReason =
+                            if (hideBalances) {
+                                sanitizeCsvErrorReasonForHiddenBalances(
+                                    reason = error.reason,
+                                    hiddenAmountLabel = hiddenAmountLabel,
+                                )
+                            } else {
+                                error.reason
+                            }
                         Text(
                             text =
                                 stringResource(
                                     R.string.passbook_csv_import_error_line_format,
                                     error.lineNumber,
-                                    error.reason,
+                                    displayedReason,
                                 ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.testTag(PassbookCsvImportTestTags.errorRow(error.lineNumber)),
                         )
                     }
+                }
+            }
+            if (preview.errors.size > visibleErrorsCount) {
+                val remaining = preview.errors.size - visibleErrorsCount
+                TextButton(
+                    onClick = { visibleErrorsCount += ERRORS_PREVIEW_PAGE_SIZE },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookCsvImportTestTags.ERRORS_SHOW_MORE_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_csv_import_show_more_rows, remaining))
                 }
             }
             OutlinedButton(
@@ -861,6 +1007,18 @@ private fun CsvImportPreviewStep(
             }
         }
 
+        OutlinedButton(
+            onClick = onChooseAnotherFile,
+            enabled = !isBusy,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(PassbookCsvImportTestTags.CHOOSE_ANOTHER_FILE_BUTTON),
+        ) {
+            Text(stringResource(R.string.passbook_csv_import_choose_another_file_cta))
+        }
+
         Button(
             onClick = onConfirmCommit,
             enabled = !isBusy && preview.selectedToImportCount > 0,
@@ -873,6 +1031,122 @@ private fun CsvImportPreviewStep(
             Text(stringResource(R.string.passbook_csv_import_commit_cta, preview.selectedToImportCount))
         }
     }
+}
+
+@Composable
+private fun CsvPreviewReadyRow(
+    candidate: CsvParsedRowCandidate,
+    hideBalances: Boolean,
+) {
+    val formattedDate = PassbookDateFormatters.formatCashDate(candidate.occurredAtEpochMillis)
+    val directionLabel =
+        when (candidate.direction) {
+            TransactionDirection.DEBIT -> stringResource(R.string.passbook_csv_import_direction_debit)
+            TransactionDirection.CREDIT -> stringResource(R.string.passbook_csv_import_direction_credit)
+            TransactionDirection.NEUTRAL -> stringResource(R.string.passbook_csv_import_direction_neutral)
+            TransactionDirection.NOTICE -> stringResource(R.string.passbook_csv_import_direction_notice)
+        }
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookCsvImportTestTags.readyRow(candidate.lineNumber)),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = candidate.merchantDisplayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text =
+                        stringResource(
+                            R.string.passbook_csv_import_ready_row_meta,
+                            formattedDate,
+                            directionLabel,
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            PassbookMaskedAmountText(
+                paise = candidate.amountPaise,
+                hideBalances = hideBalances,
+                currencyCode = candidate.currencyCode,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+private fun formatSampleRowForDisplay(
+    row: List<String>,
+    mapping: CsvColumnMapping,
+    hideBalances: Boolean,
+    hiddenAmountLabel: String,
+): List<String> {
+    if (!hideBalances) return row
+    val amountColumnIndices =
+        setOfNotNull(
+            mapping.amountColumnIndex,
+            mapping.debitColumnIndex,
+            mapping.creditColumnIndex,
+        )
+    val nonAmountMappedIndices =
+        setOfNotNull(
+            mapping.dateColumnIndex,
+            mapping.merchantColumnIndex,
+            mapping.directionColumnIndex,
+            mapping.currencyColumnIndex,
+            mapping.institutionColumnIndex,
+            mapping.accountKindColumnIndex,
+            mapping.accountLast4ColumnIndex,
+            mapping.paymentRailColumnIndex,
+            mapping.stateColumnIndex,
+            mapping.categoryColumnIndex,
+            mapping.rrnColumnIndex,
+            mapping.tagsColumnIndex,
+            mapping.noteColumnIndex,
+        )
+    return row.mapIndexed { index, cell ->
+        when {
+            cell.isBlank() -> cell
+            index in amountColumnIndices -> hiddenAmountLabel
+            index !in nonAmountMappedIndices && PassbookCsvImportEngine.parseSignedAmountPaise(cell) != null ->
+                hiddenAmountLabel
+            else -> cell
+        }
+    }
+}
+
+private fun sanitizeCsvErrorReasonForHiddenBalances(
+    reason: String,
+    hiddenAmountLabel: String,
+): String {
+    val withoutQuotedSnippet =
+        if (reason.contains(": '")) {
+            reason.substringBefore(": '").trimEnd()
+        } else {
+            reason
+        }
+    return ERROR_NUMERIC_AMOUNT_REGEX.replace(withoutQuotedSnippet, hiddenAmountLabel)
 }
 
 @Composable
