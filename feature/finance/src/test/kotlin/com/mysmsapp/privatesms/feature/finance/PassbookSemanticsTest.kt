@@ -201,6 +201,9 @@ class PassbookSemanticsTest {
         // Switch to Activity tab: transaction row exposes Role.Button + onClickLabel
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("txn_row_SMS-T1"))
         val txnRow = composeRule.onNodeWithTag("txn_row_SMS-T1")
         txnRow.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         assertEquals(
@@ -352,6 +355,9 @@ class PassbookSemanticsTest {
 
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("txn_row_SMS-0"))
         composeRule.onNodeWithTag("txn_row_SMS-0").assertIsDisplayed()
         // Far offscreen item is not eagerly composed in LazyColumn
         composeRule.onNodeWithTag("txn_row_SMS-59").assertDoesNotExist()

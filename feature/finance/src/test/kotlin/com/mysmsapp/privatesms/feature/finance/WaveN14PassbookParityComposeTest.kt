@@ -349,7 +349,10 @@ class WaveN14PassbookParityComposeTest {
         shareInput.performScrollTo().performTextClearance()
         shareInput.performTextInput("5000")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("detail_personal_share_error", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
         saveButton.performClick()
         composeRule.waitForIdle()
         assertEquals(null, savedExcluded)
