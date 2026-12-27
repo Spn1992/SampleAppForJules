@@ -223,16 +223,18 @@ class WaveAt3FinanceA11yAndCleanupTest {
         }
         composeRule.waitForIdle()
 
+        val overallTypeTag = PassbookBudgetTestTags.scopeTypeChip(PassbookBudgetScopeType.OVERALL)
         composeRule
-            .onNodeWithTag(PassbookBudgetTestTags.scopeChip(null))
+            .onNodeWithTag(overallTypeTag)
             .assertIsSelected()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         composeRule
             .onNode(
-                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
-                    hasAnyAncestor(hasTestTag(PassbookBudgetTestTags.scopeChip(null))),
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(overallTypeTag)),
                 useUnmergedTree = true,
             ).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.scopeChip(null)).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.scopeChip(PassbookExpenseCategory.FOOD_AND_DINING)).assertDoesNotExist()
 
         // Clear amount and attempt save -> programmatic error semantics exposed on text field
         composeRule

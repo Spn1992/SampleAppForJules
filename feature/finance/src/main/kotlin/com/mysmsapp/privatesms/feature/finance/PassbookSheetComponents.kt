@@ -23,11 +23,11 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 @Composable
 internal fun PassbookCategoryRadioSelector(
     sectionTitle: String,
-    nullOptionLabel: String,
+    nullOptionLabel: String?,
     selectedCategoryKey: PassbookCategoryKey?,
     onSelectCategoryKey: (PassbookCategoryKey?) -> Unit,
     customCategories: List<PassbookCustomCategory>,
-    nullOptionTestTag: String,
+    nullOptionTestTag: String? = null,
     builtInCategoryTestTag: (PassbookExpenseCategory) -> String,
     customCategoryTestTag: (PassbookCategoryKey) -> String,
     modifier: Modifier = Modifier,
@@ -49,13 +49,21 @@ internal fun PassbookCategoryRadioSelector(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            PrivateSmsFilterChip(
-                selected = selectedCategoryKey == null,
-                onClick = { onSelectCategoryKey(null) },
-                label = { Text(nullOptionLabel) },
-                role = Role.RadioButton,
-                modifier = Modifier.testTag(nullOptionTestTag),
-            )
+            if (nullOptionLabel != null) {
+                val nullChipModifier =
+                    if (nullOptionTestTag != null) {
+                        Modifier.testTag(nullOptionTestTag)
+                    } else {
+                        Modifier
+                    }
+                PrivateSmsFilterChip(
+                    selected = selectedCategoryKey == null,
+                    onClick = { onSelectCategoryKey(null) },
+                    label = { Text(nullOptionLabel) },
+                    role = Role.RadioButton,
+                    modifier = nullChipModifier,
+                )
+            }
             PassbookExpenseCategory.entries.forEach { category ->
                 val builtInKey = PassbookCategoryKey.of(category)
                 PrivateSmsFilterChip(

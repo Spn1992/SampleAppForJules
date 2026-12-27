@@ -888,7 +888,7 @@ private sealed interface BudgetEditorPendingDiscardAction {
     data object Dismiss : BudgetEditorPendingDiscardAction
 
     data class SwitchCategory(
-        val targetCategoryKey: PassbookCategoryKey?,
+        val targetCategoryKey: PassbookCategoryKey,
     ) : BudgetEditorPendingDiscardAction
 
     data class SwitchScopeType(
@@ -1180,65 +1180,63 @@ internal fun PassbookBudgetEditorDialog(
                     }
                 },
             )
-            if (scopeType == PassbookBudgetScopeType.MERCHANT) {
-                PassbookBudgetMerchantSelector(
-                    knownMerchants = knownMerchants,
-                    searchQuery = merchantSearchQuery,
-                    onSearchQueryChange = { merchantSearchQuery = it },
-                    merchantInput = merchantInput,
-                    onMerchantInputChange = { next ->
-                        merchantInput = next
-                        selectedKnownMerchantKey = null
-                        showMerchantError = false
-                    },
-                    selectedMerchantKey = normalizedMerchantKey,
-                    onSelectKnownMerchant = { option ->
-                        val targetMerchantKey =
-                            PassbookMonthlyBudgetEntity
-                                .normalizeMerchantKey(option.merchantKey)
-                                .ifEmpty { option.merchantKey.trim() }
-                        if (targetMerchantKey != normalizedMerchantKey) {
-                            if (hasUnsavedChanges) {
-                                pendingDiscardAction =
-                                    BudgetEditorPendingDiscardAction.SelectMerchant(
-                                        targetMerchantKey = targetMerchantKey,
-                                        targetDisplayName = option.displayName,
-                                    )
-                            } else {
-                                selectedKnownMerchantKey = targetMerchantKey
-                                merchantInput = option.displayName
-                                merchantSelectionToken += 1
-                                showMerchantError = false
+            when (scopeType) {
+                PassbookBudgetScopeType.OVERALL -> Unit
+                PassbookBudgetScopeType.CATEGORY -> {
+                    PassbookCategoryRadioSelector(
+                        sectionTitle = stringResource(R.string.passbook_budget_dialog_scope_label),
+                        nullOptionLabel = null,
+                        selectedCategoryKey = selectedCategoryKey,
+                        onSelectCategoryKey = { targetCategoryKey ->
+                            if (targetCategoryKey != null && targetCategoryKey != selectedCategoryKey) {
+                                if (hasUnsavedChanges) {
+                                    pendingDiscardAction = BudgetEditorPendingDiscardAction.SwitchCategory(targetCategoryKey)
+                                } else {
+                                    selectedCategoryKey = targetCategoryKey
+                                }
                             }
-                        }
-                    },
-                    showError = showMerchantError,
-                )
-            } else {
-                PassbookCategoryRadioSelector(
-                    sectionTitle = stringResource(R.string.passbook_budget_dialog_scope_label),
-                    nullOptionLabel = stringResource(R.string.passbook_budget_dialog_scope_overall),
-                    selectedCategoryKey = selectedCategoryKey,
-                    onSelectCategoryKey = { targetCategoryKey ->
-                        if (targetCategoryKey != selectedCategoryKey) {
-                            if (hasUnsavedChanges) {
-                                pendingDiscardAction = BudgetEditorPendingDiscardAction.SwitchCategory(targetCategoryKey)
-                            } else {
-                                selectedCategoryKey = targetCategoryKey
-                                scopeType =
-                                    if (targetCategoryKey == null) {
-                                        PassbookBudgetScopeType.OVERALL
-                                    } else {
-                                        PassbookBudgetScopeType.CATEGORY
-                                    }
+                        },
+                        customCategories = customCategories,
+                        nullOptionTestTag = null,
+                        builtInCategoryTestTag = PassbookBudgetTestTags::scopeChip,
+                        customCategoryTestTag = PassbookBudgetTestTags::scopeChipByKey,
+                    )
+                }
+                PassbookBudgetScopeType.MERCHANT -> {
+                    PassbookBudgetMerchantSelector(
+                        knownMerchants = knownMerchants,
+                        searchQuery = merchantSearchQuery,
+                        onSearchQueryChange = { merchantSearchQuery = it },
+                        merchantInput = merchantInput,
+                        onMerchantInputChange = { next ->
+                            merchantInput = next
+                            selectedKnownMerchantKey = null
+                            showMerchantError = false
+                        },
+                        selectedMerchantKey = normalizedMerchantKey,
+                        onSelectKnownMerchant = { option ->
+                            val targetMerchantKey =
+                                PassbookMonthlyBudgetEntity
+                                    .normalizeMerchantKey(option.merchantKey)
+                                    .ifEmpty { option.merchantKey.trim() }
+                            if (targetMerchantKey != normalizedMerchantKey) {
+                                if (hasUnsavedChanges) {
+                                    pendingDiscardAction =
+                                        BudgetEditorPendingDiscardAction.SelectMerchant(
+                                            targetMerchantKey = targetMerchantKey,
+                                            targetDisplayName = option.displayName,
+                                        )
+                                } else {
+                                    selectedKnownMerchantKey = targetMerchantKey
+                                    merchantInput = option.displayName
+                                    merchantSelectionToken += 1
+                                    showMerchantError = false
+                                }
                             }
-                        }
-                    },
-                    customCategories = customCategories,
-                    nullOptionTestTag = PassbookBudgetTestTags.scopeChip(null),
-                    builtInCategoryTestTag = PassbookBudgetTestTags::scopeChip,
-                    customCategoryTestTag = PassbookBudgetTestTags::scopeChipByKey,
-                )
+                        },
+                        showError = showMerchantError,
+                    )
+                }
             }
 
             PassbookPrivacyAmountField(
@@ -1499,12 +1497,7 @@ internal fun PassbookBudgetEditorDialog(
                     BudgetEditorPendingDiscardAction.Dismiss -> onDismiss()
                     is BudgetEditorPendingDiscardAction.SwitchCategory -> {
                         selectedCategoryKey = action.targetCategoryKey
-                        scopeType =
-                            if (action.targetCategoryKey == null) {
-                                PassbookBudgetScopeType.OVERALL
-                            } else {
-                                PassbookBudgetScopeType.CATEGORY
-                            }
+                        scopeType = PassbookBudgetScopeType.CATEGORY
                     }
                     is BudgetEditorPendingDiscardAction.SwitchScopeType -> {
                         applyScopeTypeChange(action.targetScopeType)
