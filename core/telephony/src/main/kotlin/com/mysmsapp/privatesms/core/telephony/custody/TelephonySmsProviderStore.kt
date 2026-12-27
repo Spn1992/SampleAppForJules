@@ -74,6 +74,7 @@ class TelephonySmsProviderStore
             subId: Int,
             timestampEpochMs: Long = System.currentTimeMillis(),
             requestDeliveryReport: Boolean = false,
+            requireFailedType: Boolean = false,
         ): Int {
             val resetValues =
                 ContentValues().apply {
@@ -91,8 +92,15 @@ class TelephonySmsProviderStore
                     )
                     put(Telephony.Sms.SUBSCRIPTION_ID, subId)
                 }
+            val selection = if (requireFailedType) "${Telephony.Sms.TYPE} = ?" else null
+            val selectionArgs =
+                if (requireFailedType) {
+                    arrayOf(Telephony.Sms.MESSAGE_TYPE_FAILED.toString())
+                } else {
+                    null
+                }
             return runCatching {
-                context.contentResolver.update(smsUri, resetValues, null, null)
+                context.contentResolver.update(smsUri, resetValues, selection, selectionArgs)
             }.getOrDefault(0)
         }
 
@@ -154,12 +162,16 @@ class TelephonySmsProviderStore
                             Telephony.Sms.ADDRESS,
                             Telephony.Sms.BODY,
                             Telephony.Sms.SUBSCRIPTION_ID,
+                            Telephony.Sms.TYPE,
                         ),
                         null,
                         null,
                         null,
                     )?.use { cursor ->
                         if (!cursor.moveToFirst()) return@use null
+                        val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
+                        val smsType = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) cursor.getInt(typeIdx) else -1
+                        if (smsType != Telephony.Sms.MESSAGE_TYPE_FAILED) return@use null
                         val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
                         val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
                         val subIdx = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)

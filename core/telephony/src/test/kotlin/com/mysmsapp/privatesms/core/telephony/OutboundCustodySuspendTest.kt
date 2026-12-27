@@ -171,7 +171,7 @@ class OutboundCustodySuspendTest {
         runTest {
             val store = TelephonySmsProviderStore(context, NoOpInboxSorter())
             val uri =
-                store.insertOutboxRow(
+                store.insertFailedRow(
                     recipient = "+15550008888",
                     body = "Retry body",
                     subId = 1,
