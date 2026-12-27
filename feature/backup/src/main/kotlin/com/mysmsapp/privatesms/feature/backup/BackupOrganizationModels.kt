@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
@@ -92,6 +93,7 @@ object BackupSettingsAllowlist {
             "inbox_swipe_right_action",
             "inbox_swipe_left_override",
             "inbox_swipe_right_override",
+            "conversation_double_tap_action",
             "blocking_quarantine_unknown_senders",
             "sms_delivery_reports_enabled",
             "whole_app_flag_secure_enabled",
@@ -134,6 +136,7 @@ object BackupSettingsAllowlist {
             "long_sms_to_mms_mode",
             "long_sms_to_mms_custom_threshold",
             "sms_send_delay_seconds",
+            "enter_key_sends_message",
             "theme_preference",
             "dynamic_color",
             "recent_otp_expiry_minutes",
@@ -178,10 +181,15 @@ object BackupSettingsAllowlist {
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
             AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
+            "enter_key_sends_message",
             AwayModeMetadataKeys.KEY_ENABLED,
             AwayModeMetadataKeys.KEY_PAUSE_WHILE_ROAMING,
             AwayModeMetadataKeys.KEY_CARRIER_COST_ACKNOWLEDGED,
             -> normalizeBooleanValue(value)
+            "conversation_double_tap_action" ->
+                ConversationDoubleTapAction.entries
+                    .firstOrNull { it.name.equals(value.trim(), ignoreCase = true) }
+                    ?.name
             RETENTION_RECYCLE_BIN_WINDOW_KEY -> normalizeRecycleBinRetentionWindow(value)
             INBOX_SORT_MODE_KEY -> InboxSortMode.fromStorageValue(value).storageValue
             VAULT_DISCREET_NOTIFICATION_LABEL_KEY,

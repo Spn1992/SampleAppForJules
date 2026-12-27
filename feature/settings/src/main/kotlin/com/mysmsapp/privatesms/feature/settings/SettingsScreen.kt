@@ -99,6 +99,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionS
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -206,6 +207,8 @@ object SettingsTestTags {
     const val SETTINGS_DELIVERY_REPORTS_SWITCH = "settings_delivery_reports_switch"
     const val SETTINGS_SIMPLE_CHARACTERS_CARD = "settings_simple_characters_card"
     const val SETTINGS_SIMPLE_CHARACTERS_SWITCH = "settings_simple_characters_switch"
+    const val SETTINGS_ENTER_KEY_SENDS_CARD = "settings_enter_key_sends_card"
+    const val SETTINGS_ENTER_KEY_SENDS_SWITCH = "settings_enter_key_sends_switch"
     const val SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH = "settings_hide_notification_previews_switch"
     const val SETTINGS_PER_SIM_NOTIFICATION_CHANNELS_SWITCH = "settings_per_sim_notification_channels_switch"
     const val SETTINGS_QUIET_HOURS_SECTION = "settings_quiet_hours_section"
@@ -262,6 +265,8 @@ object SettingsTestTags {
     fun rightSwipeOption(action: InboxSwipeAction): String = "settings_right_swipe_${action.name.lowercase()}"
 
     fun leftSwipeUiOption(option: SwipeActionUiOption): String = "settings_left_swipe_${option.name.lowercase()}"
+
+    fun doubleTapMessageActionOption(action: ConversationDoubleTapAction): String = "settings_double_tap_message_${action.name.lowercase()}"
 
     fun rightSwipeUiOption(option: SwipeActionUiOption): String = "settings_right_swipe_${option.name.lowercase()}"
 
@@ -767,11 +772,13 @@ fun SettingsRoute(
             onToggleAskSimEveryTime = viewModel::onToggleAskSimEveryTime,
             onSelectChatFontSize = viewModel::onSelectChatFontSize,
             onToggleSimpleCharacters = viewModel::onToggleSimpleCharacters,
+            onToggleEnterKeySendsMessage = viewModel::onToggleEnterKeySendsMessage,
             onSelectLongSmsToMmsMode = viewModel::onSelectLongSmsToMmsMode,
             onSelectLongSmsToMmsCustomThreshold = viewModel::onSelectLongSmsToMmsCustomThreshold,
             onSelectSmsSendDelay = viewModel::onSelectSmsSendDelay,
             onSelectLeftSwipeOption = viewModel::onSelectLeftSwipeOption,
             onSelectRightSwipeOption = viewModel::onSelectRightSwipeOption,
+            onSelectDoubleTapMessageAction = viewModel::onSelectDoubleTapMessageAction,
             onCreateCustomFolder = { viewModel.onCreateCustomFolder(it) },
             onCreateCustomFolderWithStyle = viewModel::onCreateCustomFolder,
             onUpdateCustomFolder = viewModel::onUpdateCustomFolder,
@@ -943,6 +950,7 @@ fun SettingsScreen(
     onToggleAskSimEveryTime: (Boolean) -> Unit = {},
     onSelectChatFontSize: (ChatFontSizeOption) -> Unit = {},
     onToggleSimpleCharacters: (Boolean) -> Unit = {},
+    onToggleEnterKeySendsMessage: (Boolean) -> Unit = {},
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit = {},
     onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit = {},
     onSelectSmsSendDelay: (SmsSendDelayOption) -> Unit = {},
@@ -952,6 +960,7 @@ fun SettingsScreen(
     onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit = { option ->
         option.coreAction?.let(onSelectRightSwipeAction)
     },
+    onSelectDoubleTapMessageAction: (ConversationDoubleTapAction) -> Unit = {},
     onToggleGroupMmsDefault: (Boolean) -> Unit = {},
     onCreateCustomFolder: (String) -> Unit = {},
     onCreateCustomFolderWithStyle: ((name: String, iconKey: String?, accentColorKey: String?) -> Unit)? = null,
@@ -1470,6 +1479,7 @@ fun SettingsScreen(
                         onToggleDynamicColor = onToggleDynamicColor,
                         onSelectLeftSwipeOption = onSelectLeftSwipeOption,
                         onSelectRightSwipeOption = onSelectRightSwipeOption,
+                        onSelectDoubleTapMessageAction = onSelectDoubleTapMessageAction,
                         onSelectDefaultInboxTab = onSelectDefaultInboxTab,
                         onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
                         onSelectInboxSortMode = onSelectInboxSortMode,
@@ -1495,6 +1505,7 @@ fun SettingsScreen(
                         onRetryRolePromptClick = onRetryRolePromptClick,
                         onToggleSmsDeliveryReports = onToggleSmsDeliveryReports,
                         onToggleSimpleCharacters = onToggleSimpleCharacters,
+                        onToggleEnterKeySendsMessage = onToggleEnterKeySendsMessage,
                         onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
                         onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
                         onSelectSmsSendDelay = onSelectSmsSendDelay,

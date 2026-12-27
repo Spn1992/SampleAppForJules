@@ -13,6 +13,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS
+import com.mysmsapp.privatesms.core.common.KEY_CONVERSATION_DOUBLE_TAP_ACTION
+import com.mysmsapp.privatesms.core.common.KEY_ENTER_KEY_SENDS_MESSAGE
 import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SEND_DELAY_EXTEND_SECONDS
@@ -20,6 +22,7 @@ import com.mysmsapp.privatesms.core.common.SendDelayCountdownCallbacks
 import com.mysmsapp.privatesms.core.common.SendDelayCountdownCoordinator
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
+import com.mysmsapp.privatesms.core.common.parseEnterKeySendsMessage
 import com.mysmsapp.privatesms.core.common.resolveAccessibleSmsSendDelaySeconds
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -58,6 +61,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissio
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.clearSampledLocalImageCache
+import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
@@ -623,6 +627,8 @@ class LiveConversationViewModel(
     init {
         loadSignatureSettings()
         observeSmsSendDelaySetting()
+        observeEnterKeySendsSetting()
+        observeDoubleTapMessageActionSetting()
         observeRecycleBinRetentionSetting()
         observeOutgoingSendModeSetting()
         observeCustomQuickReplies()
@@ -661,6 +667,36 @@ class LiveConversationViewModel(
                 .collect { delaySeconds ->
                     _uiState.update { current ->
                         current.copy(smsSendDelaySeconds = delaySeconds)
+                    }
+                }
+        }
+    }
+
+    private fun observeEnterKeySendsSetting() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            dao
+                .observeByKey(KEY_ENTER_KEY_SENDS_MESSAGE)
+                .map { entity -> parseEnterKeySendsMessage(entity?.metadataValue) }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    _uiState.update { current ->
+                        current.copy(enterKeySendsMessage = enabled)
+                    }
+                }
+        }
+    }
+
+    private fun observeDoubleTapMessageActionSetting() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            dao
+                .observeByKey(KEY_CONVERSATION_DOUBLE_TAP_ACTION)
+                .map { entity -> ConversationDoubleTapAction.fromStorageName(entity?.metadataValue) }
+                .distinctUntilChanged()
+                .collect { action ->
+                    _uiState.update { current ->
+                        current.copy(doubleTapMessageAction = action)
                     }
                 }
         }

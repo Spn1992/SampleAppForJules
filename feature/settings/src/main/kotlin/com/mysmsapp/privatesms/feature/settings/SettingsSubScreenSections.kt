@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.OemSkin
@@ -88,6 +89,7 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit,
     onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit,
+    onSelectDoubleTapMessageAction: (ConversationDoubleTapAction) -> Unit = {},
     onSelectDefaultInboxTab: (InboxFilterTab) -> Unit,
     onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit,
     onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
@@ -116,6 +118,7 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
         summaries = summaries,
         onSelectLeftSwipeOption = onSelectLeftSwipeOption,
         onSelectRightSwipeOption = onSelectRightSwipeOption,
+        onSelectDoubleTapMessageAction = onSelectDoubleTapMessageAction,
         onSelectDefaultInboxTab = onSelectDefaultInboxTab,
         onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
         onSelectInboxSortMode = onSelectInboxSortMode,
@@ -131,6 +134,7 @@ private fun LazyListScope.appearanceInboxOrganizationItems(
     summaries: SettingsHubSummaryTexts,
     onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit,
     onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit,
+    onSelectDoubleTapMessageAction: (ConversationDoubleTapAction) -> Unit = {},
     onSelectDefaultInboxTab: (InboxFilterTab) -> Unit,
     onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit,
     onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
@@ -145,8 +149,10 @@ private fun LazyListScope.appearanceInboxOrganizationItems(
         SettingsSwipeGesturesCard(
             leftSwipeOption = uiState.leftSwipeOption,
             rightSwipeOption = uiState.rightSwipeOption,
+            doubleTapMessageAction = uiState.doubleTapMessageAction,
             onSelectLeftSwipeOption = onSelectLeftSwipeOption,
             onSelectRightSwipeOption = onSelectRightSwipeOption,
+            onSelectDoubleTapMessageAction = onSelectDoubleTapMessageAction,
         )
     }
     item(
@@ -197,6 +203,7 @@ internal fun LazyListScope.messagingSimSubScreenItems(
     onRetryRolePromptClick: () -> Unit,
     onToggleSmsDeliveryReports: (Boolean) -> Unit,
     onToggleSimpleCharacters: (Boolean) -> Unit,
+    onToggleEnterKeySendsMessage: (Boolean) -> Unit = {},
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit,
     onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit,
     onSelectSmsSendDelay: (SmsSendDelayOption) -> Unit,
@@ -247,6 +254,16 @@ internal fun LazyListScope.messagingSimSubScreenItems(
         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
         onToggleGroupMmsDefault = onToggleGroupMmsDefault,
     )
+    settingsSectionHeaderItem(SettingsSectionGroup.COMPOSE_REPLIES)
+    item(
+        key = SettingsItemKeys.MSG_ENTER_KEY_SENDS,
+        contentType = SettingsListContentType.TOGGLE_SETTING_CARD,
+    ) {
+        SettingsEnterKeySendsCard(
+            enabled = uiState.enterKeySendsMessage,
+            onToggleEnabled = onToggleEnterKeySendsMessage,
+        )
+    }
     messagingDrilldownShortcutItems(
         summaries = summaries,
         onOpenSmsSignatures = onOpenSmsSignatures,
@@ -343,7 +360,6 @@ private fun LazyListScope.messagingDrilldownShortcutItems(
     onOpenQuickReplies: () -> Unit,
     onOpenAutoReply: () -> Unit,
 ) {
-    settingsSectionHeaderItem(SettingsSectionGroup.COMPOSE_REPLIES)
     item(
         key = SettingsItemKeys.MSG_DRILLDOWN_SMS_SIGNATURES,
         contentType = SettingsListContentType.DRILL_DOWN_CARD,
@@ -779,8 +795,10 @@ internal fun LazyListScope.aboutSupportSubScreenItems(
 private fun SettingsSwipeGesturesCard(
     leftSwipeOption: SwipeActionUiOption,
     rightSwipeOption: SwipeActionUiOption,
+    doubleTapMessageAction: ConversationDoubleTapAction,
     onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit,
     onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit,
+    onSelectDoubleTapMessageAction: (ConversationDoubleTapAction) -> Unit,
 ) {
     SettingsCardSurface(
         modifier = Modifier.testTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD),
@@ -812,9 +830,57 @@ private fun SettingsSwipeGesturesCard(
                 onSelectOption = onSelectRightSwipeOption,
                 tagForOption = SettingsTestTags::rightSwipeUiOption,
             )
+            DoubleTapActionSelectorRow(
+                title = stringResource(R.string.settings_double_tap_message_title),
+                selectedAction = doubleTapMessageAction,
+                onSelectAction = onSelectDoubleTapMessageAction,
+            )
         }
     }
 }
+
+@Composable
+private fun DoubleTapActionSelectorRow(
+    title: String,
+    selectedAction: ConversationDoubleTapAction,
+    onSelectAction: (ConversationDoubleTapAction) -> Unit,
+) {
+    val selectedLabel = stringResource(selectedAction.labelRes())
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.settings_selector_header_format, title, selectedLabel),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ConversationDoubleTapAction.entries.forEach { action ->
+                SettingsSelectablePill(
+                    label = stringResource(action.labelRes()),
+                    selected = action == selectedAction,
+                    onClick = { onSelectAction(action) },
+                    testTag = SettingsTestTags.doubleTapMessageActionOption(action),
+                )
+            }
+        }
+    }
+}
+
+@StringRes
+internal fun ConversationDoubleTapAction.labelRes(): Int =
+    when (this) {
+        ConversationDoubleTapAction.OFF -> R.string.settings_double_tap_action_off
+        ConversationDoubleTapAction.STAR -> R.string.settings_double_tap_action_star
+        ConversationDoubleTapAction.COPY -> R.string.settings_double_tap_action_copy
+        ConversationDoubleTapAction.QUICK_REACT -> R.string.settings_double_tap_action_quick_react
+        ConversationDoubleTapAction.REPLY -> R.string.settings_double_tap_action_reply
+    }
 
 @Composable
 private fun SwipeActionSelectorRow(

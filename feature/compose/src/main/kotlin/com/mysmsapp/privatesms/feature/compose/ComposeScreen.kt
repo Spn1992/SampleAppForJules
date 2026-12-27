@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -61,6 +63,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -75,6 +86,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.SavedStateHandle
@@ -84,6 +96,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
+import com.mysmsapp.privatesms.core.common.KEY_ENTER_KEY_SENDS_MESSAGE
 import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
@@ -92,6 +105,7 @@ import com.mysmsapp.privatesms.core.common.SendDelayCountdownCoordinator
 import com.mysmsapp.privatesms.core.common.SendDelayExitAction
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
+import com.mysmsapp.privatesms.core.common.parseEnterKeySendsMessage
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
@@ -499,6 +513,7 @@ data class ComposeUiState(
     val outgoingSendMode: OutgoingSendModeSnapshot = OutgoingSendModeSnapshot(),
     val forceSmsForLongDraft: Boolean = false,
     val smsSendDelaySeconds: Int = 0,
+    val enterKeySendsMessage: Boolean = false,
     val pendingSmsSendCountdownSeconds: Int? = null,
     val isPendingSmsSendPaused: Boolean = false,
     val showRecipientGroupsSheet: Boolean = false,
@@ -969,6 +984,7 @@ class ComposeViewModel(
         loadSimpleCharactersPreference()
         observeCustomQuickReplies()
         observeSmsSendDelay()
+        observeEnterKeySendsMessage()
         observeAskSimEveryTime()
     }
 
@@ -1021,6 +1037,26 @@ class ComposeViewModel(
                             current
                         } else {
                             current.copy(smsSendDelaySeconds = delaySeconds)
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun observeEnterKeySendsMessage() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            dao
+                .observeByKey(KEY_ENTER_KEY_SENDS_MESSAGE)
+                .flowOn(ioDispatcher)
+                .catch { emit(null) }
+                .collect { entity ->
+                    val enabled = parseEnterKeySendsMessage(entity?.metadataValue)
+                    _uiState.update { current ->
+                        if (current.enterKeySendsMessage == enabled) {
+                            current
+                        } else {
+                            current.copy(enterKeySendsMessage = enabled)
                         }
                     }
                 }
@@ -5146,6 +5182,8 @@ fun ComposeScreen(
                     )
                 }
 
+                val enterToSendActive = uiState.enterKeySendsMessage && !uiState.isEditingScheduledSms
+                val canTriggerKeyboardSend = uiState.canSend && !uiState.isEditingScheduledSms
                 PrivateSmsLabeledTextField(
                     value = uiState.body,
                     onValueChange = { next ->
@@ -5160,7 +5198,32 @@ fun ComposeScreen(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 96.dp)
-                            .testTag(ComposeTestTags.BODY_INPUT),
+                            .let { baseModifier ->
+                                ComposeEnterToSendKeyHandler.apply(
+                                    modifier = baseModifier,
+                                    enabled = enterToSendActive,
+                                    canSend = canTriggerKeyboardSend,
+                                    onSendClick = onSendClick,
+                                )
+                            }.testTag(ComposeTestTags.BODY_INPUT),
+                    keyboardOptions =
+                        if (enterToSendActive) {
+                            KeyboardOptions(imeAction = ImeAction.Send)
+                        } else {
+                            KeyboardOptions.Default
+                        },
+                    keyboardActions =
+                        if (enterToSendActive) {
+                            KeyboardActions(
+                                onSend = {
+                                    if (canTriggerKeyboardSend) {
+                                        onSendClick()
+                                    }
+                                },
+                            )
+                        } else {
+                            KeyboardActions.Default
+                        },
                     shape = MaterialTheme.shapes.medium,
                     trailingIcon = {
                         IconButton(
@@ -5656,3 +5719,29 @@ private fun DraftMmsAttachment.toStagedAttachmentItem(): StagedAttachmentItem =
                 else -> StagedAttachmentKind.FILE
             },
     )
+
+private object ComposeEnterToSendKeyHandler {
+    fun apply(
+        modifier: Modifier,
+        enabled: Boolean,
+        canSend: Boolean,
+        onSendClick: () -> Unit,
+    ): Modifier =
+        if (!enabled) {
+            modifier
+        } else {
+            modifier.onPreviewKeyEvent { event ->
+                val isEnterKey = event.key == Key.Enter || event.key == Key.NumPadEnter
+                val hasModifier =
+                    event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
+                if (!isEnterKey || hasModifier) {
+                    false
+                } else {
+                    if (event.type == KeyEventType.KeyUp && canSend) {
+                        onSendClick()
+                    }
+                    true
+                }
+            }
+        }
+}

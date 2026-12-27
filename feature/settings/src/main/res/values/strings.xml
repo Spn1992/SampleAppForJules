@@ -1318,4 +1318,20 @@
         <item quantity="one">On • %1$d SIM channel</item>
         <item quantity="other">On • %1$d SIM channels</item>
     </plurals>
+
+    <!-- Double-tap message action -->
+    <string name="settings_double_tap_message_title">Double-tap message</string>
+    <string name="settings_double_tap_action_off">Off</string>
+    <string name="settings_double_tap_action_star">Star</string>
+    <string name="settings_double_tap_action_copy">Copy</string>
+    <string name="settings_double_tap_action_quick_react">Quick react</string>
+    <string name="settings_double_tap_action_reply">Reply</string>
+    <string name="settings_status_double_tap_message_set_format">Double-tap message action set to %1$s.</string>
+
+    <!-- Enter-to-send composer toggle -->
+    <string name="settings_enter_key_sends_title">Enter Key Sends Message</string>
+    <string name="settings_enter_key_sends_switch_label">Send message on pressing Enter</string>
+    <string name="settings_enter_key_sends_subtitle">Show a Send key on the keyboard and send on hardware Enter. Use Shift+Enter for a new line.</string>
+    <string name="settings_status_enter_key_sends_enabled">Enter key will now send messages.</string>
+    <string name="settings_status_enter_key_sends_disabled">Enter key will now insert a new line.</string>
 </resources>

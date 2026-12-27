@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import com.mysmsapp.privatesms.core.common.parseEnterKeySendsMessage
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
@@ -14,6 +16,8 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+import com.mysmsapp.privatesms.core.common.KEY_CONVERSATION_DOUBLE_TAP_ACTION as SHARED_KEY_CONVERSATION_DOUBLE_TAP_ACTION
+import com.mysmsapp.privatesms.core.common.KEY_ENTER_KEY_SENDS_MESSAGE as SHARED_KEY_ENTER_KEY_SENDS_MESSAGE
 
 /**
  * In-app chat message text size preference.
@@ -139,6 +143,8 @@ data class SettingsExperiencePreferences(
     val simpleCharactersEnabled: Boolean = false,
     val leftSwipeOverride: SwipeActionUiOption? = null,
     val rightSwipeOverride: SwipeActionUiOption? = null,
+    val doubleTapMessageAction: ConversationDoubleTapAction = ConversationDoubleTapAction.DEFAULT,
+    val enterKeySendsMessage: Boolean = false,
     val longSmsToMmsMode: LongSmsToMmsModeOption = LongSmsToMmsModeOption.CARRIER_DEFAULT,
     val longSmsToMmsCustomThreshold: Int =
         SettingsExperiencePreferencesStore.DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
@@ -193,6 +199,10 @@ class SettingsExperiencePreferencesStore
                     SwipeActionUiOption.fromStorageValueOrNull(byKey[KEY_SWIPE_LEFT_OVERRIDE]?.metadataValue),
                 rightSwipeOverride =
                     SwipeActionUiOption.fromStorageValueOrNull(byKey[KEY_SWIPE_RIGHT_OVERRIDE]?.metadataValue),
+                doubleTapMessageAction =
+                    ConversationDoubleTapAction.fromStorageName(byKey[KEY_CONVERSATION_DOUBLE_TAP_ACTION]?.metadataValue),
+                enterKeySendsMessage =
+                    parseEnterKeySendsMessage(byKey[KEY_ENTER_KEY_SENDS_MESSAGE]?.metadataValue),
                 longSmsToMmsMode =
                     LongSmsToMmsModeOption.fromStorageValue(byKey[KEY_LONG_SMS_TO_MMS_MODE]?.metadataValue),
                 longSmsToMmsCustomThreshold =
@@ -212,16 +222,8 @@ class SettingsExperiencePreferencesStore
                         byKey[KEY_REPEAT_UNREAD_MAX_COUNT]?.metadataValue?.toIntOrNull()
                             ?: NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
                     ),
-                perSimNotificationChannelsEnabled =
-                    byKey[KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED]
-                        ?.metadataValue
-                        ?.trim()
-                        ?.equals("true", ignoreCase = true) == true,
-                askSimEveryTimeEnabled =
-                    byKey[KEY_ASK_SIM_EVERY_TIME]
-                        ?.metadataValue
-                        ?.trim()
-                        ?.equals("true", ignoreCase = true) == true,
+                perSimNotificationChannelsEnabled = parseBooleanMetadata(byKey[KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED]),
+                askSimEveryTimeEnabled = parseBooleanMetadata(byKey[KEY_ASK_SIM_EVERY_TIME]),
                 notificationActionSlots =
                     NotificationActionSlotsConfig.fromRawSlots(
                         slot1Raw = byKey[KEY_NOTIFICATION_ACTION_SLOT_1]?.metadataValue,
@@ -231,6 +233,9 @@ class SettingsExperiencePreferencesStore
                     ),
             )
         }
+
+        private fun parseBooleanMetadata(entity: AppMetadataEntity?): Boolean =
+            entity?.metadataValue?.trim()?.equals("true", ignoreCase = true) == true
 
         suspend fun setHideNotificationPreviews(
             enabled: Boolean,
@@ -258,6 +263,20 @@ class SettingsExperiencePreferencesStore
             nowMillis: Long = System.currentTimeMillis(),
         ) {
             upsert(KEY_SIMPLE_CHARACTERS_ENABLED, enabled.toString(), nowMillis)
+        }
+
+        suspend fun setEnterKeySendsMessage(
+            enabled: Boolean,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            upsert(KEY_ENTER_KEY_SENDS_MESSAGE, enabled.toString(), nowMillis)
+        }
+
+        suspend fun setDoubleTapMessageAction(
+            action: ConversationDoubleTapAction,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            upsert(KEY_CONVERSATION_DOUBLE_TAP_ACTION, action.name, nowMillis)
         }
 
         suspend fun setLongSmsToMmsMode(
@@ -380,6 +399,8 @@ class SettingsExperiencePreferencesStore
             const val KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
                 OutgoingSendModeContract.KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD
             const val KEY_SMS_SEND_DELAY_SECONDS = "sms_send_delay_seconds"
+            const val KEY_ENTER_KEY_SENDS_MESSAGE = SHARED_KEY_ENTER_KEY_SENDS_MESSAGE
+            const val KEY_CONVERSATION_DOUBLE_TAP_ACTION = SHARED_KEY_CONVERSATION_DOUBLE_TAP_ACTION
             const val KEY_SWIPE_LEFT_OVERRIDE = "inbox_swipe_left_override"
             const val KEY_SWIPE_RIGHT_OVERRIDE = "inbox_swipe_right_override"
             const val KEY_REPEAT_UNREAD_INTERVAL_MINUTES =
@@ -407,9 +428,11 @@ class SettingsExperiencePreferencesStore
                     KEY_SIMPLE_CHARACTERS_ENABLED,
                     KEY_SWIPE_LEFT_OVERRIDE,
                     KEY_SWIPE_RIGHT_OVERRIDE,
+                    KEY_CONVERSATION_DOUBLE_TAP_ACTION,
                     KEY_LONG_SMS_TO_MMS_MODE,
                     KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
                     KEY_SMS_SEND_DELAY_SECONDS,
+                    KEY_ENTER_KEY_SENDS_MESSAGE,
                     KEY_REPEAT_UNREAD_INTERVAL_MINUTES,
                     KEY_REPEAT_UNREAD_MAX_COUNT,
                     KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED,

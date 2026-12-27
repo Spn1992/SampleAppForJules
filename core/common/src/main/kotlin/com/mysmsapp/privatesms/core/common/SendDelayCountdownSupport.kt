@@ -5,6 +5,24 @@ package com.mysmsapp.privatesms.core.common
  */
 const val KEY_SMS_SEND_DELAY_SECONDS: String = "sms_send_delay_seconds"
 
+/**
+ * Shared encrypted `AppMetadataDao` key matching `SettingsExperiencePreferencesStore.KEY_ENTER_KEY_SENDS_MESSAGE`.
+ */
+const val KEY_ENTER_KEY_SENDS_MESSAGE: String = "enter_key_sends_message"
+
+/**
+ * Shared encrypted `AppMetadataDao` key matching `SettingsExperiencePreferencesStore.KEY_CONVERSATION_DOUBLE_TAP_ACTION`.
+ */
+const val KEY_CONVERSATION_DOUBLE_TAP_ACTION: String = "conversation_double_tap_action"
+
+/**
+ * Parses persisted `enter_key_sends_message` values into a boolean flag (defaulting to `false`).
+ */
+fun parseEnterKeySendsMessage(raw: String?): Boolean =
+    raw
+        ?.trim()
+        ?.equals("true", ignoreCase = true) == true
+
 const val DEFAULT_SMS_SEND_DELAY_TICK_MS: Long = 1_000L
 const val SEND_DELAY_THREE_SECONDS: Int = 3
 const val SEND_DELAY_FIVE_SECONDS: Int = 5
