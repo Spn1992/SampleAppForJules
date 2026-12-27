@@ -5247,7 +5247,7 @@ class LiveConversationViewModel(
             val result =
                 try {
                     withContext(ioDispatcher) {
-                        coordinator.sendMultimediaMessage(
+                        coordinator.sendMultimediaMessageSuspend(
                             OutboundMmsRequest(
                                 recipients = recipients,
                                 textBody = draft.takeIf { it.isNotBlank() },
@@ -5696,7 +5696,7 @@ class LiveConversationViewModel(
             val result =
                 runCatching {
                     withContext(ioDispatcher) {
-                        coordinator.retryFailedOutboundMms(
+                        coordinator.retryFailedOutboundMmsSuspend(
                             mmsId = resolvedMmsId,
                             subscriptionIdOverride = subIdOverride,
                         )
@@ -5910,7 +5910,7 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val result =
                 withContext(ioDispatcher) {
-                    coordinator.retryFailedOutboundMms(
+                    coordinator.retryFailedOutboundMmsSuspend(
                         mmsId = mmsId,
                         subscriptionIdOverride = subIdOverride,
                     )

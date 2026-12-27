@@ -4129,7 +4129,7 @@ internal object ComposeViewModelHelpers {
                 SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
             }
         val result =
-            coordinator.sendMultimediaMessage(
+            coordinator.sendMultimediaMessageSuspend(
                 OutboundMmsRequest(
                     recipients = recipientList,
                     textBody = snapshot.effectiveBodyWithSignature.takeIf { it.isNotBlank() },

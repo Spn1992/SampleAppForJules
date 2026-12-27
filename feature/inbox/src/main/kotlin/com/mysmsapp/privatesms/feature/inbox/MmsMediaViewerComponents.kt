@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -90,8 +91,11 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.LightboxZoomControl
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.component.handleLightboxZoomShortcutKeyEvent
+import com.mysmsapp.privatesms.core.designsystem.component.rememberLightboxZoomFocusController
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
@@ -156,6 +160,7 @@ internal fun MmsPhotoViewerDialog(
     val pagerState = rememberPagerState(initialPage = clampedInitial, pageCount = { parts.size })
     val coroutineScope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
+    val closeButtonFocusRequester = remember { FocusRequester() }
     val activePart = parts[pagerState.currentPage.coerceIn(0, parts.lastIndex)]
     val hasMultiplePhotos = parts.size > 1
     val canGoPrevious = hasMultiplePhotos && pagerState.currentPage > 0
@@ -251,6 +256,7 @@ internal fun MmsPhotoViewerDialog(
                 onDismiss = onDismiss,
                 onShareClick = { onShareClick(activePart) },
                 onSaveClick = onSaveClick?.let { save -> { save(activePart) } },
+                closeButtonFocusRequester = closeButtonFocusRequester,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
 
@@ -264,6 +270,7 @@ internal fun MmsPhotoViewerDialog(
                     onPanUp = { panBy(0f, panStepY) },
                     onPanDown = { panBy(0f, -panStepY) },
                     onPanRight = { panBy(-panStepX, 0f) },
+                    closeButtonFocusRequester = closeButtonFocusRequester,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
@@ -492,6 +499,7 @@ private fun MmsPhotoViewerTopBar(
     onDismiss: () -> Unit,
     onShareClick: () -> Unit,
     onSaveClick: (() -> Unit)?,
+    closeButtonFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
@@ -514,6 +522,7 @@ private fun MmsPhotoViewerTopBar(
                 onClick = onDismiss,
                 modifier =
                     Modifier
+                        .focusRequester(closeButtonFocusRequester)
                         .size(48.dp)
                         .testTag("mms_photo_viewer_close"),
             ) {
@@ -608,11 +617,18 @@ private fun MmsPhotoViewerBottomControls(
     onPanUp: () -> Unit,
     onPanDown: () -> Unit,
     onPanRight: () -> Unit,
+    closeButtonFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
     val isZoomed = scale > MIN_ZOOM_SCALE
     val canZoomIn = scale < MAX_ZOOM_SCALE
+    val zoomFocusController =
+        rememberLightboxZoomFocusController(
+            isZoomed = isZoomed,
+            canZoomIn = canZoomIn,
+            closeButtonFocusRequester = closeButtonFocusRequester,
+        )
     Surface(
         color = mediaOverlay.container,
         shape = MaterialTheme.shapes.extraLarge,
@@ -635,6 +651,8 @@ private fun MmsPhotoViewerBottomControls(
                 enabled = isZoomed,
                 modifier =
                     Modifier
+                        .focusRequester(zoomFocusController.zoomOutFocusRequester)
+                        .onFocusChanged { zoomFocusController.onFocusChanged(LightboxZoomControl.ZoomOut, it.isFocused) }
                         .size(48.dp)
                         .testTag("mms_photo_viewer_zoom_out"),
             ) {
@@ -661,6 +679,8 @@ private fun MmsPhotoViewerBottomControls(
                 enabled = isZoomed,
                 modifier =
                     Modifier
+                        .focusRequester(zoomFocusController.resetZoomFocusRequester)
+                        .onFocusChanged { zoomFocusController.onFocusChanged(LightboxZoomControl.ResetZoom, it.isFocused) }
                         .size(48.dp)
                         .testTag("mms_photo_viewer_zoom_reset"),
             ) {
@@ -676,6 +696,8 @@ private fun MmsPhotoViewerBottomControls(
                 enabled = canZoomIn,
                 modifier =
                     Modifier
+                        .focusRequester(zoomFocusController.zoomInFocusRequester)
+                        .onFocusChanged { zoomFocusController.onFocusChanged(LightboxZoomControl.ZoomIn, it.isFocused) }
                         .size(48.dp)
                         .testTag("mms_photo_viewer_zoom_in"),
             ) {
@@ -691,6 +713,8 @@ private fun MmsPhotoViewerBottomControls(
                     onClick = onPanLeft,
                     modifier =
                         Modifier
+                            .focusRequester(zoomFocusController.panLeftFocusRequester)
+                            .onFocusChanged { zoomFocusController.onFocusChanged(LightboxZoomControl.PanLeft, it.isFocused) }
                             .size(48.dp)
                             .testTag("mms_photo_viewer_pan_left"),
                 ) {
@@ -704,6 +728,8 @@ private fun MmsPhotoViewerBottomControls(
                     onClick = onPanUp,
                     modifier =
                         Modifier
+                            .focusRequester(zoomFocusController.panUpFocusRequester)
+                            .onFocusChanged { zoomFocusController.onFocusChanged(LightboxZoomControl.PanUp, it.isFocused) }
                             .size(48.dp)
                             .testTag("mms_photo_viewer_pan_up"),
                 ) {
@@ -717,6 +743,8 @@ private fun MmsPhotoViewerBottomControls(
                     onClick = onPanDown,
                     modifier =
                         Modifier
+                            .focusRequester(zoomFocusController.panDownFocusRequester)
+                            .onFocusChanged { zoomFocusController.onFocusChanged(LightboxZoomControl.PanDown, it.isFocused) }
                             .size(48.dp)
                             .testTag("mms_photo_viewer_pan_down"),
                 ) {
@@ -730,6 +758,8 @@ private fun MmsPhotoViewerBottomControls(
                     onClick = onPanRight,
                     modifier =
                         Modifier
+                            .focusRequester(zoomFocusController.panRightFocusRequester)
+                            .onFocusChanged { zoomFocusController.onFocusChanged(LightboxZoomControl.PanRight, it.isFocused) }
                             .size(48.dp)
                             .testTag("mms_photo_viewer_pan_right"),
                 ) {
@@ -846,25 +876,23 @@ private object MmsPhotoViewerHelpers {
             return true
         }
         if (!isLoaded) return false
+        if (
+            handleLightboxZoomShortcutKeyEvent(
+                event = event,
+                isLoaded = isLoaded,
+                onZoomIn = onZoomIn,
+                onZoomOut = onZoomOut,
+                onResetZoom = onResetZoom,
+            )
+        ) {
+            return true
+        }
         val panDelta = PAN_KEY_DELTAS[key]
-        return when {
-            key in ZOOM_IN_KEYS -> {
-                onZoomIn()
-                true
-            }
-            key in ZOOM_OUT_KEYS -> {
-                onZoomOut()
-                true
-            }
-            key in RESET_ZOOM_KEYS -> {
-                onResetZoom()
-                true
-            }
-            panDelta != null && isZoomed -> {
-                onPan(panDelta.first, panDelta.second)
-                true
-            }
-            else -> false
+        return if (panDelta != null && isZoomed) {
+            onPan(panDelta.first, panDelta.second)
+            true
+        } else {
+            false
         }
     }
 
@@ -1003,9 +1031,6 @@ internal fun friendlyMediaTypeLabel(
             context?.getString(R.string.inbox_media_type_file) ?: "file"
     }
 
-private val ZOOM_IN_KEYS = setOf(Key.Plus, Key.Equals, Key.NumPadAdd)
-private val ZOOM_OUT_KEYS = setOf(Key.Minus, Key.NumPadSubtract)
-private val RESET_ZOOM_KEYS = setOf(Key.Zero, Key.NumPad0)
 private val PAN_KEY_DELTAS =
     mapOf(
         Key.DirectionUp to (0f to 1f),
