@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.backup.viewer
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteException
+import androidx.core.database.getIntOrNull
+import androidx.core.database.getLongOrNull
+import androidx.core.database.getStringOrNull
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.transaction
@@ -198,8 +201,8 @@ class EphemeralArchiveViewerStore private constructor(
                     mmsCount = cursor.getInt(1),
                     protectedCount = cursor.getInt(2),
                     attachmentCount = cursor.getInt(3),
-                    earliestTimestampEpochMs = if (cursor.isNull(4)) null else cursor.getLong(4),
-                    latestTimestampEpochMs = if (cursor.isNull(5)) null else cursor.getLong(5),
+                    earliestTimestampEpochMs = cursor.getLongOrNull(4),
+                    latestTimestampEpochMs = cursor.getLongOrNull(5),
                 )
             }
         }
@@ -222,7 +225,7 @@ class EphemeralArchiveViewerStore private constructor(
         val convKey = cursor.getString(0)
         val senderLabel = cursor.getString(1)
         val body = cursor.getString(5)
-        val subject = if (cursor.isNull(6)) null else cursor.getString(6)
+        val subject = cursor.getStringOrNull(6)
         return RestoreConversationSummary(
             conversationKey = convKey,
             displayLabel = senderLabel.ifBlank { convKey },
@@ -272,7 +275,7 @@ class EphemeralArchiveViewerStore private constructor(
         val convKey = cursor.getString(0)
         val senderLabel = cursor.getString(1)
         val body = cursor.getString(5)
-        val subject = if (cursor.isNull(6)) null else cursor.getString(6)
+        val subject = cursor.getStringOrNull(6)
         return ArchiveViewerConversation(
             conversationKey = convKey,
             displayLabel = senderLabel.ifBlank { convKey },
@@ -1143,9 +1146,9 @@ class EphemeralArchiveViewerStore private constructor(
                 isIncoming = cursor.getInt(5) == 1,
                 protocol = ArchiveMessageProtocol.fromDbValue(cursor.getString(6)),
                 body = cursor.getString(7),
-                subject = if (cursor.isNull(8)) null else cursor.getString(8),
-                simSlot = if (cursor.isNull(9)) null else cursor.getInt(9),
-                simLabel = if (cursor.isNull(10)) null else cursor.getString(10),
+                subject = cursor.getStringOrNull(8),
+                simSlot = cursor.getIntOrNull(9),
+                simLabel = cursor.getStringOrNull(10),
                 storageScope = ArchiveMessageScope.fromDbValue(cursor.getString(11)),
                 attachments = decodeAttachments(cursor.getString(12)),
             )

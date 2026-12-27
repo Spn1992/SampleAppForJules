@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.database
 import android.content.Context
 import android.os.Build
 import android.os.UserManager
+import androidx.core.database.getStringOrNull
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -2280,8 +2281,8 @@ object DatabaseMigrations {
                 val distinctGroups = mutableListOf<Pair<String, String>>()
                 db.query("SELECT DISTINCT `storage_state`, `address` FROM `message_meta`").use { cursor ->
                     while (cursor.moveToNext()) {
-                        val state = if (!cursor.isNull(0)) cursor.getString(0) else continue
-                        val rawAddress = if (!cursor.isNull(1)) cursor.getString(1) else ""
+                        val state = cursor.getStringOrNull(0) ?: continue
+                        val rawAddress = cursor.getStringOrNull(1).orEmpty()
                         distinctGroups += state to rawAddress
                     }
                 }

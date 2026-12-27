@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms
 
 import android.database.Cursor
 import androidx.compose.runtime.Immutable
+import androidx.core.database.getIntOrNull
+import androidx.core.database.getStringOrNull
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
@@ -149,7 +151,7 @@ private fun readStarredMessageRow(
     val providerId = cursor.getLong(2)
     if (providerId <= 0L) return null
     val previewSummary = cursor.getString(6).orEmpty().trim()
-    val searchableBody = if (cursor.isNull(11)) "" else cursor.getString(11).orEmpty().trim()
+    val searchableBody = cursor.getStringOrNull(11).orEmpty().trim()
     return InboxStarredMessageItem(
         messageId = "$idPrefix$providerId",
         threadId = cursor.getLong(0),
@@ -161,8 +163,8 @@ private fun readStarredMessageRow(
         isMms = protocol == MessageProtocol.MMS,
         attachmentCount = cursor.getInt(7),
         mmsPhotoCount = cursor.getInt(8),
-        subscriptionId = if (cursor.isNull(9)) null else cursor.getInt(9),
-        simSlot = if (cursor.isNull(10)) null else cursor.getInt(10),
+        subscriptionId = cursor.getIntOrNull(9),
+        simSlot = cursor.getIntOrNull(10),
     )
 }
 
