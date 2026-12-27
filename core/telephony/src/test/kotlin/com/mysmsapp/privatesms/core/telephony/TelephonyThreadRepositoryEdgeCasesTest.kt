@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -87,6 +88,34 @@ class TelephonyThreadRepositoryEdgeCasesTest {
             ioDispatcher = dispatcher,
         )
     }
+
+    @Test
+    fun `hasInboundMessagesForThread distinguishes inbound threads from outbound-only threads and role loss`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo = createRepository(dispatcher, roleHeld = true)
+
+            smsProvider.addSentRow(
+                id = 10L,
+                threadId = 101L,
+                address = "+919876543210",
+                body = "Outbound only message",
+                dateMs = 1_765_000_000_000L,
+            )
+            smsProvider.addRow(
+                id = 11L,
+                threadId = 102L,
+                address = "+919876543211",
+                body = "Inbound message",
+                dateMs = 1_765_000_001_000L,
+            )
+
+            assertFalse(repo.hasInboundMessagesForThread(threadId = 101L, fallbackAddress = "+919876543210"))
+            assertTrue(repo.hasInboundMessagesForThread(threadId = 102L, fallbackAddress = "+919876543211"))
+
+            val noRoleRepo = createRepository(dispatcher, roleHeld = false)
+            assertFalse(noRoleRepo.hasInboundMessagesForThread(threadId = 102L, fallbackAddress = "+919876543211"))
+        }
 
     @Test
     fun `loadMessagesForThread returns MMS rows for MMS-only threads and distinct IDs for mixed SMS plus MMS threads`() =
@@ -439,18 +468,17 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
         body: String,
         dateMs: Long,
     ) {
-        rows +=
-            ContentValues().apply {
-                put(Telephony.Sms._ID, id)
-                put(Telephony.Sms.THREAD_ID, threadId)
-                put(Telephony.Sms.ADDRESS, address)
-                put(Telephony.Sms.BODY, body)
-                put(Telephony.Sms.DATE, dateMs)
-                put(Telephony.Sms.DATE_SENT, dateMs)
-                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
-                put(Telephony.Sms.SUBSCRIPTION_ID, 1)
-                put(Telephony.Sms.READ, 1)
-            }
+        addTypedRow(id, threadId, address, body, dateMs, Telephony.Sms.MESSAGE_TYPE_INBOX)
+    }
+
+    fun addSentRow(
+        id: Long,
+        threadId: Long,
+        address: String,
+        body: String,
+        dateMs: Long,
+    ) {
+        addTypedRow(id, threadId, address, body, dateMs, Telephony.Sms.MESSAGE_TYPE_SENT)
     }
 
     fun addDraftRow(
@@ -460,6 +488,18 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
         body: String,
         dateMs: Long,
     ) {
+        addTypedRow(id, threadId, address, body, dateMs, Telephony.Sms.MESSAGE_TYPE_DRAFT)
+    }
+
+    @Suppress("LongParameterList")
+    private fun addTypedRow(
+        id: Long,
+        threadId: Long,
+        address: String,
+        body: String,
+        dateMs: Long,
+        type: Int,
+    ) {
         rows +=
             ContentValues().apply {
                 put(Telephony.Sms._ID, id)
@@ -468,7 +508,7 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
                 put(Telephony.Sms.BODY, body)
                 put(Telephony.Sms.DATE, dateMs)
                 put(Telephony.Sms.DATE_SENT, dateMs)
-                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_DRAFT)
+                put(Telephony.Sms.TYPE, type)
                 put(Telephony.Sms.SUBSCRIPTION_ID, 1)
                 put(Telephony.Sms.READ, 1)
             }
@@ -498,18 +538,7 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
             )
         val cursor = MatrixCursor(cols)
         for (row in rows) {
-            if (selection != null && selectionArgs != null && selectionArgs.isNotEmpty()) {
-                if (selection.contains(Telephony.Sms.THREAD_ID) &&
-                    row.getAsLong(Telephony.Sms.THREAD_ID).toString() != selectionArgs[0]
-                ) {
-                    continue
-                }
-                if (selection.contains(Telephony.Sms.ADDRESS) &&
-                    row.getAsString(Telephony.Sms.ADDRESS) != selectionArgs[0]
-                ) {
-                    continue
-                }
-            }
+            if (!matchesSelection(row, selection, selectionArgs)) continue
             cursor.addRow(
                 arrayOf(
                     row.getAsLong(Telephony.Sms._ID),
@@ -525,6 +554,25 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
             )
         }
         return cursor
+    }
+
+    private fun matchesSelection(
+        row: ContentValues,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Boolean {
+        if (selection == null || selectionArgs == null || selectionArgs.isEmpty()) return true
+        val threadMismatch =
+            selection.contains(Telephony.Sms.THREAD_ID) &&
+                row.getAsLong(Telephony.Sms.THREAD_ID).toString() != selectionArgs[0]
+        val addressMismatch =
+            selection.contains(Telephony.Sms.ADDRESS) &&
+                row.getAsString(Telephony.Sms.ADDRESS) != selectionArgs[0]
+        val typeMismatch =
+            selection.contains("${Telephony.Sms.TYPE} = ?") &&
+                selectionArgs.size > 1 &&
+                row.getAsInteger(Telephony.Sms.TYPE).toString() != selectionArgs[1]
+        return !threadMismatch && !addressMismatch && !typeMismatch
     }
 
     override fun getType(uri: Uri): String? = null

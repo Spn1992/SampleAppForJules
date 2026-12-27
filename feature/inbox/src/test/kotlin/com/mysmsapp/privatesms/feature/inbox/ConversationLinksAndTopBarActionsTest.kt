@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -586,7 +587,7 @@ class ConversationOptionsMarkUnreadTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `options sheet renders Mark as unread for eligible thread and invokes unread callback and back exit`() {
+    fun `options sheet renders Mark unread for eligible thread and invokes unread callback and back exit`() {
         var markedUnread = false
         var exited = false
         val state =
@@ -597,7 +598,17 @@ class ConversationOptionsMarkUnreadTest {
                 activeSheetMode = ActiveSheetMode.NONE,
                 isSmsRoleHeld = true,
                 isVaultOwnedThread = false,
-                actionBridge = createMarkUnreadBridge(onMarkThreadAsUnread = { markedUnread = true }),
+                actionBridge =
+                    createMarkUnreadBridge(
+                        onMarkThreadAsUnread = {
+                            markedUnread = true
+                            MarkThreadUnreadResult.MarkedUnread(
+                                threadId = 42L,
+                                senderAddress = "+919820144510",
+                                updatedCount = 1,
+                            )
+                        },
+                    ),
             )
 
         composeRule.setContent {
@@ -615,10 +626,158 @@ class ConversationOptionsMarkUnreadTest {
         composeRule
             .onNodeWithTag("conversation_menu_mark_unread")
             .assertIsDisplayed()
+            .assertTextEquals("Mark unread")
             .performClick()
+        composeRule.waitForIdle()
 
         assertTrue(markedUnread)
         assertTrue(exited)
+    }
+
+    @Test
+    fun `options sheet hides Mark unread for outbound-only thread when all messages are loaded`() {
+        val outboundOnlyState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = listOf(sampleMessage("m1", "+919820144510", "Sent without reply")),
+                outboundMetaByMessageId =
+                    mapOf("m1" to OutboundMessageMeta(providerUri = "content://sms/1", status = OutboundMessageStatus.SENT)),
+                hasMoreOlderMessages = false,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isSmsRoleHeld = true,
+                isVaultOwnedThread = false,
+                actionBridge = createMarkUnreadBridge(),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(state = outboundOnlyState)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_mark_unread").assertDoesNotExist()
+    }
+
+    @Test
+    fun `options sheet hides Mark unread for paginated outbound-only thread once history check confirms no inbound`() {
+        val paginatedOutboundState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = listOf(sampleMessage("m1", "+919820144510", "Recent sent message")),
+                outboundMetaByMessageId =
+                    mapOf("m1" to OutboundMessageMeta(providerUri = "content://sms/1", status = OutboundMessageStatus.SENT)),
+                hasMoreOlderMessages = true,
+                hasInboundMessagesInHistory = false,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isSmsRoleHeld = true,
+                isVaultOwnedThread = false,
+                actionBridge = createMarkUnreadBridge(),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(state = paginatedOutboundState)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_mark_unread").assertDoesNotExist()
+    }
+
+    @Test
+    fun `mark unread stays on conversation screen when update fails or role is missing`() {
+        var exited = false
+        var markedUnreadCallbackCalled = false
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = listOf(sampleMessage("m1", "+919820144510", "Inbound message")),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isSmsRoleHeld = true,
+                isVaultOwnedThread = false,
+                actionBridge =
+                    createMarkUnreadBridge(
+                        onMarkThreadAsUnread = { MarkThreadUnreadResult.Failed },
+                    ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = state,
+                        onBackClick = { exited = true },
+                        onThreadMarkedUnread = { markedUnreadCallbackCalled = true },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_mark_unread").performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(exited)
+        assertFalse(markedUnreadCallbackCalled)
+    }
+
+    @Test
+    fun `mark unread invokes onThreadMarkedUnread instead of plain onBackClick when provided`() {
+        var exited = false
+        var deliveredResult: MarkThreadUnreadResult.MarkedUnread? = null
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = listOf(sampleMessage("m1", "+919820144510", "Inbound message")),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isSmsRoleHeld = true,
+                isVaultOwnedThread = false,
+                actionBridge =
+                    createMarkUnreadBridge(
+                        onMarkThreadAsUnread = {
+                            MarkThreadUnreadResult.MarkedUnread(
+                                threadId = 77L,
+                                senderAddress = "+919820144510",
+                                updatedCount = 1,
+                            )
+                        },
+                    ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = state,
+                        onBackClick = { exited = true },
+                        onThreadMarkedUnread = { deliveredResult = it },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_mark_unread").performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(exited)
+        assertEquals(
+            MarkThreadUnreadResult.MarkedUnread(
+                threadId = 77L,
+                senderAddress = "+919820144510",
+                updatedCount = 1,
+            ),
+            deliveredResult,
+        )
     }
 
     @Test
@@ -631,7 +790,7 @@ class ConversationOptionsMarkUnreadTest {
                 activeSheetMode = ActiveSheetMode.NONE,
                 isSmsRoleHeld = true,
                 isVaultOwnedThread = true,
-                actionBridge = createMarkUnreadBridge(onMarkThreadAsUnread = {}),
+                actionBridge = createMarkUnreadBridge(),
             )
 
         composeRule.setContent {
@@ -656,7 +815,7 @@ class ConversationOptionsMarkUnreadTest {
                 activeSheetMode = ActiveSheetMode.NONE,
                 isSmsRoleHeld = false,
                 isVaultOwnedThread = false,
-                actionBridge = createMarkUnreadBridge(onMarkThreadAsUnread = {}),
+                actionBridge = createMarkUnreadBridge(),
             )
 
         composeRule.setContent {
@@ -681,7 +840,7 @@ class ConversationOptionsMarkUnreadTest {
                 activeSheetMode = ActiveSheetMode.NONE,
                 isSmsRoleHeld = true,
                 isVaultOwnedThread = false,
-                actionBridge = createMarkUnreadBridge(onMarkThreadAsUnread = {}),
+                actionBridge = createMarkUnreadBridge(),
             )
 
         composeRule.setContent {
@@ -696,7 +855,15 @@ class ConversationOptionsMarkUnreadTest {
         composeRule.onNodeWithTag("conversation_menu_mark_unread").assertDoesNotExist()
     }
 
-    private fun createMarkUnreadBridge(onMarkThreadAsUnread: () -> Unit): ConversationActionBridge =
+    private fun createMarkUnreadBridge(
+        onMarkThreadAsUnread: suspend () -> MarkThreadUnreadResult = {
+            MarkThreadUnreadResult.MarkedUnread(
+                threadId = 42L,
+                senderAddress = "+919820144510",
+                updatedCount = 1,
+            )
+        },
+    ): ConversationActionBridge =
         ConversationActionBridge(
             onToggleMuteChat = {},
             onSelectNotificationMode = {},

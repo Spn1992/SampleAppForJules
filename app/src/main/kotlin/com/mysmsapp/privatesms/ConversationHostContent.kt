@@ -68,6 +68,7 @@ internal data class ConversationHostCallbacks(
     val onOpenScheduler: () -> Unit,
     val onMessageParticipant: suspend (participantAddress: String) -> Unit,
     val onOpenSystemNotificationSettings: () -> ActivityLaunchResult,
+    val onThreadMarkedUnread: ((threadId: Long, senderAddress: String) -> Unit)? = null,
 )
 
 internal fun copyConversationOtpWithFeedback(
@@ -648,6 +649,14 @@ internal fun ConversationHostContent(
             onSelectNotificationMode = conversationViewModel::setChatNotificationMode,
             onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
             onSelectChatThemeColor = conversationViewModel::setChatThemeColor,
+            onThreadMarkedUnread = { result ->
+                val handler = callbacks.onThreadMarkedUnread
+                if (handler != null) {
+                    handler(result.threadId, result.senderAddress)
+                } else {
+                    callbacks.onClose()
+                }
+            },
             modifier = Modifier.fillMaxSize(),
         )
     }
