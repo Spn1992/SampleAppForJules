@@ -539,6 +539,13 @@ internal fun FinancePassbookSection(
             onExportCsvStarterTemplate = passbookViewModel::exportCsvStarterTemplate,
             onExportCsvErrorReport = passbookViewModel::exportCsvErrorReport,
             onDismissCsvImportFeedback = passbookViewModel::dismissCsvImportFeedback,
+            onSaveManualRecurringTemplate = { template ->
+                passbookViewModel.saveManualRecurringTemplate(template)
+            },
+            onDeleteManualRecurringTemplate = passbookViewModel::deleteManualRecurringTemplate,
+            onConfirmDueManualRecurringOccurrence = passbookViewModel::confirmDueManualRecurringOccurrence,
+            onConfirmEditedDueManualRecurringOccurrence = passbookViewModel::confirmEditedDueManualRecurringOccurrence,
+            onSkipDueManualRecurringOccurrence = passbookViewModel::skipDueManualRecurringOccurrence,
         )
 
         val activeMode = passbookAuthMode

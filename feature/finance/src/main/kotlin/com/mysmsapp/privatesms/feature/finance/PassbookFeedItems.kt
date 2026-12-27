@@ -53,6 +53,7 @@ internal class PassbookBudgetsAndBillsTabSlots(
     val savingsGoalsCard: @Composable LazyItemScope.() -> Unit,
     val recurringBillsCard: @Composable LazyItemScope.() -> Unit,
     val merchantBudgetsCard: (@Composable LazyItemScope.() -> Unit)? = null,
+    val dueRecurringPromptCard: (@Composable LazyItemScope.() -> Unit)? = null,
 )
 
 internal fun LazyListScope.passbookTopHeaderAndBannerItems(
@@ -210,6 +211,13 @@ internal fun LazyListScope.passbookBudgetsAndBillsTabItems(
             key = "upcoming_autopay",
             contentType = PassbookListContentType.UPCOMING_AUTOPAY_BANNER,
             content = slots.upcomingAutoPayBanner,
+        )
+    }
+    slots.dueRecurringPromptCard?.let { duePromptContent ->
+        item(
+            key = "due_manual_recurring_prompt",
+            contentType = PassbookListContentType.DUE_RECURRING_PROMPT_CARD,
+            content = duePromptContent,
         )
     }
     item(

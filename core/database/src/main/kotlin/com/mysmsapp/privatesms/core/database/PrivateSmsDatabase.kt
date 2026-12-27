@@ -3321,6 +3321,60 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v59 -> v60: Non-destructive additive migration creating encrypted SQLCipher tables
+     * `passbook_manual_recurring_templates` and `passbook_manual_recurring_occurrences` for
+     * offline user-authored recurring expense and income schedules with deterministic
+     * `(template_id, due_local_date_iso)` occurrence tracking.
+     */
+    val MIGRATION_59_60: Migration =
+        object : Migration(59, 60) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `passbook_manual_recurring_templates` (" +
+                        "`id` TEXT NOT NULL, " +
+                        "`direction` TEXT NOT NULL, " +
+                        "`merchant_name` TEXT NOT NULL, " +
+                        "`amount_paise` INTEGER NOT NULL, " +
+                        "`category_key` TEXT, " +
+                        "`cadence` TEXT NOT NULL, " +
+                        "`start_date_iso` TEXT NOT NULL, " +
+                        "`end_date_iso` TEXT, " +
+                        "`remaining_count` INTEGER, " +
+                        "`posting_mode` TEXT NOT NULL, " +
+                        "`lifecycle_state` TEXT NOT NULL, " +
+                        "`note` TEXT NOT NULL, " +
+                        "`tags_json` TEXT NOT NULL, " +
+                        "`last_processed_due_date_iso` TEXT, " +
+                        "`created_at_epoch_millis` INTEGER NOT NULL, " +
+                        "`updated_at_epoch_millis` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_manual_recurring_templates_lifecycle_state_direction` " +
+                        "ON `passbook_manual_recurring_templates` (`lifecycle_state`, `direction`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_manual_recurring_templates_updated_at_epoch_millis` " +
+                        "ON `passbook_manual_recurring_templates` (`updated_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `passbook_manual_recurring_occurrences` (" +
+                        "`occurrence_key` TEXT NOT NULL, " +
+                        "`template_id` TEXT NOT NULL, " +
+                        "`due_local_date_iso` TEXT NOT NULL, " +
+                        "`status` TEXT NOT NULL, " +
+                        "`posted_expense_id` TEXT, " +
+                        "`processed_at_epoch_millis` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`occurrence_key`))",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_passbook_manual_recurring_occurrences_template_id_due_local_date_iso` " +
+                        "ON `passbook_manual_recurring_occurrences` (`template_id`, `due_local_date_iso`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3381,6 +3435,7 @@ object DatabaseMigrations {
             MIGRATION_56_57,
             MIGRATION_57_58,
             MIGRATION_58_59,
+            MIGRATION_59_60,
         )
 }
 
@@ -3419,6 +3474,8 @@ object DatabaseMigrations {
         PassbookCategoryOverrideEntity::class,
         PassbookMonthlyBudgetEntity::class,
         PassbookRecurringCommitmentEntity::class,
+        PassbookManualRecurringTemplateEntity::class,
+        PassbookManualRecurringOccurrenceEntity::class,
         PassbookSavingsGoalEntity::class,
         PassbookSavingsGoalContributionEntity::class,
         PassbookIouEntryEntity::class,
@@ -3434,7 +3491,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 59,
+    version = 60,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -3491,6 +3548,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun passbookMonthlyBudgetDao(): PassbookMonthlyBudgetDao
 
     abstract fun passbookRecurringCommitmentDao(): PassbookRecurringCommitmentDao
+
+    abstract fun passbookManualRecurringTemplateDao(): PassbookManualRecurringTemplateDao
 
     abstract fun passbookSavingsGoalDao(): PassbookSavingsGoalDao
 
@@ -3754,6 +3813,10 @@ object DatabaseModule {
     @Provides
     fun providePassbookRecurringCommitmentDao(database: PrivateSmsDatabase): PassbookRecurringCommitmentDao =
         database.passbookRecurringCommitmentDao()
+
+    @Provides
+    fun providePassbookManualRecurringTemplateDao(database: PrivateSmsDatabase): PassbookManualRecurringTemplateDao =
+        database.passbookManualRecurringTemplateDao()
 
     @Provides
     fun providePassbookSavingsGoalDao(database: PrivateSmsDatabase): PassbookSavingsGoalDao = database.passbookSavingsGoalDao()

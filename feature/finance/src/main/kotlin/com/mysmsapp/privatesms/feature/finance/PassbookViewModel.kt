@@ -184,6 +184,8 @@ internal data class PassbookAnalyticsInputKey(
     val excludedIncomeSmsIds: Set<String>,
     val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
     val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+    val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+    val manualRecurringOccurrences: Map<String, ManualRecurringOccurrenceRecord> = emptyMap(),
     val hiddenAccountIds: Set<String> = emptySet(),
     val cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
     val forecastToday: LocalDate? = null,
@@ -280,6 +282,8 @@ class PassbookDerivedCache {
         val excludedIncomeSmsIds: Set<String>,
         val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
         val recurringCadenceHistory: List<RecurringCadenceDebitProjection>,
+        val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+        val processedManualOccurrenceKeys: Set<String> = emptySet(),
         val persistedAvailableYearMonths: List<YearMonth>,
     )
 
@@ -397,6 +401,8 @@ class PassbookDerivedCache {
         val refundLinks: List<RefundLink>,
         val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
         val recurringCadenceHistory: List<RecurringCadenceDebitProjection>,
+        val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+        val processedManualOccurrenceKeys: Set<String> = emptySet(),
         val financialMonthStartDay: Int,
     )
 
@@ -404,6 +410,8 @@ class PassbookDerivedCache {
         val categoryKey: CategoryTotalsKey,
         val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
         val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+        val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+        val processedManualOccurrenceKeys: Set<String> = emptySet(),
     )
 
     private data class TopMerchantSpendsResult(
@@ -1159,6 +1167,8 @@ class PassbookDerivedCache {
             excludedIncomeSmsIds = excludedIncomeSmsIds(state),
             recurringCommitmentOverrides = state.recurringCommitmentOverrides,
             recurringCadenceHistory = state.recurringCadenceHistory,
+            manualRecurringTemplates = state.manualRecurringTemplates,
+            processedManualOccurrenceKeys = state.manualRecurringOccurrences.keys,
             persistedAvailableYearMonths = state.persistedAvailableYearMonths,
         )
 
@@ -1197,6 +1207,9 @@ class PassbookDerivedCache {
                 linkedRefundCreditIds = linkedRefundCredits,
                 selectedCategoryKey = state.effectiveSelectedCategoryKey,
                 customCategoriesById = customCategoriesById,
+                manualRecurringTemplates = state.manualRecurringTemplates,
+                processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
+                referenceTimeMillis = state.referenceTimeMillis,
             )
         cachedCalendarBaseIndex = CalendarBaseIndexResult(key = key, index = computed)
         return computed
@@ -1701,6 +1714,8 @@ class PassbookDerivedCache {
             refundLinks = state.refundLinks,
             recurringCommitmentOverrides = state.recurringCommitmentOverrides,
             recurringCadenceHistory = state.recurringCadenceHistory,
+            manualRecurringTemplates = state.manualRecurringTemplates,
+            processedManualOccurrenceKeys = state.manualRecurringOccurrences.keys,
             financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
         )
 
@@ -1723,6 +1738,10 @@ class PassbookDerivedCache {
                 financialMonthStartDay = key.financialMonthStartDay,
                 commitmentOverrides = state.recurringCommitmentOverrides,
                 cadenceHistory = state.recurringCadenceHistory,
+                manualRecurringTemplates = state.manualRecurringTemplates,
+                processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
+                referenceTimeMillis = state.referenceTimeMillis,
+                customCategories = state.customCategories,
             )
         val computed =
             PassbookForwardCashflowCalculator.computeForecast(
@@ -1737,6 +1756,8 @@ class PassbookDerivedCache {
                     excludedIncomeSmsIds = key.excludedIncomeSmsIds,
                     linkedRefundTransactionIds = linkedRefundCreditIds,
                     referenceTimeMillis = state.referenceTimeMillis,
+                    manualRecurringTemplates = state.manualRecurringTemplates,
+                    processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
                 ),
             )
         cachedForwardCashflowSummary = ForwardCashflowResult(key = key, summary = computed)
@@ -1795,6 +1816,10 @@ class PassbookDerivedCache {
                 financialMonthStartDay = key.financialMonthStartDay,
                 commitmentOverrides = state.recurringCommitmentOverrides,
                 cadenceHistory = state.recurringCadenceHistory,
+                manualRecurringTemplates = state.manualRecurringTemplates,
+                processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
+                referenceTimeMillis = state.referenceTimeMillis,
+                customCategories = state.customCategories,
             )
         val horizon =
             PassbookForwardCashflowCalculator
@@ -1810,6 +1835,8 @@ class PassbookDerivedCache {
                         excludedIncomeSmsIds = key.excludedIncomeSmsIds,
                         linkedRefundTransactionIds = linkedRefundCreditIds,
                         referenceTimeMillis = state.referenceTimeMillis,
+                        manualRecurringTemplates = state.manualRecurringTemplates,
+                        processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
                     ),
                 ).billsOnly30d
         return Passbook30dObligationsSummary.fromHorizon(horizon)
@@ -1889,6 +1916,8 @@ class PassbookDerivedCache {
                 categoryKey = categoryKey,
                 recurringCommitmentOverrides = state.recurringCommitmentOverrides,
                 recurringCadenceHistory = state.recurringCadenceHistory,
+                manualRecurringTemplates = state.manualRecurringTemplates,
+                processedManualOccurrenceKeys = state.manualRecurringOccurrences.keys,
             )
         cachedRecurringBillsSummary?.takeIf { it.key == key }?.let { return it.summary }
         recurringBillsSummaryComputeCount.incrementAndGet()
@@ -1911,6 +1940,10 @@ class PassbookDerivedCache {
                 financialMonthStartDay = recurringStartDay,
                 commitmentOverrides = state.recurringCommitmentOverrides,
                 cadenceHistory = state.recurringCadenceHistory,
+                manualRecurringTemplates = state.manualRecurringTemplates,
+                processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
+                referenceTimeMillis = state.referenceTimeMillis,
+                customCategories = state.customCategories,
             )
         cachedRecurringBillsSummary = RecurringBillsResult(key = key, summary = computed)
         return computed
@@ -1930,6 +1963,8 @@ class PassbookDerivedCache {
                 categoryKey = categoryKey,
                 recurringCommitmentOverrides = state.recurringCommitmentOverrides,
                 recurringCadenceHistory = state.recurringCadenceHistory,
+                manualRecurringTemplates = state.manualRecurringTemplates,
+                processedManualOccurrenceKeys = state.manualRecurringOccurrences.keys,
             )
         return cached.takeIf { it.key == key }?.summary
     }
@@ -2354,6 +2389,9 @@ data class PassbookUiState(
     val budgetAlertNotificationsEnabled: Boolean = true,
     internal val filteredDismissedBudgetAlerts: Set<FilteredBudgetAlertDismissalKey> = emptySet(),
     val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
+    val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+    val manualRecurringOccurrences: Map<String, ManualRecurringOccurrenceRecord> = emptyMap(),
+    val dueManualRecurringOccurrences: List<DueManualRecurringOccurrence> = emptyList(),
     val manualCashExpenses: List<ManualCashExpense> = emptyList(),
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     val refundLinks: List<RefundLink> = emptyList(),
@@ -2679,6 +2717,8 @@ data class PassbookUiState(
             excludedIncomeSmsIds = if (isFinanceLocked) emptySet() else derivedCache.excludedIncomeSmsIds(this),
             recurringCommitmentOverrides = recurringCommitmentOverrides,
             recurringCadenceHistory = recurringCadenceHistory,
+            manualRecurringTemplates = manualRecurringTemplates,
+            manualRecurringOccurrences = manualRecurringOccurrences,
             hiddenAccountIds = hiddenAccountIds,
             cardBillDueByAccountId = cardBillDueByAccountId,
             forecastToday =
@@ -2785,6 +2825,7 @@ class PassbookViewModel(
     private val iouStore: PassbookIouStore = InMemoryPassbookIouStore(),
     private val netWorthStore: PassbookNetWorthStore = InMemoryPassbookNetWorthStore(),
     private val csvImportStore: PassbookCsvImportStore = InMemoryPassbookCsvImportStore(),
+    private val manualRecurringStore: PassbookManualRecurringStore = InMemoryPassbookManualRecurringStore(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -2802,6 +2843,7 @@ class PassbookViewModel(
         iouStore: PassbookIouStore,
         netWorthStore: PassbookNetWorthStore,
         csvImportStore: PassbookCsvImportStore,
+        manualRecurringStore: PassbookManualRecurringStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -2821,6 +2863,7 @@ class PassbookViewModel(
         iouStore = iouStore,
         netWorthStore = netWorthStore,
         csvImportStore = csvImportStore,
+        manualRecurringStore = manualRecurringStore,
     )
 
     private data class LedgerTimeConfig(
@@ -2971,6 +3014,8 @@ class PassbookViewModel(
                     budgetConfigs = budgetStore.budgets.value,
                     budgetAlertNotificationsEnabled = budgetStore.budgetAlertNotificationsEnabled.value,
                     recurringCommitmentOverrides = recurringCommitmentStore.overrides.value,
+                    manualRecurringTemplates = manualRecurringStore.templates.value,
+                    manualRecurringOccurrences = manualRecurringStore.occurrences.value,
                     savingsGoals = savingsGoalStore.goals.value,
                     savingsGoalContributions = savingsGoalStore.contributions.value,
                     iouEntries = iouStore.entries.value,
@@ -2998,6 +3043,7 @@ class PassbookViewModel(
         observeLocalSummaryAdjustments()
         observeCardBillReminders()
         observeAnalyticsPrecomputation()
+        processDueManualRecurringOccurrences()
         if (repository != null && !_uiState.value.isFinanceLocked) {
             startObservingLedger()
         }
@@ -3152,9 +3198,8 @@ class PassbookViewModel(
                 )
             }
         }
-        if (shouldStartLedger) {
-            startObservingLedger(showLoading = shouldShowLoadingOnUnlock)
-        }
+        if (shouldStartLedger) startObservingLedger(showLoading = shouldShowLoadingOnUnlock)
+        if (!locked) processDueManualRecurringOccurrences()
     }
 
     private fun observeIouStore() {
@@ -3349,6 +3394,7 @@ class PassbookViewModel(
         observeIouStore()
         observeNetWorthStore()
         observeCsvImportStore()
+        observeManualRecurringStore()
         viewModelScope.launch {
             budgetStore.budgetAlertNotificationsEnabled.collect { enabled ->
                 _uiState.update { current ->
@@ -4620,6 +4666,206 @@ class PassbookViewModel(
                 current
             } else {
                 current.copy(recurringCommitmentOverrides = latest)
+            }
+        }
+    }
+
+    private fun observeManualRecurringStore() {
+        viewModelScope.launch {
+            manualRecurringStore.templates.collect { templates ->
+                _uiState.update { current ->
+                    if (current.manualRecurringTemplates == templates) {
+                        current
+                    } else {
+                        current.copy(manualRecurringTemplates = templates)
+                    }
+                }
+                processDueManualRecurringOccurrences()
+            }
+        }
+        viewModelScope.launch {
+            manualRecurringStore.occurrences.collect { occurrences ->
+                _uiState.update { current ->
+                    if (current.manualRecurringOccurrences == occurrences) {
+                        current
+                    } else {
+                        current.copy(manualRecurringOccurrences = occurrences)
+                    }
+                }
+                processDueManualRecurringOccurrences()
+            }
+        }
+    }
+
+    fun saveManualRecurringTemplate(template: ManualRecurringTemplate) {
+        manualRecurringStore.upsertTemplate(template)
+        syncManualRecurringStateAndProcessDue()
+    }
+
+    fun deleteManualRecurringTemplate(templateId: String) {
+        manualRecurringStore.deleteTemplate(templateId)
+        syncManualRecurringStateAndProcessDue()
+    }
+
+    fun setManualRecurringTemplateLifecycleState(
+        templateId: String,
+        lifecycleState: PassbookCommitmentLifecycleState,
+    ) {
+        manualRecurringStore.setLifecycleState(templateId, lifecycleState)
+        syncManualRecurringStateAndProcessDue()
+    }
+
+    fun confirmDueManualRecurringOccurrence(dueOccurrence: DueManualRecurringOccurrence) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        val existing = manualRecurringStore.occurrences.value[dueOccurrence.occurrenceKey]
+        if (existing != null) {
+            processDueManualRecurringOccurrences()
+            return
+        }
+        val expense =
+            PassbookManualRecurringScheduleEngine.buildManualCashExpenseForOccurrence(
+                template = dueOccurrence.template,
+                dueDate = dueOccurrence.dueDate,
+            )
+        upsertManualCashExpenseWithCategoryKey(expense, dueOccurrence.template.categoryKey)
+        manualRecurringStore.recordOccurrenceProcessed(
+            ProcessedManualRecurringEntry(
+                templateId = dueOccurrence.template.id,
+                dueDate = dueOccurrence.dueDate,
+                status = PassbookManualRecurringOccurrenceStatus.POSTED,
+                postedExpenseId = expense.id,
+            ),
+        )
+        syncManualRecurringStateAndProcessDue()
+    }
+
+    fun confirmEditedDueManualRecurringOccurrence(
+        dueOccurrence: DueManualRecurringOccurrence,
+        editedExpense: ManualCashExpense,
+        categoryKey: PassbookCategoryKey?,
+    ) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        val existing = manualRecurringStore.occurrences.value[dueOccurrence.occurrenceKey]
+        if (existing != null) {
+            processDueManualRecurringOccurrences()
+            return
+        }
+        val nowMillis = _uiState.value.referenceTimeMillis
+        val deterministicId =
+            PassbookManualRecurringScheduleEngine.deterministicExpenseId(
+                templateId = dueOccurrence.template.id,
+                dueDate = dueOccurrence.dueDate,
+            )
+        val expenseToSave =
+            editedExpense.copy(
+                id = deterministicId,
+                updatedAtEpochMillis = nowMillis,
+            )
+        upsertManualCashExpenseWithCategoryKey(expenseToSave, categoryKey)
+        manualRecurringStore.recordOccurrenceProcessed(
+            ProcessedManualRecurringEntry(
+                templateId = dueOccurrence.template.id,
+                dueDate = dueOccurrence.dueDate,
+                status = PassbookManualRecurringOccurrenceStatus.POSTED,
+                postedExpenseId = deterministicId,
+            ),
+        )
+        syncManualRecurringStateAndProcessDue()
+    }
+
+    fun skipDueManualRecurringOccurrence(dueOccurrence: DueManualRecurringOccurrence) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        val existing = manualRecurringStore.occurrences.value[dueOccurrence.occurrenceKey]
+        if (existing != null) {
+            processDueManualRecurringOccurrences()
+            return
+        }
+        manualRecurringStore.recordOccurrenceProcessed(
+            ProcessedManualRecurringEntry(
+                templateId = dueOccurrence.template.id,
+                dueDate = dueOccurrence.dueDate,
+                status = PassbookManualRecurringOccurrenceStatus.SKIPPED,
+                postedExpenseId = null,
+            ),
+        )
+        syncManualRecurringStateAndProcessDue()
+    }
+
+    fun refreshDueManualRecurringOccurrences(referenceTimeMillisOverride: Long? = null) {
+        processDueManualRecurringOccurrences(referenceTimeMillisOverride = referenceTimeMillisOverride)
+    }
+
+    private fun syncManualRecurringStateAndProcessDue() {
+        val latestTemplates = manualRecurringStore.templates.value
+        val latestOccurrences = manualRecurringStore.occurrences.value
+        _uiState.update { current ->
+            if (
+                current.manualRecurringTemplates == latestTemplates &&
+                current.manualRecurringOccurrences == latestOccurrences
+            ) {
+                current
+            } else {
+                current.copy(
+                    manualRecurringTemplates = latestTemplates,
+                    manualRecurringOccurrences = latestOccurrences,
+                )
+            }
+        }
+        processDueManualRecurringOccurrences()
+    }
+
+    private fun processDueManualRecurringOccurrences(referenceTimeMillisOverride: Long? = null) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) {
+            _uiState.update { current ->
+                if (current.dueManualRecurringOccurrences.isEmpty()) {
+                    current
+                } else {
+                    current.copy(dueManualRecurringOccurrences = emptyList())
+                }
+            }
+            return
+        }
+        val referenceMillis = referenceTimeMillisOverride ?: _uiState.value.referenceTimeMillis
+        val templates = manualRecurringStore.templates.value
+        val occurrences = manualRecurringStore.occurrences.value
+        val evaluation =
+            PassbookManualRecurringScheduleEngine.evaluateDueOccurrences(
+                templates = templates,
+                processedKeys = occurrences.keys,
+                referenceTimeMillis = referenceMillis,
+            )
+        if (evaluation.autoPostDue.isNotEmpty()) {
+            val records =
+                evaluation.autoPostDue.map { due ->
+                    val expense =
+                        PassbookManualRecurringScheduleEngine.buildManualCashExpenseForOccurrence(
+                            template = due.template,
+                            dueDate = due.dueDate,
+                        )
+                    upsertManualCashExpenseWithCategoryKey(expense, due.template.categoryKey)
+                    ProcessedManualRecurringEntry(
+                        templateId = due.template.id,
+                        dueDate = due.dueDate,
+                        status = PassbookManualRecurringOccurrenceStatus.POSTED,
+                        postedExpenseId = expense.id,
+                    )
+                }
+            manualRecurringStore.recordOccurrencesProcessedBatch(records)
+        }
+        val refreshedOccurrences = manualRecurringStore.occurrences.value
+        _uiState.update { current ->
+            if (
+                current.manualRecurringTemplates == templates &&
+                current.manualRecurringOccurrences == refreshedOccurrences &&
+                current.dueManualRecurringOccurrences == evaluation.confirmDue
+            ) {
+                current
+            } else {
+                current.copy(
+                    manualRecurringTemplates = templates,
+                    manualRecurringOccurrences = refreshedOccurrences,
+                    dueManualRecurringOccurrences = evaluation.confirmDue,
+                )
             }
         }
     }

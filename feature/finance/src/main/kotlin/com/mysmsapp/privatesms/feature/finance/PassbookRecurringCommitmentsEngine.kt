@@ -19,6 +19,8 @@ enum class PassbookRecurringCadence(
     val label: String,
     @StringRes val labelResId: Int,
 ) {
+    DAILY("Daily", R.string.passbook_recurring_cadence_daily),
+    WEEKLY("Weekly", R.string.passbook_recurring_cadence_weekly),
     MONTHLY("Monthly", R.string.passbook_recurring_cadence_monthly),
     QUARTERLY("Quarterly", R.string.passbook_recurring_cadence_quarterly),
     ANNUAL("Annual", R.string.passbook_recurring_cadence_annual),
@@ -30,6 +32,8 @@ enum class PassbookRecurringCadence(
 
     fun monthlyEquivalentPaise(cycleAmountPaise: Long): Long =
         when (this) {
+            DAILY -> (cycleAmountPaise.toDouble() * 365.0 / 12.0).roundToLong()
+            WEEKLY -> (cycleAmountPaise.toDouble() * 52.0 / 12.0).roundToLong()
             MONTHLY -> cycleAmountPaise
             QUARTERLY -> (cycleAmountPaise.toDouble() / 3.0).roundToLong()
             ANNUAL -> (cycleAmountPaise.toDouble() / 12.0).roundToLong()
@@ -38,6 +42,8 @@ enum class PassbookRecurringCadence(
 
     fun annualizedPaise(cycleAmountPaise: Long): Long =
         when (this) {
+            DAILY -> cycleAmountPaise * 365L
+            WEEKLY -> cycleAmountPaise * 52L
             MONTHLY -> cycleAmountPaise * 12L
             QUARTERLY -> cycleAmountPaise * 4L
             ANNUAL -> cycleAmountPaise
@@ -45,6 +51,9 @@ enum class PassbookRecurringCadence(
         }
 
     companion object {
+        val manualEntries: List<PassbookRecurringCadence> =
+            listOf(DAILY, WEEKLY, MONTHLY, QUARTERLY, ANNUAL)
+
         fun fromPersistedNameOrNull(raw: String?): PassbookRecurringCadence? {
             val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             return entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
@@ -163,6 +172,10 @@ object PassbookRecurringCommitmentsEngine {
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         commitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
         cadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+        manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
+        processedOccurrenceKeys: Set<String> = emptySet(),
+        referenceTimeMillis: Long = System.currentTimeMillis(),
+        customCategories: List<PassbookCustomCategory> = emptyList(),
     ): PassbookRecurringBillsSummary {
         val inputsByMerchant =
             collectMerchantInputs(
@@ -171,11 +184,9 @@ object PassbookRecurringCommitmentsEngine {
                 annotations = annotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
             )
-        if (inputsByMerchant.isEmpty()) return PassbookRecurringBillsSummary()
-
         val cadenceEpochsByMerchant = groupCadenceHistoryByMerchant(cadenceHistory, selectedAccountId)
 
-        val allItems =
+        val detectedItems =
             inputsByMerchant.values.mapNotNull { input ->
                 val normalizedLookupKey = input.merchantKey.trim().lowercase(Locale.ROOT)
                 buildCommitmentItem(
@@ -187,6 +198,16 @@ object PassbookRecurringCommitmentsEngine {
                     extendedDebitEpochs = cadenceEpochsByMerchant[normalizedLookupKey].orEmpty(),
                 )
             }
+        val manualItems =
+            buildManualRecurringBillItems(
+                templates = manualRecurringTemplates,
+                selectedAccountId = selectedAccountId,
+                periodBounds = periodBounds,
+                processedOccurrenceKeys = processedOccurrenceKeys,
+                referenceTimeMillis = referenceTimeMillis,
+                customCategories = customCategories,
+            )
+        val allItems = detectedItems + manualItems
         if (allItems.isEmpty()) return PassbookRecurringBillsSummary()
 
         val sortedAll = sortItems(allItems)
@@ -296,6 +317,8 @@ object PassbookRecurringCommitmentsEngine {
         val zoned = Instant.ofEpochMilli(anchor).atZone(ZoneOffset.UTC)
         val nextDate: LocalDate =
             when (cadence) {
+                PassbookRecurringCadence.DAILY -> zoned.toLocalDate().plusDays(1)
+                PassbookRecurringCadence.WEEKLY -> zoned.toLocalDate().plusWeeks(1)
                 PassbookRecurringCadence.MONTHLY -> zoned.toLocalDate().plusMonths(1)
                 PassbookRecurringCadence.QUARTERLY -> zoned.toLocalDate().plusMonths(3)
                 PassbookRecurringCadence.ANNUAL -> zoned.toLocalDate().plusYears(1)
@@ -593,4 +616,103 @@ object PassbookRecurringCommitmentsEngine {
 
     private fun resolveMerchantKey(txn: FinancialTransaction): String =
         txn.merchantNormalized.trim().ifEmpty { resolveMerchantDisplay(txn).lowercase(Locale.ROOT) }
+
+    @Suppress("LongParameterList")
+    private fun buildManualRecurringBillItems(
+        templates: List<ManualRecurringTemplate>,
+        selectedAccountId: String?,
+        periodBounds: Pair<Long, Long>?,
+        processedOccurrenceKeys: Set<String>,
+        referenceTimeMillis: Long,
+        customCategories: List<PassbookCustomCategory>,
+    ): List<PassbookRecurringBillItem> {
+        if (templates.isEmpty()) return emptyList()
+        if (selectedAccountId != null && selectedAccountId != MANUAL_CASH_ACCOUNT_ID) return emptyList()
+        val today = PassbookManualRecurringScheduleEngine.localDateOf(referenceTimeMillis)
+        val customById = customCategories.associateBy { it.id }
+        return templates
+            .asSequence()
+            .filter { it.isDebit && it.amountPaise > 0L && it.merchantName.isNotBlank() }
+            .map { template ->
+                buildManualRecurringBillItem(
+                    template = template,
+                    periodBounds = periodBounds,
+                    processedOccurrenceKeys = processedOccurrenceKeys,
+                    today = today,
+                    customById = customById,
+                )
+            }.toList()
+    }
+
+    private fun buildManualRecurringBillItem(
+        template: ManualRecurringTemplate,
+        periodBounds: Pair<Long, Long>?,
+        processedOccurrenceKeys: Set<String>,
+        today: LocalDate,
+        customById: Map<String, PassbookCustomCategory>,
+    ): PassbookRecurringBillItem {
+        val builtInCategory = template.categoryKey?.builtInOrNull ?: PassbookExpenseCategory.BILLS_AND_UTILITIES
+        val resolvedCategory =
+            resolveManualTemplateCategory(template.categoryKey, builtInCategory, customById)
+        val nextDueDate =
+            PassbookManualRecurringScheduleEngine.nextUpcomingDueDate(
+                template = template,
+                processedKeys = processedOccurrenceKeys,
+                fromDate = today,
+            )
+        val projectedNextMillis =
+            nextDueDate?.let { PassbookManualRecurringScheduleEngine.dueDateNoonEpochMillis(it) }
+        val lastProcessedMillis =
+            template.lastProcessedDueDate?.let { PassbookManualRecurringScheduleEngine.dueDateNoonEpochMillis(it) }
+        val paidInPeriod =
+            lastProcessedMillis != null &&
+                (periodBounds == null || lastProcessedMillis in periodBounds.first until periodBounds.second)
+        val status =
+            if (template.isActive && projectedNextMillis != null && !paidInPeriod) {
+                PassbookRecurringBillStatus.UPCOMING
+            } else {
+                PassbookRecurringBillStatus.PAID_THIS_MONTH
+            }
+        val displayDateMillis =
+            projectedNextMillis
+                ?: lastProcessedMillis
+                ?: PassbookManualRecurringScheduleEngine.dueDateNoonEpochMillis(template.startDate)
+        return PassbookRecurringBillItem(
+            merchantKey = template.merchantKey,
+            merchantDisplayName = template.merchantName.trim(),
+            amountPaise = template.amountPaise,
+            category = builtInCategory,
+            status = status,
+            dateEpochMillis = displayDateMillis,
+            accountLast4 = MANUAL_CASH_LAST4,
+            occurrenceCount = 1,
+            categoryKey = resolvedCategory.key,
+            categoryLabel = resolvedCategory.label,
+            cadence = template.cadence,
+            commitmentKind = PassbookCommitmentKind.fromCategory(builtInCategory),
+            lifecycleState = template.lifecycleState,
+            projectedNextDebitEpochMillis = projectedNextMillis,
+            isMandateBackedDueDate = false,
+            priceChange = null,
+            remainingInstallments = template.remainingCount,
+            monthlyEquivalentPaise = template.cadence.monthlyEquivalentPaise(template.amountPaise),
+            annualizedPaise = template.cadence.annualizedPaise(template.amountPaise),
+            accountId = MANUAL_CASH_ACCOUNT_ID,
+            manualTemplateId = template.id,
+        )
+    }
+
+    private fun resolveManualTemplateCategory(
+        categoryKey: PassbookCategoryKey?,
+        fallbackBuiltIn: PassbookExpenseCategory,
+        customById: Map<String, PassbookCustomCategory>,
+    ): PassbookResolvedCategory {
+        val customId = categoryKey?.customIdOrNull
+        if (customId != null) {
+            customById[customId]?.let { custom ->
+                return PassbookResolvedCategory.ofCustom(custom)
+            }
+        }
+        return PassbookResolvedCategory.ofBuiltIn(categoryKey?.builtInOrNull ?: fallbackBuiltIn)
+    }
 }

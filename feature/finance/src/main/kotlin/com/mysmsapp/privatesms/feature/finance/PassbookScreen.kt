@@ -302,6 +302,13 @@ fun PassbookScreen(
     onExportCsvStarterTemplate: ((() -> OutputStream?) -> Unit)? = null,
     onExportCsvErrorReport: ((() -> OutputStream?) -> Unit)? = null,
     onDismissCsvImportFeedback: (() -> Unit)? = null,
+    onSaveManualRecurringTemplate: ((ManualRecurringTemplate) -> Unit)? = null,
+    onDeleteManualRecurringTemplate: ((String) -> Unit)? = null,
+    onConfirmDueManualRecurringOccurrence: ((DueManualRecurringOccurrence) -> Unit)? = null,
+    onConfirmEditedDueManualRecurringOccurrence: (
+        (DueManualRecurringOccurrence, ManualCashExpense, PassbookCategoryKey?) -> Unit
+    )? = null,
+    onSkipDueManualRecurringOccurrence: ((DueManualRecurringOccurrence) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -535,6 +542,69 @@ fun PassbookScreen(
                 .getOrCreate(context)
                 .clearOverride(merchantKey)
         }
+    val effectiveOnSaveManualRecurringTemplate: (ManualRecurringTemplate) -> Unit =
+        onSaveManualRecurringTemplate ?: { template ->
+            PassbookManualRecurringStoreRegistry.getOrCreate(context).upsertTemplate(template)
+        }
+    val effectiveOnDeleteManualRecurringTemplate: (String) -> Unit =
+        onDeleteManualRecurringTemplate ?: { templateId ->
+            PassbookManualRecurringStoreRegistry.getOrCreate(context).deleteTemplate(templateId)
+        }
+    val effectiveOnConfirmDueManualRecurringOccurrence: (DueManualRecurringOccurrence) -> Unit =
+        onConfirmDueManualRecurringOccurrence ?: { due ->
+            val expense =
+                PassbookManualRecurringScheduleEngine.buildManualCashExpenseForOccurrence(
+                    template = due.template,
+                    dueDate = due.dueDate,
+                )
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).upsertManualCashExpense(expense)
+            PassbookManualRecurringStoreRegistry.getOrCreate(context).recordOccurrenceProcessed(
+                ProcessedManualRecurringEntry(
+                    templateId = due.template.id,
+                    dueDate = due.dueDate,
+                    status = PassbookManualRecurringOccurrenceStatus.POSTED,
+                    postedExpenseId = expense.id,
+                ),
+            )
+        }
+    val effectiveOnConfirmEditedDueManualRecurringOccurrence:
+        (DueManualRecurringOccurrence, ManualCashExpense, PassbookCategoryKey?) -> Unit =
+        onConfirmEditedDueManualRecurringOccurrence ?: { due, editedExpense, categoryKey ->
+            val nowMillis = state.referenceTimeMillis
+            val deterministicId =
+                PassbookManualRecurringScheduleEngine.deterministicExpenseId(
+                    templateId = due.template.id,
+                    dueDate = due.dueDate,
+                )
+            val expenseToSave = editedExpense.copy(id = deterministicId, updatedAtEpochMillis = nowMillis)
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).upsertManualCashExpense(
+                expenseToSave.copy(category = categoryKey?.builtInOrNull),
+            )
+            if (categoryKey != null && categoryKey.isCustom) {
+                PassbookCategoryOverrideStoreRegistry
+                    .getOrCreate(context)
+                    .setCategoryKeyOverride(deterministicId, categoryKey)
+            }
+            PassbookManualRecurringStoreRegistry.getOrCreate(context).recordOccurrenceProcessed(
+                ProcessedManualRecurringEntry(
+                    templateId = due.template.id,
+                    dueDate = due.dueDate,
+                    status = PassbookManualRecurringOccurrenceStatus.POSTED,
+                    postedExpenseId = deterministicId,
+                ),
+            )
+        }
+    val effectiveOnSkipDueManualRecurringOccurrence: (DueManualRecurringOccurrence) -> Unit =
+        onSkipDueManualRecurringOccurrence ?: { due ->
+            PassbookManualRecurringStoreRegistry.getOrCreate(context).recordOccurrenceProcessed(
+                ProcessedManualRecurringEntry(
+                    templateId = due.template.id,
+                    dueDate = due.dueDate,
+                    status = PassbookManualRecurringOccurrenceStatus.SKIPPED,
+                    postedExpenseId = null,
+                ),
+            )
+        }
     val effectiveOnSaveManualCashExpense: (ManualCashExpense) -> Unit =
         onSaveManualCashExpense ?: { expense ->
             PassbookLocalMetadataStoreRegistry.getOrCreate(context).upsertManualCashExpense(expense)
@@ -689,6 +759,9 @@ fun PassbookScreen(
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
     var showFinancialMonthStartDayDialog by remember { mutableStateOf(false) }
     var managingRecurringCommitment by remember { mutableStateOf<PassbookRecurringBillItem?>(null) }
+    var showManualRecurringSheet by remember { mutableStateOf(false) }
+    var editingManualRecurringTemplate by remember { mutableStateOf<ManualRecurringTemplate?>(null) }
+    var editingDueManualOccurrence by remember { mutableStateOf<DueManualRecurringOccurrence?>(null) }
     var showSavingsGoalEditor by remember { mutableStateOf(false) }
     var editingSavingsGoal by remember { mutableStateOf<PassbookSavingsGoal?>(null) }
     var contributingGoalId by remember { mutableStateOf<String?>(null) }
@@ -1989,6 +2062,16 @@ fun PassbookScreen(
                                             bill.recurringItem?.let { managingRecurringCommitment = it }
                                         PassbookCalendarBillSource.CARD_BILL_DUE ->
                                             bill.reminderId?.let(onOpenBillReminder)
+                                        PassbookCalendarBillSource.MANUAL_RECURRING -> {
+                                            val template =
+                                                bill.manualTemplateId?.let { id ->
+                                                    effectiveState.manualRecurringTemplates.firstOrNull { it.id == id }
+                                                }
+                                            if (template != null) {
+                                                editingManualRecurringTemplate = template
+                                                showManualRecurringSheet = true
+                                            }
+                                        }
                                     }
                                 },
                                 onRowClick = onSettledActivityRowClick,
@@ -2093,6 +2176,24 @@ fun PassbookScreen(
                                                 )
                                             }
                                         },
+                                        dueRecurringPromptCard =
+                                            if (effectiveState.dueManualRecurringOccurrences.isNotEmpty()) {
+                                                {
+                                                    PassbookDueRecurringPromptCard(
+                                                        dueOccurrences = effectiveState.dueManualRecurringOccurrences,
+                                                        hideBalances = hideBalances,
+                                                        onConfirm = effectiveOnConfirmDueManualRecurringOccurrence,
+                                                        onEditAndLog = { due -> editingDueManualOccurrence = due },
+                                                        onSkip = effectiveOnSkipDueManualRecurringOccurrence,
+                                                        modifier =
+                                                            Modifier
+                                                                .padding(horizontal = 16.dp)
+                                                                .padding(bottom = 12.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
                                         savingsGoalsCard = {
                                             PassbookSavingsGoalsCard(
                                                 goalProgresses = effectiveState.savingsGoalProgresses,
@@ -2129,7 +2230,31 @@ fun PassbookScreen(
                                                     navigateToActivityTab()
                                                 },
                                                 onManageRecurringCommitment = { item ->
-                                                    managingRecurringCommitment = item
+                                                    val manualId = item.manualTemplateId
+                                                    val manualTemplate =
+                                                        if (manualId != null) {
+                                                            effectiveState.manualRecurringTemplates.firstOrNull {
+                                                                it.id == manualId
+                                                            }
+                                                        } else {
+                                                            null
+                                                        }
+                                                    if (manualTemplate != null) {
+                                                        editingManualRecurringTemplate = manualTemplate
+                                                        showManualRecurringSheet = true
+                                                    } else {
+                                                        managingRecurringCommitment = item
+                                                    }
+                                                },
+                                                onAddManualRecurring = {
+                                                    editingManualRecurringTemplate = null
+                                                    showManualRecurringSheet = true
+                                                },
+                                                manualIncomeTemplates =
+                                                    effectiveState.manualRecurringTemplates.filter { it.isCredit },
+                                                onManageManualTemplate = { template ->
+                                                    editingManualRecurringTemplate = template
+                                                    showManualRecurringSheet = true
                                                 },
                                                 modifier = Modifier.padding(horizontal = 16.dp),
                                             )
@@ -2531,6 +2656,7 @@ fun PassbookScreen(
                 onSaveWithCategoryKey = { expense, categoryKey ->
                     effectiveOnSaveManualCashWithCategoryKey(expense, categoryKey)
                 },
+                onSaveRecurringTemplate = effectiveOnSaveManualRecurringTemplate,
                 onDelete =
                     editingManualCashExpense?.let {
                         { expenseId ->
@@ -2540,6 +2666,58 @@ fun PassbookScreen(
                             }
                         }
                     },
+            )
+        }
+
+        if (showManualRecurringSheet && !state.isFinanceLocked) {
+            PassbookManualRecurringTemplateSheet(
+                existingTemplate = editingManualRecurringTemplate,
+                defaultEpochMillis = state.referenceTimeMillis,
+                hideBalances = hideBalances,
+                customCategories = state.customCategories,
+                onDismiss = {
+                    showManualRecurringSheet = false
+                    editingManualRecurringTemplate = null
+                },
+                onSave = effectiveOnSaveManualRecurringTemplate,
+                onDelete =
+                    editingManualRecurringTemplate?.let {
+                        effectiveOnDeleteManualRecurringTemplate
+                    },
+            )
+        }
+
+        val editingDueTarget = editingDueManualOccurrence
+        if (editingDueTarget != null && !state.isFinanceLocked) {
+            val prefilledExpense =
+                remember(editingDueTarget) {
+                    PassbookManualRecurringScheduleEngine.buildManualCashExpenseForOccurrence(
+                        template = editingDueTarget.template,
+                        dueDate = editingDueTarget.dueDate,
+                    )
+                }
+            PassbookManualCashEditorSheet(
+                existingExpense = prefilledExpense,
+                defaultEpochMillis = prefilledExpense.occurredAtEpochMillis,
+                hideBalances = hideBalances,
+                customCategories = state.customCategories,
+                initialCategoryKey = editingDueTarget.template.categoryKey,
+                allowRepeatToggle = false,
+                onDismiss = { editingDueManualOccurrence = null },
+                onSave = { editedExpense ->
+                    effectiveOnConfirmEditedDueManualRecurringOccurrence(
+                        editingDueTarget,
+                        editedExpense,
+                        editedExpense.category?.let(PassbookCategoryKey::of),
+                    )
+                },
+                onSaveWithCategoryKey = { editedExpense, categoryKey ->
+                    effectiveOnConfirmEditedDueManualRecurringOccurrence(
+                        editingDueTarget,
+                        editedExpense,
+                        categoryKey,
+                    )
+                },
             )
         }
 
