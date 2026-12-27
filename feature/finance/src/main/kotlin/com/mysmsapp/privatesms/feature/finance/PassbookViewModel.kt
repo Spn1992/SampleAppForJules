@@ -5146,17 +5146,18 @@ class PassbookViewModel(
                 }
             manualRecurringStore.recordOccurrencesProcessedBatch(records)
         }
+        val refreshedTemplates = manualRecurringStore.templates.value
         val refreshedOccurrences = manualRecurringStore.occurrences.value
         _uiState.update { current ->
             if (
-                current.manualRecurringTemplates == templates &&
+                current.manualRecurringTemplates == refreshedTemplates &&
                 current.manualRecurringOccurrences == refreshedOccurrences &&
                 current.dueManualRecurringOccurrences == evaluation.confirmDue
             ) {
                 current
             } else {
                 current.copy(
-                    manualRecurringTemplates = templates,
+                    manualRecurringTemplates = refreshedTemplates,
                     manualRecurringOccurrences = refreshedOccurrences,
                     dueManualRecurringOccurrences = evaluation.confirmDue,
                 )
