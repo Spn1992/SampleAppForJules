@@ -161,6 +161,50 @@ class KotlinAndroidUnitTestConfigTest {
     }
 
     @Test
+    fun `build scripts and convention plugins use provider-based property lookups without eager findProperty or System getProperty`() {
+        val kotlinAndroidPath =
+            "build-logic/convention/src/main/kotlin/com/mysmsapp/privatesms/convention/KotlinAndroid.kt"
+        val androidApplicationPluginPath =
+            "build-logic/convention/src/main/kotlin/AndroidApplicationConventionPlugin.kt"
+        val backupBuildPath = "feature/backup/build.gradle.kts"
+
+        val kotlinAndroid = File(repoRoot, kotlinAndroidPath).readText()
+        val androidApplicationPlugin = File(repoRoot, androidApplicationPluginPath).readText()
+        val backupBuild = File(repoRoot, backupBuildPath).readText()
+
+        assertTrue(
+            Regex("""providers\s*\.\s*gradleProperty\(\s*"DRIVE_OAUTH_CLIENT_ID"\s*\)""")
+                .containsMatchIn(backupBuild),
+            "$backupBuildPath must read DRIVE_OAUTH_CLIENT_ID via providers.gradleProperty",
+        )
+        assertTrue(
+            Regex("""providers\s*\.\s*systemProperty\(\s*"robolectric\.dependency\.repo\.url"\s*\)""")
+                .containsMatchIn(kotlinAndroid),
+            "$kotlinAndroidPath must read robolectric.dependency.repo.url via providers.systemProperty",
+        )
+        assertTrue(
+            Regex("""providers\s*\.\s*systemProperty\(\s*"user\.home"\s*\)""")
+                .containsMatchIn(androidApplicationPlugin),
+            "$androidApplicationPluginPath must read user.home via providers.systemProperty",
+        )
+
+        listOf(
+            backupBuildPath to backupBuild,
+            kotlinAndroidPath to kotlinAndroid,
+            androidApplicationPluginPath to androidApplicationPlugin,
+        ).forEach { (path, content) ->
+            assertFalse(
+                content.contains("findProperty("),
+                "$path must not use eager findProperty( lookups",
+            )
+            assertFalse(
+                content.contains("System.getProperty("),
+                "$path must not use eager System.getProperty( lookups",
+            )
+        }
+    }
+
+    @Test
     fun `Roborazzi CI scoping and failure report uploads are configured cleanly`() {
         val kotlinAndroid =
             File(

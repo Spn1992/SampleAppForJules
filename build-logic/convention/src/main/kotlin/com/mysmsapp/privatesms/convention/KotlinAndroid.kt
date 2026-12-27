@@ -173,6 +173,11 @@ internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension) {
         resolveUnitTestForkEvery(
             providers.gradleProperty(UNIT_TEST_FORK_EVERY_PROPERTY).orNull,
         )
+    val robolectricDependencyRepoUrl =
+        providers
+            .systemProperty("robolectric.dependency.repo.url")
+            .orElse("https://maven-central.storage-download.googleapis.com/maven2")
+            .get()
 
     commonExtension.apply {
         compileSdk {
@@ -223,13 +228,7 @@ internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension) {
                 testTask.useJUnitPlatform()
                 testTask.forkEvery = unitTestForkEvery
                 testTask.systemProperty("robolectric.graphicsMode", "NATIVE")
-                testTask.systemProperty(
-                    "robolectric.dependency.repo.url",
-                    System.getProperty(
-                        "robolectric.dependency.repo.url",
-                        "https://maven-central.storage-download.googleapis.com/maven2",
-                    ),
-                )
+                testTask.systemProperty("robolectric.dependency.repo.url", robolectricDependencyRepoUrl)
                 testTask.jvmArgs(
                     "--add-opens=java.base/java.io=ALL-UNNAMED",
                     "--add-opens=java.base/java.lang=ALL-UNNAMED",
