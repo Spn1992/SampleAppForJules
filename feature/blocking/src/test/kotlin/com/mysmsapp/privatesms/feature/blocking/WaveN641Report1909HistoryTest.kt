@@ -80,8 +80,9 @@ class WaveN641Report1909HistoryTest {
                 viewModel.confirmSendReport1909()
                 advanceUntilIdle()
 
-                val afterQueued = viewModel.uiState.value.report1909History
-                assertTrue(viewModel.uiState.value.report1909HistoryState is Report1909HistoryContentState.Populated)
+                val afterQueuedState = viewModel.uiState.value.report1909HistoryState
+                assertTrue(afterQueuedState is Report1909HistoryContentState.Populated)
+                val afterQueued = (afterQueuedState as Report1909HistoryContentState.Populated).reports
                 assertEquals(1, afterQueued.size)
                 assertEquals(Trai1909ReportStatus.QUEUED, afterQueued[0].status)
                 assertEquals("VM-SPAMCO-P", afterQueued[0].normalizedSender)
@@ -92,17 +93,29 @@ class WaveN641Report1909HistoryTest {
                 viewModel.confirmSendReport1909()
                 advanceUntilIdle()
 
-                val failedItem =
-                    viewModel.uiState.value.report1909History
-                        .first { it.status == Trai1909ReportStatus.FAILED }
-                assertEquals(2, viewModel.uiState.value.report1909History.size)
+                val allReports =
+                    (viewModel.uiState.value.report1909HistoryState as Report1909HistoryContentState.Populated).reports
+                val failedItem = allReports.first { it.status == Trai1909ReportStatus.FAILED }
+                assertEquals(2, allReports.size)
                 assertEquals("+919876543210", failedItem.normalizedSender)
                 assertEquals("Default SMS role required", failedItem.failureReason)
 
                 viewModel.updateReport1909HistoryFilter("SPAMCO")
-                assertEquals(1, viewModel.uiState.value.filteredReport1909History.size)
+                assertEquals(
+                    1,
+                    filterReport1909HistoryState(
+                        viewModel.uiState.value.report1909HistoryState,
+                        viewModel.uiState.value.report1909HistoryFilterQuery,
+                    ).size,
+                )
                 viewModel.clearReport1909HistoryFilter()
-                assertEquals(2, viewModel.uiState.value.filteredReport1909History.size)
+                assertEquals(
+                    2,
+                    filterReport1909HistoryState(
+                        viewModel.uiState.value.report1909HistoryState,
+                        viewModel.uiState.value.report1909HistoryFilterQuery,
+                    ).size,
+                )
 
                 viewModel.openReport1909History()
                 assertEquals(BlockingOverlayState.Report1909History(), viewModel.uiState.value.activeOverlay)
@@ -127,7 +140,8 @@ class WaveN641Report1909HistoryTest {
                 viewModel.confirmSendReport1909()
                 advanceUntilIdle()
                 val savedItem =
-                    viewModel.uiState.value.report1909History
+                    (viewModel.uiState.value.report1909HistoryState as Report1909HistoryContentState.Populated)
+                        .reports
                         .single()
                 viewModel.dismissStatusBanner()
 
@@ -141,7 +155,10 @@ class WaveN641Report1909HistoryTest {
                 val afterCancel = viewModel.uiState.value.activeOverlay as BlockingOverlayState.Report1909History
                 assertNull(afterCancel.pendingDeleteEntry)
                 assertEquals("SPAMCO", viewModel.uiState.value.report1909HistoryFilterQuery)
-                assertEquals(1, viewModel.uiState.value.report1909History.size)
+                assertEquals(
+                    1,
+                    (viewModel.uiState.value.report1909HistoryState as Report1909HistoryContentState.Populated).reports.size,
+                )
 
                 viewModel.requestDeleteReport1909HistoryEntry(savedItem)
                 viewModel.deleteReport1909HistoryEntry(savedItem.reportId)

@@ -37,44 +37,6 @@ class BlockingFilterAndSpamStatsMemoizationTest {
     }
 
     @Test
-    fun `BlockingUiState filteredReport1909History caches per instance and preserves data class semantics`() {
-        val filterCalls = AtomicInteger(0)
-        mockkStatic("com.mysmsapp.privatesms.feature.blocking.Trai1909ReportModelsKt")
-        every { filterTrai1909Reports(any(), any()) } answers {
-            filterCalls.incrementAndGet()
-            callOriginal()
-        }
-
-        val reports = sampleReports(count = 20)
-        val stateA =
-            BlockingUiState(
-                report1909HistoryState = Report1909HistoryContentState.Populated(reports),
-                report1909HistoryFilterQuery = "SPAMCO-003",
-            )
-        val stateB =
-            BlockingUiState(
-                report1909HistoryState = Report1909HistoryContentState.Populated(reports),
-                report1909HistoryFilterQuery = "SPAMCO-003",
-            )
-
-        assertEquals(0, filterCalls.get())
-        val firstRead = stateA.filteredReport1909History
-        val secondRead = stateA.filteredReport1909History
-        assertEquals(1, firstRead.size)
-        assertSame(firstRead, secondRead)
-        assertEquals(1, filterCalls.get())
-
-        // Data class equality and hashCode ignore body lazy delegates.
-        assertEquals(stateA, stateB)
-        assertEquals(stateA.hashCode(), stateB.hashCode())
-
-        val updated = stateA.copy(report1909HistoryFilterQuery = "SPAMCO-005")
-        assertEquals(1, updated.filteredReport1909History.size)
-        assertEquals("rep-005", updated.filteredReport1909History.single().reportId)
-        assertEquals(2, filterCalls.get())
-    }
-
-    @Test
     fun `BlockingUiState effectiveSpamStats caches per instance and bypasses compute when spamStats is present`() {
         val statsCalls = AtomicInteger(0)
         mockkStatic("com.mysmsapp.privatesms.feature.blocking.SpamProtectionStatsKt")
