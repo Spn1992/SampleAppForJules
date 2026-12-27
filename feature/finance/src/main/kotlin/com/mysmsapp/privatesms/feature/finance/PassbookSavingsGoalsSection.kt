@@ -375,32 +375,30 @@ private fun PassbookSavingsGoalItemCard(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = goal.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                )
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = statusColor.copy(alpha = 0.14f),
-                ) {
+            AdaptiveKeyValueRow(
+                labelContent = { labelModifier ->
                     Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = goal.name,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = statusColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = labelModifier,
                     )
-                }
-            }
+                },
+                valueContent = {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = statusColor.copy(alpha = 0.14f),
+                    ) {
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                },
+            )
 
             AdaptiveKeyValueRow(
                 labelContent = { labelModifier ->
@@ -1015,47 +1013,45 @@ private fun PassbookSavingsGoalContributionHistorySection(
                     .atZone(ZoneId.systemDefault())
                     .toLocalDate()
                     .format(DISPLAY_DATE_FORMATTER)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    PassbookMaskedAmountText(
-                        paise = kotlin.math.abs(entry.amountPaise),
-                        hideBalances = hideBalances,
-                        showNegativeSign = entry.amountPaise < 0L,
-                        currencyCode = currencyCode,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color =
-                            if (entry.amountPaise < 0L) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                    )
-                    Text(
-                        text = listOfNotNull(entryDate, entry.note).joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(
-                    onClick = { pendingDeleteContribution = entry },
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(PassbookSavingsGoalsTestTags.deleteContributionButton(entry.contributionId)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = stringResource(R.string.passbook_savings_goal_contribution_delete_cd),
-                    )
-                }
-            }
+            AdaptiveKeyValueRow(
+                labelContent = { labelModifier ->
+                    Column(modifier = labelModifier) {
+                        PassbookMaskedAmountText(
+                            paise = kotlin.math.abs(entry.amountPaise),
+                            hideBalances = hideBalances,
+                            showNegativeSign = entry.amountPaise < 0L,
+                            currencyCode = currencyCode,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color =
+                                if (entry.amountPaise < 0L) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                        )
+                        Text(
+                            text = listOfNotNull(entryDate, entry.note).joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                valueContent = {
+                    IconButton(
+                        onClick = { pendingDeleteContribution = entry },
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(PassbookSavingsGoalsTestTags.deleteContributionButton(entry.contributionId)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = stringResource(R.string.passbook_savings_goal_contribution_delete_cd),
+                        )
+                    }
+                },
+            )
         }
         if (contributions.size > MAX_RECENT_CONTRIBUTIONS_DISPLAYED) {
             TextButton(

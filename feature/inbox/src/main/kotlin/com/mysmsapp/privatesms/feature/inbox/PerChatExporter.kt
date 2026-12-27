@@ -60,6 +60,7 @@ import com.mysmsapp.privatesms.core.common.PdfTextEncoder
 import com.mysmsapp.privatesms.core.common.XmlExportSupport
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.ExportDateRangeSelector
 import com.mysmsapp.privatesms.core.designsystem.component.ExportMatchCountBanner
@@ -1003,33 +1004,34 @@ internal fun ChatExportFormatDialog(
                             color = colors.onSurfaceVariant,
                             modifier = Modifier.testTag("export_section_header_scope"),
                         )
-                        Row(
+                        val fullSelected = selectedScope == ChatExportScope.FULL_CONVERSATION
+                        val loadedSelected = selectedScope == ChatExportScope.LOADED_ONLY
+                        AdaptiveEqualButtonRow(
                             modifier =
                                 Modifier
-                                    .fillMaxWidth()
                                     .selectableGroup()
                                     .testTag("export_scope_group"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val fullSelected = selectedScope == ChatExportScope.FULL_CONVERSATION
-                            val loadedSelected = selectedScope == ChatExportScope.LOADED_ONLY
-                            ChatExportSegmentedOption(
-                                label = stringResource(R.string.inbox_export_scope_full_title),
-                                selected = fullSelected,
-                                leadingIcon = if (fullSelected) Icons.Filled.Check else null,
-                                testTag = "export_scope_full",
-                                onClick = { onSelectScope(ChatExportScope.FULL_CONVERSATION) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            ChatExportSegmentedOption(
-                                label = stringResource(R.string.inbox_export_scope_loaded_title, messageCount),
-                                selected = loadedSelected,
-                                leadingIcon = if (loadedSelected) Icons.Filled.Check else null,
-                                testTag = "export_scope_loaded",
-                                onClick = { onSelectScope(ChatExportScope.LOADED_ONLY) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                            firstButton = { buttonModifier, _ ->
+                                ChatExportSegmentedOption(
+                                    label = stringResource(R.string.inbox_export_scope_full_title),
+                                    selected = fullSelected,
+                                    leadingIcon = null,
+                                    testTag = "export_scope_full",
+                                    onClick = { onSelectScope(ChatExportScope.FULL_CONVERSATION) },
+                                    modifier = buttonModifier,
+                                )
+                            },
+                            secondButton = { buttonModifier, _ ->
+                                ChatExportSegmentedOption(
+                                    label = stringResource(R.string.inbox_export_scope_loaded_title, messageCount),
+                                    selected = loadedSelected,
+                                    leadingIcon = null,
+                                    testTag = "export_scope_loaded",
+                                    onClick = { onSelectScope(ChatExportScope.LOADED_ONLY) },
+                                    modifier = buttonModifier,
+                                )
+                            },
+                        )
                     }
                     HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
                 }
@@ -1045,31 +1047,32 @@ internal fun ChatExportFormatDialog(
                         modifier = Modifier.testTag("export_section_header_delivery"),
                     )
                     if (allowShare) {
-                        Row(
+                        AdaptiveEqualButtonRow(
                             modifier =
                                 Modifier
-                                    .fillMaxWidth()
                                     .selectableGroup()
                                     .testTag("export_delivery_group"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            ChatExportSegmentedOption(
-                                label = stringResource(R.string.inbox_export_delivery_save_title),
-                                selected = effectiveDelivery == ChatExportDelivery.SAVE_TO_DEVICE,
-                                leadingIcon = Icons.Outlined.Folder,
-                                testTag = "export_delivery_save",
-                                onClick = { onSelectDelivery(ChatExportDelivery.SAVE_TO_DEVICE) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            ChatExportSegmentedOption(
-                                label = stringResource(R.string.inbox_export_delivery_share_title),
-                                selected = effectiveDelivery == ChatExportDelivery.SHARE,
-                                leadingIcon = Icons.Outlined.Share,
-                                testTag = "export_delivery_share",
-                                onClick = { onSelectDelivery(ChatExportDelivery.SHARE) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                            firstButton = { buttonModifier, _ ->
+                                ChatExportSegmentedOption(
+                                    label = stringResource(R.string.inbox_export_delivery_save_title),
+                                    selected = effectiveDelivery == ChatExportDelivery.SAVE_TO_DEVICE,
+                                    leadingIcon = Icons.Outlined.Folder,
+                                    testTag = "export_delivery_save",
+                                    onClick = { onSelectDelivery(ChatExportDelivery.SAVE_TO_DEVICE) },
+                                    modifier = buttonModifier,
+                                )
+                            },
+                            secondButton = { buttonModifier, _ ->
+                                ChatExportSegmentedOption(
+                                    label = stringResource(R.string.inbox_export_delivery_share_title),
+                                    selected = effectiveDelivery == ChatExportDelivery.SHARE,
+                                    leadingIcon = Icons.Outlined.Share,
+                                    testTag = "export_delivery_share",
+                                    onClick = { onSelectDelivery(ChatExportDelivery.SHARE) },
+                                    modifier = buttonModifier,
+                                )
+                            },
+                        )
                         Text(
                             text =
                                 if (effectiveDelivery == ChatExportDelivery.SHARE) {
@@ -1208,7 +1211,7 @@ private fun ChatExportSegmentedOption(
     Surface(
         shape = CircleShape,
         color = if (selected) colors.secondaryContainer else colors.surfaceContainerLowest,
-        border = BorderStroke(1.dp, if (selected) colors.primary else extended.controlBorder),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else extended.controlBorder),
         modifier =
             modifier
                 .heightIn(min = 48.dp)
@@ -1227,7 +1230,15 @@ private fun ChatExportSegmentedOption(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
-            if (leadingIcon != null) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp).testTag("${testTag}_selected_check"),
+                )
+            }
+            if (leadingIcon != null && (!selected || leadingIcon != Icons.Filled.Check)) {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
@@ -1238,10 +1249,10 @@ private fun ChatExportSegmentedOption(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else null,
                 color = contentColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false),
             )
         }
     }

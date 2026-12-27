@@ -200,7 +200,6 @@ internal fun SettingsCustomQuickRepliesCard(
                     maxTemplatesCount = CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
                     tags = SettingsQuickReplyManagerTags,
                     copy = settingsQuickReplyManagerCopy(),
-                    templateMaxLines = 2,
                     showRowDividers = false,
                     rowContentSpacing = 2.dp,
                     templateListSpacing = 12.dp,

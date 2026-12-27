@@ -45,8 +45,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
@@ -144,45 +145,45 @@ internal fun PassbookIouLedgerCard(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AccountBalanceWallet,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = stringResource(R.string.passbook_iou_section_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = titleModifier,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AccountBalanceWallet,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = stringResource(R.string.passbook_iou_section_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier =
+                                Modifier
+                                    .semantics { heading() }
+                                    .testTag(PassbookIouTestTags.SECTION_HEADING),
+                        )
+                    }
+                },
+                trailingContent = {
+                    TextButton(
+                        onClick = onAddIouClick,
                         modifier =
                             Modifier
-                                .semantics { heading() }
-                                .testTag(PassbookIouTestTags.SECTION_HEADING),
-                    )
-                }
-                TextButton(
-                    onClick = onAddIouClick,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookIouTestTags.ADD_IOU_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = null,
-                    )
-                    Text(text = stringResource(R.string.passbook_iou_add_cta))
-                }
-            }
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookIouTestTags.ADD_IOU_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                        )
+                        Text(text = stringResource(R.string.passbook_iou_add_cta))
+                    }
+                },
+            )
 
             if (!summary.hasAnyEntries) {
                 Column(
@@ -402,40 +403,40 @@ private fun PassbookIouCounterpartyRow(
                     contentDescription = talkBackDescription
                 }.testTag(PassbookIouTestTags.counterpartyRow(counterparty.normalizedCounterpartyKey)),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+        AdaptiveKeyValueRow(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalSpacing = 12.dp,
+            labelContent = { labelModifier ->
+                Column(
+                    modifier = labelModifier,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = counterparty.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.passbook_iou_counterparty_entries_meta,
+                                counterparty.openEntryCount,
+                                counterparty.settledEntryCount,
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            valueContent = {
                 Text(
-                    text = counterparty.displayName,
-                    style = MaterialTheme.typography.titleSmall,
+                    text = balanceLabel,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    color = balanceColor,
                 )
-                Text(
-                    text =
-                        stringResource(
-                            R.string.passbook_iou_counterparty_entries_meta,
-                            counterparty.openEntryCount,
-                            counterparty.settledEntryCount,
-                        ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = balanceLabel,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = balanceColor,
-            )
-        }
+            },
+        )
     }
 }
 
@@ -1110,26 +1111,24 @@ internal fun PassbookIouSettlementSheet(
                                     contentModifier =
                                         Modifier.testTag(PassbookIouTestTags.repaymentCandidateRow(tx.id)),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = tx.merchantDisplayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                        )
-                                        PassbookMaskedText(
-                                            visualText = txAmountDisplay.visualText,
-                                            spokenText = txAmountDisplay.spokenText,
-                                            isMasked = hideBalances,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
+                                    AdaptiveKeyValueRow(
+                                        labelContent = { labelModifier ->
+                                            Text(
+                                                text = tx.merchantDisplayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                modifier = labelModifier,
+                                            )
+                                        },
+                                        valueContent = {
+                                            PassbookMaskedText(
+                                                visualText = txAmountDisplay.visualText,
+                                                spokenText = txAmountDisplay.spokenText,
+                                                isMasked = hideBalances,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        },
+                                    )
                                 }
                             }
                         }
