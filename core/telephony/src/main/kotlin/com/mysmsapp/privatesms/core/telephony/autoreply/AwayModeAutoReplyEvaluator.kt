@@ -53,6 +53,7 @@ data class AwayModeInboundCandidate(
 class AwayModeAutoReplyEvaluator private constructor(
     private val preferencesStoreProvider: () -> AwayModePreferencesStore?,
     private val statusNotifier: AwayModeStatusNotifier,
+    private val expirationScheduler: AwayModeExpirationScheduler,
     private val sendOutboundSms: suspend (recipient: String, body: String, subId: Int, timestampEpochMs: Long) -> OutboundSmsResult,
     private val cellularRoamingChecker: CellularRoamingChecker,
     private val activeSimProvider: ActiveSimProvider,
@@ -69,6 +70,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         @ApplicationContext context: Context,
         preferencesStore: Lazy<AwayModePreferencesStore>,
         statusNotifier: AwayModeStatusNotifier,
+        expirationScheduler: AwayModeExpirationScheduler,
         outboundSmsCustodyHandler: Lazy<OutboundSmsCustodyHandler>,
         cellularRoamingChecker: CellularRoamingChecker,
         activeSimProvider: ActiveSimProvider,
@@ -77,6 +79,7 @@ class AwayModeAutoReplyEvaluator private constructor(
     ) : this(
         preferencesStoreProvider = { preferencesStore.get() },
         statusNotifier = statusNotifier,
+        expirationScheduler = expirationScheduler,
         sendOutboundSms = { recipient, body, subId, timestampEpochMs ->
             outboundSmsCustodyHandler.get().sendAndPersistSmsSuspend(
                 recipients = listOf(recipient),
@@ -97,6 +100,7 @@ class AwayModeAutoReplyEvaluator private constructor(
     internal constructor(
         preferencesStore: AwayModePreferencesStore,
         statusNotifier: AwayModeStatusNotifier = NoOpAwayModeStatusNotifier,
+        expirationScheduler: AwayModeExpirationScheduler = NoOpAwayModeExpirationScheduler,
         sendOutboundSms: suspend (recipient: String, body: String, subId: Int, timestampEpochMs: Long) -> OutboundSmsResult,
         cellularRoamingChecker: CellularRoamingChecker = CellularRoamingChecker { false },
         activeSimProvider: ActiveSimProvider = com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider,
@@ -108,6 +112,7 @@ class AwayModeAutoReplyEvaluator private constructor(
     ) : this(
         preferencesStoreProvider = { preferencesStore },
         statusNotifier = statusNotifier,
+        expirationScheduler = expirationScheduler,
         sendOutboundSms = sendOutboundSms,
         cellularRoamingChecker = cellularRoamingChecker,
         activeSimProvider = activeSimProvider,
@@ -137,6 +142,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         val settings =
             if (wasManualExpired) {
                 runCatchingNonCancellation { store.deactivateAwayMode(nowMillis) }
+                runCatchingNonCancellation { expirationScheduler.cancelExpiration() }
                 loadedSettings.copy(isEnabled = false, expiresAtEpochMillis = null)
             } else {
                 loadedSettings

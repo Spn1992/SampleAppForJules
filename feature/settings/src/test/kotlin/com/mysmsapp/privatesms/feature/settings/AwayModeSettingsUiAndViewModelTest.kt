@@ -48,6 +48,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeExpirationScheduler
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreferencesStore
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
@@ -397,11 +398,14 @@ class AwayModeSettingsUiAndViewModelTest {
         }
     }
 
+    @Suppress("LongParameterList")
     private fun createSettingsViewModel(
         awayModePreferencesStore: AwayModePreferencesStore,
         awayModeStatusNotifier: AwayModeStatusNotifier,
         activeSimProvider: ActiveSimProvider,
         contactsResolver: ContactsResolver? = null,
+        awayModeExpirationScheduler: AwayModeExpirationScheduler? = null,
+        awayModeClockMillis: () -> Long = System::currentTimeMillis,
     ): SettingsViewModel {
         val fakeSmsRoleController =
             object : SmsRoleController {
@@ -458,9 +462,27 @@ class AwayModeSettingsUiAndViewModelTest {
             activeSimProvider = activeSimProvider,
             awayModePreferencesStore = awayModePreferencesStore,
             awayModeStatusNotifier = awayModeStatusNotifier,
+            awayModeExpirationScheduler = awayModeExpirationScheduler,
+            awayModeClockMillis = awayModeClockMillis,
             contactsResolver = contactsResolver,
             ioDispatcher = testDispatcher,
         )
+    }
+
+    private class RecordingExpirationScheduler : AwayModeExpirationScheduler {
+        val scheduledExpiries = mutableListOf<Long>()
+        var cancelCount: Int = 0
+
+        override fun scheduleExpiration(
+            expiresAtEpochMillis: Long,
+            nowEpochMillis: Long,
+        ) {
+            scheduledExpiries += expiresAtEpochMillis
+        }
+
+        override fun cancelExpiration() {
+            cancelCount++
+        }
     }
 
     private class RecordingStatusNotifier : AwayModeStatusNotifier {
@@ -725,6 +747,152 @@ class AwayModeSettingsUiAndViewModelTest {
         composeRule.waitForIdle()
         assertEquals(listOf("+919800099992"), awayState.doNotReplyExclusions)
     }
+
+    @Test
+    fun `SettingsViewModel schedules replaces and cancels Away Mode expiration job across duration and toggle changes`() =
+        runTest(testDispatcher) {
+            val metadataDao = InMemoryAppMetadataDao()
+            val awayStore = AwayModePreferencesStore(appMetadataDao = metadataDao, isUserUnlocked = { true })
+            val statusNotifier = RecordingStatusNotifier()
+            val expirationScheduler = RecordingExpirationScheduler()
+            var now = 1_750_000_000_000L
+            awayStore.setCarrierCostAcknowledged(true, nowMillis = now)
+
+            val viewModel =
+                createSettingsViewModel(
+                    awayModePreferencesStore = awayStore,
+                    awayModeStatusNotifier = statusNotifier,
+                    activeSimProvider = com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider,
+                    awayModeExpirationScheduler = expirationScheduler,
+                    awayModeClockMillis = { now },
+                )
+            advanceUntilIdle()
+
+            // Enabling without expiry does not schedule expiration
+            viewModel.onToggleAwayModeEnabled(true)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.awayModeSettings.isEnabled)
+            assertTrue(expirationScheduler.scheduledExpiries.isEmpty())
+
+            // Setting 30-minute expiry schedules expiration job
+            viewModel.onSetAwayModeExpiryDurationMinutes(30)
+            advanceUntilIdle()
+            val firstExpiry = now + 30 * 60_000L
+            assertEquals(firstExpiry, viewModel.uiState.value.awayModeSettings.expiresAtEpochMillis)
+            assertEquals(firstExpiry, expirationScheduler.scheduledExpiries.lastOrNull())
+
+            // Changing to 120-minute expiry replaces expiration job with updated timestamp
+            now += 5 * 60_000L
+            viewModel.onSetAwayModeExpiryDurationMinutes(120)
+            advanceUntilIdle()
+            val secondExpiry = now + 120 * 60_000L
+            assertEquals(secondExpiry, viewModel.uiState.value.awayModeSettings.expiresAtEpochMillis)
+            assertEquals(secondExpiry, expirationScheduler.scheduledExpiries.lastOrNull())
+
+            // Switching back to indefinite (null) cancels expiration job
+            val cancelsBeforeIndefinite = expirationScheduler.cancelCount
+            viewModel.onSetAwayModeExpiryDurationMinutes(null)
+            advanceUntilIdle()
+            assertNull(viewModel.uiState.value.awayModeSettings.expiresAtEpochMillis)
+            assertTrue(expirationScheduler.cancelCount > cancelsBeforeIndefinite)
+
+            // Setting expiry again then disabling Away Mode cancels expiration job
+            viewModel.onSetAwayModeExpiryDurationMinutes(60)
+            advanceUntilIdle()
+            val cancelsBeforeDisable = expirationScheduler.cancelCount
+            viewModel.onToggleAwayModeEnabled(false)
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.awayModeSettings.isEnabled)
+            assertNull(viewModel.uiState.value.awayModeSettings.expiresAtEpochMillis)
+            assertTrue(expirationScheduler.cancelCount > cancelsBeforeDisable)
+        }
+
+    @Test
+    fun `opening Settings proactively reconciles persisted expired Away Mode state`() =
+        runTest(testDispatcher) {
+            val metadataDao = InMemoryAppMetadataDao()
+            val awayStore = AwayModePreferencesStore(appMetadataDao = metadataDao, isUserUnlocked = { true })
+            val statusNotifier = RecordingStatusNotifier()
+            val expirationScheduler = RecordingExpirationScheduler()
+            val now = 1_750_000_000_000L
+            val pastExpiry = now - 15 * 60_000L
+
+            awayStore.setCarrierCostAcknowledged(true, nowMillis = now - 60 * 60_000L)
+            awayStore.setEnabled(true, nowMillis = now - 60 * 60_000L)
+            awayStore.setExpiresAtEpochMillis(pastExpiry, nowMillis = now - 60 * 60_000L)
+
+            val viewModel =
+                createSettingsViewModel(
+                    awayModePreferencesStore = awayStore,
+                    awayModeStatusNotifier = statusNotifier,
+                    activeSimProvider = com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider,
+                    awayModeExpirationScheduler = expirationScheduler,
+                    awayModeClockMillis = { now },
+                )
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.awayModeSettings.isEnabled)
+            assertNull(viewModel.uiState.value.awayModeSettings.expiresAtEpochMillis)
+            val persisted = awayStore.loadSettings()
+            assertFalse(persisted.isEnabled)
+            assertNull(persisted.expiresAtEpochMillis)
+            assertTrue(statusNotifier.cancelCount >= 1)
+            assertNull(statusNotifier.lastShown)
+            assertTrue(expirationScheduler.scheduledExpiries.isEmpty())
+            assertTrue(expirationScheduler.cancelCount >= 1)
+        }
+
+    @Test
+    fun `re-enabling Away Mode clears stale past expiresAtEpochMillis and schedules valid future expiry`() =
+        runTest(testDispatcher) {
+            val metadataDao = InMemoryAppMetadataDao()
+            val awayStore = AwayModePreferencesStore(appMetadataDao = metadataDao, isUserUnlocked = { true })
+            val statusNotifier = RecordingStatusNotifier()
+            val expirationScheduler = RecordingExpirationScheduler()
+            var now = 1_750_000_000_000L
+            awayStore.setCarrierCostAcknowledged(true, nowMillis = now)
+
+            val viewModel =
+                createSettingsViewModel(
+                    awayModePreferencesStore = awayStore,
+                    awayModeStatusNotifier = statusNotifier,
+                    activeSimProvider = com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider,
+                    awayModeExpirationScheduler = expirationScheduler,
+                    awayModeClockMillis = { now },
+                )
+            advanceUntilIdle()
+
+            // Pick a 30-minute duration while disabled, then advance clock past that expiry before enabling
+            viewModel.onSetAwayModeExpiryDurationMinutes(30)
+            advanceUntilIdle()
+            assertEquals(now + 30 * 60_000L, viewModel.uiState.value.awayModeSettings.expiresAtEpochMillis)
+
+            now += 60 * 60_000L
+            viewModel.onToggleAwayModeEnabled(true)
+            advanceUntilIdle()
+
+            assertTrue(viewModel.uiState.value.awayModeSettings.isEnabled)
+            assertNull(
+                "Stale past expiresAtEpochMillis must not leak into newly enabled Away Mode session",
+                viewModel.uiState.value.awayModeSettings.expiresAtEpochMillis,
+            )
+            assertNull(awayStore.loadSettings().expiresAtEpochMillis)
+            assertTrue(expirationScheduler.scheduledExpiries.isEmpty())
+
+            // Now disable, pre-select a future 60-minute expiry, and re-enable before it elapses
+            viewModel.onToggleAwayModeEnabled(false)
+            advanceUntilIdle()
+            viewModel.onSetAwayModeExpiryDurationMinutes(60)
+            advanceUntilIdle()
+            val expectedFutureExpiry = now + 60 * 60_000L
+
+            viewModel.onToggleAwayModeEnabled(true)
+            advanceUntilIdle()
+
+            assertTrue(viewModel.uiState.value.awayModeSettings.isEnabled)
+            assertEquals(expectedFutureExpiry, viewModel.uiState.value.awayModeSettings.expiresAtEpochMillis)
+            assertEquals(expectedFutureExpiry, expirationScheduler.scheduledExpiries.lastOrNull())
+        }
 }
 
 @RunWith(RobolectricTestRunner::class)
