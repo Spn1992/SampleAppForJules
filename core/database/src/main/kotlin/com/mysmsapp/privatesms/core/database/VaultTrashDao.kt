@@ -503,18 +503,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM archived_sms_envelope WHERE message_meta_id = :messageMetaId LIMIT 1")
     suspend fun getArchivedSms(messageMetaId: Long): ArchivedSmsEnvelopeEntity?
 
-    @Query(
-        """
-        SELECT e.* FROM archived_sms_envelope AS e
-        INNER JOIN message_meta AS m ON m.message_meta_id = e.message_meta_id
-        WHERE m.storage_state = 'VAULT_OWNED'
-          AND (
-              (:threadId > 0 AND m.thread_id = :threadId)
-              OR (:normalizedAddress != '' AND m.normalized_address = :normalizedAddress)
-          )
-        ORDER BY e.date_millis ASC, e.message_meta_id ASC
-        """,
-    )
+    @Query(OBSERVE_ARCHIVED_SMS_FOR_VAULT_THREAD_SQL)
     fun observeArchivedSmsForVaultThread(
         threadId: Long,
         normalizedAddress: String,
@@ -1784,6 +1773,23 @@ internal const val SEARCH_PROVIDER_BACKED_MESSAGES_ASC_SQL =
     WHERE message_search_fts MATCH :ftsQuery
       AND m.storage_state = 'PROVIDER_BACKED'
     ORDER BY m.timestamp_millis ASC, m.message_meta_id ASC
+    """
+
+internal const val OBSERVE_ARCHIVED_SMS_FOR_VAULT_THREAD_SQL =
+    """
+    SELECT e.* FROM archived_sms_envelope AS e
+    INNER JOIN (
+        SELECT m.message_meta_id FROM message_meta m
+        WHERE m.storage_state = 'VAULT_OWNED'
+          AND :threadId > 0
+          AND m.thread_id = :threadId
+        UNION
+        SELECT m.message_meta_id FROM message_meta m
+        WHERE m.storage_state = 'VAULT_OWNED'
+          AND :normalizedAddress != ''
+          AND m.normalized_address = :normalizedAddress
+    ) AS matched ON matched.message_meta_id = e.message_meta_id
+    ORDER BY e.date_millis ASC, e.message_meta_id ASC
     """
 
 private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500
