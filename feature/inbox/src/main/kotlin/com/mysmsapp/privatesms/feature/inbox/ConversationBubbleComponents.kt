@@ -5,7 +5,6 @@ package com.mysmsapp.privatesms.feature.inbox
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -66,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.PoliteStatusAnnouncement
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBubbleActionChipDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -397,15 +397,9 @@ internal fun IncomingOtpCopyChip(
                 )
             }
         }
-        Box(
-            modifier =
-                Modifier
-                    .size(0.dp)
-                    .testTag("copy_otp_chip_status_$messageId")
-                    .semantics {
-                        liveRegion = LiveRegionMode.Polite
-                        contentDescription = if (otpCopied) copiedLabel else ""
-                    },
+        PoliteStatusAnnouncement(
+            announcement = if (otpCopied) copiedLabel else "",
+            modifier = Modifier.testTag("copy_otp_chip_status_$messageId"),
         )
     }
 }
@@ -917,19 +911,24 @@ internal fun MessageEntityActionChipsRow(
                 }
             }
             val label = referenceCodeChipLabel(kind = ref.kind, code = ref.code, copied = copied)
-            BubbleEntityActionChip(
-                label = label,
-                supplementalContext = null,
-                icon = if (copied) Icons.Outlined.Done else Icons.Outlined.ContentCopy,
-                containerColor = containerColor,
-                contentColor = contentColor,
-                border = borderStroke,
-                testTagValue = "copy_reference_code_chip_$messageId",
-                onClick = {
-                    copied = onCopyReferenceCodeClick(ref)
-                },
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BubbleEntityActionChip(
+                    label = label,
+                    supplementalContext = null,
+                    icon = if (copied) Icons.Outlined.Done else Icons.Outlined.ContentCopy,
+                    containerColor = containerColor,
+                    contentColor = contentColor,
+                    border = borderStroke,
+                    testTagValue = "copy_reference_code_chip_$messageId",
+                    onClick = {
+                        copied = onCopyReferenceCodeClick(ref)
+                    },
+                )
+                PoliteStatusAnnouncement(
+                    announcement = if (copied) label else "",
+                    modifier = Modifier.testTag("copy_reference_code_chip_status_$messageId"),
+                )
+            }
         }
         candidates.calendarEvent?.let { event ->
             val label = stringResource(R.string.inbox_action_chip_add_to_calendar)

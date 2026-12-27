@@ -1,20 +1,14 @@
 package com.mysmsapp.privatesms.feature.inbox
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,18 +16,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 
 /**
  * Thread-wide descriptor for a failed outbound SMS or MMS message exposed to the conversation
@@ -132,6 +126,7 @@ internal fun ConversationFailedSendBanner(
 
     val colors = MaterialTheme.colorScheme
     val statusText = resolveFailedSendBannerStatusText(summary)
+    val viewLabel = stringResource(R.string.inbox_failed_send_banner_view_cta)
     val retryLabel =
         if (count == 1) {
             stringResource(R.string.inbox_retry_cta)
@@ -141,42 +136,19 @@ internal fun ConversationFailedSendBanner(
     val viewCd = pluralStringResource(R.plurals.inbox_failed_send_banner_view_cd, count, count)
     val retryCd = pluralStringResource(R.plurals.inbox_failed_send_banner_retry_cd, count, count)
 
-    Surface(
-        color = colors.errorContainer,
-        contentColor = colors.onErrorContainer,
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag("conversation_failed_send_banner"),
-    ) {
-        Column {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.ErrorOutline,
-                    contentDescription = null,
-                    tint = colors.onErrorContainer,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onErrorContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("conversation_failed_send_banner_text"),
-                )
+    Column(modifier = modifier.fillMaxWidth()) {
+        AccessibleStatusBanner(
+            message = statusText,
+            severity = AccessibleStatusBannerSeverity.Error,
+            leadingIcon = Icons.Outlined.ErrorOutline,
+            liveRegionMode = LiveRegionMode.Polite,
+            statusTextTestTag = "conversation_failed_send_banner_text",
+            containerColor = colors.errorContainer,
+            contentColor = colors.onErrorContainer,
+            iconTint = colors.onErrorContainer,
+            shape = RectangleShape,
+            messageTextStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            trailingContent = {
                 TextButton(
                     onClick = onViewClick,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -191,9 +163,8 @@ internal fun ConversationFailedSendBanner(
                             .testTag("conversation_failed_send_view_btn"),
                 ) {
                     Text(
-                        text = stringResource(R.string.inbox_failed_send_banner_view_cta),
+                        text = viewLabel,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
                     )
                 }
                 TextButton(
@@ -214,15 +185,15 @@ internal fun ConversationFailedSendBanner(
                     Text(
                         text = retryLabel,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
                     )
                 }
-            }
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = colors.onErrorContainer.copy(alpha = 0.16f),
-            )
-        }
+            },
+            modifier = Modifier.testTag("conversation_failed_send_banner"),
+        )
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = colors.onErrorContainer.copy(alpha = 0.16f),
+        )
     }
 }
 

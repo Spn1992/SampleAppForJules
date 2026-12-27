@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -132,6 +133,8 @@ fun AccessibleStatusBanner(
     leadingIconTestTag: String? = null,
     actionsHorizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
     hasInteractiveTrailingContent: Boolean = trailingContent != null,
+    titleTextStyle: TextStyle? = null,
+    messageTextStyle: TextStyle? = null,
 ) {
     val bannerColors =
         resolveBannerColors(
@@ -166,7 +169,7 @@ fun AccessibleStatusBanner(
         border = bannerColors.border,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackTrailing = trailingContent != null && (fontScale >= 1.5f || maxWidth < 300.dp)
+            val stackTrailing = trailingContent != null && (fontScale >= 1.5f || maxWidth <= 320.dp)
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -193,6 +196,8 @@ fun AccessibleStatusBanner(
                         stackTrailing = stackTrailing,
                         interactiveTrailingStatusModifier =
                             bodyLiveRegionModifier.takeIf { isolateTrailingContent },
+                        titleTextStyle = titleTextStyle,
+                        messageTextStyle = messageTextStyle,
                     )
 
                     progressContent?.invoke()
@@ -314,6 +319,8 @@ private fun AccessibleStatusBannerBody(
     trailingContent: (@Composable () -> Unit)?,
     stackTrailing: Boolean,
     interactiveTrailingStatusModifier: Modifier? = null,
+    titleTextStyle: TextStyle? = null,
+    messageTextStyle: TextStyle? = null,
 ) {
     val hasTitle = !title.isNullOrBlank()
     Row(
@@ -338,6 +345,8 @@ private fun AccessibleStatusBannerBody(
                     leadingIcon = leadingIcon,
                     leadingIconContentDescription = leadingIconContentDescription,
                     leadingIconTestTag = leadingIconTestTag,
+                    titleTextStyle = titleTextStyle,
+                    messageTextStyle = messageTextStyle,
                 )
             }
         } else {
@@ -349,6 +358,8 @@ private fun AccessibleStatusBannerBody(
                 leadingIcon = leadingIcon,
                 leadingIconContentDescription = leadingIconContentDescription,
                 leadingIconTestTag = leadingIconTestTag,
+                titleTextStyle = titleTextStyle,
+                messageTextStyle = messageTextStyle,
             )
         }
 
@@ -379,6 +390,8 @@ private fun RowScope.AccessibleStatusBannerTextContent(
     leadingIcon: ImageVector?,
     leadingIconContentDescription: String?,
     leadingIconTestTag: String?,
+    titleTextStyle: TextStyle? = null,
+    messageTextStyle: TextStyle? = null,
 ) {
     if (leadingIcon != null) {
         Icon(
@@ -400,14 +413,14 @@ private fun RowScope.AccessibleStatusBannerTextContent(
         if (hasTitle) {
             Text(
                 text = title.orEmpty(),
-                style = MaterialTheme.typography.titleSmall,
+                style = titleTextStyle ?: MaterialTheme.typography.titleSmall,
                 color = bannerColors.contentColor,
                 modifier = Modifier.semantics { heading() },
             )
         }
         Text(
             text = message,
-            style = MaterialTheme.typography.bodySmall,
+            style = messageTextStyle ?: MaterialTheme.typography.bodySmall,
             color = bannerColors.contentColor,
         )
     }

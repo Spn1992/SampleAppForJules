@@ -515,8 +515,8 @@
     <string name="inbox_failed_send_banner_view_cta">View</string>
     <string name="inbox_failed_send_banner_retry_all_cta">Retry all</string>
     <plurals name="inbox_failed_send_banner_view_cd">
-        <item quantity="one">Jump to failed message</item>
-        <item quantity="other">Jump to next failed message</item>
+        <item quantity="one">View failed message</item>
+        <item quantity="other">View next failed message</item>
     </plurals>
     <plurals name="inbox_failed_send_banner_retry_cd">
         <item quantity="one">Retry failed message</item>
