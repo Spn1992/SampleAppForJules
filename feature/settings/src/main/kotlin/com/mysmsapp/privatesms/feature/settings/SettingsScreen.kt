@@ -219,7 +219,6 @@ object SettingsTestTags {
     const val SETTINGS_QUIET_HOURS_ALLOW_VIP_SWITCH = "settings_quiet_hours_allow_vip_switch"
     const val SETTINGS_ASK_SIM_EVERY_TIME_CARD = "settings_ask_sim_every_time_card"
     const val SETTINGS_ASK_SIM_EVERY_TIME_SWITCH = "settings_ask_sim_every_time_switch"
-    const val SETTINGS_SPAM_AND_BLOCKED_CARD = "settings_spam_and_blocked_card"
     const val SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON = "settings_open_spam_and_blocked_button"
     const val SETTINGS_SEARCH_INPUT = "settings_search_input"
     const val SETTINGS_SEARCH_CLEAR_BUTTON = "settings_search_clear_button"

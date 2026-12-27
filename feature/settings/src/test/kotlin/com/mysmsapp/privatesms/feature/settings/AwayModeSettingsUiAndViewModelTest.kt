@@ -137,7 +137,7 @@ class AwayModeSettingsUiAndViewModelTest {
                     hasSpamAndBlockedCallback = false,
                     hasBackupCallback = false,
                 )
-            assertTrue(visibility.showAutoReply)
+            assertTrue(visibility.isMatched(SettingsItemKeys.MSG_DRILLDOWN_AUTO_REPLY))
 
             val searchResults =
                 buildSettingsSearchResults(
