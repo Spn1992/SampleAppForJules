@@ -1,14 +1,17 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -16,8 +19,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.feature.backup.ui.ArchiveViewerMessageBubble
 import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveViewerScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveViewerTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveViewerUiState
@@ -36,6 +44,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -328,6 +337,56 @@ class BackupArchiveViewerSemanticsTest {
             "Attachment-only bubble with blank subject/body must not expose click semantics",
             bubbleNode.config.getOrNull(SemanticsActions.OnClick),
         )
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun copyableMessageBubble_exposesButtonRoleCustomActionAndKeyboardCopyWithoutNoOpClick() {
+        val copied = mutableListOf<String>()
+        val message = sampleMmsVaultMessage()
+        composeRule.setContent {
+            MySmsTheme {
+                ArchiveViewerMessageBubble(
+                    message = message,
+                    locale = Locale.US,
+                    highlightTerms = emptyList(),
+                    onCopyMessage = { copied += it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bubble = composeRule.onNodeWithTag("archive_viewer_message_77")
+        bubble
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+            .requestFocus()
+            .assertIsFocused()
+
+        bubble.performKeyInput { pressKey(Key.Enter) }
+        bubble.performKeyInput { pressKey(Key.Spacebar) }
+        bubble.performKeyInput { pressKey(Key.DirectionCenter) }
+        bubble.performKeyInput { pressKey(Key.Menu) }
+        bubble.performKeyInput {
+            withKeyDown(Key.ShiftLeft) {
+                pressKey(Key.F10)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val customActions =
+            bubble
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.CustomActions)
+                .orEmpty()
+        assertEquals(listOf("Copy message"), customActions.map { it.label })
+        assertTrue(customActions.single().action())
+
+        val expectedText = "Trip receipt\nAttached is the hotel invoice."
+        assertEquals(List(6) { expectedText }, copied)
     }
 }
 

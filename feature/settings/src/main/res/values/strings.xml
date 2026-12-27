@@ -855,6 +855,7 @@
     <string name="private_vault_reader_copy_clip_label">Private Vault message</string>
     <string name="private_vault_reader_copy_success">Copied securely. Clipboard clears in %1$d seconds.</string>
     <string name="private_vault_reader_copy_failed">Unable to copy text to clipboard.</string>
+    <string name="private_vault_reader_copy_feedback_dismiss">Dismiss</string>
     <string name="private_vault_reader_secure_notice">Read-only encrypted view. Screenshots are blocked and nothing is written to your phone\'s standard message storage.</string>
     <string name="private_vault_photo_lightbox_default_title">Encrypted photo</string>
     <string name="private_vault_photo_lightbox_default_cd">Encrypted vault photo</string>

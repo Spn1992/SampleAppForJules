@@ -4,8 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -13,6 +17,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -28,6 +33,7 @@ import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -240,6 +246,152 @@ class PrivateVaultReaderFeedbackAndLightboxRetryTest {
         }
         assertEquals(2, decodeAttempts)
         composeRule.onNodeWithTag("vault_photo_lightbox_error").assertDoesNotExist()
+    }
+
+    @Test
+    fun privateVaultMessageReaderSheet_infoCopyBannerRespectsExtendedAccessibilityTimeoutAndDismiss() {
+        val accessibilityManager = RecordingAccessibilityManager(recommendedTimeoutMillis = 15_000L)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAccessibilityManager provides accessibilityManager) {
+                MySmsTheme {
+                    PrivateVaultMessageReaderSheet(
+                        item = mmsVaultItem,
+                        content = null,
+                        isLoading = false,
+                        onDismiss = {},
+                        onUnvault = {},
+                        onMoveToTrash = {},
+                        onCopyText = { ClipboardCopyResult.Copied },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_reader_copy_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, accessibilityManager.callCount)
+        assertNull(
+            "Outer banner must not carry LiveRegion when Dismiss button is present",
+            composeRule
+                .onNodeWithTag("vault_reader_copy_feedback_banner")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.LiveRegion),
+        )
+        composeRule
+            .onNodeWithTag("vault_reader_copy_feedback")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule.mainClock.advanceTimeBy(10_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_reader_copy_feedback").assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag("vault_reader_copy_feedback_dismiss_btn")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_reader_copy_feedback").assertDoesNotExist()
+    }
+
+    @Test
+    fun privateVaultMessageReaderSheet_infoCopyBannerAutoDismissesUnderDefaultTimeout() {
+        val accessibilityManager =
+            RecordingAccessibilityManager(recommendedTimeoutMillis = VAULT_COPY_FEEDBACK_DURATION_MS)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAccessibilityManager provides accessibilityManager) {
+                MySmsTheme {
+                    PrivateVaultMessageReaderSheet(
+                        item = mmsVaultItem,
+                        content = null,
+                        isLoading = false,
+                        onDismiss = {},
+                        onUnvault = {},
+                        onMoveToTrash = {},
+                        onCopyText = { ClipboardCopyResult.Copied },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_reader_copy_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_reader_copy_feedback").assertIsDisplayed()
+        assertEquals(1, accessibilityManager.callCount)
+
+        composeRule.mainClock.advanceTimeBy(VAULT_COPY_FEEDBACK_DURATION_MS + 500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_reader_copy_feedback").assertDoesNotExist()
+    }
+
+    @Test
+    fun privateVaultMessageReaderSheet_errorCopyBannerPersistsUntilDismissedAndIsolatesLiveRegion() {
+        val accessibilityManager =
+            RecordingAccessibilityManager(recommendedTimeoutMillis = VAULT_COPY_FEEDBACK_DURATION_MS)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAccessibilityManager provides accessibilityManager) {
+                MySmsTheme {
+                    PrivateVaultMessageReaderSheet(
+                        item = mmsVaultItem,
+                        content = null,
+                        isLoading = false,
+                        onDismiss = {},
+                        onUnvault = {},
+                        onMoveToTrash = {},
+                        onCopyText = { ClipboardCopyResult.Failed },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_reader_copy_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("vault_reader_copy_feedback")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+
+        composeRule.mainClock.advanceTimeBy(15_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_reader_copy_feedback").assertIsDisplayed()
+
+        val dismissNode =
+            composeRule
+                .onNodeWithTag("vault_reader_copy_feedback_dismiss_btn")
+                .assertIsDisplayed()
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+        assertNull(
+            "Dismiss button must stay outside live region",
+            dismissNode.fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        dismissNode.performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_reader_copy_feedback").assertDoesNotExist()
+    }
+
+    private class RecordingAccessibilityManager(
+        private val recommendedTimeoutMillis: Long,
+    ) : AccessibilityManager {
+        var callCount: Int = 0
+
+        override fun calculateRecommendedTimeoutMillis(
+            originalTimeoutMillis: Long,
+            containsIcons: Boolean,
+            containsText: Boolean,
+            containsControls: Boolean,
+        ): Long {
+            callCount++
+            return recommendedTimeoutMillis
+        }
     }
 
     private fun createPngBytes(

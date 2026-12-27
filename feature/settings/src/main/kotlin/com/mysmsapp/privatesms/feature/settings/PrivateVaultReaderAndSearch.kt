@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
@@ -108,7 +111,7 @@ private val VAULT_TOKEN_SPLIT = Regex("\\s+")
 internal const val VAULT_SEARCH_DEBOUNCE_MS = 200L
 internal const val VAULT_SEARCH_STREAM_CHUNK_SIZE = 200
 internal const val VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS = 60
-private const val VAULT_COPY_FEEDBACK_DURATION_MS = 3_000L
+internal const val VAULT_COPY_FEEDBACK_DURATION_MS = 3_000L
 private const val ASCII_UPPER_BOUND = 128
 private const val TIME_SKELETON_24H = "Hm"
 private const val TIME_SKELETON_12H = "hm"
@@ -515,6 +518,62 @@ internal fun PrivateVaultNoResultsCard(
     }
 }
 
+internal object PrivateVaultReaderCopyFeedbackHelper {
+    fun resolveAutoDismissMillis(
+        severity: AccessibleStatusBannerSeverity,
+        accessibilityManager: AccessibilityManager?,
+    ): Long? {
+        if (severity != AccessibleStatusBannerSeverity.Info) return null
+        val recommendedTimeoutMillis =
+            accessibilityManager?.calculateRecommendedTimeoutMillis(
+                originalTimeoutMillis = VAULT_COPY_FEEDBACK_DURATION_MS,
+                containsIcons = false,
+                containsText = true,
+                containsControls = true,
+            )
+        return if (recommendedTimeoutMillis != null && recommendedTimeoutMillis > VAULT_COPY_FEEDBACK_DURATION_MS) {
+            null
+        } else {
+            VAULT_COPY_FEEDBACK_DURATION_MS
+        }
+    }
+
+    @Composable
+    fun Banner(
+        feedback: Pair<String, AccessibleStatusBannerSeverity>?,
+        onDismiss: () -> Unit,
+    ) {
+        val (message, severity) = feedback ?: return
+        val dismissContentColor =
+            if (severity == AccessibleStatusBannerSeverity.Error) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            }
+        AccessibleStatusBanner(
+            message = message,
+            severity = severity,
+            statusTextTestTag = "vault_reader_copy_feedback",
+            modifier = Modifier.testTag("vault_reader_copy_feedback_banner"),
+            actionsContent = {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("vault_reader_copy_feedback_dismiss_btn"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.private_vault_reader_copy_feedback_dismiss),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = dismissContentColor,
+                    )
+                }
+            },
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PrivateVaultMessageReaderSheet(
@@ -530,17 +589,23 @@ internal fun PrivateVaultMessageReaderSheet(
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val copyClipLabel = stringResource(R.string.private_vault_reader_copy_clip_label)
     val copySuccessMessage =
         stringResource(R.string.private_vault_reader_copy_success, VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS)
     val copyFailedMessage = stringResource(R.string.private_vault_reader_copy_failed)
     var copyFeedback by remember(item.messageMetaId) { mutableStateOf<Pair<String, AccessibleStatusBannerSeverity>?>(null) }
 
-    LaunchedEffect(copyFeedback) {
-        if (copyFeedback != null) {
-            delay(VAULT_COPY_FEEDBACK_DURATION_MS)
-            copyFeedback = null
-        }
+    LaunchedEffect(copyFeedback, accessibilityManager) {
+        val autoDismissMillis =
+            copyFeedback?.let { (_, severity) ->
+                PrivateVaultReaderCopyFeedbackHelper.resolveAutoDismissMillis(
+                    severity = severity,
+                    accessibilityManager = accessibilityManager,
+                )
+            } ?: return@LaunchedEffect
+        delay(autoDismissMillis)
+        copyFeedback = null
     }
 
     val subject = content?.subject?.takeIf { it.isNotBlank() }
@@ -724,13 +789,13 @@ internal fun PrivateVaultMessageReaderSheet(
                         .testTag("vault_reader_footer"),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                copyFeedback?.let { (message, severity) ->
-                    AccessibleStatusBanner(
-                        message = message,
-                        severity = severity,
-                        modifier = Modifier.testTag("vault_reader_copy_feedback"),
-                    )
-                }
+                PrivateVaultReaderCopyFeedbackHelper.Banner(
+                    feedback = copyFeedback,
+                    onDismiss = {
+                        onUserInteraction()
+                        copyFeedback = null
+                    },
+                )
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),

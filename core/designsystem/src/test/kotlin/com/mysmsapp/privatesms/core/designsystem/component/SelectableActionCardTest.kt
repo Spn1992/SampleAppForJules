@@ -1,12 +1,15 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
@@ -26,6 +29,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -185,6 +189,7 @@ class SelectableActionCardTest {
         val contentNode = composeRule.onNodeWithTag("kb_recycle_content")
         contentNode
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
             .requestFocus()
@@ -223,6 +228,54 @@ class SelectableActionCardTest {
         assertEquals(listOf("Select trashed message"), customActions.map { it.label })
         assertTrue(customActions.single().action())
         assertEquals(6, longClicks)
+    }
+
+    @Test
+    fun longClickOnlyAction_rendersVisibleFocusIndicatorAcrossThemesAndExposesButtonRole() {
+        var theme by mutableStateOf(ThemePreference.LIGHT)
+        composeRule.setContent {
+            MySmsTheme(themePreference = theme) {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    SelectableActionCard(
+                        isSelected = false,
+                        isSelectionMode = false,
+                        onToggleSelect = {},
+                        onPrimaryClick = null,
+                        onLongClick = {},
+                        longClickLabel = "Copy item",
+                        modifier = Modifier.testTag("focus_card_outer"),
+                        contentModifier = Modifier.testTag("focus_card_content"),
+                    ) {
+                        Text("Focusable card")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val contentNode = composeRule.onNodeWithTag("focus_card_content")
+        val unfocusedBitmap = contentNode.captureToImage().asAndroidBitmap()
+
+        contentNode
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+            .requestFocus()
+            .assertIsFocused()
+        composeRule.waitForIdle()
+
+        listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED).forEach { targetTheme ->
+            theme = targetTheme
+            composeRule.waitForIdle()
+            contentNode.assertIsFocused()
+            val focusedBitmap = contentNode.captureToImage().asAndroidBitmap()
+            if (targetTheme == ThemePreference.LIGHT) {
+                assertTrue(
+                    "Focusing longClickOnly card must render a visible focus indicator",
+                    !unfocusedBitmap.sameAs(focusedBitmap),
+                )
+            }
+        }
+        assertNoNestedInteractiveNodes()
     }
 
     @Suppress("LongMethod")

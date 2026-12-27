@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -38,6 +37,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.longClickOnlyAction
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
@@ -81,13 +81,13 @@ internal fun ArchiveViewerMessageBubble(
         if (copyableText != null && onCopyMessage != null) {
             Modifier
                 .clip(bubbleShape)
-                .combinedClickable(
-                    onClick = {},
-                    onLongClickLabel = copyLongClickLabel,
+                .longClickOnlyAction(
                     onLongClick = {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                         onCopyMessage(copyableText)
                     },
+                    longClickLabel = copyLongClickLabel,
+                    shape = bubbleShape,
                 )
         } else {
             Modifier
