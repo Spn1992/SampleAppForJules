@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -41,6 +42,7 @@ internal fun TrustedSendersAllowlistCard(
     onAddClick: () -> Unit,
     onRemoveClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onPickContactClick: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
@@ -80,19 +82,38 @@ internal fun TrustedSendersAllowlistCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
-            PrivateSmsLabeledTextField(
-                value = inputValue,
-                onValueChange = onInputChanged,
-                label = stringResource(R.string.blocking_trusted_senders_input_label),
-                placeholder = stringResource(R.string.blocking_trusted_senders_input_placeholder),
-                errorMessage = inputError,
-                errorTestTag = "blocking_trusted_sender_error",
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("blocking_trusted_sender_input"),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PrivateSmsLabeledTextField(
+                    value = inputValue,
+                    onValueChange = onInputChanged,
+                    label = stringResource(R.string.blocking_trusted_senders_input_label),
+                    placeholder = stringResource(R.string.blocking_trusted_senders_input_placeholder),
+                    errorMessage = inputError,
+                    errorTestTag = "blocking_trusted_sender_error",
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag("blocking_trusted_sender_input"),
+                )
+                IconButton(
+                    onClick = onPickContactClick,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("blocking_trusted_sender_pick_contact_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PersonAdd,
+                        contentDescription = stringResource(R.string.blocking_pick_contact_trusted_sender_cd),
+                        tint = colors.primary,
+                    )
+                }
+            }
             Button(
                 onClick = onAddClick,
                 shape = CircleShape,

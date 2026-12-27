@@ -2,6 +2,7 @@
 
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Shield
@@ -95,6 +97,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
+import com.mysmsapp.privatesms.core.designsystem.component.MultiNumberContactPickerDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -112,6 +115,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermi
 import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 
 @Composable
@@ -155,6 +159,28 @@ fun BlockingRoute(
                 )
             }
         }
+    var pendingContactPickTarget by remember { mutableStateOf(BlockingContactPickTarget.SENDER_RULE) }
+    val pickContactLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickContact(),
+        ) { contactUri: Uri? ->
+            viewModel.onPickedContactUri(contactUri, pendingContactPickTarget)
+        }
+    val launchContactPicker: (BlockingContactPickTarget) -> Unit = { target ->
+        pendingContactPickTarget = target
+        try {
+            pickContactLauncher.launch(null)
+        } catch (_: ActivityNotFoundException) {
+            viewModel.onContactPickerUnavailable(target)
+        }
+    }
+
+    LaunchedEffect(state.pendingContactsPermissionForContactPick) {
+        if (state.pendingContactsPermissionForContactPick) {
+            viewModel.onContactsPermissionForContactPickConsumed()
+            launchContactsPermissionOrSettings()
+        }
+    }
 
     LifecycleResumeEffect(viewModel) {
         viewModel.onBlockingScreenLoaded()
@@ -277,6 +303,10 @@ fun BlockingRoute(
         onImportSystemBlocklist = viewModel::prepareSystemBlocklistImport,
         onToggleSystemBlocklistSync = viewModel::setSystemBlocklistSyncEnabled,
         onSyncSystemBlocklistNow = viewModel::syncSystemBlocklistNow,
+        onPickSenderRuleContactClick = { launchContactPicker(BlockingContactPickTarget.SENDER_RULE) },
+        onPickTrustedSenderContactClick = { launchContactPicker(BlockingContactPickTarget.TRUSTED_SENDER) },
+        onSelectMultiNumberContact = viewModel::onSelectMultiNumberContact,
+        onDismissMultiNumberContactDialog = viewModel::onDismissMultiNumberContactDialog,
         modifier = modifier,
     )
 }
@@ -359,6 +389,10 @@ fun BlockingScreen(
     onImportSystemBlocklist: () -> Unit = {},
     onToggleSystemBlocklistSync: (Boolean) -> Unit = {},
     onSyncSystemBlocklistNow: () -> Unit = {},
+    onPickSenderRuleContactClick: () -> Unit = {},
+    onPickTrustedSenderContactClick: () -> Unit = {},
+    onSelectMultiNumberContact: (ContactSummary) -> Unit = {},
+    onDismissMultiNumberContactDialog: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -591,6 +625,7 @@ fun BlockingScreen(
                             onTrustedSenderInputChanged = onTrustedSenderInputChanged,
                             onAddTrustedSender = onAddTrustedSender,
                             onRemoveTrustedSender = onRemoveTrustedSender,
+                            onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
                             onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
                             onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
                         )
@@ -606,6 +641,7 @@ fun BlockingScreen(
             report1909HistoryFilterQuery = state.report1909HistoryFilterQuery,
             onDraftRuleKindSelected = handleDraftRuleKindSelected,
             onDraftPatternChanged = onDraftPatternChanged,
+            onPickSenderRuleContactClick = onPickSenderRuleContactClick,
             onRetryDraftPreview = onRetryDraftPreview,
             onSaveDraftRule = onSaveDraftRule,
             onDismissAddRule = onDismissAddRule,
@@ -641,6 +677,21 @@ fun BlockingScreen(
             onOpenNewReport1909FromHistory = onOpenReport1909,
             onDismissReport1909History = onDismissReport1909History,
         )
+
+        if (state.multiNumberContactChoices.isNotEmpty()) {
+            MultiNumberContactPickerDialog(
+                items = state.multiNumberContactChoices,
+                contactDisplayName = state.multiNumberContactChoices.first().displayName,
+                fallbackTitle = stringResource(R.string.blocking_choose_phone_number_title),
+                cancelLabel = stringResource(R.string.blocking_cancel),
+                primaryText = { it.phoneNumber },
+                secondaryText = { it.phoneTypeLabel },
+                onSelect = onSelectMultiNumberContact,
+                onDismiss = onDismissMultiNumberContactDialog,
+                dialogTestTag = "blocking_multi_number_picker_dialog",
+                optionTestTagPrefix = "blocking_multi_number_option",
+            )
+        }
     }
 }
 
@@ -653,6 +704,7 @@ private fun BlockingOverlays(
     report1909HistoryFilterQuery: String,
     onDraftRuleKindSelected: (BlockingRuleKind) -> Unit,
     onDraftPatternChanged: (String) -> Unit,
+    onPickSenderRuleContactClick: () -> Unit,
     onRetryDraftPreview: () -> Unit,
     onSaveDraftRule: () -> Unit,
     onDismissAddRule: () -> Unit,
@@ -702,6 +754,7 @@ private fun BlockingOverlays(
                 previewState = activeOverlay.previewState,
                 onSelectKind = onDraftRuleKindSelected,
                 onPatternChanged = onDraftPatternChanged,
+                onPickContactClick = onPickSenderRuleContactClick,
                 onRetryPreview = onRetryDraftPreview,
                 onSave = onSaveDraftRule,
                 onDismiss = onDismissAddRule,
@@ -1448,6 +1501,7 @@ private fun BlockRulesTabContent(
     onTrustedSenderInputChanged: (String) -> Unit = {},
     onAddTrustedSender: () -> Unit = {},
     onRemoveTrustedSender: (String) -> Unit = {},
+    onPickTrustedSenderContactClick: () -> Unit = {},
     onToggleSystemBlocklistSync: (Boolean) -> Unit = {},
     onSyncSystemBlocklistNow: () -> Unit = {},
 ) {
@@ -1524,6 +1578,7 @@ private fun BlockRulesTabContent(
                     onTrustedSenderInputChanged = onTrustedSenderInputChanged,
                     onAddTrustedSender = onAddTrustedSender,
                     onRemoveTrustedSender = onRemoveTrustedSender,
+                    onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
                     onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
                     onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
                 ) {
@@ -1558,6 +1613,7 @@ private fun BlockRulesTabContent(
                     onTrustedSenderInputChanged = onTrustedSenderInputChanged,
                     onAddTrustedSender = onAddTrustedSender,
                     onRemoveTrustedSender = onRemoveTrustedSender,
+                    onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
                     onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
                     onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
                 ) {
@@ -1634,6 +1690,7 @@ private fun BlockRulesTabContent(
                         onInputChanged = onTrustedSenderInputChanged,
                         onAddClick = onAddTrustedSender,
                         onRemoveClick = onRemoveTrustedSender,
+                        onPickContactClick = onPickTrustedSenderContactClick,
                     )
                 }
                 item(
@@ -1830,6 +1887,7 @@ private fun AddBlockRuleOverlay(
     previewState: DraftRulePreviewState,
     onSelectKind: (BlockingRuleKind) -> Unit,
     onPatternChanged: (String) -> Unit,
+    onPickContactClick: () -> Unit = {},
     onRetryPreview: () -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit,
@@ -1920,24 +1978,46 @@ private fun AddBlockRuleOverlay(
                     )
                 }
             } else {
-                PrivateSmsLabeledTextField(
-                    value = pattern,
-                    onValueChange = onPatternChanged,
-                    label =
-                        stringResource(
-                            R.string.blocking_rule_value_label_format,
-                            stringResource(selectedKind.labelRes),
-                        ),
-                    placeholder = selectedKind.placeholderRes?.let { stringResource(it) },
-                    supportingText = selectedKind.helperHintRes?.let { stringResource(it) },
-                    errorMessage = errorText,
-                    errorTestTag = "add_block_rule_error",
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("add_block_rule_input"),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PrivateSmsLabeledTextField(
+                        value = pattern,
+                        onValueChange = onPatternChanged,
+                        label =
+                            stringResource(
+                                R.string.blocking_rule_value_label_format,
+                                stringResource(selectedKind.labelRes),
+                            ),
+                        placeholder = selectedKind.placeholderRes?.let { stringResource(it) },
+                        supportingText = selectedKind.helperHintRes?.let { stringResource(it) },
+                        errorMessage = errorText,
+                        errorTestTag = "add_block_rule_error",
+                        singleLine = true,
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .testTag("add_block_rule_input"),
+                    )
+                    if (selectedKind == BlockingRuleKind.SENDER) {
+                        IconButton(
+                            onClick = onPickContactClick,
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("add_block_rule_pick_contact_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PersonAdd,
+                                contentDescription =
+                                    stringResource(R.string.blocking_pick_contact_sender_rule_cd),
+                                tint = colors.primary,
+                            )
+                        }
+                    }
+                }
                 if (selectedKind == BlockingRuleKind.INTERNATIONAL_PREFIX) {
                     PrivateSmsFilterChip(
                         selected = pattern.trim() == ExtendedBlockRuleMatcher.NON_LOCAL_INTERNATIONAL_INPUT,

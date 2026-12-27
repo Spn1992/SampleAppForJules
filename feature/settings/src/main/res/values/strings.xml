@@ -1131,6 +1131,10 @@
     <string name="settings_auto_reply_exclusions_add_cta">Add</string>
     <string name="settings_auto_reply_exclusions_empty">No excluded numbers yet.</string>
     <string name="settings_auto_reply_exclusions_remove_cd">Remove %1$s from Do Not Reply list</string>
+    <string name="settings_auto_reply_exclusions_pick_contact_cd">Pick contact to exclude</string>
+    <string name="settings_auto_reply_choose_phone_number_title">Choose phone number</string>
+    <string name="settings_auto_reply_contact_no_phone_number">Selected contact has no phone number.</string>
+    <string name="settings_auto_reply_contact_picker_unavailable">No contacts app found on this device.</string>
     <string name="settings_auto_reply_cooldown_header">Per-sender cooldown</string>
     <string name="settings_auto_reply_cooldown_subtitle">Each sender receives at most one auto-reply per cooldown window.</string>
     <string name="settings_auto_reply_cooldown_15m">15 min</string>

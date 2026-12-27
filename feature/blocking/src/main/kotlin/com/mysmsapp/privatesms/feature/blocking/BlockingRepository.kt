@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import android.database.sqlite.SQLiteConstraintException
+import android.net.Uri
 import android.telephony.SubscriptionManager
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -25,6 +26,7 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
@@ -335,6 +337,8 @@ class BlockingRepository internal constructor(
     )
 
     fun hasContactsPermission(): Boolean = contactsResolver.hasReadContactsPermission()
+
+    fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = contactsResolver.resolveContactFromPickedUri(contactUri)
 
     fun notifyContactsPermissionChanged() {
         restoredOverrideVersion.value = restoredOverrideVersion.value + 1L

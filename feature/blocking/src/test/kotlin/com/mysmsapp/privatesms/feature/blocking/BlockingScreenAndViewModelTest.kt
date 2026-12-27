@@ -1,11 +1,13 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,12 +19,22 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -419,5 +431,219 @@ class BlockingScreenAndViewModelTest {
         uiState = uiState.copy(activeOverlay = BlockingOverlayState.ReviewingQuarantined(senderBlockedItem))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("quarantined_review_block_sender_button").assertDoesNotExist()
+    }
+
+    private class FakeContactsResolver(
+        var granted: Boolean = true,
+        private val uriResults: MutableMap<Uri, List<ContactSummary>> = mutableMapOf(),
+    ) : ContactsResolver {
+        override fun hasReadContactsPermission(): Boolean = granted
+
+        override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+        override fun searchContacts(
+            query: String,
+            limit: Int,
+        ): List<ContactSummary> = emptyList()
+
+        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = uriResults[contactUri].orEmpty()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun createContactPickerTestViewModel(
+        resolver: FakeContactsResolver,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+    ): BlockingViewModel {
+        val dao = InMemoryBlockRuleDao()
+        val repository =
+            BlockingRepository(
+                blockRuleDao = dao,
+                passbookDao = null,
+                singleMessageOverrideDao = null,
+                blockRuleMatcher = BlockRuleMatcher(dao),
+                contactsResolver = resolver,
+            )
+        return BlockingViewModel(
+            repository = repository,
+            report1909Dispatcher = Report1909Dispatcher { _, _ -> Report1909DispatchResult.Queued },
+            ioDispatcher = dispatcher,
+            computeDispatcher = dispatcher,
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun blockingViewModel_contactPickerHandlesSingleMultiAndNullCancellation() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val singleUri = Uri.parse("content://contacts/1")
+                val multiUri = Uri.parse("content://contacts/2")
+                val resolver =
+                    FakeContactsResolver(
+                        granted = true,
+                        uriResults =
+                            mutableMapOf(
+                                singleUri to listOf(ContactSummary("Alice", "+919876543210", "Mobile")),
+                                multiUri to
+                                    listOf(
+                                        ContactSummary("Bob", "+919811112222", "Mobile"),
+                                        ContactSummary("Bob", "+919833334444", "Work"),
+                                    ),
+                            ),
+                    )
+                val viewModel = createContactPickerTestViewModel(resolver, dispatcher)
+                advanceUntilIdle()
+
+                viewModel.openAddRuleOverlay(BlockingRuleKind.SENDER)
+                viewModel.onPickedContactUri(singleUri, BlockingContactPickTarget.SENDER_RULE)
+                advanceUntilIdle()
+                assertEquals(
+                    "+919876543210",
+                    (viewModel.uiState.value.activeOverlay as BlockingOverlayState.AddRule).draftPattern,
+                )
+
+                viewModel.onPickedContactUri(null, BlockingContactPickTarget.SENDER_RULE)
+                advanceUntilIdle()
+                assertEquals(
+                    "+919876543210",
+                    (viewModel.uiState.value.activeOverlay as BlockingOverlayState.AddRule).draftPattern,
+                )
+
+                viewModel.onPickedContactUri(multiUri, BlockingContactPickTarget.TRUSTED_SENDER)
+                advanceUntilIdle()
+                assertEquals(2, viewModel.uiState.value.multiNumberContactChoices.size)
+                viewModel.onSelectMultiNumberContact(viewModel.uiState.value.multiNumberContactChoices[1])
+                assertTrue(
+                    viewModel.uiState.value.multiNumberContactChoices
+                        .isEmpty(),
+                )
+                assertEquals("+919833334444", viewModel.uiState.value.trustedSenderInput)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun blockingViewModel_contactPickerHandlesEmptyUnavailableAndPermissionFallback() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val emptyUri = Uri.parse("content://contacts/3")
+                val gatedUri = Uri.parse("content://contacts/4")
+                val resolver =
+                    FakeContactsResolver(
+                        granted = true,
+                        uriResults = mutableMapOf(emptyUri to emptyList()),
+                    )
+                val viewModel = createContactPickerTestViewModel(resolver, dispatcher)
+                advanceUntilIdle()
+
+                viewModel.openAddRuleOverlay(BlockingRuleKind.SENDER)
+                viewModel.onPickedContactUri(emptyUri, BlockingContactPickTarget.SENDER_RULE)
+                advanceUntilIdle()
+                assertEquals(
+                    BlockingTextResource.Plain(R.string.blocking_contact_no_phone_number),
+                    viewModel.uiState.value.statusBannerRes,
+                )
+                assertTrue(viewModel.uiState.value.statusBannerIsError)
+                assertEquals(
+                    BlockingTextResource.Plain(R.string.blocking_contact_no_phone_number),
+                    (viewModel.uiState.value.activeOverlay as BlockingOverlayState.AddRule).draftErrorRes,
+                )
+
+                viewModel.onContactPickerUnavailable(BlockingContactPickTarget.TRUSTED_SENDER)
+                assertEquals(
+                    BlockingTextResource.Plain(R.string.blocking_contact_picker_unavailable),
+                    viewModel.uiState.value.trustedSenderInputErrorRes,
+                )
+
+                resolver.granted = false
+                viewModel.onPickedContactUri(gatedUri, BlockingContactPickTarget.TRUSTED_SENDER)
+                advanceUntilIdle()
+                assertTrue(viewModel.uiState.value.pendingContactsPermissionForContactPick)
+                viewModel.onContactsPermissionForContactPickConsumed()
+                assertFalse(viewModel.uiState.value.pendingContactsPermissionForContactPick)
+
+                resolver.granted = true
+                viewModel.onContactsPermissionResult(granted = true)
+                advanceUntilIdle()
+                assertEquals(
+                    BlockingTextResource.Plain(R.string.blocking_contact_no_phone_number),
+                    viewModel.uiState.value.trustedSenderInputErrorRes,
+                )
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun blockingScreen_contactPickerTouchTargetsGatingAndMultiNumberDialog() {
+        var selectedMultiNumber: ContactSummary? = null
+        var pickSenderClicks = 0
+        var pickTrustedClicks = 0
+        var uiState by mutableStateOf(
+            BlockingUiState(
+                selectedTab = BlockingTab.BLOCK_RULES,
+                contentState = BlockingContentState.Empty,
+                activeOverlay = BlockingOverlayState.AddRule(draftRuleKind = BlockingRuleKind.SENDER),
+            ),
+        )
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state = uiState,
+                    onPickSenderRuleContactClick = { pickSenderClicks += 1 },
+                    onPickTrustedSenderContactClick = { pickTrustedClicks += 1 },
+                    onSelectMultiNumberContact = { selectedMultiNumber = it },
+                )
+            }
+        }
+
+        // Sender rule shows 48dp accessible contact picker button
+        composeRule
+            .onNodeWithTag("add_block_rule_pick_contact_button")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, pickSenderClicks)
+
+        // Non-SENDER rule kinds hide the contact picker button
+        for (kind in BlockingRuleKind.entries.filter { it != BlockingRuleKind.SENDER }) {
+            uiState =
+                uiState.copy(
+                    activeOverlay = BlockingOverlayState.AddRule(draftRuleKind = kind),
+                )
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("add_block_rule_pick_contact_button").assertDoesNotExist()
+        }
+
+        // Dismiss overlay and verify TrustedSendersAllowlistCard 48dp contact picker button
+        uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blocking_trusted_senders_empty").performScrollTo()
+        composeRule
+            .onNodeWithTag("blocking_trusted_sender_pick_contact_button")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, pickTrustedClicks)
+
+        // MultiNumberContactPickerDialog renders choices and forwards selection
+        val choices =
+            listOf(
+                ContactSummary(displayName = "Priya", phoneNumber = "+919800011111", phoneTypeLabel = "Mobile"),
+                ContactSummary(displayName = "Priya", phoneNumber = "+919800022222", phoneTypeLabel = "Home"),
+            )
+        uiState = uiState.copy(multiNumberContactChoices = choices)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blocking_multi_number_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_multi_number_option_1").assertIsDisplayed().performClick()
+        assertEquals(choices[1], selectedMultiNumber)
     }
 }

@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -105,7 +107,10 @@ object AwayModeTestTags {
     const val EXPIRY_CUSTOM_ERROR = "settings_away_mode_expiry_custom_error"
     const val EXPIRY_CUSTOM_CONFIRM = "settings_away_mode_expiry_custom_confirm"
     const val EXCLUSION_INPUT = "settings_away_mode_exclusion_input"
+    const val EXCLUSION_PICK_CONTACT_BUTTON = "settings_away_mode_exclusion_pick_contact_button"
     const val EXCLUSION_ADD_BUTTON = "settings_away_mode_exclusion_add_button"
+    const val MULTI_NUMBER_PICKER_DIALOG = "settings_away_mode_multi_number_picker_dialog"
+    const val MULTI_NUMBER_PICKER_OPTION_PREFIX = "settings_away_mode_multi_number_option"
     const val ROAMING_SWITCH = "settings_away_mode_roaming_switch"
     const val SAFETY_SUMMARY = "settings_away_mode_safety_summary"
     const val CONFIG_DISCLOSURE_TOGGLE = "settings_away_mode_config_disclosure_toggle"
@@ -183,6 +188,9 @@ internal fun SettingsAwayModeCard(
     onDeleteScheduleRule: (ruleId: String) -> Unit = {},
     onClearReplyLog: () -> Unit = {},
     onUnsavedChangesChanged: (Boolean) -> Unit = {},
+    pickedExclusionEvent: AwayModePickedExclusionEvent? = null,
+    onPickExclusionContactClick: () -> Unit = {},
+    onPickedExclusionEventConsumed: (Long) -> Unit = {},
 ) {
     FlagSecureScreenEffect(enabled = true)
     var pendingCarrierCostAction by remember { mutableStateOf<PendingCarrierCostAction?>(null) }
@@ -201,6 +209,12 @@ internal fun SettingsAwayModeCard(
     val persistedMessage = settings.messageForPreset(settings.activePreset)
     var messageDraft by remember(settings.activePreset, persistedMessage) { mutableStateOf(persistedMessage) }
     var exclusionDraft by remember { mutableStateOf("") }
+    val latestOnPickedExclusionEventConsumed by rememberUpdatedState(onPickedExclusionEventConsumed)
+    LaunchedEffect(pickedExclusionEvent?.id) {
+        val event = pickedExclusionEvent ?: return@LaunchedEffect
+        exclusionDraft = event.phoneNumber
+        latestOnPickedExclusionEventConsumed(event.id)
+    }
     val isMessageDraftDirty = messageDraft.trim() != persistedMessage.trim()
     val hasUnsavedChanges = isMessageDraftDirty || exclusionDraft.trim().isNotEmpty()
     val latestOnUnsavedChangesChanged by rememberUpdatedState(onUnsavedChangesChanged)
@@ -293,6 +307,7 @@ internal fun SettingsAwayModeCard(
                     onOpenCustomExpiryDialog = { showCustomExpiryDialog = true },
                     onSelectAudienceScope = onSelectAudienceScope,
                     onExclusionDraftChange = { exclusionDraft = it },
+                    onPickExclusionContactClick = onPickExclusionContactClick,
                     onAddExclusion = {
                         val trimmed = exclusionDraft.trim()
                         if (trimmed.isNotEmpty()) {
@@ -566,6 +581,7 @@ private fun AwayModeConfigurationSections(
     onOpenCustomExpiryDialog: () -> Unit,
     onSelectAudienceScope: (AwayModeAudienceScope) -> Unit,
     onExclusionDraftChange: (String) -> Unit,
+    onPickExclusionContactClick: () -> Unit,
     onAddExclusion: () -> Unit,
     onRemoveExclusion: (String) -> Unit,
     onSelectCooldownMinutes: (Int) -> Unit,
@@ -613,6 +629,7 @@ private fun AwayModeConfigurationSections(
         exclusionDraft = exclusionDraft,
         onSelectAudienceScope = onSelectAudienceScope,
         onExclusionDraftChange = onExclusionDraftChange,
+        onPickExclusionContactClick = onPickExclusionContactClick,
         onAddExclusion = onAddExclusion,
         onRemoveExclusion = onRemoveExclusion,
     )
@@ -846,6 +863,7 @@ private fun AwayModeAudienceAndExclusionsSection(
     exclusionDraft: String,
     onSelectAudienceScope: (AwayModeAudienceScope) -> Unit,
     onExclusionDraftChange: (String) -> Unit,
+    onPickExclusionContactClick: () -> Unit,
     onAddExclusion: () -> Unit,
     onRemoveExclusion: (String) -> Unit,
 ) {
@@ -903,6 +921,20 @@ private fun AwayModeAudienceAndExclusionsSection(
                         .weight(1f)
                         .testTag(AwayModeTestTags.EXCLUSION_INPUT),
             )
+            IconButton(
+                onClick = onPickExclusionContactClick,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag(AwayModeTestTags.EXCLUSION_PICK_CONTACT_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PersonAdd,
+                    contentDescription =
+                        stringResource(R.string.settings_auto_reply_exclusions_pick_contact_cd),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
             Button(
                 onClick = onAddExclusion,
                 enabled = exclusionDraft.trim().isNotEmpty(),

@@ -371,4 +371,9 @@
         <item quantity="one">Synced %1$d blocked number from Android.</item>
         <item quantity="other">Synced %1$d blocked numbers from Android.</item>
     </plurals>
+    <string name="blocking_pick_contact_sender_rule_cd">Pick sender from contacts</string>
+    <string name="blocking_pick_contact_trusted_sender_cd">Pick trusted sender from contacts</string>
+    <string name="blocking_choose_phone_number_title">Choose phone number</string>
+    <string name="blocking_contact_no_phone_number">Selected contact has no phone number.</string>
+    <string name="blocking_contact_picker_unavailable">No contacts app found on this device.</string>
 </resources>
