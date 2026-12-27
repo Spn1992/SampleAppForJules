@@ -124,8 +124,10 @@ class SchedulerScreenComposeAndScreenshotTest {
     private fun assertActionSheetCancelConfirmationFlow(confirmedCancelUuid: () -> String?) {
         // Tap ScheduledQueueCard -> opens ScheduledMessageActionSheet for Rohan Sharma
         composeRule
-            .onNodeWithTag("scheduled_queue_card_22222222-3333-4444-8555-666666666666")
+            .onNodeWithTag("scheduled_edit_22222222-3333-4444-8555-666666666666")
             .performScrollTo()
+        composeRule
+            .onNodeWithTag("scheduled_queue_card_22222222-3333-4444-8555-666666666666")
             .performClick()
         composeRule.waitForIdle()
 
