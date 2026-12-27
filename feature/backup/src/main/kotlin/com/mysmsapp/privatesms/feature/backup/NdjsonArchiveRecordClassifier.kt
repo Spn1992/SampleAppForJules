@@ -60,6 +60,8 @@ object NdjsonArchiveRecordClassifier {
             is NdjsonArchiveRecord.PassbookAccountNickname,
             is NdjsonArchiveRecord.PassbookRefundLink,
             is NdjsonArchiveRecord.PassbookRecurringCommitment,
+            is NdjsonArchiveRecord.PassbookManualRecurringTemplate,
+            is NdjsonArchiveRecord.PassbookManualRecurringOccurrence,
             is NdjsonArchiveRecord.PassbookSavingsGoal,
             is NdjsonArchiveRecord.PassbookSavingsGoalContribution,
             is NdjsonArchiveRecord.PassbookIouEntry,

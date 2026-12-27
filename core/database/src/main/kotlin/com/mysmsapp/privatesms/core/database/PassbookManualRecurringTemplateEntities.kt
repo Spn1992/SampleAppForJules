@@ -87,7 +87,10 @@ data class PassbookManualRecurringOccurrenceEntity(
     val processedAtEpochMillis: Long,
 )
 
+private const val MANUAL_RECURRING_LOOKUP_CHUNK_SIZE = 500
+
 @Dao
+@Suppress("TooManyFunctions")
 interface PassbookManualRecurringTemplateDao {
     @Query("SELECT * FROM passbook_manual_recurring_templates ORDER BY updated_at_epoch_millis DESC, id ASC")
     fun observeAllTemplates(): Flow<List<PassbookManualRecurringTemplateEntity>>
@@ -95,8 +98,33 @@ interface PassbookManualRecurringTemplateDao {
     @Query("SELECT * FROM passbook_manual_recurring_templates ORDER BY updated_at_epoch_millis DESC, id ASC")
     suspend fun getAllTemplatesSnapshot(): List<PassbookManualRecurringTemplateEntity>
 
+    suspend fun getTemplatesPageAfter(
+        afterId: String,
+        limit: Int,
+    ): List<PassbookManualRecurringTemplateEntity> {
+        if (limit <= 0) return emptyList()
+        return getAllTemplatesSnapshot()
+            .asSequence()
+            .filter { it.id > afterId }
+            .sortedBy { it.id }
+            .take(limit)
+            .toList()
+    }
+
+    suspend fun getTemplatesByIds(ids: List<String>): List<PassbookManualRecurringTemplateEntity> {
+        if (ids.isEmpty()) return emptyList()
+        val targets = ids.toSet()
+        return getAllTemplatesSnapshot().filter { it.id in targets }
+    }
+
+    suspend fun getExistingTemplateIds(ids: List<String>): List<String> = getTemplatesByIds(ids).map { it.id }
+
     @Upsert
     suspend fun upsertTemplate(entity: PassbookManualRecurringTemplateEntity)
+
+    suspend fun upsertTemplates(entities: List<PassbookManualRecurringTemplateEntity>) {
+        entities.forEach { upsertTemplate(it) }
+    }
 
     @Query("DELETE FROM passbook_manual_recurring_templates WHERE id = :id")
     suspend fun deleteTemplateById(id: String)
@@ -106,6 +134,25 @@ interface PassbookManualRecurringTemplateDao {
 
     @Query("SELECT * FROM passbook_manual_recurring_occurrences ORDER BY due_local_date_iso DESC, occurrence_key ASC")
     suspend fun getAllOccurrencesSnapshot(): List<PassbookManualRecurringOccurrenceEntity>
+
+    suspend fun getOccurrencesPageAfter(
+        afterKey: String,
+        limit: Int,
+    ): List<PassbookManualRecurringOccurrenceEntity> {
+        if (limit <= 0) return emptyList()
+        return getAllOccurrencesSnapshot()
+            .asSequence()
+            .filter { it.occurrenceKey > afterKey }
+            .sortedBy { it.occurrenceKey }
+            .take(limit)
+            .toList()
+    }
+
+    suspend fun getOccurrencesByKeys(keys: List<String>): List<PassbookManualRecurringOccurrenceEntity> {
+        if (keys.isEmpty()) return emptyList()
+        val targets = keys.toSet()
+        return getAllOccurrencesSnapshot().filter { it.occurrenceKey in targets }
+    }
 
     @Upsert
     suspend fun upsertOccurrences(entities: List<PassbookManualRecurringOccurrenceEntity>)
@@ -118,4 +165,68 @@ interface PassbookManualRecurringTemplateDao {
 
     @Query("DELETE FROM passbook_manual_recurring_occurrences")
     suspend fun clearAllOccurrences()
+}
+
+@Dao
+@Suppress("TooManyFunctions")
+internal interface RoomPassbookManualRecurringTemplateDao : PassbookManualRecurringTemplateDao {
+    @Query("SELECT * FROM passbook_manual_recurring_templates WHERE id > :afterId ORDER BY id ASC LIMIT :limit")
+    override suspend fun getTemplatesPageAfter(
+        afterId: String,
+        limit: Int,
+    ): List<PassbookManualRecurringTemplateEntity>
+
+    @Query("SELECT * FROM passbook_manual_recurring_templates WHERE id IN (:ids)")
+    suspend fun getTemplatesByIdsChunk(ids: List<String>): List<PassbookManualRecurringTemplateEntity>
+
+    override suspend fun getTemplatesByIds(ids: List<String>): List<PassbookManualRecurringTemplateEntity> {
+        val distinctIds = ids.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= MANUAL_RECURRING_LOOKUP_CHUNK_SIZE) {
+            return getTemplatesByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(MANUAL_RECURRING_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getTemplatesByIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT id FROM passbook_manual_recurring_templates WHERE id IN (:ids)")
+    suspend fun getExistingTemplateIdsChunk(ids: List<String>): List<String>
+
+    override suspend fun getExistingTemplateIds(ids: List<String>): List<String> {
+        val distinctIds = ids.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= MANUAL_RECURRING_LOOKUP_CHUNK_SIZE) {
+            return getExistingTemplateIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(MANUAL_RECURRING_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getExistingTemplateIdsChunk(chunk)
+        }
+    }
+
+    @Upsert
+    override suspend fun upsertTemplates(entities: List<PassbookManualRecurringTemplateEntity>)
+
+    @Query(
+        "SELECT * FROM passbook_manual_recurring_occurrences " +
+            "WHERE occurrence_key > :afterKey ORDER BY occurrence_key ASC LIMIT :limit",
+    )
+    override suspend fun getOccurrencesPageAfter(
+        afterKey: String,
+        limit: Int,
+    ): List<PassbookManualRecurringOccurrenceEntity>
+
+    @Query("SELECT * FROM passbook_manual_recurring_occurrences WHERE occurrence_key IN (:keys)")
+    suspend fun getOccurrencesByKeysChunk(keys: List<String>): List<PassbookManualRecurringOccurrenceEntity>
+
+    override suspend fun getOccurrencesByKeys(keys: List<String>): List<PassbookManualRecurringOccurrenceEntity> {
+        val distinctKeys = keys.distinct()
+        if (distinctKeys.isEmpty()) return emptyList()
+        if (distinctKeys.size <= MANUAL_RECURRING_LOOKUP_CHUNK_SIZE) {
+            return getOccurrencesByKeysChunk(distinctKeys)
+        }
+        return distinctKeys.chunked(MANUAL_RECURRING_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getOccurrencesByKeysChunk(chunk)
+        }
+    }
 }

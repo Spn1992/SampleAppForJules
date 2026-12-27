@@ -59,6 +59,8 @@ object BackupSettingsAllowlist {
         PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
     const val PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY: String =
         PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
+    const val PASSBOOK_OFFLINE_FX_RATES_KEY: String =
+        PassbookLocalMetadataJsonCodec.METADATA_KEY_OFFLINE_FX_RATES
     const val PASSBOOK_HIDE_BALANCES_DEFAULT_KEY: String = "passbook_hide_balances_default"
     const val PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY: String = "passbook_budget_alert_notifications_enabled"
     const val RETENTION_KEEP_UNREAD_KEY: String = "retention_keep_unread"
@@ -76,6 +78,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
+            PASSBOOK_OFFLINE_FX_RATES_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
         )
@@ -144,6 +147,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
+            PASSBOOK_OFFLINE_FX_RATES_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
             COMPOSE_SAVED_RECIPIENT_LISTS_KEY,
@@ -159,16 +163,10 @@ object BackupSettingsAllowlist {
         value: String,
     ): String? {
         if (!isAllowedKey(key)) return null
+        if (key in PASSBOOK_COMPLEX_VALUE_KEYS) {
+            return normalizePassbookAllowedValue(key = key, value = value)
+        }
         return when (key) {
-            PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY -> {
-                val minDay = PassbookLocalMetadataJsonCodec.MIN_FINANCIAL_MONTH_START_DAY
-                val maxDay = PassbookLocalMetadataJsonCodec.MAX_FINANCIAL_MONTH_START_DAY
-                normalizeIntInRange(value = value, validRange = minDay..maxDay)
-            }
-            PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY ->
-                PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(value)?.let { decoded ->
-                    PassbookLocalMetadataJsonCodec.encodeCashWalletOpeningBalance(decoded).takeIf { it.isNotEmpty() }
-                }
             NOTIFICATION_QUIET_HOURS_START_MINUTES_KEY,
             NOTIFICATION_QUIET_HOURS_END_MINUTES_KEY,
             -> normalizeIntInRange(value = value, validRange = QUIET_HOURS_MINUTES_RANGE)
@@ -201,6 +199,35 @@ object BackupSettingsAllowlist {
             else -> normalizeAwayModeOrDefaultValue(key = key, value = value)
         }
     }
+
+    private val PASSBOOK_COMPLEX_VALUE_KEYS: Set<String> =
+        setOf(
+            PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
+            PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
+            PASSBOOK_OFFLINE_FX_RATES_KEY,
+        )
+
+    private fun normalizePassbookAllowedValue(
+        key: String,
+        value: String,
+    ): String? =
+        when (key) {
+            PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY -> {
+                val minDay = PassbookLocalMetadataJsonCodec.MIN_FINANCIAL_MONTH_START_DAY
+                val maxDay = PassbookLocalMetadataJsonCodec.MAX_FINANCIAL_MONTH_START_DAY
+                normalizeIntInRange(value = value, validRange = minDay..maxDay)
+            }
+            PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY ->
+                PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(value)?.let { decoded ->
+                    PassbookLocalMetadataJsonCodec.encodeCashWalletOpeningBalance(decoded).takeIf { it.isNotEmpty() }
+                }
+            PASSBOOK_OFFLINE_FX_RATES_KEY ->
+                PassbookLocalMetadataJsonCodec
+                    .decodeOfflineFxRates(value)
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { PassbookLocalMetadataJsonCodec.encodeOfflineFxRates(it) }
+            else -> null
+        }
 
     private fun normalizeBooleanValue(value: String): String? =
         value
@@ -471,6 +498,7 @@ data class PassbookTransactionAnnotationBackupRecord(
     val excludedFromSpend: Boolean = false,
     val personalSharePaise: Long? = null,
     val categorySplits: List<PassbookCategorySplitBackupRecord> = emptyList(),
+    val billedInrOverridePaise: Long? = null,
 )
 
 @Serializable
@@ -508,6 +536,36 @@ data class PassbookRecurringCommitmentBackupRecord(
     val cadenceOverride: String? = null,
     val commitmentKindOverride: String? = null,
     val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PassbookManualRecurringTemplateBackupRecord(
+    val id: String,
+    val direction: String = "DEBIT",
+    val merchantName: String,
+    val amountPaise: Long,
+    val categoryKey: String? = null,
+    val cadence: String = "MONTHLY",
+    val startDateIso: String,
+    val endDateIso: String? = null,
+    val remainingCount: Int? = null,
+    val postingMode: String = "CONFIRM_ON_DUE",
+    val lifecycleState: String = "ACTIVE",
+    val note: String = "",
+    val tagsJson: String = "[]",
+    val lastProcessedDueDateIso: String? = null,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PassbookManualRecurringOccurrenceBackupRecord(
+    val occurrenceKey: String,
+    val templateId: String,
+    val dueLocalDateIso: String,
+    val status: String = "POSTED",
+    val postedExpenseId: String? = null,
+    val processedAtEpochMillis: Long,
 )
 
 @Serializable
@@ -796,6 +854,8 @@ data class RestoredOrganizationCounts(
     val threadCustomizationsRestored: Int = 0,
     val passbookRefundLinksRestored: Int = 0,
     val passbookRecurringCommitmentsRestored: Int = 0,
+    val passbookManualRecurringTemplatesRestored: Int = 0,
+    val passbookManualRecurringOccurrencesRestored: Int = 0,
     val passbookSmartRemindersRestored: Int = 0,
     val passbookSavingsGoalsRestored: Int = 0,
     val passbookSavingsGoalContributionsRestored: Int = 0,
@@ -831,6 +891,8 @@ data class RestoredOrganizationCounts(
                 threadCustomizationsRestored +
                 passbookRefundLinksRestored +
                 passbookRecurringCommitmentsRestored +
+                passbookManualRecurringTemplatesRestored +
+                passbookManualRecurringOccurrencesRestored +
                 passbookSmartRemindersRestored +
                 passbookSavingsGoalsRestored +
                 passbookSavingsGoalContributionsRestored +

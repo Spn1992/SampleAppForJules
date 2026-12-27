@@ -288,6 +288,18 @@ internal object RestoreStatusFormatter {
     private fun passbookNetWorthAndCsvSpecs(counts: RestoredOrganizationCounts): List<RestoredPluralSpec> =
         listOf(
             RestoredPluralSpec(
+                counts.passbookManualRecurringTemplatesRestored,
+                R.plurals.backup_restore_org_manual_recurring_templates,
+                "recurring template",
+                "recurring templates",
+            ),
+            RestoredPluralSpec(
+                counts.passbookManualRecurringOccurrencesRestored,
+                R.plurals.backup_restore_org_manual_recurring_occurrences,
+                "recurring occurrence",
+                "recurring occurrences",
+            ),
+            RestoredPluralSpec(
                 counts.passbookManualAccountsRestored,
                 R.plurals.backup_restore_org_manual_accounts,
                 "manual account",

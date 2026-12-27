@@ -1072,6 +1072,11 @@ class BackupOrchestrator
                                             NdjsonArchiveRecord.PassbookRecurringCommitment(commitment),
                                         )
                                     }
+                                    PassbookManualRecurringBackupExporter.writeRecords(
+                                        dataSource = dataSource,
+                                        ndjsonWriter = ndjsonWriter,
+                                        scopeFilter = scopeFilter,
+                                    )
                                     writePassbookSavingsGoalRecords(
                                         dataSource = dataSource,
                                         ndjsonWriter = ndjsonWriter,
@@ -1493,6 +1498,43 @@ private fun reuseExistingScheduledBlob(
     if (!existsLocally) return 0
     referencedBlobTable[knownSha] = ref
     return 1
+}
+
+private object PassbookManualRecurringBackupExporter {
+    suspend fun writeRecords(
+        dataSource: StreamingBackupDataSource,
+        ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+        scopeFilter: BackupScopeFilter,
+    ) {
+        if (scopeFilter.hasThreadFilter) return
+        if (scopeFilter.isUnfiltered) {
+            dataSource.passbookManualRecurringTemplates().collect { template ->
+                ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringTemplate(template))
+            }
+            dataSource.passbookManualRecurringOccurrences().collect { occurrence ->
+                ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringOccurrence(occurrence))
+            }
+            return
+        }
+        val requiredTemplateIds = HashSet<String>()
+        dataSource.passbookManualRecurringOccurrences().collect { occurrence ->
+            if (scopeFilter.matchesTimestamp(occurrence.processedAtEpochMillis)) {
+                requiredTemplateIds.add(occurrence.templateId)
+            }
+        }
+        val emittedTemplateIds = HashSet<String>()
+        dataSource.passbookManualRecurringTemplates().collect { template ->
+            if (template.id in requiredTemplateIds || scopeFilter.matchesTimestamp(template.updatedAtEpochMillis)) {
+                emittedTemplateIds.add(template.id)
+                ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringTemplate(template))
+            }
+        }
+        dataSource.passbookManualRecurringOccurrences().collect { occurrence ->
+            if (occurrence.templateId in emittedTemplateIds && scopeFilter.matchesTimestamp(occurrence.processedAtEpochMillis)) {
+                ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringOccurrence(occurrence))
+            }
+        }
+    }
 }
 
 private suspend fun writePassbookSavingsGoalRecords(
