@@ -96,8 +96,7 @@ object PassbookBudgetAlertEvaluationSupport {
         val eligibleTransactions =
             collectEligibleTransactions(
                 monthTransactions = monthTransactions,
-                manualExpenses = localMeta.expenses,
-                hiddenAccountIds = localMeta.hiddenAccountIds,
+                localMeta = localMeta,
                 window = window,
             )
         val validCustomIds = customMeta.customCategories.mapTo(HashSet(customMeta.customCategories.size)) { it.id }
@@ -149,8 +148,7 @@ object PassbookBudgetAlertEvaluationSupport {
                 if (hasHistoricalLoader) {
                     collectEligibleTransactions(
                         monthTransactions = rawHistoricalTxns,
-                        manualExpenses = localMeta.expenses,
-                        hiddenAccountIds = localMeta.hiddenAccountIds,
+                        localMeta = localMeta,
                         window = historicalWindow,
                     )
                 } else {
@@ -243,21 +241,27 @@ object PassbookBudgetAlertEvaluationSupport {
 
     private fun collectEligibleTransactions(
         monthTransactions: List<FinancialTransaction>,
-        manualExpenses: List<ManualCashExpense>,
-        hiddenAccountIds: Set<String>,
+        localMeta: PersistedPassbookLocalMetadata,
         window: LongRange,
     ): List<FinancialTransaction> =
         buildList {
             for (txn in monthTransactions) {
-                if (txn.occurredAtEpochMillis in window && txn.accountId !in hiddenAccountIds) {
+                val hasInrAmount =
+                    txn.isInr ||
+                        PassbookOfflineFxResolver.resolveInrPaise(
+                            transaction = txn,
+                            annotation = localMeta.annotations[txn.id],
+                            offlineFxRates = localMeta.offlineFxRates,
+                        ) != null
+                if (txn.occurredAtEpochMillis in window && txn.accountId !in localMeta.hiddenAccountIds && hasInrAmount) {
                     add(txn)
                 }
             }
-            if (MANUAL_CASH_ACCOUNT_ID !in hiddenAccountIds) {
-                for (expense in manualExpenses) {
+            if (MANUAL_CASH_ACCOUNT_ID !in localMeta.hiddenAccountIds) {
+                for (expense in localMeta.expenses) {
                     if (expense.occurredAtEpochMillis in window) {
                         val txn = expense.toFinancialTransaction()
-                        if (txn.accountId !in hiddenAccountIds) {
+                        if (txn.accountId !in localMeta.hiddenAccountIds) {
                             add(txn)
                         }
                     }
