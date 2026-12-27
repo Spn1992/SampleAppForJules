@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,6 +59,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -82,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -1872,35 +1875,10 @@ private fun CompletedReminderCard(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 2.dp).size(22.dp),
                 )
-                Column(
+                ReminderCardHeader(
+                    item = item,
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        item.amountPaise?.let { paise ->
-                            Text(
-                                text = InrCurrencyFormatter.formatRupeesFromPaise(paise),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text = resolveReminderSubtitle(item),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     Text(
                         text = resolveReminderScheduleSummary(item),
                         style = MaterialTheme.typography.labelMedium,
@@ -1965,83 +1943,68 @@ private fun CompletedReminderOverflowMenu(
     onViewSmsClick: (() -> Unit)?,
     onDeleteClick: () -> Unit,
 ) {
-    var menuExpanded by rememberSaveable(item.reminderId) { mutableStateOf(false) }
-    val moreActionsCd = stringResource(R.string.reminders_more_actions_cd, item.title)
+    ReminderOverflowMenuScaffold(
+        item = item,
+        triggerTestTag = "completed_more_${item.reminderId}",
+        menuTestTag = "completed_more_menu_${item.reminderId}",
+    ) { dismiss ->
+        if (onViewSmsClick != null) {
+            ReminderOverflowMenuItem(
+                label = stringResource(R.string.reminders_view_sms_action),
+                icon = Icons.Outlined.Forum,
+                testTag = "completed_view_sms_${item.reminderId}",
+                onDismiss = dismiss,
+                onClick = onViewSmsClick,
+            )
+            HorizontalDivider()
+        }
+        ReminderOverflowMenuItem(
+            label = stringResource(R.string.reminders_delete_action),
+            icon = Icons.Outlined.DeleteOutline,
+            testTag = "completed_delete_${item.reminderId}",
+            isDestructive = true,
+            onDismiss = dismiss,
+            onClick = onDeleteClick,
+        )
+    }
+}
 
-    Box {
-        IconButton(
-            onClick = { menuExpanded = true },
-            modifier =
-                Modifier
-                    .size(48.dp)
-                    .testTag("completed_more_${item.reminderId}")
-                    .semantics {
-                        contentDescription = moreActionsCd
-                    },
+@Composable
+private fun ReminderCardHeader(
+    item: ReminderCardUiModel,
+    modifier: Modifier = Modifier,
+    scheduleContent: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top,
         ) {
-            Icon(
-                imageVector = Icons.Outlined.MoreVert,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
             )
-        }
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-            modifier = Modifier.testTag("completed_more_menu_${item.reminderId}"),
-        ) {
-            if (onViewSmsClick != null) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = stringResource(R.string.reminders_view_sms_action),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Forum,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onViewSmsClick()
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("completed_view_sms_${item.reminderId}"),
+            item.amountPaise?.let { paise ->
+                Text(
+                    text = InrCurrencyFormatter.formatRupeesFromPaise(paise),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 8.dp),
                 )
-                HorizontalDivider()
             }
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = stringResource(R.string.reminders_delete_action),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                onClick = {
-                    menuExpanded = false
-                    onDeleteClick()
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("completed_delete_${item.reminderId}"),
-            )
         }
+        Text(
+            text = resolveReminderSubtitle(item),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        scheduleContent()
     }
 }
 
@@ -2238,35 +2201,10 @@ private fun ReminderDetailCard(
                         )
                     }
                 }
-                Column(
+                ReminderCardHeader(
+                    item = item,
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        item.amountPaise?.let { paise ->
-                            Text(
-                                text = InrCurrencyFormatter.formatRupeesFromPaise(paise),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text = resolveReminderSubtitle(item),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2404,6 +2342,53 @@ private fun ReminderActionFooter(
     onSnoozeClick: () -> Unit,
     onSmartAssistClick: (SmartAssistAction) -> Unit,
 ) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val wrapActions = fontScale >= 1.5f || maxWidth < 340.dp
+        if (wrapActions) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                ReminderActionFooterButtons(
+                    item = item,
+                    singleLine = false,
+                    buttonModifier = { this },
+                    onMarkDoneClick = onMarkDoneClick,
+                    onSnoozeClick = onSnoozeClick,
+                    onSmartAssistClick = onSmartAssistClick,
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ReminderActionFooterButtons(
+                    item = item,
+                    singleLine = true,
+                    buttonModifier = { weight(1f) },
+                    onMarkDoneClick = onMarkDoneClick,
+                    onSnoozeClick = onSnoozeClick,
+                    onSmartAssistClick = onSmartAssistClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReminderActionFooterButtons(
+    item: ReminderCardUiModel,
+    singleLine: Boolean,
+    buttonModifier: Modifier.() -> Modifier,
+    onMarkDoneClick: () -> Unit,
+    onSnoozeClick: () -> Unit,
+    onSmartAssistClick: (SmartAssistAction) -> Unit,
+) {
     val primarySmartAssist = item.smartAssistActions.firstOrNull()
     val buttonPadding =
         if (primarySmartAssist != null) {
@@ -2429,133 +2414,66 @@ private fun ReminderActionFooter(
         } else {
             stringResource(R.string.reminders_mark_done_cd, item.title)
         }
+    val maxLines = if (singleLine) 1 else Int.MAX_VALUE
+    val overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
 
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val wrapActions = fontScale >= 1.5f || maxWidth < 340.dp
-        if (wrapActions) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (primarySmartAssist != null) {
-                    OutlinedButton(
-                        onClick = { onSmartAssistClick(primarySmartAssist) },
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                        contentPadding = buttonPadding,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}"),
-                    ) {
-                        Text(
-                            text = primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label,
-                            style = buttonTextStyle,
-                        )
-                    }
-                }
-                OutlinedButton(
-                    onClick = onSnoozeClick,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                    contentPadding = buttonPadding,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("reminder_snooze_${item.reminderId}"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.reminders_snooze_action),
-                        style = buttonTextStyle,
-                    )
-                }
-                PrivateSmsTonalButton(
-                    onClick = onMarkDoneClick,
-                    shape = CircleShape,
-                    contentPadding = buttonPadding,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("reminder_mark_done_${item.reminderId}")
-                            .semantics {
-                                contentDescription = completionCd
-                            },
-                ) {
-                    Text(
-                        text = completionLabel,
-                        style = buttonTextStyle,
-                    )
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (primarySmartAssist != null) {
-                    OutlinedButton(
-                        onClick = { onSmartAssistClick(primarySmartAssist) },
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                        contentPadding = buttonPadding,
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}"),
-                    ) {
-                        Text(
-                            text = primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label,
-                            style = buttonTextStyle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                OutlinedButton(
-                    onClick = onSnoozeClick,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                    contentPadding = buttonPadding,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("reminder_snooze_${item.reminderId}"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.reminders_snooze_action),
-                        style = buttonTextStyle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                PrivateSmsTonalButton(
-                    onClick = onMarkDoneClick,
-                    shape = CircleShape,
-                    contentPadding = buttonPadding,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("reminder_mark_done_${item.reminderId}")
-                            .semantics {
-                                contentDescription = completionCd
-                            },
-                ) {
-                    Text(
-                        text = completionLabel,
-                        style = buttonTextStyle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+    if (primarySmartAssist != null) {
+        OutlinedButton(
+            onClick = { onSmartAssistClick(primarySmartAssist) },
+            shape = CircleShape,
+            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+            contentPadding = buttonPadding,
+            modifier =
+                Modifier
+                    .buttonModifier()
+                    .heightIn(min = 48.dp)
+                    .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}"),
+        ) {
+            Text(
+                text = primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label,
+                style = buttonTextStyle,
+                maxLines = maxLines,
+                overflow = overflow,
+            )
         }
+    }
+    OutlinedButton(
+        onClick = onSnoozeClick,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        contentPadding = buttonPadding,
+        modifier =
+            Modifier
+                .buttonModifier()
+                .heightIn(min = 48.dp)
+                .testTag("reminder_snooze_${item.reminderId}"),
+    ) {
+        Text(
+            text = stringResource(R.string.reminders_snooze_action),
+            style = buttonTextStyle,
+            maxLines = maxLines,
+            overflow = overflow,
+        )
+    }
+    PrivateSmsTonalButton(
+        onClick = onMarkDoneClick,
+        shape = CircleShape,
+        contentPadding = buttonPadding,
+        modifier =
+            Modifier
+                .buttonModifier()
+                .heightIn(min = 48.dp)
+                .testTag("reminder_mark_done_${item.reminderId}")
+                .semantics {
+                    contentDescription = completionCd
+                },
+    ) {
+        Text(
+            text = completionLabel,
+            style = buttonTextStyle,
+            maxLines = maxLines,
+            overflow = overflow,
+        )
     }
 }
 
@@ -2570,9 +2488,75 @@ private fun ReminderOverflowMenu(
     onSmartAssistClick: (SmartAssistAction) -> Unit,
     onDeleteClick: () -> Unit,
 ) {
+    val overflowSmartAssist = item.smartAssistActions.drop(1)
+
+    ReminderOverflowMenuScaffold(
+        item = item,
+        triggerTestTag = "reminder_more_${item.reminderId}",
+        menuTestTag = "reminder_more_menu_${item.reminderId}",
+    ) { dismiss ->
+        ReminderOverflowMenuItem(
+            label = stringResource(R.string.reminders_edit_action),
+            icon = Icons.Outlined.Edit,
+            testTag = "reminder_edit_${item.reminderId}",
+            onDismiss = dismiss,
+            onClick = onEditClick,
+        )
+        if (onViewSmsClick != null) {
+            ReminderOverflowMenuItem(
+                label = stringResource(R.string.reminders_view_sms_action),
+                icon = Icons.Outlined.Forum,
+                testTag = "reminder_view_sms_${item.reminderId}",
+                onDismiss = dismiss,
+                onClick = onViewSmsClick,
+            )
+        }
+        ReminderOverflowMenuItem(
+            label = stringResource(R.string.reminders_add_to_calendar_action),
+            icon = Icons.Outlined.CalendarMonth,
+            testTag = "reminder_add_calendar_${item.reminderId}",
+            onDismiss = dismiss,
+            onClick = onAddToCalendarClick,
+        )
+        if (item.reminderType == ReminderType.BILL) {
+            ReminderOverflowMenuItem(
+                label = stringResource(R.string.reminders_share_bill_action),
+                icon = Icons.Outlined.Share,
+                testTag = "reminder_share_bill_${item.reminderId}",
+                onDismiss = dismiss,
+                onClick = onShareBillClick,
+            )
+        }
+        overflowSmartAssist.forEach { action ->
+            ReminderOverflowMenuItem(
+                label = action.labelRes?.let { stringResource(it) } ?: action.label,
+                icon = smartAssistIconFor(action),
+                testTag = "smart_assist_${action.id}_${item.reminderId}",
+                onDismiss = dismiss,
+                onClick = { onSmartAssistClick(action) },
+            )
+        }
+        HorizontalDivider()
+        ReminderOverflowMenuItem(
+            label = stringResource(R.string.reminders_delete_action),
+            icon = Icons.Outlined.DeleteOutline,
+            testTag = "reminder_delete_${item.reminderId}",
+            isDestructive = true,
+            onDismiss = dismiss,
+            onClick = onDeleteClick,
+        )
+    }
+}
+
+@Composable
+private fun ReminderOverflowMenuScaffold(
+    item: ReminderCardUiModel,
+    triggerTestTag: String,
+    menuTestTag: String,
+    content: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit,
+) {
     var menuExpanded by rememberSaveable(item.reminderId) { mutableStateOf(false) }
     val moreActionsCd = stringResource(R.string.reminders_more_actions_cd, item.title)
-    val overflowSmartAssist = item.smartAssistActions.drop(1)
 
     Box {
         IconButton(
@@ -2580,7 +2564,7 @@ private fun ReminderOverflowMenu(
             modifier =
                 Modifier
                     .size(48.dp)
-                    .testTag("reminder_more_${item.reminderId}")
+                    .testTag(triggerTestTag)
                     .semantics {
                         contentDescription = moreActionsCd
                     },
@@ -2594,157 +2578,49 @@ private fun ReminderOverflowMenu(
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
-            modifier = Modifier.testTag("reminder_more_menu_${item.reminderId}"),
+            modifier = Modifier.testTag(menuTestTag),
         ) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = stringResource(R.string.reminders_edit_action),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                onClick = {
-                    menuExpanded = false
-                    onEditClick()
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("reminder_edit_${item.reminderId}"),
-            )
-            if (onViewSmsClick != null) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = stringResource(R.string.reminders_view_sms_action),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Forum,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onViewSmsClick()
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("reminder_view_sms_${item.reminderId}"),
-                )
-            }
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = stringResource(R.string.reminders_add_to_calendar_action),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.CalendarMonth,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                onClick = {
-                    menuExpanded = false
-                    onAddToCalendarClick()
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("reminder_add_calendar_${item.reminderId}"),
-            )
-            if (item.reminderType == ReminderType.BILL) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = stringResource(R.string.reminders_share_bill_action),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onShareBillClick()
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("reminder_share_bill_${item.reminderId}"),
-                )
-            }
-            overflowSmartAssist.forEach { action ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = action.labelRes?.let { stringResource(it) } ?: action.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = smartAssistIconFor(action),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onSmartAssistClick(action)
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("smart_assist_${action.id}_${item.reminderId}"),
-                )
-            }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = stringResource(R.string.reminders_delete_action),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                onClick = {
-                    menuExpanded = false
-                    onDeleteClick()
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("reminder_delete_${item.reminderId}"),
-            )
+            content { menuExpanded = false }
         }
     }
+}
+
+@Composable
+private fun ReminderOverflowMenuItem(
+    label: String,
+    icon: ImageVector,
+    testTag: String,
+    onDismiss: () -> Unit,
+    onClick: () -> Unit,
+    isDestructive: Boolean = false,
+) {
+    val contentColor = if (isDestructive) MaterialTheme.colorScheme.error else Color.Unspecified
+    val iconTint = if (isDestructive) MaterialTheme.colorScheme.error else LocalContentColor.current
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = contentColor,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        },
+        onClick = {
+            onDismiss()
+            onClick()
+        },
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .testTag(testTag),
+    )
 }
 
 private fun smartAssistIconFor(action: SmartAssistAction): ImageVector =
