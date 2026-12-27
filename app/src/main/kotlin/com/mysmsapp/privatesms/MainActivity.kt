@@ -144,6 +144,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -1331,6 +1332,69 @@ class MainActivity : FragmentActivity() {
                                     ConsumeComposeExitConfirmationEffect(
                                         backStackEntry = inboxBackStackEntry,
                                         onConfirmation = { confirmation -> showInboxStatus(message = confirmation) },
+                                    )
+
+                                    ConsumeConversationMarkedUnreadExitEffect(
+                                        backStackEntry = inboxBackStackEntry,
+                                        onMarkedUnread = { markedThreadId, markedSenderAddress ->
+                                            showInboxStatus(
+                                                message =
+                                                    resources.getQuantityString(
+                                                        R.plurals.inbox_feedback_marked_unread,
+                                                        1,
+                                                        1,
+                                                    ),
+                                                undoAction = {
+                                                    resumeScope.launchGuarded(Dispatchers.IO) {
+                                                        if (!smsRoleController.isSmsRoleHeld()) {
+                                                            withContext(Dispatchers.Main) {
+                                                                isRoleHeld = false
+                                                                showInboxStatus(
+                                                                    message = getString(R.string.inbox_feedback_read_role_required),
+                                                                    isError = true,
+                                                                    actionLabel = getString(R.string.action_set_default_sms),
+                                                                    action = ::requestDefaultSmsRoleInline,
+                                                                )
+                                                            }
+                                                            return@launchGuarded
+                                                        }
+                                                        val undoResult =
+                                                            runSuspendCatching {
+                                                                telephonyThreadRepository.get().markThreadAsRead(
+                                                                    threadId = markedThreadId,
+                                                                    fallbackAddress = markedSenderAddress,
+                                                                )
+                                                            }
+                                                        val updated = undoResult.getOrNull()
+                                                        when {
+                                                            updated == null -> {
+                                                                withContext(Dispatchers.Main) {
+                                                                    showInboxStatus(
+                                                                        message =
+                                                                            getString(
+                                                                                R.string.inbox_feedback_update_conversations_failed,
+                                                                            ),
+                                                                        isError = true,
+                                                                    )
+                                                                }
+                                                            }
+
+                                                            updated == 0 && !smsRoleController.isSmsRoleHeld() -> {
+                                                                withContext(Dispatchers.Main) {
+                                                                    isRoleHeld = false
+                                                                    showInboxStatus(
+                                                                        message = getString(R.string.inbox_feedback_read_role_required),
+                                                                        isError = true,
+                                                                        actionLabel = getString(R.string.action_set_default_sms),
+                                                                        action = ::requestDefaultSmsRoleInline,
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        },
                                     )
 
                                     fun showRetryableMmsFailure(
@@ -2562,6 +2626,14 @@ class MainActivity : FragmentActivity() {
                                                 },
                                                 onOpenSystemNotificationSettings = {
                                                     openAppSystemNotificationSettings(this@MainActivity)
+                                                },
+                                                onThreadMarkedUnread = { markedThreadId, markedSenderAddress ->
+                                                    deliverConversationMarkedUnreadExit(
+                                                        navController = navController,
+                                                        threadId = markedThreadId,
+                                                        senderAddress = markedSenderAddress,
+                                                    )
+                                                    navController.popBackStack()
                                                 },
                                             )
                                         }
@@ -6497,5 +6569,54 @@ internal fun NavController.navigateToInboxHub() {
     navigate(AppRoutes.Inbox) {
         popUpTo<AppRoutes.Inbox> { inclusive = false }
         launchSingleTop = true
+    }
+}
+
+internal const val CONVERSATION_MARKED_UNREAD_NONCE_KEY = "conversation_marked_unread_nonce"
+internal const val CONVERSATION_MARKED_UNREAD_THREAD_ID_KEY = "conversation_marked_unread_thread_id"
+internal const val CONVERSATION_MARKED_UNREAD_SENDER_KEY = "conversation_marked_unread_sender"
+private val nextConversationMarkedUnreadNonce = AtomicLong(1L)
+
+internal fun deliverConversationMarkedUnreadExit(
+    navController: NavController,
+    threadId: Long,
+    senderAddress: String,
+) {
+    val normalizedSender = senderAddress.trim()
+    if (threadId <= 0L && normalizedSender.isEmpty()) return
+    val targetEntry =
+        navController.previousBackStackEntry
+            ?.takeIf { it.destination.hasRoute<AppRoutes.Inbox>() }
+            ?: runCatching { navController.getBackStackEntry<AppRoutes.Inbox>() }.getOrNull()
+            ?: return
+    targetEntry.savedStateHandle[CONVERSATION_MARKED_UNREAD_THREAD_ID_KEY] = threadId
+    targetEntry.savedStateHandle[CONVERSATION_MARKED_UNREAD_SENDER_KEY] = normalizedSender
+    targetEntry.savedStateHandle[CONVERSATION_MARKED_UNREAD_NONCE_KEY] =
+        nextConversationMarkedUnreadNonce.getAndIncrement()
+}
+
+@Composable
+internal fun ConsumeConversationMarkedUnreadExitEffect(
+    backStackEntry: NavBackStackEntry,
+    onMarkedUnread: (threadId: Long, senderAddress: String) -> Unit,
+) {
+    val pendingNonce by
+        backStackEntry.savedStateHandle
+            .getStateFlow<Long?>(CONVERSATION_MARKED_UNREAD_NONCE_KEY, null)
+            .collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingNonce) {
+        if (pendingNonce == null) return@LaunchedEffect
+        val threadId = backStackEntry.savedStateHandle.get<Long>(CONVERSATION_MARKED_UNREAD_THREAD_ID_KEY) ?: -1L
+        val senderAddress =
+            backStackEntry.savedStateHandle
+                .get<String>(CONVERSATION_MARKED_UNREAD_SENDER_KEY)
+                .orEmpty()
+        backStackEntry.savedStateHandle.remove<Long>(CONVERSATION_MARKED_UNREAD_NONCE_KEY)
+        backStackEntry.savedStateHandle.remove<Long>(CONVERSATION_MARKED_UNREAD_THREAD_ID_KEY)
+        backStackEntry.savedStateHandle.remove<String>(CONVERSATION_MARKED_UNREAD_SENDER_KEY)
+        if (threadId > 0L || senderAddress.isNotBlank()) {
+            onMarkedUnread(threadId, senderAddress)
+        }
     }
 }

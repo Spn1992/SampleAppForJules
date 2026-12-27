@@ -473,6 +473,11 @@ interface TelephonyThreadRepository {
         return total
     }
 
+    suspend fun hasInboundMessagesForThread(
+        threadId: Long,
+        fallbackAddress: String? = null,
+    ): Boolean = true
+
     fun observeSmsChanges(): Flow<Unit> = emptyFlow()
 
     suspend fun findPendingMmsNotificationForThread(
@@ -1910,6 +1915,22 @@ class AndroidTelephonyThreadRepository(
                 backgroundInboxSorter.refreshInboxIfAuthorized()
             }
             totalUpdated
+        }
+
+    override suspend fun hasInboundMessagesForThread(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): Boolean =
+        withContext(ioDispatcher) {
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return@withContext false
+            }
+            val normalizedFallback = fallbackAddress?.trim().orEmpty()
+            if (threadId <= 0L && normalizedFallback.isEmpty()) {
+                return@withContext false
+            }
+            queryLatestInboundSmsId(threadId, normalizedFallback) != null ||
+                queryLatestInboundMmsId(threadId, normalizedFallback) != null
         }
 
     private data class UnreadProviderUpdateResult(

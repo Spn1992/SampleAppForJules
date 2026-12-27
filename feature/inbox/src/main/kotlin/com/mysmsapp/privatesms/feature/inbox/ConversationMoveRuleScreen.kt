@@ -433,10 +433,24 @@ class ConversationActionBridge(
     val onRetryQuickReplyMutation: (() -> Unit)? = null,
     val onDismissQuickReplyError: (() -> Unit)? = null,
     val onSelectConversationSignatureOverride: ((ConversationSignatureOverride) -> Unit)? = null,
-    val onMarkThreadAsUnread: (() -> Unit)? = null,
+    val onMarkThreadAsUnread: (suspend () -> MarkThreadUnreadResult)? = null,
     val onViewFailedMessage: (() -> Unit)? = null,
     val onRetryAllFailedMessages: (() -> Unit)? = null,
 )
+
+sealed interface MarkThreadUnreadResult {
+    data class MarkedUnread(
+        val threadId: Long,
+        val senderAddress: String,
+        val updatedCount: Int,
+    ) : MarkThreadUnreadResult
+
+    data object NoInboundMessages : MarkThreadUnreadResult
+
+    data object MissingSmsRole : MarkThreadUnreadResult
+
+    data object Failed : MarkThreadUnreadResult
+}
 
 data class SubjectRemovalUndoEvent(
     val id: Long,
@@ -499,6 +513,7 @@ data class ConversationMoveUiState(
     val scheduleValidationError: String? = null,
     val scheduleConfirmationMessage: String? = null,
     val hasMoreOlderMessages: Boolean = false,
+    val hasInboundMessagesInHistory: Boolean? = null,
     val isLoadingOlderMessages: Boolean = false,
     val isInitialLoading: Boolean = false,
     val isGroupMmsThread: Boolean = false,
@@ -562,6 +577,12 @@ data class ConversationMoveUiState(
 
     val selectedCount: Int
         get() = selectedMessageIds.size
+
+    fun canMarkThreadAsUnread(): Boolean {
+        if (!isSmsRoleHeld || isVaultOwnedThread || messages.isEmpty()) return false
+        val hasLoadedInboundMessage = messages.any { it.sms.messageId !in outboundMetaByMessageId }
+        return hasLoadedInboundMessage || (hasMoreOlderMessages && hasInboundMessagesInHistory != false)
+    }
 
     val groupTotalPeopleCount: Int
         get() = if (isGroupMmsThread) groupParticipants.size + 1 else 0
@@ -752,6 +773,7 @@ fun ConversationMoveRuleScreen(
     onExportChat: (() -> Unit)? = null,
     onSelectChatThemeColor: ((ChatThemeColor) -> Unit)? = null,
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
+    onThreadMarkedUnread: ((MarkThreadUnreadResult.MarkedUnread) -> Unit)? = null,
     remindMeNowProvider: () -> Long = System::currentTimeMillis,
     modifier: Modifier = Modifier,
 ) {
@@ -808,6 +830,7 @@ fun ConversationMoveRuleScreen(
     var pendingLegacyBatchExportUriDeferred by remember { mutableStateOf<CompletableDeferred<Uri?>?>(null) }
     var localMediaError by remember(state.mmsStatusMessage) { mutableStateOf<String?>(null) }
     var localActionFeedback by remember(state.actionFeedbackMessage) { mutableStateOf<String?>(null) }
+    var isMarkingThreadUnread by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var pendingUrlSafetyAssessment by remember { mutableStateOf<UrlSafetyAssessment?>(null) }
     var pendingUrlSafetyConfirmAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showLocalGroupParticipantsSheet by remember(state.threadHeader.rawSender, state.isGroupMmsThread) {
@@ -2857,10 +2880,27 @@ fun ConversationMoveRuleScreen(
                                 conversationSignatureOverride = signatureOverrideController.effectiveOverride,
                                 onOpenSignatureOverrideSheet = signatureOverrideController.openSheet,
                                 onMarkAsUnread =
-                                    if (state.isSmsRoleHeld && !state.isVaultOwnedThread && state.messages.isNotEmpty()) {
+                                    if (state.canMarkThreadAsUnread()) {
                                         {
-                                            state.actionBridge?.onMarkThreadAsUnread?.invoke()
-                                            onBackClick()
+                                            if (!isMarkingThreadUnread) {
+                                                isMarkingThreadUnread = true
+                                                coroutineScope.launch {
+                                                    try {
+                                                        val result = state.actionBridge?.onMarkThreadAsUnread?.invoke()
+                                                        if (result is MarkThreadUnreadResult.MarkedUnread) {
+                                                            state.actionBridge.onFlushDelayedSendOnExit?.invoke()
+                                                            val callback = onThreadMarkedUnread
+                                                            if (callback != null) {
+                                                                callback(result)
+                                                            } else {
+                                                                onBackClick()
+                                                            }
+                                                        }
+                                                    } finally {
+                                                        isMarkingThreadUnread = false
+                                                    }
+                                                }
+                                            }
                                         }
                                     } else {
                                         null

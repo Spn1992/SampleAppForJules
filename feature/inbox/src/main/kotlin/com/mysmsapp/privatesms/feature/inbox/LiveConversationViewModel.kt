@@ -21,6 +21,7 @@ import com.mysmsapp.privatesms.core.common.SendDelayCountdownCoordinator
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.common.resolveAccessibleSmsSendDelaySeconds
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
@@ -366,6 +367,7 @@ class LiveConversationViewModel(
     private var threadSearchJob: Job? = null
     private var searchJumpJob: Job? = null
     private var batchRetryJob: Job? = null
+    private var inboundHistoryCheckJob: Job? = null
 
     private data class PendingDelayedReplyPayload(
         val recipient: String,
@@ -962,21 +964,99 @@ class LiveConversationViewModel(
         }
     }
 
-    fun markBoundThreadAsUnread() {
+    suspend fun markBoundThreadAsUnread(): MarkThreadUnreadResult {
+        if (!isDefaultSmsRoleCurrentlyHeld()) return reportMarkUnreadRoleRequired()
+        val targetSender = boundSenderAddress.orEmpty()
+        val targetThreadId = boundThreadId
+        if (targetThreadId <= 0L && targetSender.isBlank()) return reportMarkUnreadFailed()
+        val previousMarkedUnread = markedUnreadForCurrentBind
+        val previousAllowMarkAsRead = allowMarkAsReadForBind
         markedUnreadForCurrentBind = true
         allowMarkAsReadForBind = false
         flushPendingDelayedSendOnExit()
-        val targetSender = boundSenderAddress.orEmpty()
-        val targetThreadId = boundThreadId
-        if (targetThreadId <= 0L && targetSender.isBlank()) return
         val generation = bindGeneration.get()
-        viewModelScope.launch {
-            markThreadAsUnreadSuppressingSelfObserver(
-                normalized = targetSender,
-                resolvedThreadId = targetThreadId,
-                generation = generation,
+        val updateResult =
+            viewModelScope
+                .async {
+                    markThreadAsUnreadSuppressingSelfObserver(
+                        normalized = targetSender,
+                        resolvedThreadId = targetThreadId,
+                        generation = generation,
+                    )
+                }.await()
+        return resolveMarkUnreadOutcome(
+            updatedCount = updateResult.getOrNull(),
+            targetThreadId = targetThreadId,
+            targetSender = targetSender,
+            previousMarkedUnread = previousMarkedUnread,
+            previousAllowMarkAsRead = previousAllowMarkAsRead,
+        )
+    }
+
+    private fun resolveMarkUnreadOutcome(
+        updatedCount: Int?,
+        targetThreadId: Long,
+        targetSender: String,
+        previousMarkedUnread: Boolean,
+        previousAllowMarkAsRead: Boolean,
+    ): MarkThreadUnreadResult =
+        when {
+            updatedCount == null -> {
+                markedUnreadForCurrentBind = previousMarkedUnread
+                allowMarkAsReadForBind = previousAllowMarkAsRead
+                reportMarkUnreadFailed()
+            }
+
+            updatedCount > 0 ->
+                MarkThreadUnreadResult.MarkedUnread(
+                    threadId = targetThreadId,
+                    senderAddress = targetSender,
+                    updatedCount = updatedCount,
+                )
+
+            !isDefaultSmsRoleCurrentlyHeld() -> {
+                markedUnreadForCurrentBind = previousMarkedUnread
+                allowMarkAsReadForBind = previousAllowMarkAsRead
+                reportMarkUnreadRoleRequired()
+            }
+
+            else -> {
+                _uiState.update {
+                    it.copy(
+                        hasInboundMessagesInHistory = false,
+                        actionFeedbackMessage =
+                            resolveText(
+                                R.string.inbox_feedback_mark_unread_no_inbound,
+                                "No received messages to mark unread.",
+                            ),
+                    )
+                }
+                MarkThreadUnreadResult.NoInboundMessages
+            }
+        }
+
+    private fun reportMarkUnreadRoleRequired(): MarkThreadUnreadResult.MissingSmsRole {
+        _uiState.update {
+            it.copy(
+                isSmsRoleHeld = false,
+                actionFeedbackMessage =
+                    resolveText(
+                        R.string.inbox_feedback_mark_unread_role_required,
+                        "Set this app as your default SMS app to mark conversations unread.",
+                    ),
             )
         }
+        return MarkThreadUnreadResult.MissingSmsRole
+    }
+
+    private fun reportMarkUnreadFailed(): MarkThreadUnreadResult.Failed {
+        showActionFeedback(
+            resolveText(
+                R.string.inbox_feedback_mark_unread_failed,
+                "Couldn't mark conversation unread. Try again.",
+            ),
+        )
+        return MarkThreadUnreadResult.Failed
     }
 
     private fun cancelActiveBindJobs() {
@@ -995,6 +1075,7 @@ class LiveConversationViewModel(
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
         batchRetryJob?.cancel()
+        inboundHistoryCheckJob?.cancel()
         flushPendingDelayedSendOnExit()
     }
 
@@ -1067,6 +1148,7 @@ class LiveConversationViewModel(
             selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
             highlightedMessageId = normalizedHighlight,
             hasMoreOlderMessages = false,
+            hasInboundMessagesInHistory = null,
             isLoadingOlderMessages = false,
             isInitialLoading = true,
             isGroupMmsThread = false,
@@ -1276,23 +1358,53 @@ class LiveConversationViewModel(
         normalized: String,
         resolvedThreadId: Long,
         generation: Long,
-    ) {
-        if (bindGeneration.get() != generation) return
+    ): Result<Int> {
+        if (bindGeneration.get() != generation) return Result.success(0)
         markReadMutationsInFlight.incrementAndGet()
-        try {
-            val updatedCount =
+        return try {
+            val result =
                 withContext(ioDispatcher + NonCancellable) {
-                    telephonyThreadRepository.markThreadAsUnread(
-                        threadId = resolvedThreadId,
-                        fallbackAddress = normalized,
-                    )
+                    runSuspendCatching {
+                        telephonyThreadRepository.markThreadAsUnread(
+                            threadId = resolvedThreadId,
+                            fallbackAddress = normalized,
+                        )
+                    }
                 }
-            if (updatedCount > 0) {
+            if ((result.getOrNull() ?: 0) > 0) {
                 yield()
             }
+            result
         } finally {
             markReadMutationsInFlight.decrementAndGet()
         }
+    }
+
+    private fun checkUnloadedInboundMessagesIfNeeded(
+        resolvedSender: String,
+        targetThreadId: Long,
+        expectedGeneration: Long,
+    ) {
+        inboundHistoryCheckJob?.cancel()
+        if (targetThreadId <= 0L && resolvedSender.isBlank()) return
+        inboundHistoryCheckJob =
+            viewModelScope.launch {
+                val hasInbound =
+                    runSuspendCatching {
+                        withContext(ioDispatcher) {
+                            telephonyThreadRepository.hasInboundMessagesForThread(
+                                threadId = targetThreadId,
+                                fallbackAddress = resolvedSender,
+                            )
+                        }
+                    }.getOrNull() ?: return@launch
+                if (bindGeneration.get() != expectedGeneration) return@launch
+                _uiState.update { current ->
+                    val hasLoadedInbound =
+                        current.messages.any { it.sms.messageId !in current.outboundMetaByMessageId }
+                    current.copy(hasInboundMessagesInHistory = hasLoadedInbound || hasInbound)
+                }
+            }
     }
 
     private suspend fun refreshIfThreadSignatureChanged(
@@ -1997,6 +2109,30 @@ class LiveConversationViewModel(
             hasMoreOlder = hasMoreOlder,
             isLoadingOlder = isLoadingOlder,
         )
+        refreshUnloadedInboundEligibility(
+            threadRecords = threadRecords,
+            resolvedSender = resolvedSender,
+            hasMoreOlder = hasMoreOlder,
+            expectedGeneration = expectedGeneration,
+        )
+    }
+
+    private fun refreshUnloadedInboundEligibility(
+        threadRecords: List<ThreadSmsRecord>,
+        resolvedSender: String,
+        hasMoreOlder: Boolean,
+        expectedGeneration: Long,
+    ) {
+        val hasLoadedInbound = threadRecords.any { !it.isOutbound }
+        if (hasLoadedInbound || !hasMoreOlder) {
+            inboundHistoryCheckJob?.cancel()
+        } else {
+            checkUnloadedInboundMessagesIfNeeded(
+                resolvedSender = resolvedSender,
+                targetThreadId = boundThreadId,
+                expectedGeneration = expectedGeneration,
+            )
+        }
     }
 
     private suspend fun resolveGroupStateAndCarrierSupport(inputs: ThreadHydrationInputs): Pair<ResolvedGroupThreadState, Boolean> {
@@ -2121,6 +2257,8 @@ class LiveConversationViewModel(
             val evaluatedNudge =
                 resolveActiveUnansweredNudgeForLoadedThread(current, resolvedSender, evaluated, outboundMeta)
             val resolvedPinnedMessage = resolvePinnedMessageAfterLoad(current.pinnedMessage, evaluated, hasMoreOlder)
+            val resolvedHasInboundInHistory =
+                resolveHasInboundInHistory(threadRecords, hasMoreOlder, current.hasInboundMessagesInHistory)
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
                 contactDisplayName = resolvedContact?.displayName,
@@ -2139,6 +2277,7 @@ class LiveConversationViewModel(
                 pinnedMessage = resolvedPinnedMessage,
                 activeUnansweredNudge = evaluatedNudge,
                 hasMoreOlderMessages = hasMoreOlder,
+                hasInboundMessagesInHistory = resolvedHasInboundInHistory,
                 isLoadingOlderMessages = isLoadingOlder,
                 isInitialLoading = false,
                 isGroupMmsThread = groupState.isGroupMmsThread,
@@ -2153,6 +2292,17 @@ class LiveConversationViewModel(
             )
         }
     }
+
+    private fun resolveHasInboundInHistory(
+        threadRecords: List<ThreadSmsRecord>,
+        hasMoreOlder: Boolean,
+        currentHasInbound: Boolean?,
+    ): Boolean? =
+        when {
+            threadRecords.any { !it.isOutbound } -> true
+            !hasMoreOlder -> false
+            else -> currentHasInbound
+        }
 
     private fun resolveGroupMmsStatusMessage(
         isGroupMmsThread: Boolean,
