@@ -83,7 +83,7 @@ class RoomPassbookRecurringCommitmentStoreConcurrencyTest {
             allowFirstWriteToFinish.complete(Unit)
             store.awaitPendingWrites()
 
-            val persisted = fakeDao.getByMerchantKey("hdfc-emi")
+            val persisted = fakeDao.findRowByMerchantKey("hdfc-emi")
             assertNotNull(persisted)
             assertEquals(PassbookCommitmentLifecycleState.PAUSED.name, persisted!!.lifecycleState)
             assertEquals(0, persisted.remainingInstallments)
@@ -107,7 +107,7 @@ class RoomPassbookRecurringCommitmentStoreConcurrencyTest {
             // Deliver fresh post-delete snapshot and confirm verification completes with deleted row intact
             emitAndAwaitSnapshotVerification(fakeDao, emptyList())
 
-            assertNull(fakeDao.getByMerchantKey("hdfc-emi"))
+            assertNull(fakeDao.findRowByMerchantKey("hdfc-emi"))
             assertNull(store.overrides.value["hdfc-emi"])
             // updateCommitmentOverride issued exactly one additional upsert (total 4)
             assertEquals(4, fakeDao.upsertCount)
@@ -148,7 +148,8 @@ class RoomPassbookRecurringCommitmentStoreConcurrencyTest {
                 )
                 store.awaitPendingWrites()
 
-                val persisted = db.passbookRecurringCommitmentDao().getByMerchantKey("bajaj-emi")
+                val persisted =
+                    db.passbookRecurringCommitmentDao().getByMerchantKeys(listOf("bajaj-emi")).singleOrNull()
                 assertNotNull(persisted)
                 assertEquals(PassbookCommitmentLifecycleState.PAUSED.name, persisted!!.lifecycleState)
                 assertEquals(0, persisted.remainingInstallments)
@@ -161,7 +162,9 @@ class RoomPassbookRecurringCommitmentStoreConcurrencyTest {
 
                 store.clearOverride("bajaj-emi")
                 store.awaitPendingWrites()
-                assertNull(db.passbookRecurringCommitmentDao().getByMerchantKey("bajaj-emi"))
+                assertNull(
+                    db.passbookRecurringCommitmentDao().getByMerchantKeys(listOf("bajaj-emi")).singleOrNull(),
+                )
                 assertNull(store.overrides.value["bajaj-emi"])
             } finally {
                 db.close()
@@ -200,7 +203,7 @@ class RoomPassbookRecurringCommitmentStoreConcurrencyTest {
 
             // Queued pre-erasure write for icici-emi must be dropped instead of resurrecting data
             assertTrue(store.overrides.value.isEmpty())
-            assertNull(fakeDao.getByMerchantKey("icici-emi"))
+            assertNull(fakeDao.findRowByMerchantKey("icici-emi"))
             assertEquals(1, fakeDao.upsertCount)
         }
 
@@ -350,8 +353,7 @@ private class ControlledFakeRecurringCommitmentDao(
         return snapshot
     }
 
-    override suspend fun getByMerchantKey(merchantKey: String): PassbookRecurringCommitmentEntity? =
-        synchronized(lock) { rows[merchantKey] }
+    fun findRowByMerchantKey(merchantKey: String): PassbookRecurringCommitmentEntity? = synchronized(lock) { rows[merchantKey] }
 
     override suspend fun upsert(entity: PassbookRecurringCommitmentEntity) {
         val isFirstUpsert =

@@ -159,12 +159,6 @@ interface PassbookManualRecurringTemplateDao {
 
     @Query("DELETE FROM passbook_manual_recurring_occurrences WHERE template_id = :templateId")
     suspend fun deleteOccurrencesForTemplate(templateId: String)
-
-    @Query("DELETE FROM passbook_manual_recurring_templates")
-    suspend fun clearAllTemplates()
-
-    @Query("DELETE FROM passbook_manual_recurring_occurrences")
-    suspend fun clearAllOccurrences()
 }
 
 @Dao

@@ -61,7 +61,7 @@ class ThreadAutoDeleteMigrationTest {
                 DatabaseMigrations.MIGRATION_43_44.migrate(migratedDb.openHelper.writableDatabase)
 
                 val dao = migratedDb.threadAutoDeleteDao()
-                assertEquals(0, dao.countActive())
+                assertEquals(0, dao.getAll().count { it.retentionDays > 0 })
 
                 dao.upsert(
                     ThreadAutoDeleteEntity(
@@ -78,18 +78,18 @@ class ThreadAutoDeleteMigrationTest {
                     ),
                 )
 
-                assertEquals(2, dao.countActive())
+                assertEquals(2, dao.getAll().count { it.retentionDays > 0 })
                 assertEquals(ThreadAutoDeleteWindow.DAYS_7, dao.getByThreadKey("thread:42")?.toWindow())
                 assertEquals(ThreadAutoDeleteWindow.DAYS_30, dao.getByThreadKey("sender:+919876543210")?.toWindow())
 
                 // Turning Off removes the row
                 dao.deleteByThreadKeys(listOf("thread:42"))
                 assertNull(dao.getByThreadKey("thread:42"))
-                assertEquals(1, dao.countActive())
+                assertEquals(1, dao.getAll().count { it.retentionDays > 0 })
 
                 // Full clear removes all rows
                 migratedDb.clearAllTables()
-                assertEquals(0, dao.countActive())
+                assertEquals(0, dao.getAll().count { it.retentionDays > 0 })
                 assertEquals(emptyList<ThreadAutoDeleteEntity>(), dao.getAll())
             } finally {
                 migratedDb.close()

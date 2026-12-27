@@ -47,9 +47,6 @@ interface PassbookRecurringCommitmentDao {
     @Query("SELECT * FROM passbook_recurring_commitments ORDER BY updated_at_epoch_millis DESC, merchant_key ASC")
     suspend fun getAllSnapshot(): List<PassbookRecurringCommitmentEntity>
 
-    @Query("SELECT * FROM passbook_recurring_commitments WHERE merchant_key = :merchantKey LIMIT 1")
-    suspend fun getByMerchantKey(merchantKey: String): PassbookRecurringCommitmentEntity?
-
     suspend fun getByMerchantKeys(merchantKeys: List<String>): List<PassbookRecurringCommitmentEntity> {
         if (merchantKeys.isEmpty()) return emptyList()
         val targets = merchantKeys.toSet()

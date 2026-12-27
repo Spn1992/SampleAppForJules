@@ -478,7 +478,8 @@ class PrivateSmsDatabaseMigrationTest {
                     "HDFC OTP",
                     migratedDb
                         .recentSearchQueryDao()
-                        .getRecentQueries()
+                        .observeRecentQueries()
+                        .first()
                         .single()
                         .queryText,
                 )
@@ -590,9 +591,23 @@ class PrivateSmsDatabaseMigrationTest {
                         lastUsedEpochMillis = 1_765_100_004_000L,
                     ),
                 )
-                assertEquals(1, migratedDb.recentSearchQueryDao().getRecentQueries().size)
+                assertEquals(
+                    1,
+                    migratedDb
+                        .recentSearchQueryDao()
+                        .observeRecentQueries()
+                        .first()
+                        .size,
+                )
                 migratedDb.recentSearchQueryDao().clearAll()
-                assertEquals(0, migratedDb.recentSearchQueryDao().getRecentQueries().size)
+                assertEquals(
+                    0,
+                    migratedDb
+                        .recentSearchQueryDao()
+                        .observeRecentQueries()
+                        .first()
+                        .size,
+                )
             } finally {
                 migratedDb.close()
                 context.deleteDatabase(v4DbName)

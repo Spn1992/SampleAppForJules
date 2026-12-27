@@ -91,8 +91,6 @@ class OfflineSearchFiltersAndErrorRecoveryTest {
 
         override fun observeRecentQueries(limit: Int): Flow<List<RecentSearchQueryEntity>> = state
 
-        override suspend fun getRecentQueries(limit: Int): List<RecentSearchQueryEntity> = state.value.take(limit)
-
         override suspend fun upsertQuery(entity: RecentSearchQueryEntity) {
             state.value = listOf(entity) + state.value.filterNot { it.normalizedQuery == entity.normalizedQuery }
         }

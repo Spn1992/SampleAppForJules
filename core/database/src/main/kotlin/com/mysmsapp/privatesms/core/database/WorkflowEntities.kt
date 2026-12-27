@@ -239,9 +239,6 @@ interface RecentSearchQueryDao {
     @Query("SELECT * FROM recent_search_queries ORDER BY last_used_epoch_millis DESC LIMIT :limit")
     fun observeRecentQueries(limit: Int = 10): Flow<List<RecentSearchQueryEntity>>
 
-    @Query("SELECT * FROM recent_search_queries ORDER BY last_used_epoch_millis DESC LIMIT :limit")
-    suspend fun getRecentQueries(limit: Int = 10): List<RecentSearchQueryEntity>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQuery(entity: RecentSearchQueryEntity)
 

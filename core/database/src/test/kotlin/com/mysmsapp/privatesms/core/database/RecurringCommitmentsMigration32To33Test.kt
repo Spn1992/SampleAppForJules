@@ -78,14 +78,14 @@ class RecurringCommitmentsMigration32To33Test {
                 dao.upsert(emiEntity)
                 dao.upsert(cancelledOtt)
 
-                val loadedEmi = dao.getByMerchantKey("bajaj finserv")
+                val loadedEmi = dao.getByMerchantKeys(listOf("bajaj finserv")).singleOrNull()
                 assertNotNull(loadedEmi)
                 assertEquals("ACTIVE", loadedEmi!!.lifecycleState)
                 assertEquals(14, loadedEmi.remainingInstallments)
                 assertEquals("MONTHLY", loadedEmi.cadenceOverride)
                 assertEquals("EMI", loadedEmi.commitmentKindOverride)
 
-                val loadedOtt = dao.getByMerchantKey("netflix")
+                val loadedOtt = dao.getByMerchantKeys(listOf("netflix")).singleOrNull()
                 assertNotNull(loadedOtt)
                 assertEquals("CANCELLED", loadedOtt!!.lifecycleState)
                 assertNull(loadedOtt.remainingInstallments)

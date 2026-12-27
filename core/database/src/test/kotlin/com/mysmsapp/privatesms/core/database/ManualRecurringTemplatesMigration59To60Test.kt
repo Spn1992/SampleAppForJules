@@ -40,7 +40,8 @@ class ManualRecurringTemplatesMigration59To60Test {
             val migratedDb = openMigratedDatabase(context)
             try {
                 // Existing v59 passbook_recurring_commitments rows remain intact
-                val existingOverride = migratedDb.passbookRecurringCommitmentDao().getByMerchantKey("netflix")
+                val existingOverride =
+                    migratedDb.passbookRecurringCommitmentDao().getByMerchantKeys(listOf("netflix")).singleOrNull()
                 assertEquals("PAUSED", existingOverride?.lifecycleState)
                 assertEquals(6, existingOverride?.remainingInstallments)
 
