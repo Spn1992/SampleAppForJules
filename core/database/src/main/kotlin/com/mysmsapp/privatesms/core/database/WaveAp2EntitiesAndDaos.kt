@@ -176,6 +176,7 @@ data class PassbookMonthlyBudgetEntity(
 }
 
 @Dao
+@Suppress("TooManyFunctions")
 interface PassbookMonthlyBudgetDao {
     @Query("SELECT * FROM passbook_monthly_budgets ORDER BY year_month DESC, scope_key ASC")
     fun observeAll(): Flow<List<PassbookMonthlyBudgetEntity>>
@@ -229,7 +230,53 @@ interface PassbookMonthlyBudgetDao {
 
     @Query("DELETE FROM passbook_monthly_budgets")
     suspend fun clearAll()
+
+    suspend fun getByScopeKeysAndYearMonths(
+        scopeKeys: List<String>,
+        yearMonths: List<String>,
+    ): List<PassbookMonthlyBudgetEntity> {
+        if (scopeKeys.isEmpty() || yearMonths.isEmpty()) return emptyList()
+        val scopeSet = scopeKeys.toSet()
+        val yearMonthSet = yearMonths.toSet()
+        return getAllSnapshot().filter { it.scopeKey in scopeSet && it.yearMonth in yearMonthSet }
+    }
 }
+
+@Dao
+@Suppress("TooManyFunctions")
+internal interface RoomPassbookMonthlyBudgetDao : PassbookMonthlyBudgetDao {
+    @Query(
+        "SELECT * FROM passbook_monthly_budgets " +
+            "WHERE scope_key IN (:scopeKeys) AND year_month IN (:yearMonths)",
+    )
+    suspend fun getByScopeKeysAndYearMonthsChunk(
+        scopeKeys: List<String>,
+        yearMonths: List<String>,
+    ): List<PassbookMonthlyBudgetEntity>
+
+    override suspend fun getByScopeKeysAndYearMonths(
+        scopeKeys: List<String>,
+        yearMonths: List<String>,
+    ): List<PassbookMonthlyBudgetEntity> {
+        val distinctScopeKeys = scopeKeys.distinct()
+        val distinctYearMonths = yearMonths.distinct()
+        if (distinctScopeKeys.isEmpty() || distinctYearMonths.isEmpty()) return emptyList()
+        if (distinctScopeKeys.size <= PASSBOOK_BUDGET_LOOKUP_CHUNK_SIZE &&
+            distinctYearMonths.size <= PASSBOOK_BUDGET_LOOKUP_CHUNK_SIZE
+        ) {
+            return getByScopeKeysAndYearMonthsChunk(distinctScopeKeys, distinctYearMonths)
+        }
+        val results = ArrayList<PassbookMonthlyBudgetEntity>()
+        for (scopeChunk in distinctScopeKeys.chunked(PASSBOOK_BUDGET_LOOKUP_CHUNK_SIZE)) {
+            for (yearMonthChunk in distinctYearMonths.chunked(PASSBOOK_BUDGET_LOOKUP_CHUNK_SIZE)) {
+                results.addAll(getByScopeKeysAndYearMonthsChunk(scopeChunk, yearMonthChunk))
+            }
+        }
+        return results
+    }
+}
+
+private const val PASSBOOK_BUDGET_LOOKUP_CHUNK_SIZE: Int = 200
 
 /**
  * Encrypted Room entity persisting user-configured keyword sorting rules inside SQLCipher

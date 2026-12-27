@@ -38,6 +38,7 @@ data class TrustedSenderEntity(
 )
 
 @Dao
+@Suppress("TooManyFunctions")
 interface TrustedSenderDao {
     @Query("SELECT * FROM trusted_senders ORDER BY created_at_epoch_millis DESC")
     fun observeAll(): Flow<List<TrustedSenderEntity>>
@@ -84,6 +85,31 @@ interface TrustedSenderDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM trusted_senders WHERE normalized_address = :normalizedAddress LIMIT 1)")
     suspend fun existsByNormalizedAddress(normalizedAddress: String): Boolean
+
+    suspend fun getByNormalizedAddresses(normalizedAddresses: List<String>): List<TrustedSenderEntity> {
+        if (normalizedAddresses.isEmpty()) return emptyList()
+        val targets = normalizedAddresses.toSet()
+        return getAll().filter { it.normalizedAddress in targets }
+    }
+}
+
+@Dao
+@Suppress("TooManyFunctions")
+internal interface RoomTrustedSenderDao : TrustedSenderDao {
+    @Query("SELECT * FROM trusted_senders WHERE normalized_address IN (:normalizedAddresses)")
+    suspend fun getByNormalizedAddressesChunk(normalizedAddresses: List<String>): List<TrustedSenderEntity>
+
+    override suspend fun getByNormalizedAddresses(normalizedAddresses: List<String>): List<TrustedSenderEntity> {
+        val distinctAddresses = normalizedAddresses.distinct()
+        if (distinctAddresses.isEmpty()) return emptyList()
+        if (distinctAddresses.size <= TRUSTED_SENDER_LOOKUP_CHUNK_SIZE) {
+            return getByNormalizedAddressesChunk(distinctAddresses)
+        }
+        return distinctAddresses.chunked(TRUSTED_SENDER_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getByNormalizedAddressesChunk(chunk)
+        }
+    }
 }
 
 private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500
+private const val TRUSTED_SENDER_LOOKUP_CHUNK_SIZE = 200

@@ -3514,7 +3514,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     abstract fun classificationAuditDao(): ClassificationAuditDao
 
-    abstract fun passbookDao(): PassbookDao
+    internal abstract fun roomPassbookDao(): RoomPassbookDao
+
+    open fun passbookDao(): PassbookDao = roomPassbookDao()
 
     abstract fun vaultTrashDao(): VaultTrashDao
 
@@ -3546,15 +3548,23 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     abstract fun passbookCategoryOverrideDao(): PassbookCategoryOverrideDao
 
-    abstract fun passbookMonthlyBudgetDao(): PassbookMonthlyBudgetDao
+    internal abstract fun roomPassbookMonthlyBudgetDao(): RoomPassbookMonthlyBudgetDao
 
-    abstract fun passbookRecurringCommitmentDao(): PassbookRecurringCommitmentDao
+    open fun passbookMonthlyBudgetDao(): PassbookMonthlyBudgetDao = roomPassbookMonthlyBudgetDao()
+
+    internal abstract fun roomPassbookRecurringCommitmentDao(): RoomPassbookRecurringCommitmentDao
+
+    open fun passbookRecurringCommitmentDao(): PassbookRecurringCommitmentDao = roomPassbookRecurringCommitmentDao()
 
     abstract fun passbookManualRecurringTemplateDao(): PassbookManualRecurringTemplateDao
 
-    abstract fun passbookSavingsGoalDao(): PassbookSavingsGoalDao
+    internal abstract fun roomPassbookSavingsGoalDao(): RoomPassbookSavingsGoalDao
 
-    abstract fun passbookIouDao(): PassbookIouDao
+    open fun passbookSavingsGoalDao(): PassbookSavingsGoalDao = roomPassbookSavingsGoalDao()
+
+    internal abstract fun roomPassbookIouDao(): RoomPassbookIouDao
+
+    open fun passbookIouDao(): PassbookIouDao = roomPassbookIouDao()
 
     abstract fun passbookNetWorthDao(): PassbookNetWorthDao
 
@@ -3562,7 +3572,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 
-    abstract fun trustedSenderDao(): TrustedSenderDao
+    internal abstract fun roomTrustedSenderDao(): RoomTrustedSenderDao
+
+    open fun trustedSenderDao(): TrustedSenderDao = roomTrustedSenderDao()
 
     abstract fun conversationNotificationPreferenceDao(): ConversationNotificationPreferenceDao
 
@@ -3570,7 +3582,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     abstract fun threadAutoDeleteDao(): ThreadAutoDeleteDao
 
-    abstract fun trai1909ReportDao(): Trai1909ReportDao
+    internal abstract fun roomTrai1909ReportDao(): RoomTrai1909ReportDao
+
+    open fun trai1909ReportDao(): Trai1909ReportDao = roomTrai1909ReportDao()
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME

@@ -96,12 +96,21 @@ data class PassbookIouSettlementLinkEntity(
 )
 
 @Dao
+@Suppress("TooManyFunctions")
 interface PassbookIouDao {
     @Query("SELECT * FROM passbook_iou_entries ORDER BY settlement_status ASC, updated_at_epoch_millis DESC, iou_id ASC")
     fun observeAllEntries(): Flow<List<PassbookIouEntryEntity>>
 
     @Query("SELECT * FROM passbook_iou_entries ORDER BY settlement_status ASC, updated_at_epoch_millis DESC, iou_id ASC")
     suspend fun getAllEntriesSnapshot(): List<PassbookIouEntryEntity>
+
+    suspend fun getEntriesByIds(iouIds: List<String>): List<PassbookIouEntryEntity> {
+        if (iouIds.isEmpty()) return emptyList()
+        val targets = iouIds.toSet()
+        return getAllEntriesSnapshot().filter { it.iouId in targets }
+    }
+
+    suspend fun getExistingEntryIds(iouIds: List<String>): List<String> = getEntriesByIds(iouIds).map { it.iouId }
 
     @Upsert
     suspend fun upsertEntry(entity: PassbookIouEntryEntity)
@@ -132,4 +141,58 @@ interface PassbookIouDao {
 
     @Query("DELETE FROM passbook_iou_settlement_links WHERE settlement_id = :settlementId")
     suspend fun deleteSettlementLinkById(settlementId: String)
+
+    suspend fun getSettlementLinksByIds(settlementIds: List<String>): List<PassbookIouSettlementLinkEntity> {
+        if (settlementIds.isEmpty()) return emptyList()
+        val targets = settlementIds.toSet()
+        return getAllSettlementLinksSnapshot().filter { it.settlementId in targets }
+    }
 }
+
+@Dao
+@Suppress("TooManyFunctions")
+internal interface RoomPassbookIouDao : PassbookIouDao {
+    @Query("SELECT * FROM passbook_iou_entries WHERE iou_id IN (:iouIds)")
+    suspend fun getEntriesByIdsChunk(iouIds: List<String>): List<PassbookIouEntryEntity>
+
+    override suspend fun getEntriesByIds(iouIds: List<String>): List<PassbookIouEntryEntity> {
+        val distinctIds = iouIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= IOU_LOOKUP_CHUNK_SIZE) {
+            return getEntriesByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(IOU_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getEntriesByIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT iou_id FROM passbook_iou_entries WHERE iou_id IN (:iouIds)")
+    suspend fun getExistingEntryIdsChunk(iouIds: List<String>): List<String>
+
+    override suspend fun getExistingEntryIds(iouIds: List<String>): List<String> {
+        val distinctIds = iouIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= IOU_LOOKUP_CHUNK_SIZE) {
+            return getExistingEntryIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(IOU_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getExistingEntryIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT * FROM passbook_iou_settlement_links WHERE settlement_id IN (:settlementIds)")
+    suspend fun getSettlementLinksByIdsChunk(settlementIds: List<String>): List<PassbookIouSettlementLinkEntity>
+
+    override suspend fun getSettlementLinksByIds(settlementIds: List<String>): List<PassbookIouSettlementLinkEntity> {
+        val distinctIds = settlementIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= IOU_LOOKUP_CHUNK_SIZE) {
+            return getSettlementLinksByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(IOU_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getSettlementLinksByIdsChunk(chunk)
+        }
+    }
+}
+
+private const val IOU_LOOKUP_CHUNK_SIZE = 200
