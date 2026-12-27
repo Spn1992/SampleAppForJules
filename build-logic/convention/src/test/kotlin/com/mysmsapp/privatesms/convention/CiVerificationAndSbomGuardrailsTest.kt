@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 @Suppress("LargeClass")
@@ -944,6 +945,137 @@ class CiVerificationAndSbomGuardrailsTest {
                 permissionsBlock.contains("      actions: write"),
             "ci.yml prune-stale-caches must preserve minimal contents: read and actions: write permissions",
         )
+    }
+
+    @Test
+    fun `pre-commit hook fails closed on unstaged Gradle guardrail edits and skips non-Gradle commits`(
+        @TempDir tempDir: File,
+    ) {
+        val harness = createPreCommitTestHarness(tempDir)
+        val sampleKt = File(harness.repoDir, "src/main/kotlin/Sample.kt")
+        val readme = File(harness.repoDir, "README.md")
+
+        // 1. Partially staged .kt file must exit 1 before ./gradlew runs
+        sampleKt.writeText("package com.example\n\nfun sample(): Int = 1\n")
+        runProcess(harness.repoDir, listOf("git", "add", "src/main/kotlin/Sample.kt"))
+        sampleKt.writeText("package com.example\n\nfun sample(): Int = 2\n")
+
+        val partialResult = harness.runPreCommit()
+        assertEquals(1, partialResult.exitCode, "Partially staged .kt file must fail pre-commit: ${partialResult.output}")
+        assertTrue(
+            partialResult.output.contains("src/main/kotlin/Sample.kt"),
+            "Failure output must list unstaged Gradle file path: ${partialResult.output}",
+        )
+        assertTrue(
+            partialResult.output.contains("git add") && partialResult.output.contains("git stash"),
+            "Failure output must advise git add or git stash: ${partialResult.output}",
+        )
+        assertFalse(harness.gradlewMarker.exists(), "./gradlew must not run when unstaged Gradle edits exist")
+
+        // 2. Untracked .kt file during a Gradle commit must also exit 1 before ./gradlew runs
+        runProcess(harness.repoDir, listOf("git", "add", "src/main/kotlin/Sample.kt"))
+        val untrackedKt = File(harness.repoDir, "src/main/kotlin/Untracked.kt")
+        untrackedKt.writeText("package com.example\n\nfun untracked(): Int = 0\n")
+
+        val untrackedResult = harness.runPreCommit()
+        assertEquals(1, untrackedResult.exitCode, "Untracked .kt file must fail Gradle pre-commit: ${untrackedResult.output}")
+        assertTrue(
+            untrackedResult.output.contains("src/main/kotlin/Untracked.kt"),
+            "Failure output must list untracked Gradle file path: ${untrackedResult.output}",
+        )
+        assertFalse(harness.gradlewMarker.exists(), "./gradlew must not run when untracked Gradle files exist")
+        assertTrue(untrackedKt.delete())
+
+        // 3. Fully staged clean .kt file must pass and invoke ./gradlew
+        val cleanResult = harness.runPreCommit()
+        assertEquals(0, cleanResult.exitCode, "Fully staged clean .kt file must pass: ${cleanResult.output}")
+        assertTrue(harness.gradlewMarker.exists(), "./gradlew must run for fully staged Gradle guardrail files")
+
+        // 4. Non-Gradle commit must succeed and skip ./gradlew even when unstaged .kt edits exist
+        runProcess(harness.repoDir, listOf("git", "commit", "-m", "Commit clean Sample.kt"))
+        assertTrue(harness.gradlewMarker.delete())
+        sampleKt.writeText("package com.example\n\nfun sample(): Int = 3\n")
+        readme.writeText("# Sample updated\n")
+        runProcess(harness.repoDir, listOf("git", "add", "README.md"))
+
+        val nonGradleResult = harness.runPreCommit()
+        assertEquals(0, nonGradleResult.exitCode, "Non-Gradle commit must succeed despite unstaged .kt edits: ${nonGradleResult.output}")
+        assertFalse(harness.gradlewMarker.exists(), "./gradlew must not run for non-Gradle commits")
+    }
+
+    private data class ProcessResult(
+        val exitCode: Int,
+        val output: String,
+    )
+
+    private inner class PreCommitTestHarness(
+        val repoDir: File,
+        private val binDir: File,
+        val gradlewMarker: File,
+    ) {
+        fun runPreCommit(): ProcessResult {
+            val basePath = System.getenv("PATH") ?: ""
+            val env = mapOf("PATH" to "${binDir.absolutePath}${File.pathSeparator}$basePath")
+            return runProcess(repoDir, listOf("sh", ".githooks/pre-commit"), env)
+        }
+    }
+
+    private fun createPreCommitTestHarness(tempDir: File): PreCommitTestHarness {
+        val repoDir = File(tempDir, "repo").apply { mkdirs() }
+        val binDir = File(tempDir, "bin").apply { mkdirs() }
+        val gradlewMarker = File(repoDir, "gradlew-invoked.marker")
+
+        File(binDir, "gitleaks").apply {
+            writeText("#!/usr/bin/env sh\nexit 0\n")
+            setExecutable(true)
+        }
+
+        File(repoDir, ".githooks/pre-commit").apply {
+            parentFile.mkdirs()
+            writeText(File(repoRoot, ".githooks/pre-commit").readText())
+            setExecutable(true)
+        }
+
+        File(repoDir, "gradlew").apply {
+            writeText(
+                """
+                #!/usr/bin/env sh
+                echo "invoked" > "${gradlewMarker.absolutePath}"
+                exit 0
+                """.trimIndent() + "\n",
+            )
+            setExecutable(true)
+        }
+
+        File(repoDir, "src/main/kotlin/Sample.kt").apply {
+            parentFile.mkdirs()
+            writeText("package com.example\n\nfun sample(): Int = 0\n")
+        }
+        File(repoDir, "README.md").writeText("# Sample\n")
+
+        runProcess(repoDir, listOf("git", "init"))
+        runProcess(repoDir, listOf("git", "config", "user.name", "Test User"))
+        runProcess(repoDir, listOf("git", "config", "user.email", "test@example.com"))
+        runProcess(repoDir, listOf("git", "add", "."))
+        runProcess(repoDir, listOf("git", "commit", "-m", "Initial commit"))
+
+        return PreCommitTestHarness(repoDir, binDir, gradlewMarker)
+    }
+
+    private fun runProcess(
+        workingDir: File,
+        command: List<String>,
+        extraEnv: Map<String, String> = emptyMap(),
+    ): ProcessResult {
+        val pb =
+            ProcessBuilder(command)
+                .directory(workingDir)
+                .redirectErrorStream(true)
+        pb.environment().putAll(extraEnv)
+        val process = pb.start()
+        val output = process.inputStream.bufferedReader().readText()
+        val exitCode = process.waitFor()
+        return ProcessResult(exitCode, output)
     }
 
     private fun extractWorkflowJobNames(workflowYaml: String): List<String> =
