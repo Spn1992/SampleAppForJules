@@ -123,6 +123,31 @@ class PassbookForwardCashflowBillsAndControlsTest {
     }
 
     @Test
+    fun `manual recurring bill renders manual recurring source badge`() {
+        val manualBill =
+            PassbookForecastBillItem(
+                id = "bill_manual_1",
+                source = PassbookCalendarBillSource.MANUAL_RECURRING,
+                dueDate = LocalDate.of(2026, 12, 20),
+                title = "House Rent",
+                amountPaise = 2_500_000L,
+                accountId = "acc_manual",
+                accountLast4 = "5678",
+            )
+        val forecast = buildForecastSummary(bills = listOf(manualBill), startingLiquidPaise = 5_000_000L)
+
+        setForecastContent(forecast = forecast, hideBalances = false)
+
+        val manualNode =
+            composeRule.onNodeWithTag(PassbookAnalyticsTestTags.cashflowForecastBillRow("bill_manual_1"))
+        manualNode.assertIsDisplayed()
+        manualNode.assertTextContains("House Rent", substring = true)
+        manualNode.assertTextContains("Manual recurring", substring = true)
+        manualNode.assertTextContains("••5678", substring = true)
+        manualNode.assertTextContains("₹25,000", substring = true)
+    }
+
+    @Test
     fun `lists with more than three bills collapse by default and toggle with disclosureState`() {
         val forecast = buildForecastSummary(bills = sampleFiveBills(), startingLiquidPaise = 9_000_000L)
 
