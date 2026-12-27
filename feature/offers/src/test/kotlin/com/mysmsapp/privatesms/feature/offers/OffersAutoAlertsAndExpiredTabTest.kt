@@ -12,7 +12,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
@@ -269,7 +268,7 @@ class OffersAutoAlertsAndExpiredTabTest {
             )
 
             // Expired filter chip renders live badge count "2"
-            composeRule.onNodeWithTag(OffersTestTags.FILTER_EXPIRED).performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag(OffersTestTags.FILTER_EXPIRED).assertIsDisplayed()
             composeRule
                 .onNodeWithTag(OffersTestTags.FILTER_EXPIRED_BADGE, useUnmergedTree = true)
                 .assertIsDisplayed()

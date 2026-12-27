@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -737,11 +735,6 @@ private object SelectableCardModifiers {
  * Layout mode for [PrivateSmsSingleSelectChipGroup].
  */
 enum class SingleSelectChipLayout {
-    @Deprecated(
-        message = "Use SingleSelectChipLayout.FlowWrap to avoid nested horizontal scrolling (WCAG 2.2 SC 1.4.10 Reflow).",
-        replaceWith = ReplaceWith("FlowWrap"),
-    )
-    HorizontalScroll,
     FlowWrap,
 }
 
@@ -834,30 +827,6 @@ fun PrivateSmsSingleSelectChipGroup(
     content: @Composable SingleSelectChipGroupScope.() -> Unit,
 ) {
     when (layout) {
-        @Suppress("DEPRECATION")
-        SingleSelectChipLayout.HorizontalScroll,
-        -> {
-            Row(
-                modifier =
-                    modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(contentPadding),
-                horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                leadingAccessory?.invoke()
-                Row(
-                    modifier = groupModifier.selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DefaultSingleSelectChipGroupScope.content()
-                }
-                trailingAccessory?.invoke()
-            }
-        }
-
         SingleSelectChipLayout.FlowWrap -> {
             Column(
                 modifier =

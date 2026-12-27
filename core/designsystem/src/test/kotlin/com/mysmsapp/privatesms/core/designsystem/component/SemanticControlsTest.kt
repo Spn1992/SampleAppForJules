@@ -373,7 +373,7 @@ class SemanticControlsTest {
         composeRule.setContent { SingleSelectChipGroupLayoutsHarness() }
         composeRule.waitForIdle()
 
-        listOf("flow", "scroll", "lazy").forEach { mode ->
+        listOf("flow", "lazy").forEach { mode ->
             composeRule.onNodeWithTag("chip_group_$mode").assert(groupMatcher)
             val first = composeRule.onNode(hasTestTag("chip_${mode}_0") and hasAnyAncestor(groupMatcher))
             val second = composeRule.onNode(hasTestTag("chip_${mode}_1") and hasAnyAncestor(groupMatcher))
@@ -394,14 +394,13 @@ class SemanticControlsTest {
         }
         composeRule
             .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
-            .assertCountEquals(3)
+            .assertCountEquals(2)
     }
 
     @androidx.compose.runtime.Composable
     private fun SingleSelectChipGroupLayoutsHarness() {
         val options = listOf("All", "Work")
         var flowSelected by remember { mutableStateOf(0) }
-        var scrollSelected by remember { mutableStateOf(0) }
         var lazySelected by remember { mutableStateOf(0) }
         Column {
             MySmsTheme(themePreference = ThemePreference.LIGHT) {
@@ -416,23 +415,6 @@ class SemanticControlsTest {
                             onClick = { flowSelected = idx },
                             label = { Text(label) },
                             modifier = Modifier.testTag("chip_flow_$idx"),
-                        )
-                    }
-                }
-            }
-            MySmsTheme(themePreference = ThemePreference.DARK) {
-                @Suppress("DEPRECATION")
-                PrivateSmsSingleSelectChipGroup(
-                    layout = SingleSelectChipLayout.HorizontalScroll,
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    groupModifier = Modifier.testTag("chip_group_scroll"),
-                ) {
-                    options.forEachIndexed { idx, label ->
-                        RadioChip(
-                            selected = scrollSelected == idx,
-                            onClick = { scrollSelected = idx },
-                            label = { Text(label) },
-                            modifier = Modifier.testTag("chip_scroll_$idx"),
                         )
                     }
                 }
@@ -457,21 +439,11 @@ class SemanticControlsTest {
     }
 
     @Test
-    @Suppress("DEPRECATION")
-    fun privateSmsSingleSelectChipGroup_horizontalScroll_enforcesRadioRoleAndIsolatesAccessories() {
-        assertSingleSelectChipGroupSemantics(
-            layout = SingleSelectChipLayout.HorizontalScroll,
-            prefix = "h",
-            includeLeadingAccessory = true,
-        )
-    }
-
-    @Test
     fun privateSmsSingleSelectChipGroup_flowWrap_enforcesRadioRoleAndIsolatesAccessories() {
         assertSingleSelectChipGroupSemantics(
             layout = SingleSelectChipLayout.FlowWrap,
             prefix = "f",
-            includeLeadingAccessory = false,
+            includeLeadingAccessory = true,
         )
     }
 

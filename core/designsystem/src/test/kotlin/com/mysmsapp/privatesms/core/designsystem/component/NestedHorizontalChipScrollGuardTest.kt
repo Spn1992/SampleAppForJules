@@ -8,35 +8,27 @@ import java.io.File
 /**
  * Static regression guard preventing new nested horizontal-scroll chip strips (WCAG 2.2 SC 1.4.10
  * Reflow):
- * 1. Disallows new [SingleSelectChipLayout.HorizontalScroll] usages outside the allowlisted legacy
- *    `feature/offers` screens pending separate audit.
+ * 1. Disallows any `SingleSelectChipLayout.HorizontalScroll` usages across main sources.
  * 2. Disallows `.horizontalScroll(` inside audited modules (`core/designsystem`, `feature/blocking`,
  *    `feature/finance`, `feature/settings`, `feature/reminders`, `feature/compose`,
- *    `feature/scheduler`) outside explicitly allowlisted legacy files.
+ *    `feature/offers`, `feature/scheduler`) outside explicitly allowlisted legacy files.
  */
 class NestedHorizontalChipScrollGuardTest {
     @Test
-    fun `no new SingleSelectChipLayout HorizontalScroll usages outside allowlisted legacy files`() {
+    fun `no SingleSelectChipLayout HorizontalScroll usages exist in main sources`() {
         val root = repoRoot()
         val scanRoots = listOf(File(root, "app/src/main"), File(root, "core"), File(root, "feature"))
-        val allowlist =
-            setOf(
-                "core/designsystem/src/main/kotlin/com/mysmsapp/privatesms/core/designsystem/component/SemanticControls.kt",
-                "feature/offers/src/main/kotlin/com/mysmsapp/privatesms/feature/offers/OffersScreen.kt",
-                "feature/offers/src/main/kotlin/com/mysmsapp/privatesms/feature/offers/OffersFilterComponents.kt",
-            )
         val violations = mutableListOf<String>()
 
         scanMainKotlinFiles(scanRoots).forEach { file ->
             val relativePath = file.relativeTo(root).path.replace(File.separatorChar, '/')
-            if (relativePath in allowlist) return@forEach
             findDeprecatedHorizontalChipLayoutUsages(file.readText()).forEach { line ->
                 violations += "$relativePath:$line"
             }
         }
 
         assertTrue(
-            "Use SingleSelectChipLayout.FlowWrap instead of deprecated SingleSelectChipLayout.HorizontalScroll:\n" +
+            "Use SingleSelectChipLayout.FlowWrap instead of removed SingleSelectChipLayout.HorizontalScroll:\n" +
                 violations.joinToString("\n"),
             violations.isEmpty(),
         )
@@ -53,11 +45,11 @@ class NestedHorizontalChipScrollGuardTest {
                 File(root, "feature/settings/src/main"),
                 File(root, "feature/reminders/src/main"),
                 File(root, "feature/compose/src/main"),
+                File(root, "feature/offers/src/main"),
                 File(root, "feature/scheduler/src/main"),
             )
         val allowlist =
             setOf(
-                "core/designsystem/src/main/kotlin/com/mysmsapp/privatesms/core/designsystem/component/SemanticControls.kt",
                 "feature/finance/src/main/kotlin/com/mysmsapp/privatesms/feature/finance/PassbookCsvImportSheet.kt",
             )
         val violations = mutableListOf<String>()

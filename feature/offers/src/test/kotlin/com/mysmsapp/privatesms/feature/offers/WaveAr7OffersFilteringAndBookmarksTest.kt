@@ -9,7 +9,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
@@ -36,7 +35,7 @@ import java.io.File
 import java.time.ZoneOffset
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w412dp-h915dp-xhdpi")
 class WaveAr7OffersFilteringAndBookmarksTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -116,7 +115,7 @@ class WaveAr7OffersFilteringAndBookmarksTest {
         // 1. Bookmark Swiggy and verify Saved tab shows only Swiggy
         composeRule.onNodeWithTag(OffersTestTags.bookmarkButton("offer-swiggy")).performClick()
         waitUntilState { viewModel.uiState.value.savedCount == 1 }
-        composeRule.onNodeWithTag(OffersTestTags.FILTER_SAVED).performScrollTo().performClick()
+        composeRule.onNodeWithTag(OffersTestTags.FILTER_SAVED).performClick()
         waitUntilState {
             viewModel.uiState.value.selectedFilter == OfferFilterTab.SAVED &&
                 viewModel.uiState.value.visibleOffers
@@ -132,9 +131,9 @@ class WaveAr7OffersFilteringAndBookmarksTest {
         composeRule.onNodeWithText("Myntra").assertDoesNotExist()
 
         // 2. Switch back to All Active and filter by Travel category -> only Uber
-        composeRule.onNodeWithTag(OffersTestTags.FILTER_ALL_ACTIVE).performScrollTo().performClick()
+        composeRule.onNodeWithTag(OffersTestTags.FILTER_ALL_ACTIVE).performClick()
         waitUntilState { viewModel.uiState.value.selectedFilter == OfferFilterTab.ALL_ACTIVE }
-        composeRule.onNodeWithTag(OffersTestTags.categoryFilterChip(OfferCategory.TRAVEL)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(OffersTestTags.categoryFilterChip(OfferCategory.TRAVEL)).performClick()
         waitUntilState {
             viewModel.uiState.value.selectedCategory == OfferCategory.TRAVEL &&
                 viewModel.uiState.value.visibleOffers
@@ -151,9 +150,9 @@ class WaveAr7OffersFilteringAndBookmarksTest {
         composeRule.onNodeWithText("Swiggy").assertDoesNotExist()
 
         // 3. Clear category filter by tapping Travel again, then filter by Brand picker sheet -> Myntra
-        composeRule.onNodeWithTag(OffersTestTags.categoryFilterChip(OfferCategory.TRAVEL)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(OffersTestTags.categoryFilterChip(OfferCategory.TRAVEL)).performClick()
         waitUntilState { viewModel.uiState.value.selectedCategory == null }
-        composeRule.onNodeWithTag(OffersTestTags.BRAND_FILTER_CHIP).performScrollTo().performClick()
+        composeRule.onNodeWithTag(OffersTestTags.BRAND_FILTER_CHIP).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(OffersTestTags.BRAND_FILTER_SHEET).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.brandFilterChip("myntra")).performClick()
@@ -179,7 +178,7 @@ class WaveAr7OffersFilteringAndBookmarksTest {
         val viewModel = mountOffersRoute(bookmarkStore = bookmarkStore)
 
         // Switch to Saved tab -> Swiggy is shown
-        composeRule.onNodeWithTag(OffersTestTags.FILTER_SAVED).performScrollTo().performClick()
+        composeRule.onNodeWithTag(OffersTestTags.FILTER_SAVED).performClick()
         waitUntilState {
             viewModel.uiState.value.selectedFilter == OfferFilterTab.SAVED &&
                 viewModel.uiState.value.visibleOffers

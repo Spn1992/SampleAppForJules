@@ -22,7 +22,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -418,7 +417,7 @@ class WaveN189OffersAlertsSyncAndScopedClearTest {
         }
 
         // Switch to Expired tab and filter to "Zomato" (1 visible of 3 total expired)
-        composeRule.onNodeWithTag(OffersTestTags.FILTER_EXPIRED).performScrollTo().performClick()
+        composeRule.onNodeWithTag(OffersTestTags.FILTER_EXPIRED).performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             viewModel.uiState.value.selectedFilter == OfferFilterTab.EXPIRED
         }

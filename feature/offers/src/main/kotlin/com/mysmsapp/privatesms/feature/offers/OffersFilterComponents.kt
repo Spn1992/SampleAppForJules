@@ -130,7 +130,7 @@ internal fun OffersSecondaryFilterRow(
     val selectedBrandDisplayName =
         brands.firstOrNull { it.normalizedKey == selectedBrand }?.displayName
     PrivateSmsSingleSelectChipGroup(
-        layout = SingleSelectChipLayout.HorizontalScroll,
+        layout = SingleSelectChipLayout.FlowWrap,
         modifier = modifier.testTag(OffersTestTags.CATEGORY_FILTERS_ROW),
         leadingAccessory =
             if (brands.isNotEmpty()) {
