@@ -1,4 +1,4 @@
-@file:Suppress("LongMethod")
+@file:Suppress("LongMethod", "LargeClass", "TooManyFunctions")
 
 package com.mysmsapp.privatesms.feature.finance
 
@@ -16,6 +16,7 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -641,5 +642,208 @@ class WaveN717PassbookCsvImporterEngineTest {
         PassbookCsvImportEngine.writeErrorReportToStream(preview.errors, errorCsvOut)
         val exportedErrors = errorCsvOut.toString(StandardCharsets.UTF_8.name())
         assertFalse(exportedErrors.contains(acct))
+    }
+
+    @Test
+    fun customHeaders_crDrDebitCreditAndDescription_doNotCollideOnDebitOrCredit() {
+        val crDrCsv =
+            "Date,Description,Amount,Cr/Dr\n" +
+                "15/03/2026,Zomato Order,450.00,DR\n" +
+                "16/03/2026,Salary Credit,50000.00,CR\n"
+
+        val crDrPreview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "indian_bank.csv",
+                records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(crDrCsv.toByteArray())),
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+
+        assertEquals(CsvAmountMode.SINGLE_SIGNED, crDrPreview.mapping.amountMode)
+        assertEquals(1, crDrPreview.mapping.merchantColumnIndex)
+        assertEquals(2, crDrPreview.mapping.amountColumnIndex)
+        assertEquals(3, crDrPreview.mapping.directionColumnIndex)
+        assertNull(crDrPreview.mapping.debitColumnIndex)
+        assertNull(crDrPreview.mapping.creditColumnIndex)
+        assertEquals(2, crDrPreview.candidates.size)
+        assertEquals(TransactionDirection.DEBIT, crDrPreview.candidates[0].direction)
+        assertEquals(TransactionDirection.CREDIT, crDrPreview.candidates[1].direction)
+
+        val (_, debitCreditMapping) =
+            PassbookCsvImportEngine.detectPresetAndMapping(
+                listOf("Date", "Description", "Amount", "Debit/Credit"),
+            )
+        assertEquals(CsvAmountMode.SINGLE_SIGNED, debitCreditMapping.amountMode)
+        assertEquals(3, debitCreditMapping.directionColumnIndex)
+        assertNull(debitCreditMapping.debitColumnIndex)
+        assertNull(debitCreditMapping.creditColumnIndex)
+
+        val (_, descriptionOnlyMapping) =
+            PassbookCsvImportEngine.detectPresetAndMapping(
+                listOf("Date", "Description", "Balance"),
+            )
+        assertEquals(CsvAmountMode.SINGLE_SIGNED, descriptionOnlyMapping.amountMode)
+        assertNull(descriptionOnlyMapping.debitColumnIndex)
+        assertNull(descriptionOnlyMapping.creditColumnIndex)
+        assertNull(descriptionOnlyMapping.amountColumnIndex)
+    }
+
+    @Test
+    fun dateOrderInference_handlesUsMdyStatementsAndExplicitOverrides() {
+        val usCsv =
+            "Date,Merchant,Amount,Currency\n" +
+                "03/07/2026,Whole Foods,-84.50,USD\n" +
+                "03/25/2026,Trader Joes,-42.10,USD\n"
+        val records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(usCsv.toByteArray()))
+
+        val autoPreview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "us_bank.csv",
+                records = records,
+                existingTransactions = emptyList(),
+                zoneId = zoneId,
+            )
+
+        assertEquals(0, autoPreview.errors.size)
+        assertEquals(2, autoPreview.candidates.size)
+        val firstAutoDate = Instant.ofEpochMilli(autoPreview.candidates[0].occurredAtEpochMillis).atZone(zoneId).toLocalDate()
+        val secondAutoDate = Instant.ofEpochMilli(autoPreview.candidates[1].occurredAtEpochMillis).atZone(zoneId).toLocalDate()
+        assertEquals(LocalDate.of(2026, 3, 7), firstAutoDate)
+        assertEquals(LocalDate.of(2026, 3, 25), secondAutoDate)
+
+        val ambiguousCsv =
+            "Date,Merchant,Amount\n" +
+                "03/07/2026,Coffee,-5.00\n"
+        val ambiguousRecords = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(ambiguousCsv.toByteArray()))
+        val baseMapping = PassbookCsvImportEngine.detectPresetAndMapping(listOf("Date", "Merchant", "Amount")).second
+
+        val dmyPreview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "ambiguous.csv",
+                records = ambiguousRecords,
+                existingTransactions = emptyList(),
+                mappingOverride = baseMapping.copy(dateOrder = CsvDateOrder.DMY),
+                zoneId = zoneId,
+            )
+        val mdyPreview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "ambiguous.csv",
+                records = ambiguousRecords,
+                existingTransactions = emptyList(),
+                mappingOverride = baseMapping.copy(dateOrder = CsvDateOrder.MDY),
+                zoneId = zoneId,
+            )
+
+        assertEquals(
+            LocalDate.of(2026, 7, 3),
+            Instant.ofEpochMilli(dmyPreview.candidates.single().occurredAtEpochMillis).atZone(zoneId).toLocalDate(),
+        )
+        assertEquals(
+            LocalDate.of(2026, 3, 7),
+            Instant.ofEpochMilli(mdyPreview.candidates.single().occurredAtEpochMillis).atZone(zoneId).toLocalDate(),
+        )
+    }
+
+    @Test
+    fun separateDebitCreditMode_ignoresInvertSign() {
+        val splitCsv =
+            "Txn Date,Narration,Withdrawal Amt,Deposit Amt\n" +
+                "15/03/2026,Zomato,640.00,\n" +
+                "16/03/2026,Salary,,50000.00\n"
+        val records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(splitCsv.toByteArray()))
+        val detected = PassbookCsvImportEngine.detectPresetAndMapping(records.first().fields).second
+
+        val preview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "split.csv",
+                records = records,
+                existingTransactions = emptyList(),
+                mappingOverride = detected.copy(amountMode = CsvAmountMode.SEPARATE_DEBIT_CREDIT, invertSign = true),
+                zoneId = zoneId,
+            )
+
+        assertEquals(2, preview.candidates.size)
+        assertEquals(TransactionDirection.DEBIT, preview.candidates[0].direction)
+        assertEquals(TransactionDirection.CREDIT, preview.candidates[1].direction)
+    }
+
+    @Test
+    fun streamingCsvReader_enforcesColumnByteAndBufferedCharLimits() {
+        val wideLine = "date,merchant,amount" + ",".repeat(200_000)
+        var columnLimitThrown = false
+        try {
+            Rfc4180StreamingCsvReader.readAll(
+                ByteArrayInputStream(wideLine.toByteArray(StandardCharsets.UTF_8)),
+            )
+        } catch (_: CsvInputLimitExceededException) {
+            columnLimitThrown = true
+        }
+        assertTrue("Expected CsvInputLimitExceededException for >128 columns", columnLimitThrown)
+
+        val largeCell = "A".repeat(16_000)
+        val largeCsv =
+            buildString {
+                append("Date,Merchant,Note\n")
+                repeat(400) {
+                    append("2026-12-01,")
+                    append(largeCell)
+                    append(',')
+                    append(largeCell)
+                    append(',')
+                    append(largeCell)
+                    append('\n')
+                }
+            }
+        var sizeLimitThrown = false
+        try {
+            Rfc4180StreamingCsvReader.readAll(
+                ByteArrayInputStream(largeCsv.toByteArray(StandardCharsets.UTF_8)),
+            )
+        } catch (_: CsvInputLimitExceededException) {
+            sizeLimitThrown = true
+        }
+        assertTrue("Expected CsvInputLimitExceededException for oversized CSV input", sizeLimitThrown)
+
+        var boundedStreamThrown = false
+        try {
+            Rfc4180StreamingCsvReader.readAll(
+                inputStream =
+                    Rfc4180StreamingCsvReader.boundedInputStream(
+                        inputStream = ByteArrayInputStream("a,b,c\n1,2,3\n".toByteArray(StandardCharsets.UTF_8)),
+                        maxBytes = 8L,
+                    ),
+            )
+        } catch (_: CsvInputLimitExceededException) {
+            boundedStreamThrown = true
+        }
+        assertTrue("Expected CsvInputLimitExceededException for boundedInputStream maxBytes", boundedStreamThrown)
+    }
+
+    @Test
+    fun intraFileDedup_scalesLinearlyOnSameAmountSameDateRowsAndDetectsExactDuplicates() {
+        val rowCount = 16_000
+        val sb = StringBuilder(rowCount * 36)
+        sb.append("Date,Merchant,Amount\n")
+        for (i in 1..rowCount) {
+            sb.append("2026-12-01,Shop_%05d,-100.00\n".format(i))
+        }
+        // Exact duplicate of the very first row at the end of a 16,000-row same-amount same-date bucket.
+        sb.append("2026-12-01,Shop_00001,-100.00\n")
+
+        val records = Rfc4180StreamingCsvReader.readAll(ByteArrayInputStream(sb.toString().toByteArray(StandardCharsets.UTF_8)))
+        val startNanos = System.nanoTime()
+        val preview =
+            PassbookCsvImportEngine.buildDryRunPreview(
+                fileName = "same_amount_large.csv",
+                records = records,
+                existingTransactions = emptyList(),
+                zoneId = ZoneId.of("UTC"),
+            )
+        val elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L
+
+        assertEquals(0, preview.errors.size)
+        assertEquals(rowCount + 1, preview.candidates.size)
+        assertEquals(CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE, preview.candidates.last().duplicateReason)
+        assertTrue("Expected linear-time preview for $rowCount same-amount rows, took ${elapsedMillis}ms", elapsedMillis < 10_000L)
     }
 }

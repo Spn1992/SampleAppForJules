@@ -2956,6 +2956,8 @@ class PassbookViewModel(
     private var sourceSmsLookupJob: Job? = null
     private var allMessagesLoadJob: Job? = null
     private var fullSettledExportCountJob: Job? = null
+    private var csvImportLoadJob: Job? = null
+    private var csvMappingPreviewJob: Job? = null
 
     @Volatile
     internal var cachedCsvImportRecords: List<CsvStreamRecord> = emptyList()
@@ -2963,6 +2965,10 @@ class PassbookViewModel(
 
     @Volatile
     internal var cachedCsvImportFileName: String = ""
+        private set
+
+    @Volatile
+    internal var cachedCsvDuplicateIndex: PassbookCsvImportEngine.DuplicateLookupIndex? = null
         private set
 
     private val _uiState: MutableStateFlow<PassbookUiState> =
@@ -3154,8 +3160,7 @@ class PassbookViewModel(
             sourceSmsLookupJob?.cancel()
             fullSettledExportCountJob?.cancel()
             fullSettledExportCountJob = null
-            cachedCsvImportRecords = emptyList()
-            cachedCsvImportFileName = ""
+            clearCsvImportSession()
         }
         val shouldStartLedger = !locked && repository != null && ledgerLoadJob?.isActive != true
         val shouldShowLoadingOnUnlock = shouldStartLedger && !baseSummaryFlow.value.isHydrated
@@ -6223,9 +6228,20 @@ class PassbookViewModel(
         }
     }
 
-    fun dismissCsvImportSheet() {
+    private fun clearCsvImportSession(cancelJobs: Boolean = true) {
+        if (cancelJobs) {
+            csvImportLoadJob?.cancel()
+            csvImportLoadJob = null
+            csvMappingPreviewJob?.cancel()
+            csvMappingPreviewJob = null
+        }
         cachedCsvImportRecords = emptyList()
         cachedCsvImportFileName = ""
+        cachedCsvDuplicateIndex = null
+    }
+
+    fun dismissCsvImportSheet() {
+        clearCsvImportSession()
         _uiState.update { current ->
             current.copy(
                 csvImportState =
@@ -6248,12 +6264,52 @@ class PassbookViewModel(
         }
     }
 
+    private fun updateCsvImportFeedback(feedback: CsvImportFeedback) {
+        _uiState.update { current ->
+            current.copy(
+                csvImportState =
+                    current.csvImportState.copy(
+                        isBusy = false,
+                        feedback = feedback,
+                    ),
+            )
+        }
+    }
+
+    private suspend fun readAndPreviewCsvStream(
+        fileName: String,
+        openInputStream: () -> InputStream?,
+    ): Triple<List<CsvStreamRecord>, CsvImportDryRunPreview?, PassbookCsvImportEngine.DuplicateLookupIndex?>? =
+        withContext(ioDispatcher) {
+            val stream = openInputStream() ?: return@withContext null
+            val parsedRecords =
+                stream.use { rawStream ->
+                    Rfc4180StreamingCsvReader.readAll(
+                        Rfc4180StreamingCsvReader.boundedInputStream(rawStream),
+                    )
+                }
+            if (parsedRecords.size <= 1) {
+                return@withContext Triple(parsedRecords, null, null)
+            }
+            val existing = loadAllTransactionsForDuplicateCheck()
+            val duplicateIndex =
+                PassbookCsvImportEngine.DuplicateLookupIndex.fromTransactions(existing)
+            val dryRun =
+                PassbookCsvImportEngine.buildDryRunPreview(
+                    fileName = fileName,
+                    records = parsedRecords,
+                    existingIndex = duplicateIndex,
+                )
+            Triple(parsedRecords, dryRun, duplicateIndex)
+        }
+
     @Suppress("TooGenericExceptionCaught", "LongMethod")
     fun loadCsvForImport(
         fileName: String,
         openInputStream: () -> InputStream?,
     ) {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        clearCsvImportSession()
         _uiState.update { current ->
             current.copy(
                 csvImportState =
@@ -6264,122 +6320,100 @@ class PassbookViewModel(
                     ),
             )
         }
-        viewModelScope.launch {
-            try {
-                val (records, preview) =
-                    withContext(ioDispatcher) {
-                        val stream = openInputStream() ?: return@withContext null to null
-                        val parsedRecords = stream.use { Rfc4180StreamingCsvReader.readAll(it) }
-                        if (parsedRecords.size <= 1) {
-                            return@withContext parsedRecords to null
+        csvImportLoadJob =
+            viewModelScope.launch {
+                try {
+                    val loaded = readAndPreviewCsvStream(fileName, openInputStream)
+                    if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) {
+                        clearCsvImportSession(cancelJobs = false)
+                        return@launch
+                    }
+                    if (loaded == null) {
+                        updateCsvImportFeedback(CsvImportFeedback.ReadFileFailed)
+                        return@launch
+                    }
+                    val (records, preview, duplicateIndex) = loaded
+                    if (preview == null || duplicateIndex == null) {
+                        updateCsvImportFeedback(CsvImportFeedback.EmptyFile)
+                        return@launch
+                    }
+                    cachedCsvImportRecords = records
+                    cachedCsvImportFileName = fileName
+                    cachedCsvDuplicateIndex = duplicateIndex
+                    val nextStep =
+                        if (preview.detectedPreset.autoSkipsColumnMapping && preview.mapping.isReadyForPreview) {
+                            CsvImportWizardStep.PREVIEW
+                        } else {
+                            CsvImportWizardStep.COLUMN_MAPPING
                         }
-                        val existing = loadAllTransactionsForDuplicateCheck()
-                        val dryRun =
-                            PassbookCsvImportEngine.buildDryRunPreview(
-                                fileName = fileName,
-                                records = parsedRecords,
-                                existingTransactions = existing,
-                            )
-                        parsedRecords to dryRun
-                    }
-                if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) {
-                    cachedCsvImportRecords = emptyList()
-                    cachedCsvImportFileName = ""
-                    return@launch
-                }
-                if (records == null) {
                     _uiState.update { current ->
                         current.copy(
                             csvImportState =
                                 current.csvImportState.copy(
+                                    isSheetVisible = true,
                                     isBusy = false,
-                                    feedback = CsvImportFeedback.ReadFileFailed,
+                                    step = nextStep,
+                                    preview = preview,
+                                    lastCommitResult = null,
+                                    lastCommitErrors = emptyList(),
+                                    feedback = null,
                                 ),
                         )
                     }
-                    return@launch
-                }
-                if (preview == null) {
-                    _uiState.update { current ->
-                        current.copy(
-                            csvImportState =
-                                current.csvImportState.copy(
-                                    isBusy = false,
-                                    feedback = CsvImportFeedback.EmptyFile,
-                                ),
-                        )
-                    }
-                    return@launch
-                }
-                cachedCsvImportRecords = records
-                cachedCsvImportFileName = fileName
-                val nextStep =
-                    if (preview.detectedPreset.autoSkipsColumnMapping && preview.mapping.isReadyForPreview) {
-                        CsvImportWizardStep.PREVIEW
-                    } else {
-                        CsvImportWizardStep.COLUMN_MAPPING
-                    }
-                _uiState.update { current ->
-                    current.copy(
-                        csvImportState =
-                            current.csvImportState.copy(
-                                isSheetVisible = true,
-                                isBusy = false,
-                                step = nextStep,
-                                preview = preview,
-                                lastCommitResult = null,
-                                lastCommitErrors = emptyList(),
-                                feedback = null,
-                            ),
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _uiState.update { current ->
-                    current.copy(
-                        csvImportState =
-                            current.csvImportState.copy(
-                                isBusy = false,
-                                feedback = CsvImportFeedback.ReadFileFailed,
-                            ),
-                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: CsvInputLimitExceededException) {
+                    clearCsvImportSession(cancelJobs = false)
+                    updateCsvImportFeedback(CsvImportFeedback.FileTooLarge)
+                } catch (_: Exception) {
+                    updateCsvImportFeedback(CsvImportFeedback.ReadFileFailed)
                 }
             }
-        }
     }
 
     fun updateCsvColumnMapping(mapping: CsvColumnMapping) {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        csvMappingPreviewJob?.cancel()
+        csvMappingPreviewJob = null
+        _uiState.update { current ->
+            val existingPreview = current.csvImportState.preview ?: return@update current
+            current.copy(
+                csvImportState =
+                    current.csvImportState.copy(preview = existingPreview.copy(mapping = mapping)),
+            )
+        }
         val records = cachedCsvImportRecords
         if (records.size <= 1) {
-            _uiState.update { current ->
-                val existingPreview = current.csvImportState.preview ?: return@update current
-                current.copy(
-                    csvImportState =
-                        current.csvImportState.copy(preview = existingPreview.copy(mapping = mapping)),
-                )
-            }
             return
         }
-        viewModelScope.launch {
-            val recomputed =
-                withContext(ioDispatcher) {
-                    val existing = loadAllTransactionsForDuplicateCheck()
-                    PassbookCsvImportEngine.buildDryRunPreview(
-                        fileName = cachedCsvImportFileName,
-                        records = records,
-                        existingTransactions = existing,
-                        mappingOverride = mapping,
+        val fileName = cachedCsvImportFileName
+        csvMappingPreviewJob =
+            viewModelScope.launch {
+                val duplicateIndex =
+                    cachedCsvDuplicateIndex
+                        ?: withContext(ioDispatcher) {
+                            PassbookCsvImportEngine.DuplicateLookupIndex.fromTransactions(
+                                loadAllTransactionsForDuplicateCheck(),
+                            )
+                        }.also { builtIndex ->
+                            cachedCsvDuplicateIndex = builtIndex
+                        }
+                val recomputed =
+                    withContext(defaultDispatcher) {
+                        PassbookCsvImportEngine.buildDryRunPreview(
+                            fileName = fileName,
+                            records = records,
+                            existingIndex = duplicateIndex,
+                            mappingOverride = mapping,
+                        )
+                    }
+                if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return@launch
+                _uiState.update { current ->
+                    current.copy(
+                        csvImportState = current.csvImportState.copy(preview = recomputed),
                     )
                 }
-            if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return@launch
-            _uiState.update { current ->
-                current.copy(
-                    csvImportState = current.csvImportState.copy(preview = recomputed),
-                )
             }
-        }
     }
 
     fun proceedToCsvImportPreview() {
@@ -6405,8 +6439,7 @@ class PassbookViewModel(
 
     fun returnToCsvImportHome() {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
-        cachedCsvImportRecords = emptyList()
-        cachedCsvImportFileName = ""
+        clearCsvImportSession()
         _uiState.update { current ->
             current.copy(
                 csvImportState =
@@ -6447,6 +6480,8 @@ class PassbookViewModel(
         val preview = _uiState.value.csvImportState.preview ?: return
         val toCommit = preview.candidates.filter { it.includeInImport }
         if (toCommit.isEmpty()) return
+        csvMappingPreviewJob?.cancel()
+        csvMappingPreviewJob = null
         _uiState.update { current ->
             current.copy(csvImportState = current.csvImportState.copy(isBusy = true, feedback = null))
         }
@@ -6464,8 +6499,7 @@ class PassbookViewModel(
                         )
                     }
                 applyImportedRowMetadata(result.importedTransactions)
-                cachedCsvImportRecords = emptyList()
-                cachedCsvImportFileName = ""
+                clearCsvImportSession()
                 _uiState.update { current ->
                     current.copy(
                         csvImportState =

@@ -93,6 +93,13 @@ internal object PassbookCsvImportTestTags {
     fun duplicateCheckbox(lineNumber: Int): String = "passbook_csv_import_dup_checkbox_$lineNumber"
 
     fun errorRow(lineNumber: Int): String = "passbook_csv_import_error_row_$lineNumber"
+
+    fun dateOrderChip(order: CsvDateOrder): String = "passbook_csv_import_date_order_${order.name.lowercase()}"
+
+    fun columnPickerChip(
+        fieldKey: String,
+        index: Int?,
+    ): String = "passbook_csv_import_picker_${fieldKey}_${index ?: "none"}"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -322,6 +329,7 @@ private fun CsvImportFeedbackBanner(
             is CsvImportFeedback.BatchUndone ->
                 stringResource(R.string.passbook_csv_import_feedback_batch_undone, feedback.deletedCount)
             CsvImportFeedback.ReadFileFailed -> stringResource(R.string.passbook_csv_import_feedback_read_failed)
+            CsvImportFeedback.FileTooLarge -> stringResource(R.string.passbook_csv_import_feedback_file_too_large)
             CsvImportFeedback.EmptyFile -> stringResource(R.string.passbook_csv_import_feedback_empty_file)
             CsvImportFeedback.CommitFailed -> stringResource(R.string.passbook_csv_import_feedback_commit_failed)
         }
@@ -329,6 +337,7 @@ private fun CsvImportFeedbackBanner(
         feedback is CsvImportFeedback.TemplateSaveFailed ||
             feedback is CsvImportFeedback.ErrorReportSaveFailed ||
             feedback is CsvImportFeedback.ReadFileFailed ||
+            feedback is CsvImportFeedback.FileTooLarge ||
             feedback is CsvImportFeedback.EmptyFile ||
             feedback is CsvImportFeedback.CommitFailed
     Surface(
@@ -570,13 +579,34 @@ private fun CsvImportColumnMappingStep(
             headers = preview.headers,
             selectedIndex = mapping.dateColumnIndex,
             allowNone = false,
+            fieldKey = "date",
             onSelect = { onUpdateMapping(mapping.copy(dateColumnIndex = it)) },
         )
+
+        Text(
+            text = stringResource(R.string.passbook_csv_import_mapping_date_order_label),
+            style = MaterialTheme.typography.labelMedium,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CsvDateOrder.entries.forEach { order ->
+                PrivateSmsFilterChip(
+                    selected = mapping.dateOrder == order,
+                    onClick = { onUpdateMapping(mapping.copy(dateOrder = order)) },
+                    label = { Text(stringResource(order.labelResId)) },
+                    modifier = Modifier.testTag(PassbookCsvImportTestTags.dateOrderChip(order)),
+                )
+            }
+        }
+
         CsvColumnPickerRow(
             label = stringResource(R.string.passbook_csv_import_mapping_merchant_label),
             headers = preview.headers,
             selectedIndex = mapping.merchantColumnIndex,
             allowNone = false,
+            fieldKey = "merchant",
             onSelect = { onUpdateMapping(mapping.copy(merchantColumnIndex = it)) },
         )
 
@@ -595,7 +625,14 @@ private fun CsvImportColumnMappingStep(
             )
             PrivateSmsFilterChip(
                 selected = mapping.amountMode == CsvAmountMode.SEPARATE_DEBIT_CREDIT,
-                onClick = { onUpdateMapping(mapping.copy(amountMode = CsvAmountMode.SEPARATE_DEBIT_CREDIT)) },
+                onClick = {
+                    onUpdateMapping(
+                        mapping.copy(
+                            amountMode = CsvAmountMode.SEPARATE_DEBIT_CREDIT,
+                            invertSign = false,
+                        ),
+                    )
+                },
                 label = { Text(stringResource(R.string.passbook_csv_import_mapping_amount_mode_split)) },
             )
         }
@@ -606,7 +643,16 @@ private fun CsvImportColumnMappingStep(
                 headers = preview.headers,
                 selectedIndex = mapping.amountColumnIndex,
                 allowNone = false,
+                fieldKey = "amount",
                 onSelect = { onUpdateMapping(mapping.copy(amountColumnIndex = it)) },
+            )
+            CsvColumnPickerRow(
+                label = stringResource(R.string.passbook_csv_import_mapping_direction_label),
+                headers = preview.headers,
+                selectedIndex = mapping.directionColumnIndex,
+                allowNone = true,
+                fieldKey = "direction",
+                onSelect = { onUpdateMapping(mapping.copy(directionColumnIndex = it)) },
             )
             PrivateSmsToggleRow(
                 title = stringResource(R.string.passbook_csv_import_mapping_invert_sign),
@@ -620,6 +666,7 @@ private fun CsvImportColumnMappingStep(
                 headers = preview.headers,
                 selectedIndex = mapping.debitColumnIndex,
                 allowNone = true,
+                fieldKey = "debit",
                 onSelect = { onUpdateMapping(mapping.copy(debitColumnIndex = it)) },
             )
             CsvColumnPickerRow(
@@ -627,22 +674,41 @@ private fun CsvImportColumnMappingStep(
                 headers = preview.headers,
                 selectedIndex = mapping.creditColumnIndex,
                 allowNone = true,
+                fieldKey = "credit",
                 onSelect = { onUpdateMapping(mapping.copy(creditColumnIndex = it)) },
             )
         }
 
         CsvColumnPickerRow(
+            label = stringResource(R.string.passbook_csv_import_mapping_currency_label),
+            headers = preview.headers,
+            selectedIndex = mapping.currencyColumnIndex,
+            allowNone = true,
+            fieldKey = "currency",
+            onSelect = { onUpdateMapping(mapping.copy(currencyColumnIndex = it)) },
+        )
+        CsvColumnPickerRow(
             label = stringResource(R.string.passbook_csv_import_mapping_institution_label),
             headers = preview.headers,
             selectedIndex = mapping.institutionColumnIndex,
             allowNone = true,
+            fieldKey = "institution",
             onSelect = { onUpdateMapping(mapping.copy(institutionColumnIndex = it)) },
+        )
+        CsvColumnPickerRow(
+            label = stringResource(R.string.passbook_csv_import_mapping_account_kind_label),
+            headers = preview.headers,
+            selectedIndex = mapping.accountKindColumnIndex,
+            allowNone = true,
+            fieldKey = "account_kind",
+            onSelect = { onUpdateMapping(mapping.copy(accountKindColumnIndex = it)) },
         )
         CsvColumnPickerRow(
             label = stringResource(R.string.passbook_csv_import_mapping_account_last4_label),
             headers = preview.headers,
             selectedIndex = mapping.accountLast4ColumnIndex,
             allowNone = true,
+            fieldKey = "account_last4",
             onSelect = { onUpdateMapping(mapping.copy(accountLast4ColumnIndex = it)) },
         )
         CsvColumnPickerRow(
@@ -650,6 +716,7 @@ private fun CsvImportColumnMappingStep(
             headers = preview.headers,
             selectedIndex = mapping.categoryColumnIndex,
             allowNone = true,
+            fieldKey = "category",
             onSelect = { onUpdateMapping(mapping.copy(categoryColumnIndex = it)) },
         )
         CsvColumnPickerRow(
@@ -657,6 +724,7 @@ private fun CsvImportColumnMappingStep(
             headers = preview.headers,
             selectedIndex = mapping.rrnColumnIndex,
             allowNone = true,
+            fieldKey = "rrn",
             onSelect = { onUpdateMapping(mapping.copy(rrnColumnIndex = it)) },
         )
         CsvColumnPickerRow(
@@ -664,6 +732,7 @@ private fun CsvImportColumnMappingStep(
             headers = preview.headers,
             selectedIndex = mapping.noteColumnIndex,
             allowNone = true,
+            fieldKey = "note",
             onSelect = { onUpdateMapping(mapping.copy(noteColumnIndex = it)) },
         )
 
@@ -699,6 +768,7 @@ private fun CsvColumnPickerRow(
     headers: List<String>,
     selectedIndex: Int?,
     allowNone: Boolean,
+    fieldKey: String,
     onSelect: (Int?) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -717,6 +787,7 @@ private fun CsvColumnPickerRow(
                     selected = selectedIndex == null,
                     onClick = { onSelect(null) },
                     label = { Text(stringResource(R.string.passbook_csv_import_mapping_none)) },
+                    modifier = Modifier.testTag(PassbookCsvImportTestTags.columnPickerChip(fieldKey, null)),
                 )
             }
             headers.forEachIndexed { index, header ->
@@ -728,6 +799,7 @@ private fun CsvColumnPickerRow(
                     selected = selectedIndex == index,
                     onClick = { onSelect(index) },
                     label = { Text(chipLabel) },
+                    modifier = Modifier.testTag(PassbookCsvImportTestTags.columnPickerChip(fieldKey, index)),
                 )
             }
         }

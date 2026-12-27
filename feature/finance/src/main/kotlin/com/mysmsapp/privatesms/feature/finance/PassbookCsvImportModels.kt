@@ -36,8 +36,17 @@ enum class CsvAmountMode {
     SEPARATE_DEBIT_CREDIT,
 }
 
+enum class CsvDateOrder(
+    @StringRes val labelResId: Int,
+) {
+    AUTO(R.string.passbook_csv_import_date_order_auto),
+    DMY(R.string.passbook_csv_import_date_order_dmy),
+    MDY(R.string.passbook_csv_import_date_order_mdy),
+}
+
 data class CsvColumnMapping(
     val dateColumnIndex: Int? = null,
+    val dateOrder: CsvDateOrder = CsvDateOrder.AUTO,
     val merchantColumnIndex: Int? = null,
     val amountMode: CsvAmountMode = CsvAmountMode.SINGLE_SIGNED,
     val amountColumnIndex: Int? = null,
@@ -177,6 +186,8 @@ sealed interface CsvImportFeedback {
     ) : CsvImportFeedback
 
     data object ReadFileFailed : CsvImportFeedback
+
+    data object FileTooLarge : CsvImportFeedback
 
     data object EmptyFile : CsvImportFeedback
 
