@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.onboarding
 
 import android.content.Context
+import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
@@ -18,6 +19,11 @@ sealed interface OnboardingUiText {
         val formatArgs: List<Any> = emptyList(),
     ) : OnboardingUiText
 
+    data class PluralResource(
+        @PluralsRes val resId: Int,
+        val quantity: Int,
+    ) : OnboardingUiText
+
     data class Plain(
         val text: String,
     ) : OnboardingUiText
@@ -31,6 +37,8 @@ sealed interface OnboardingUiText {
                 } else {
                     context.getString(resId, *formatArgs.toTypedArray())
                 }
+
+            is PluralResource -> context.resources.getQuantityString(resId, quantity, quantity)
         }
 }
 
@@ -51,6 +59,17 @@ enum class OnboardingStep {
     COMPLETED,
 }
 
+data class OnboardingSystemBlocklistImportState(
+    val importableCount: Int = 0,
+    val isImporting: Boolean = false,
+    val importedCount: Int? = null,
+    val isDismissed: Boolean = false,
+    val isUnavailable: Boolean = false,
+) {
+    val shouldShowCard: Boolean
+        get() = !isDismissed && (importableCount > 0 || (importedCount != null && importedCount > 0))
+}
+
 data class OnboardingUiState(
     val appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     val step: OnboardingStep = OnboardingStep.EXPLANATION,
@@ -69,6 +88,7 @@ data class OnboardingUiState(
     val includesContactsStep: Boolean = !isContactsGranted,
     val quickSetup: OnboardingQuickSetupPreferences = OnboardingQuickSetupPreferences(),
     val quickSetupBaseline: OnboardingQuickSetupPreferences = quickSetup,
+    val systemBlocklistImport: OnboardingSystemBlocklistImportState = OnboardingSystemBlocklistImportState(),
 ) {
     val hasUnsavedQuickSetupChanges: Boolean
         get() = quickSetup != quickSetupBaseline

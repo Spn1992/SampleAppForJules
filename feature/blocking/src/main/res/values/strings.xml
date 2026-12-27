@@ -352,4 +352,23 @@
     <string name="blocking_report_1909_status_acknowledged_ref_cd">Status: Acknowledged by 1909, reference ID %1$s</string>
     <string name="blocking_status_report_1909_history_deleted">1909 report history entry removed.</string>
     <string name="blocking_error_report_1909_history_delete">Could not remove report history entry. Please try again.</string>
+    <string name="blocking_import_system_blocklist">Import from Android blocklist</string>
+    <string name="blocking_import_system_blocklist_unavailable_suffix">Import from Android blocklist (Unavailable)</string>
+    <string name="blocking_import_preview_format_system">Android system blocklist</string>
+    <string name="blocking_system_sync_title">Sync blocked phone numbers with Android</string>
+    <string name="blocking_system_sync_disclosure">When enabled, numeric blocked numbers are shared with Android\'s system blocklist so both calls and SMS are discarded by Android instead of routed to local Spam Quarantine. Alphanumeric headers, keywords, prefixes, wildcards, and regex rules stay local only.</string>
+    <string name="blocking_system_sync_now_cta">Sync now</string>
+    <string name="blocking_system_sync_syncing">Syncing…</string>
+    <string name="blocking_system_sync_unavailable_role">Set this app as your default SMS app to import or sync with Android\'s system blocklist. Your local rules remain active.</string>
+    <string name="blocking_system_sync_unavailable_user">Android\'s system blocklist is unavailable for this user profile. Your local rules remain active.</string>
+    <string name="blocking_system_sync_unavailable_security">Android denied access to the system blocklist. Your local rules remain intact.</string>
+    <string name="blocking_system_sync_unavailable_generic">Android\'s system blocklist is currently unavailable. Your local rules remain intact.</string>
+    <string name="blocking_status_system_import_empty">No blocked phone numbers were found in Android\'s system blocklist.</string>
+    <string name="blocking_status_system_sync_up_to_date">Android system blocklist is already up to date.</string>
+    <string name="blocking_status_system_sync_enabled">Android blocklist sync enabled.</string>
+    <string name="blocking_status_system_sync_disabled">Android blocklist sync disabled. Local rules stay in Spam Quarantine.</string>
+    <plurals name="blocking_status_system_sync_imported">
+        <item quantity="one">Synced %1$d blocked number from Android.</item>
+        <item quantity="other">Synced %1$d blocked numbers from Android.</item>
+    </plurals>
 </resources>
