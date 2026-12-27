@@ -7369,7 +7369,11 @@ private suspend fun persistOverrideDelta(
     val nextReminderIds = nextSummary.syncedReminders.mapTo(HashSet()) { it.reminderId }
 
     val changedTransactions =
-        nextSummary.allTransactions.filter { txn -> prevTxnsById[txn.id] != txn }
+        nextSummary.allTransactions.filter { txn ->
+            !isManualCashTransaction(txn) &&
+                !isImportedCsvTransactionId(txn.id) &&
+                prevTxnsById[txn.id] != txn
+        }
     // Never overwrite persisted credit card cycle spend from an override computed over a UI window;
     // cycle spend is derived live from persisted transactions and user overrides.
     val accountsPreservingPersistedCycleSpend =
@@ -7487,7 +7491,7 @@ private suspend fun loadOverrideSourceTransactions(
     val baseTransactions =
         snapshot?.transactions?.takeIf { it.isNotEmpty() }
             ?: current.summary.allTransactions
-                .filterNot(::isManualCashTransaction)
+                .filterNot { isManualCashTransaction(it) || isImportedCsvTransactionId(it.id) }
                 .takeIf { it.isNotEmpty() }
             ?: withContext(ioDispatcher) { repo.getTransactionsSnapshot() }
     if (baseTransactions.any { it.id == transactionId }) {

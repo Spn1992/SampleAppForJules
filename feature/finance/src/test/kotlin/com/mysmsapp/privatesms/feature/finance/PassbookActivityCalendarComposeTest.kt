@@ -789,6 +789,10 @@ class PassbookActivityCalendarComposeTest {
         }
 
         composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON).performClick()
+        composeRule
+            .onNodeWithTag(
+                "passbook_lazy_list",
+            ).performScrollToNode(hasTestTag(PassbookActivityCalendarTestTags.dayCellTag(selectedDate)))
         composeRule.onNodeWithTag(PassbookActivityCalendarTestTags.dayCellTag(selectedDate)).performClick()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_empty")
 
