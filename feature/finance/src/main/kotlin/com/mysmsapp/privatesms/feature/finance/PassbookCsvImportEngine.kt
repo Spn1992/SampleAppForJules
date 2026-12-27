@@ -44,7 +44,10 @@ object PassbookCsvImportEngine {
     private val NON_ALPHANUM_REGEX = Regex("[^a-z0-9]+")
     private val NON_ALPHANUM_SLUG_REGEX = Regex("[^a-z0-9]+")
     private val CURRENCY_SYMBOL_PREFIX_REGEX =
-        Regex("^(?:rs\\.?|inr|usd|eur|gbp|aed|sgd|aud|cad|jpy|₹|\\$|€|£)\\s*", RegexOption.IGNORE_CASE)
+        Regex(
+            "^(?:rs\\.?|nt\\$|inr|usd|eur|gbp|aed|sgd|aud|cad|jpy|krw|vnd|clp|isk|huf|twd|₹|\\$|€|£|¥|₩|₫)\\s*",
+            RegexOption.IGNORE_CASE,
+        )
     private val CURRENCY_CODE_REGEX = Regex("^[A-Z]{3}$")
     private val LEADING_CSV_NEUTRALIZE_QUOTE = Regex("^'(?=[=+\\-@\\t\\r])")
 
@@ -146,7 +149,7 @@ object PassbookCsvImportEngine {
         val sampleRows = dataRecords.take(SAMPLE_PREVIEW_ROW_LIMIT).map { it.fields }
 
         val existingIndex = DuplicateLookupIndex.fromTransactions(existingTransactions, zoneId)
-        val seenIntraFile = ArrayList<DuplicateFingerprint>()
+        val intraFileIndex = DuplicateLookupIndex()
         val candidates = ArrayList<CsvParsedRowCandidate>(dataRecords.size)
         val errors = ArrayList<CsvRowValidationError>()
 
@@ -154,12 +157,12 @@ object PassbookCsvImportEngine {
             when (val parsed = parseRow(record, activeMapping, detectedPreset, zoneId)) {
                 is RowParseOutcome.Valid -> {
                     val candidate = parsed.candidate
+                    val candidateFp = DuplicateFingerprint.fromCandidate(candidate, zoneId)
                     val duplicateMatch =
                         detectDuplicate(
-                            candidate = candidate,
+                            candidateFp = candidateFp,
                             existingIndex = existingIndex,
-                            seenIntraFile = seenIntraFile,
-                            zoneId = zoneId,
+                            intraFileIndex = intraFileIndex,
                         )
                     val annotated =
                         if (duplicateMatch != null) {
@@ -172,7 +175,7 @@ object PassbookCsvImportEngine {
                             candidate.copy(includeInImport = true)
                         }
                     candidates.add(annotated)
-                    seenIntraFile.add(DuplicateFingerprint.fromCandidate(annotated, zoneId))
+                    intraFileIndex.add(candidateFp)
                 }
                 is RowParseOutcome.Error -> {
                     errors.add(
@@ -336,14 +339,19 @@ object PassbookCsvImportEngine {
         return null
     }
 
-    internal fun parseSignedAmountPaise(rawValue: String): ParsedAmount? {
+    internal fun parseSignedAmountPaise(
+        rawValue: String,
+        currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
+    ): ParsedAmount? {
         var cleaned = stripCsvFormulaQuote(rawValue).trim()
         if (cleaned.isEmpty()) return null
         var isNegative = false
+        var hasExplicitSign = false
         var explicitDirection: TransactionDirection? = null
 
         if (cleaned.startsWith("(") && cleaned.endsWith(")")) {
             isNegative = true
+            hasExplicitSign = true
             cleaned = cleaned.substring(1, cleaned.length - 1).trim()
         }
         when {
@@ -358,34 +366,41 @@ object PassbookCsvImportEngine {
         }
         if (cleaned.startsWith("-")) {
             isNegative = !isNegative
+            hasExplicitSign = true
             cleaned = cleaned.drop(1).trim()
         } else if (cleaned.startsWith("+")) {
+            hasExplicitSign = true
             cleaned = cleaned.drop(1).trim()
         }
         cleaned = CURRENCY_SYMBOL_PREFIX_REGEX.replace(cleaned, "").trim()
         if (cleaned.startsWith("-")) {
             isNegative = !isNegative
+            hasExplicitSign = true
             cleaned = cleaned.drop(1).trim()
         } else if (cleaned.startsWith("+")) {
+            hasExplicitSign = true
             cleaned = cleaned.drop(1).trim()
         }
         val normalizedNumber = cleaned.replace(",", "").replace(" ", "")
         if (normalizedNumber.isEmpty()) return null
         val decimal = normalizedNumber.toBigDecimalOrNull() ?: return null
+        val decimalScale = if (InrCurrencyFormatter.isZeroDecimalCurrency(currencyCode)) 0 else 2
         val minorUnits =
             try {
                 decimal
                     .abs()
-                    .movePointRight(2)
+                    .movePointRight(decimalScale)
                     .setScale(0, RoundingMode.HALF_UP)
                     .longValueExact()
             } catch (_: ArithmeticException) {
                 return null
             }
+        val decimalNegative = decimal < BigDecimal.ZERO
         return ParsedAmount(
             absolutePaise = minorUnits,
-            isNegative = isNegative || decimal < BigDecimal.ZERO,
+            isNegative = isNegative || decimalNegative,
             explicitDirection = explicitDirection,
+            hasExplicitSign = hasExplicitSign || decimalNegative,
         )
     }
 
@@ -393,6 +408,7 @@ object PassbookCsvImportEngine {
         val absolutePaise: Long,
         val isNegative: Boolean,
         val explicitDirection: TransactionDirection?,
+        val hasExplicitSign: Boolean = false,
     )
 
     private sealed interface RowParseOutcome {
@@ -428,16 +444,6 @@ object PassbookCsvImportEngine {
                 MerchantNormalizer.toDisplayTitle(merchantRedacted).ifEmpty { merchantRedacted },
             )
 
-        val amountResolution =
-            resolveAmountAndDirection(
-                fields = record.fields,
-                mapping = mapping,
-                preset = preset,
-            ) ?: return RowParseOutcome.Error("Invalid or missing amount")
-        if (amountResolution.amountPaise <= 0L) {
-            return RowParseOutcome.Error("Amount must be greater than zero")
-        }
-
         val currencyRaw = stripCsvFormulaQuote(fieldAt(record.fields, mapping.currencyColumnIndex)).trim().uppercase(Locale.US)
         val currencyCode =
             if (CURRENCY_CODE_REGEX.matches(currencyRaw)) {
@@ -445,6 +451,17 @@ object PassbookCsvImportEngine {
             } else {
                 FinancialTransaction.DEFAULT_CURRENCY_CODE
             }
+
+        val amountResolution =
+            resolveAmountAndDirection(
+                fields = record.fields,
+                mapping = mapping,
+                preset = preset,
+                currencyCode = currencyCode,
+            ) ?: return RowParseOutcome.Error("Invalid or missing amount")
+        if (amountResolution.amountPaise <= 0L) {
+            return RowParseOutcome.Error("Amount must be greater than zero")
+        }
 
         val institutionRaw = stripCsvFormulaQuote(fieldAt(record.fields, mapping.institutionColumnIndex)).trim()
         val institution =
@@ -527,13 +544,14 @@ object PassbookCsvImportEngine {
         fields: List<String>,
         mapping: CsvColumnMapping,
         preset: CsvImportSourcePreset,
+        currencyCode: String,
     ): ResolvedAmountAndDirection? {
         val rawDirectionText = stripCsvFormulaQuote(fieldAt(fields, mapping.directionColumnIndex)).trim()
         val explicitColumnDirection = parseDirectionToken(rawDirectionText)
 
         if (mapping.amountMode == CsvAmountMode.SEPARATE_DEBIT_CREDIT) {
-            val debitParsed = parseSignedAmountPaise(fieldAt(fields, mapping.debitColumnIndex))
-            val creditParsed = parseSignedAmountPaise(fieldAt(fields, mapping.creditColumnIndex))
+            val debitParsed = parseSignedAmountPaise(fieldAt(fields, mapping.debitColumnIndex), currencyCode)
+            val creditParsed = parseSignedAmountPaise(fieldAt(fields, mapping.creditColumnIndex), currencyCode)
             val hasDebit = debitParsed != null && debitParsed.absolutePaise > 0L
             val hasCredit = creditParsed != null && creditParsed.absolutePaise > 0L
             if (!hasDebit && !hasCredit) return null
@@ -544,9 +562,11 @@ object PassbookCsvImportEngine {
             return ResolvedAmountAndDirection(amountPaise = amountPaise, direction = finalDirection)
         }
 
-        val parsed = parseSignedAmountPaise(fieldAt(fields, mapping.amountColumnIndex)) ?: return null
+        val parsed = parseSignedAmountPaise(fieldAt(fields, mapping.amountColumnIndex), currencyCode) ?: return null
         val baseDirection =
             when {
+                parsed.hasExplicitSign ->
+                    if (parsed.isNegative) TransactionDirection.DEBIT else TransactionDirection.CREDIT
                 explicitColumnDirection != null -> explicitColumnDirection
                 parsed.explicitDirection != null -> parsed.explicitDirection
                 preset == CsvImportSourcePreset.PASSBOOK_EXPORT -> TransactionDirection.DEBIT
@@ -573,7 +593,6 @@ object PassbookCsvImportEngine {
                 TransactionDirection.DEBIT
             lower == "credit" || lower == "cr" || lower == "income" || lower == "deposit" || lower == "inflow" ->
                 TransactionDirection.CREDIT
-            lower.contains("transfer") -> TransactionDirection.DEBIT
             else -> null
         }
     }
@@ -821,12 +840,24 @@ object PassbookCsvImportEngine {
         return null
     }
 
+    private data class CurrencyRrnKey(
+        val currencyCode: String,
+        val rrn: String,
+    )
+
+    private data class CurrencyAmountKey(
+        val currencyCode: String,
+        val amountPaise: Long,
+        val direction: TransactionDirection,
+    )
+
     private data class DuplicateFingerprint(
         val id: String,
         val isImported: Boolean,
         val occurredAtEpochMillis: Long,
         val localDate: LocalDate,
         val amountPaise: Long,
+        val currencyCode: String,
         val direction: TransactionDirection,
         val last4: String,
         val merchantNormalized: String,
@@ -843,6 +874,7 @@ object PassbookCsvImportEngine {
                     occurredAtEpochMillis = txn.occurredAtEpochMillis,
                     localDate = Instant.ofEpochMilli(txn.occurredAtEpochMillis).atZone(zoneId).toLocalDate(),
                     amountPaise = txn.amountPaise,
+                    currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode),
                     direction = txn.direction,
                     last4 = txn.last4,
                     merchantNormalized = txn.merchantNormalized.lowercase(Locale.US),
@@ -859,6 +891,7 @@ object PassbookCsvImportEngine {
                     occurredAtEpochMillis = candidate.occurredAtEpochMillis,
                     localDate = Instant.ofEpochMilli(candidate.occurredAtEpochMillis).atZone(zoneId).toLocalDate(),
                     amountPaise = candidate.amountPaise,
+                    currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(candidate.currencyCode),
                     direction = candidate.direction,
                     last4 = candidate.last4,
                     merchantNormalized = candidate.merchantNormalized.lowercase(Locale.US),
@@ -867,76 +900,102 @@ object PassbookCsvImportEngine {
         }
     }
 
-    private class DuplicateLookupIndex(
-        private val byRrn: Map<String, List<DuplicateFingerprint>>,
-        private val byAmount: Map<Long, List<DuplicateFingerprint>>,
-    ) {
-        fun match(candidate: DuplicateFingerprint): Pair<CsvDuplicateMatchReason, String>? {
-            val rrn = candidate.rrn
+    private class DuplicateLookupIndex {
+        private val byRrn = HashMap<CurrencyRrnKey, MutableList<DuplicateFingerprint>>()
+        private val byAmount = HashMap<CurrencyAmountKey, HashMap<LocalDate, MutableList<DuplicateFingerprint>>>()
+
+        fun add(fingerprint: DuplicateFingerprint) {
+            val rrn = fingerprint.rrn
             if (rrn != null) {
-                val rrnMatch =
-                    byRrn[rrn].orEmpty().firstOrNull { existing ->
-                        existing.amountPaise == candidate.amountPaise
-                    }
-                if (rrnMatch != null) {
-                    return CsvDuplicateMatchReason.RRN_MATCH to rrnMatch.id
-                }
+                byRrn
+                    .getOrPut(CurrencyRrnKey(fingerprint.currencyCode, rrn)) { ArrayList(2) }
+                    .add(fingerprint)
             }
-            val amountMatches = byAmount[candidate.amountPaise].orEmpty()
-            for (existing in amountMatches) {
-                if (isFuzzyMatch(candidate, existing)) {
-                    val reason =
-                        if (existing.isImported) {
-                            CsvDuplicateMatchReason.PREVIOUS_IMPORT_OVERLAP
-                        } else {
-                            CsvDuplicateMatchReason.SMS_OVERLAP
-                        }
-                    return reason to existing.id
+            val dateBuckets =
+                byAmount.getOrPut(
+                    CurrencyAmountKey(fingerprint.currencyCode, fingerprint.amountPaise, fingerprint.direction),
+                ) { HashMap(2) }
+            dateBuckets.getOrPut(fingerprint.localDate) { ArrayList(2) }.add(fingerprint)
+        }
+
+        fun matchExisting(candidate: DuplicateFingerprint): Pair<CsvDuplicateMatchReason, String>? {
+            findRrnMatch(candidate)?.let { rrnMatch ->
+                return CsvDuplicateMatchReason.RRN_MATCH to rrnMatch.id
+            }
+            findFuzzyMatch(candidate)?.let { existing ->
+                val reason =
+                    if (existing.isImported) {
+                        CsvDuplicateMatchReason.PREVIOUS_IMPORT_OVERLAP
+                    } else {
+                        CsvDuplicateMatchReason.SMS_OVERLAP
+                    }
+                return reason to existing.id
+            }
+            return null
+        }
+
+        fun matchIntraFile(candidate: DuplicateFingerprint): Pair<CsvDuplicateMatchReason, String>? {
+            findRrnMatch(candidate)?.let { rrnMatch ->
+                return CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE to rrnMatch.id
+            }
+            findFuzzyMatch(candidate)?.let { earlier ->
+                return CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE to earlier.id
+            }
+            return null
+        }
+
+        private fun findRrnMatch(candidate: DuplicateFingerprint): DuplicateFingerprint? {
+            val rrn = candidate.rrn ?: return null
+            val bucket = byRrn[CurrencyRrnKey(candidate.currencyCode, rrn)] ?: return null
+            return bucket.firstOrNull { existing ->
+                existing.amountPaise == candidate.amountPaise && existing.currencyCode == candidate.currencyCode
+            }
+        }
+
+        private fun findFuzzyMatch(candidate: DuplicateFingerprint): DuplicateFingerprint? {
+            val dateBuckets =
+                byAmount[CurrencyAmountKey(candidate.currencyCode, candidate.amountPaise, candidate.direction)]
+                    ?: return null
+            for (dayOffset in FUZZY_DATE_OFFSETS) {
+                val bucket = dateBuckets[candidate.localDate.plusDays(dayOffset)] ?: continue
+                for (existing in bucket) {
+                    if (isFuzzyMatch(candidate, existing)) {
+                        return existing
+                    }
                 }
             }
             return null
         }
 
         companion object {
+            private val FUZZY_DATE_OFFSETS = longArrayOf(0L, -1L, 1L, -2L, 2L)
+
             fun fromTransactions(
                 transactions: List<FinancialTransaction>,
                 zoneId: ZoneId,
             ): DuplicateLookupIndex {
-                val fingerprints = transactions.map { DuplicateFingerprint.fromTransaction(it, zoneId) }
-                val byRrn =
-                    fingerprints
-                        .filter { it.rrn != null }
-                        .groupBy { it.rrn!! }
-                val byAmount = fingerprints.groupBy { it.amountPaise }
-                return DuplicateLookupIndex(byRrn = byRrn, byAmount = byAmount)
+                val index = DuplicateLookupIndex()
+                for (txn in transactions) {
+                    index.add(DuplicateFingerprint.fromTransaction(txn, zoneId))
+                }
+                return index
             }
         }
     }
 
     private fun detectDuplicate(
-        candidate: CsvParsedRowCandidate,
+        candidateFp: DuplicateFingerprint,
         existingIndex: DuplicateLookupIndex,
-        seenIntraFile: List<DuplicateFingerprint>,
-        zoneId: ZoneId,
-    ): Pair<CsvDuplicateMatchReason, String>? {
-        val candidateFp = DuplicateFingerprint.fromCandidate(candidate, zoneId)
-        existingIndex.match(candidateFp)?.let { return it }
-        for (earlier in seenIntraFile) {
-            if (candidateFp.rrn != null && candidateFp.rrn == earlier.rrn && candidateFp.amountPaise == earlier.amountPaise) {
-                return CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE to earlier.id
-            }
-            if (isFuzzyMatch(candidateFp, earlier)) {
-                return CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE to earlier.id
-            }
-        }
-        return null
-    }
+        intraFileIndex: DuplicateLookupIndex,
+    ): Pair<CsvDuplicateMatchReason, String>? = existingIndex.matchExisting(candidateFp) ?: intraFileIndex.matchIntraFile(candidateFp)
 
     private fun isFuzzyMatch(
         a: DuplicateFingerprint,
         b: DuplicateFingerprint,
     ): Boolean {
-        if (a.amountPaise != b.amountPaise || a.direction != b.direction) return false
+        if (a.currencyCode != b.currencyCode || a.amountPaise != b.amountPaise || a.direction != b.direction) {
+            return false
+        }
         val sameDateOrWithin24h =
             a.localDate == b.localDate ||
                 abs(a.occurredAtEpochMillis - b.occurredAtEpochMillis) <= DUPLICATE_TIME_WINDOW_MILLIS
