@@ -65,6 +65,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ScheduleSendPreset {
     LATER_TODAY,
@@ -151,10 +152,14 @@ data class ScheduleSendSheetTestTags(
     }
 }
 
+@Suppress("TooManyFunctions")
 object ScheduleSendTimeCalculator {
     private const val DISPLAY_DATE_TIME_PATTERN = "EEE, MMM d · h:mm a"
     private const val DISPLAY_DATE_ONLY_PATTERN = "MMM d, yyyy"
     private const val TIME_ONLY_PATTERN = "h:mm a"
+    private val dateTimeFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val timeOnlyFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val dateOnlyFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
     @Suppress("LongParameterList")
     fun computePresetEpochMillis(
@@ -266,16 +271,17 @@ object ScheduleSendTimeCalculator {
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
-            .format(DateTimeFormatter.ofPattern(DISPLAY_DATE_TIME_PATTERN, locale))
+            .format(dateTimeFormatter(locale))
 
     fun formatTimeOnly(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
     ): String =
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
-            .format(DateTimeFormatter.ofPattern(TIME_ONLY_PATTERN, Locale.getDefault()))
+            .format(timeOnlyFormatter(locale))
 
     fun formatDateOnly(
         epochMillis: Long,
@@ -285,7 +291,16 @@ object ScheduleSendTimeCalculator {
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
-            .format(DateTimeFormatter.ofPattern(DISPLAY_DATE_ONLY_PATTERN, locale))
+            .format(dateOnlyFormatter(locale))
+
+    internal fun dateTimeFormatter(locale: Locale): DateTimeFormatter =
+        dateTimeFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(DISPLAY_DATE_TIME_PATTERN, it) }
+
+    internal fun timeOnlyFormatter(locale: Locale): DateTimeFormatter =
+        timeOnlyFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(TIME_ONLY_PATTERN, it) }
+
+    internal fun dateOnlyFormatter(locale: Locale): DateTimeFormatter =
+        dateOnlyFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(DISPLAY_DATE_ONLY_PATTERN, it) }
 
     fun endOfLocalDayEpochMillis(
         epochDay: Long,
