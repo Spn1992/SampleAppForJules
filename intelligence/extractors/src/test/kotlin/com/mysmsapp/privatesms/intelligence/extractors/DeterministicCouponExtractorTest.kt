@@ -419,6 +419,84 @@ class DeterministicCouponExtractorTest {
     }
 
     @Test
+    fun `ignores embedded brand substrings in body and omits known-merchant confidence weight`() {
+        val collisionCases =
+            listOf(
+                Triple(
+                    "VM-HDFCCC-P",
+                    "Flat Rs.200 off on credit card spends! Use code CARD200. Valid till tonight.",
+                    "hdfccc" to "Hdfccc",
+                ),
+                Triple(
+                    "VM-RETAIL-P",
+                    "Incredible festive deal: Flat Rs.200 off! Use code FEST200. Valid till tonight.",
+                    "retail" to "Retail",
+                ),
+                Triple(
+                    "VM-RETAIL-P",
+                    "Accredited partner sale: Flat Rs.200 off! Use code PART200. Valid till tonight.",
+                    "retail" to "Retail",
+                ),
+                Triple(
+                    "VM-RETAIL-P",
+                    "Exuberant weekend savings: Flat Rs.200 off! Use code SAVE200. Valid till tonight.",
+                    "retail" to "Retail",
+                ),
+                Triple(
+                    "VM-PHARMA-P",
+                    "Wellness pack 51mg capsules: Flat Rs.200 off! Use code WELL200. Valid till tonight.",
+                    "pharma" to "Pharma",
+                ),
+            )
+
+        collisionCases.forEachIndexed { idx, (sender, body, expectedMerchant) ->
+            val extracted =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:body-collision-$idx",
+                        sender = sender,
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull("Expected coupon for '$body'", extracted)
+            assertEquals("Normalized mismatch for '$body'", expectedMerchant.first, extracted!!.merchantNormalized)
+            assertEquals("Display mismatch for '$body'", expectedMerchant.second, extracted.merchantDisplayName)
+            assertEquals("Expected confidence without MERCHANT_WEIGHT for '$body'", 0.95f, extracted.confidence, 0.0001f)
+        }
+    }
+
+    @Test
+    fun `resolves standalone and punctuated body brand mentions with full confidence`() {
+        val boundaryCases =
+            listOf(
+                Triple("CRED", "cred", "CRED"),
+                Triple("CRED!", "cred", "CRED"),
+                Triple("uber", "uber", "Uber"),
+                Triple("1mg", "tata_1mg", "Tata 1mg"),
+                Triple("domino's", "dominos", "Domino's"),
+            )
+
+        boundaryCases.forEachIndexed { idx, (mention, expectedNormalized, expectedDisplay) ->
+            val extracted =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:body-boundary-$idx",
+                        sender = "VM-DEALZZ-P",
+                        body = "Exclusive $mention offer: Flat Rs.200 off! Use code DEAL200. Valid till tonight.",
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull("Expected coupon for mention '$mention'", extracted)
+            assertEquals("Normalized mismatch for '$mention'", expectedNormalized, extracted!!.merchantNormalized)
+            assertEquals("Display mismatch for '$mention'", expectedDisplay, extracted.merchantDisplayName)
+            assertEquals("Expected full confidence for '$mention'", 0.99f, extracted.confidence, 0.0001f)
+        }
+    }
+
+    @Test
     fun `header brand match takes precedence over higher-priority brand in body`() {
         val extracted =
             extractor.extract(
