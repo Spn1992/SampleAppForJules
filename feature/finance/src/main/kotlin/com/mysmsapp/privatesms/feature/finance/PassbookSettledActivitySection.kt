@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -158,6 +159,7 @@ internal fun LazyListScope.settledActivityItems(
         categoryOverrides.mapValues { (_, cat) -> PassbookCategoryKey.of(cat) },
     manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
     merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
+    merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     refundDisplayInfoByTxnId: Map<String, TransactionRefundDisplayInfo> = emptyMap(),
     minAmountPaise: Long? = null,
@@ -182,6 +184,7 @@ internal fun LazyListScope.settledActivityItems(
     onClearAccountFilter: () -> Unit,
     onClearAllFilters: () -> Unit = onClearAccountFilter,
     onAddManualCashClick: (() -> Unit)? = null,
+    onOpenMerchantRules: (() -> Unit)? = null,
     onImportCsvClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
@@ -218,6 +221,7 @@ internal fun LazyListScope.settledActivityItems(
             onSelectActivityViewMode = onSelectActivityViewMode,
             onToggleSelectionMode = onToggleSelectionMode,
             onAddManualCashClick = onAddManualCashClick,
+            onOpenMerchantRules = onOpenMerchantRules,
             onImportCsvClick = onImportCsvClick,
             onExportCsvClick = onExportCsvClick,
         )
@@ -362,6 +366,7 @@ internal fun LazyListScope.settledActivityItems(
                 categoryKeyOverrides = categoryKeyOverrides,
                 manualCashCategories = manualCashCategories,
                 merchantCategoryRules = merchantCategoryRules,
+                merchantPatternRules = merchantPatternRules,
                 annotation = transactionAnnotations[txn.id],
                 refundDisplayInfo = refundDisplayInfoByTxnId[txn.id],
                 selectedCategoryKey = selectedCategoryKey,
@@ -387,6 +392,7 @@ private fun SettledActivityRowSelectionSlot(
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
     manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
     merchantCategoryRules: Map<String, PassbookCategoryKey>,
+    merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     annotation: TransactionAnnotation?,
     refundDisplayInfo: TransactionRefundDisplayInfo?,
     selectedCategoryKey: PassbookCategoryKey?,
@@ -410,11 +416,13 @@ private fun SettledActivityRowSelectionSlot(
             categoryOverrides,
             manualCashCategories,
             merchantCategoryRules,
+            merchantPatternRules,
         ) {
             categoryKeyOverrides[txn.id]
                 ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
                 ?: manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
                 ?: merchantCategoryRules[normalizedMerchantKey]
+                ?: PassbookExpenseCategorizer.findMatchingPatternRule(txn, merchantPatternRules)?.categoryKey
         }
     val customLabel =
         remember(explicitKey, customCategories) {
@@ -436,6 +444,7 @@ private fun SettledActivityRowSelectionSlot(
             annotation,
             explicitKey,
             merchantCategoryRules,
+            merchantPatternRules,
             customCategoriesById,
             refundDisplayInfo,
         ) {
@@ -444,6 +453,7 @@ private fun SettledActivityRowSelectionSlot(
                     explicitKey ?: PassbookExpenseCategorizer.categorizeKey(
                         txn = txn,
                         merchantRules = merchantCategoryRules,
+                        merchantPatternRules = merchantPatternRules,
                         validCustomCategoryIds = customCategoriesById.keys,
                     )
                 resolveCategoryAllocationsPaise(
@@ -901,6 +911,7 @@ private fun SettledActivityHeaderRow(
     onSelectActivityViewMode: ((PassbookActivityViewMode) -> Unit)? = null,
     onToggleSelectionMode: (() -> Unit)? = null,
     onAddManualCashClick: (() -> Unit)? = null,
+    onOpenMerchantRules: (() -> Unit)? = null,
     onImportCsvClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
 ) {
@@ -976,6 +987,26 @@ private fun SettledActivityHeaderRow(
                     )
                     Text(
                         text = stringResource(R.string.passbook_add_cash_button),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+            }
+            if (onOpenMerchantRules != null) {
+                TextButton(
+                    onClick = onOpenMerchantRules,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookMerchantRulesTestTags.OPEN_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_merchant_rules_open_button),
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 4.dp),
                     )

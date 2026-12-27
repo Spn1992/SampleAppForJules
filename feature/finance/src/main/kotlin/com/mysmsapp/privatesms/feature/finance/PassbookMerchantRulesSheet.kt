@@ -1,0 +1,1000 @@
+@file:Suppress("TooManyFunctions")
+
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import java.util.Locale
+
+internal object PassbookMerchantRulesTestTags {
+    const val OPEN_BUTTON = "passbook_open_merchant_rules_button"
+    const val MANAGE_SHORTCUT_BUTTON = "category_manage_merchant_rules_button"
+    const val SHEET = "merchant_rules_manager_sheet"
+    const val SEARCH_INPUT = "merchant_rules_search_input"
+    const val SEARCH_CLEAR_BUTTON = "merchant_rules_search_clear_button"
+    const val FILTER_ALL = "merchant_rules_filter_all"
+    const val FILTER_EXACT = "merchant_rules_filter_exact"
+    const val FILTER_CONTAINS = "merchant_rules_filter_contains"
+    const val ADD_RULE_BUTTON = "merchant_rules_add_button"
+    const val EDITOR_CARD = "merchant_rules_editor_card"
+    const val PATTERN_INPUT = "merchant_rules_pattern_input"
+    const val PATTERN_ERROR = "merchant_rules_pattern_error"
+    const val MODE_EXACT_CHIP = "merchant_rules_mode_exact_chip"
+    const val MODE_CONTAINS_CHIP = "merchant_rules_mode_contains_chip"
+    const val PREVIEW_CARD = "merchant_rules_preview_card"
+    const val PREVIEW_MATCHES = "merchant_rules_preview_matches"
+    const val PREVIEW_CONFLICTS = "merchant_rules_preview_conflicts"
+    const val SAVE_BUTTON = "merchant_rules_save_button"
+    const val CANCEL_EDIT_BUTTON = "merchant_rules_cancel_edit_button"
+    const val EDITOR_APPLY_RETROACTIVE_BUTTON = "merchant_rules_editor_apply_retroactive_button"
+    const val FEEDBACK_BANNER = "merchant_rules_feedback_banner"
+    const val EMPTY_STATE = "merchant_rules_empty_state"
+    const val DONE_BUTTON = "merchant_rules_done_button"
+    const val DELETE_DIALOG = "merchant_rules_delete_confirm_dialog"
+    const val DELETE_CONFIRM_BUTTON = "merchant_rules_delete_confirm_button"
+    const val DELETE_CANCEL_BUTTON = "merchant_rules_delete_cancel_button"
+    const val APPLY_DIALOG = "merchant_rules_apply_confirm_dialog"
+    const val APPLY_CONFIRM_BUTTON = "merchant_rules_apply_confirm_button"
+    const val APPLY_CANCEL_BUTTON = "merchant_rules_apply_cancel_button"
+
+    fun ruleRow(
+        matchMode: PassbookMerchantRuleMatchMode,
+        pattern: String,
+    ): String = "merchant_rule_row_${matchMode.name.lowercase(Locale.ROOT)}_$pattern"
+
+    fun editButton(
+        matchMode: PassbookMerchantRuleMatchMode,
+        pattern: String,
+    ): String = "merchant_rule_edit_${matchMode.name.lowercase(Locale.ROOT)}_$pattern"
+
+    fun deleteButton(
+        matchMode: PassbookMerchantRuleMatchMode,
+        pattern: String,
+    ): String = "merchant_rule_delete_${matchMode.name.lowercase(Locale.ROOT)}_$pattern"
+
+    fun applyButton(
+        matchMode: PassbookMerchantRuleMatchMode,
+        pattern: String,
+    ): String = "merchant_rule_apply_${matchMode.name.lowercase(Locale.ROOT)}_$pattern"
+
+    fun categoryChip(rawKey: String): String = "merchant_rule_category_chip_$rawKey"
+}
+
+private enum class RuleModeFilter {
+    ALL,
+    EXACT,
+    CONTAINS,
+}
+
+private data class MerchantRuleDisplayRow(
+    val entry: PassbookMerchantRuleEntry,
+    val categoryLabel: String,
+    val preview: PassbookMerchantRuleMatchPreview,
+)
+
+private data class PendingRetroactiveApply(
+    val entry: PassbookMerchantRuleEntry,
+    val categoryLabel: String,
+    val conflictCount: Int,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PassbookMerchantRulesSheet(
+    exactRules: Map<String, PassbookCategoryKey>,
+    patternRules: List<PassbookMerchantPatternRule>,
+    customCategories: List<PassbookCustomCategory>,
+    allTransactions: List<FinancialTransaction>,
+    categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    initialDraftPattern: String = "",
+    onSaveRule: (
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+        categoryKey: PassbookCategoryKey,
+        replacingPattern: String?,
+        replacingMatchMode: PassbookMerchantRuleMatchMode?,
+    ) -> PassbookMerchantRuleSaveResult,
+    onDeleteRule: (pattern: String, matchMode: PassbookMerchantRuleMatchMode) -> Boolean,
+    onApplyRuleRetroactively: (
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+        categoryKey: PassbookCategoryKey,
+    ) -> Int,
+    onDismiss: () -> Unit,
+) {
+    val resources = LocalResources.current
+    val customCategoriesById = remember(customCategories) { customCategories.associateBy { it.id } }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var modeFilter by remember { mutableStateOf(RuleModeFilter.ALL) }
+    var isEditorOpen by remember(initialDraftPattern) { mutableStateOf(initialDraftPattern.isNotBlank()) }
+    var editingOriginal by remember { mutableStateOf<PassbookMerchantRuleEntry?>(null) }
+    var draftPattern by remember(initialDraftPattern) { mutableStateOf(initialDraftPattern) }
+    var draftMode by remember { mutableStateOf(PassbookMerchantRuleMatchMode.CONTAINS) }
+    var draftCategoryKey by remember { mutableStateOf(PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)) }
+    var validationError by remember { mutableStateOf<PassbookMerchantRuleValidationError?>(null) }
+    var pendingDeleteRule by remember { mutableStateOf<PassbookMerchantRuleEntry?>(null) }
+    var pendingRetroactiveApply by remember { mutableStateOf<PendingRetroactiveApply?>(null) }
+    var appliedFeedbackCount by remember { mutableStateOf<Int?>(null) }
+
+    val allRows =
+        remember(exactRules, patternRules, customCategoriesById, allTransactions, categoryKeyOverrides, resources) {
+            buildMerchantRuleDisplayRows(
+                exactRules = exactRules,
+                patternRules = patternRules,
+                allTransactions = allTransactions,
+                categoryKeyOverrides = categoryKeyOverrides,
+                resolveCategoryLabel = { key -> resolveLocalizedCategoryLabel(key, customCategoriesById, resources) },
+            )
+        }
+    val filteredRows =
+        remember(allRows, searchQuery, modeFilter) {
+            filterMerchantRuleRows(allRows, searchQuery, modeFilter)
+        }
+    val draftPreview =
+        remember(draftPattern, draftMode, draftCategoryKey, allTransactions, categoryKeyOverrides) {
+            PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
+                transactions = allTransactions,
+                categoryKeyOverrides = categoryKeyOverrides,
+                pattern = draftPattern,
+                matchMode = draftMode,
+                targetCategoryKey = draftCategoryKey,
+            )
+        }
+
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = PassbookMerchantRulesTestTags.SHEET,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            MerchantRulesSheetHeader(
+                totalCount = allRows.size,
+                isEditorOpen = isEditorOpen,
+                onOpenNewEditor = {
+                    editingOriginal = null
+                    draftPattern = ""
+                    draftMode = PassbookMerchantRuleMatchMode.CONTAINS
+                    draftCategoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+                    validationError = null
+                    isEditorOpen = true
+                },
+            )
+
+            appliedFeedbackCount?.let { clearedCount ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                            .testTag(PassbookMerchantRulesTestTags.FEEDBACK_BANNER),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_merchant_rules_applied_feedback, clearedCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
+            if (isEditorOpen) {
+                MerchantRuleEditorCard(
+                    isEditing = editingOriginal != null,
+                    draftPattern = draftPattern,
+                    draftMode = draftMode,
+                    draftCategoryKey = draftCategoryKey,
+                    customCategories = customCategories,
+                    validationError = validationError,
+                    preview = draftPreview,
+                    onPatternChange = {
+                        draftPattern = it
+                        validationError = null
+                    },
+                    onModeChange = {
+                        draftMode = it
+                        validationError = null
+                    },
+                    onCategoryChange = {
+                        draftCategoryKey = it
+                        validationError = null
+                    },
+                    onSave = {
+                        val original = editingOriginal
+                        when (
+                            val result =
+                                onSaveRule(
+                                    draftPattern,
+                                    draftMode,
+                                    draftCategoryKey,
+                                    original?.pattern,
+                                    original?.matchMode,
+                                )
+                        ) {
+                            is PassbookMerchantRuleSaveResult.Saved -> {
+                                validationError = null
+                                editingOriginal = null
+                                draftPattern = ""
+                                isEditorOpen = false
+                            }
+
+                            is PassbookMerchantRuleSaveResult.Invalid -> {
+                                validationError = result.error
+                            }
+                        }
+                    },
+                    onSaveAndApplyRetroactively = {
+                        val original = editingOriginal
+                        when (
+                            val result =
+                                onSaveRule(
+                                    draftPattern,
+                                    draftMode,
+                                    draftCategoryKey,
+                                    original?.pattern,
+                                    original?.matchMode,
+                                )
+                        ) {
+                            is PassbookMerchantRuleSaveResult.Saved -> {
+                                validationError = null
+                                editingOriginal = null
+                                draftPattern = ""
+                                isEditorOpen = false
+                                val savedEntry = result.rule
+                                val freshPreview =
+                                    PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
+                                        transactions = allTransactions,
+                                        categoryKeyOverrides = categoryKeyOverrides,
+                                        pattern = savedEntry.pattern,
+                                        matchMode = savedEntry.matchMode,
+                                        targetCategoryKey = savedEntry.categoryKey,
+                                    )
+                                if (freshPreview.conflictingOverrideCount > 0) {
+                                    pendingRetroactiveApply =
+                                        PendingRetroactiveApply(
+                                            entry = savedEntry,
+                                            categoryLabel =
+                                                resolveLocalizedCategoryLabel(
+                                                    savedEntry.categoryKey,
+                                                    customCategoriesById,
+                                                    resources,
+                                                ),
+                                            conflictCount = freshPreview.conflictingOverrideCount,
+                                        )
+                                }
+                            }
+
+                            is PassbookMerchantRuleSaveResult.Invalid -> {
+                                validationError = result.error
+                            }
+                        }
+                    },
+                    onCancel = {
+                        isEditorOpen = false
+                        editingOriginal = null
+                        validationError = null
+                    },
+                )
+            }
+
+            MerchantRulesFilterBar(
+                searchQuery = searchQuery,
+                modeFilter = modeFilter,
+                onSearchQueryChange = { searchQuery = it },
+                onSelectModeFilter = { modeFilter = it },
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            MerchantRulesListSection(
+                allCount = allRows.size,
+                filteredRows = filteredRows,
+                onEdit = { entry ->
+                    editingOriginal = entry
+                    draftPattern = entry.pattern
+                    draftMode = entry.matchMode
+                    draftCategoryKey = entry.categoryKey
+                    validationError = null
+                    isEditorOpen = true
+                },
+                onRequestApplyRetroactively = { row ->
+                    pendingRetroactiveApply =
+                        PendingRetroactiveApply(
+                            entry = row.entry,
+                            categoryLabel = row.categoryLabel,
+                            conflictCount = row.preview.conflictingOverrideCount,
+                        )
+                },
+                onRequestDelete = { entry ->
+                    pendingDeleteRule = entry
+                },
+            )
+
+            Button(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookMerchantRulesTestTags.DONE_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_merchant_rules_done_action))
+            }
+        }
+    }
+
+    pendingDeleteRule?.let { target ->
+        val modeLabel =
+            stringResource(
+                if (target.matchMode == PassbookMerchantRuleMatchMode.EXACT) {
+                    R.string.passbook_merchant_rules_mode_exact
+                } else {
+                    R.string.passbook_merchant_rules_mode_contains
+                },
+            )
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_merchant_rules_delete_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.passbook_merchant_rules_delete_confirm_body,
+                    modeLabel,
+                    target.pattern,
+                ),
+            confirmLabel = stringResource(R.string.passbook_merchant_rules_delete_confirm_action),
+            cancelLabel = stringResource(R.string.passbook_cancel),
+            onConfirm = {
+                pendingDeleteRule = null
+                onDeleteRule(target.pattern, target.matchMode)
+            },
+            onDismiss = { pendingDeleteRule = null },
+            dialogTestTag = PassbookMerchantRulesTestTags.DELETE_DIALOG,
+            confirmTestTag = PassbookMerchantRulesTestTags.DELETE_CONFIRM_BUTTON,
+            dismissTestTag = PassbookMerchantRulesTestTags.DELETE_CANCEL_BUTTON,
+        )
+    }
+
+    pendingRetroactiveApply?.let { pending ->
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_merchant_rules_apply_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.passbook_merchant_rules_apply_confirm_body,
+                    pending.conflictCount,
+                    pending.entry.pattern,
+                    pending.categoryLabel,
+                ),
+            confirmLabel = stringResource(R.string.passbook_merchant_rules_apply_confirm_action),
+            cancelLabel = stringResource(R.string.passbook_cancel),
+            onConfirm = {
+                pendingRetroactiveApply = null
+                val cleared =
+                    onApplyRuleRetroactively(
+                        pending.entry.pattern,
+                        pending.entry.matchMode,
+                        pending.entry.categoryKey,
+                    )
+                if (cleared > 0) {
+                    appliedFeedbackCount = cleared
+                }
+            },
+            onDismiss = { pendingRetroactiveApply = null },
+            dialogTestTag = PassbookMerchantRulesTestTags.APPLY_DIALOG,
+            confirmTestTag = PassbookMerchantRulesTestTags.APPLY_CONFIRM_BUTTON,
+            dismissTestTag = PassbookMerchantRulesTestTags.APPLY_CANCEL_BUTTON,
+        )
+    }
+}
+
+@Composable
+private fun MerchantRulesSheetHeader(
+    totalCount: Int,
+    isEditorOpen: Boolean,
+    onOpenNewEditor: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = stringResource(R.string.passbook_merchant_rules_sheet_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.passbook_merchant_rules_count_header, totalCount),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!isEditorOpen) {
+            OutlinedButton(
+                onClick = onOpenNewEditor,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookMerchantRulesTestTags.ADD_RULE_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_merchant_rules_add_button))
+            }
+        }
+    }
+    Text(
+        text = stringResource(R.string.passbook_merchant_rules_sheet_subtitle),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun MerchantRulesFilterBar(
+    searchQuery: String,
+    modeFilter: RuleModeFilter,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectModeFilter: (RuleModeFilter) -> Unit,
+) {
+    PrivateSmsSearchField(
+        value = searchQuery,
+        onValueChange = onSearchQueryChange,
+        label = stringResource(R.string.passbook_merchant_rules_search_label),
+        placeholder = stringResource(R.string.passbook_merchant_rules_search_placeholder),
+        clearButtonContentDescription = stringResource(R.string.passbook_merchant_rules_search_clear_cd),
+        clearButtonTestTag = PassbookMerchantRulesTestTags.SEARCH_CLEAR_BUTTON,
+        shape = MaterialTheme.shapes.large,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookMerchantRulesTestTags.SEARCH_INPUT),
+    )
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 6.dp,
+    ) {
+        PrivateSmsFilterChip(
+            selected = modeFilter == RuleModeFilter.ALL,
+            onClick = { onSelectModeFilter(RuleModeFilter.ALL) },
+            label = { Text(stringResource(R.string.passbook_merchant_rules_filter_all)) },
+            modifier = Modifier.testTag(PassbookMerchantRulesTestTags.FILTER_ALL),
+        )
+        PrivateSmsFilterChip(
+            selected = modeFilter == RuleModeFilter.EXACT,
+            onClick = { onSelectModeFilter(RuleModeFilter.EXACT) },
+            label = { Text(stringResource(R.string.passbook_merchant_rules_mode_exact)) },
+            modifier = Modifier.testTag(PassbookMerchantRulesTestTags.FILTER_EXACT),
+        )
+        PrivateSmsFilterChip(
+            selected = modeFilter == RuleModeFilter.CONTAINS,
+            onClick = { onSelectModeFilter(RuleModeFilter.CONTAINS) },
+            label = { Text(stringResource(R.string.passbook_merchant_rules_mode_contains)) },
+            modifier = Modifier.testTag(PassbookMerchantRulesTestTags.FILTER_CONTAINS),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MerchantRuleEditorCard(
+    isEditing: Boolean,
+    draftPattern: String,
+    draftMode: PassbookMerchantRuleMatchMode,
+    draftCategoryKey: PassbookCategoryKey,
+    customCategories: List<PassbookCustomCategory>,
+    validationError: PassbookMerchantRuleValidationError?,
+    preview: PassbookMerchantRuleMatchPreview,
+    onPatternChange: (String) -> Unit,
+    onModeChange: (PassbookMerchantRuleMatchMode) -> Unit,
+    onCategoryChange: (PassbookCategoryKey) -> Unit,
+    onSave: () -> Unit,
+    onSaveAndApplyRetroactively: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val errorText =
+        when (validationError) {
+            PassbookMerchantRuleValidationError.EMPTY_PATTERN ->
+                stringResource(R.string.passbook_merchant_rules_error_empty)
+            PassbookMerchantRuleValidationError.DUPLICATE_RULE ->
+                stringResource(R.string.passbook_merchant_rules_error_duplicate)
+            PassbookMerchantRuleValidationError.LIMIT_REACHED ->
+                stringResource(R.string.passbook_merchant_rules_error_limit, MAX_MERCHANT_CATEGORY_RULES)
+            PassbookMerchantRuleValidationError.INVALID_CATEGORY ->
+                stringResource(R.string.passbook_merchant_rules_error_invalid_category)
+            null -> null
+        }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookMerchantRulesTestTags.EDITOR_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        if (isEditing) {
+                            R.string.passbook_merchant_rules_editor_edit_title
+                        } else {
+                            R.string.passbook_merchant_rules_editor_create_title
+                        },
+                    ),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            PrivateSmsLabeledTextField(
+                value = draftPattern,
+                onValueChange = onPatternChange,
+                label = stringResource(R.string.passbook_merchant_rules_pattern_label),
+                placeholder = stringResource(R.string.passbook_merchant_rules_pattern_placeholder),
+                errorMessage = errorText,
+                errorTestTag = PassbookMerchantRulesTestTags.PATTERN_ERROR,
+                singleLine = true,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(PassbookMerchantRulesTestTags.PATTERN_INPUT),
+            )
+            Text(
+                text = stringResource(R.string.passbook_merchant_rules_match_mode_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
+            ) {
+                PrivateSmsFilterChip(
+                    selected = draftMode == PassbookMerchantRuleMatchMode.EXACT,
+                    onClick = { onModeChange(PassbookMerchantRuleMatchMode.EXACT) },
+                    label = { Text(stringResource(R.string.passbook_merchant_rules_mode_exact)) },
+                    modifier = Modifier.testTag(PassbookMerchantRulesTestTags.MODE_EXACT_CHIP),
+                )
+                PrivateSmsFilterChip(
+                    selected = draftMode == PassbookMerchantRuleMatchMode.CONTAINS,
+                    onClick = { onModeChange(PassbookMerchantRuleMatchMode.CONTAINS) },
+                    label = { Text(stringResource(R.string.passbook_merchant_rules_mode_contains)) },
+                    modifier = Modifier.testTag(PassbookMerchantRulesTestTags.MODE_CONTAINS_CHIP),
+                )
+            }
+            Text(
+                text = stringResource(R.string.passbook_merchant_rules_target_category_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            MerchantRuleCategorySelector(
+                selectedCategoryKey = draftCategoryKey,
+                customCategories = customCategories,
+                onSelectCategoryKey = onCategoryChange,
+            )
+            if (normalizeMerchantRuleKey(draftPattern).isNotEmpty()) {
+                MerchantRuleLivePreviewCard(preview = preview)
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Button(
+                    onClick = onSave,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookMerchantRulesTestTags.SAVE_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_merchant_rules_save_action))
+                }
+                if (preview.conflictingOverrideCount > 0) {
+                    OutlinedButton(
+                        onClick = onSaveAndApplyRetroactively,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookMerchantRulesTestTags.EDITOR_APPLY_RETROACTIVE_BUTTON),
+                    ) {
+                        Text(stringResource(R.string.passbook_merchant_rules_apply_retroactive_action))
+                    }
+                }
+                TextButton(
+                    onClick = onCancel,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookMerchantRulesTestTags.CANCEL_EDIT_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_merchant_rules_cancel_edit_action))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MerchantRuleCategorySelector(
+    selectedCategoryKey: PassbookCategoryKey,
+    customCategories: List<PassbookCustomCategory>,
+    onSelectCategoryKey: (PassbookCategoryKey) -> Unit,
+) {
+    PrivateSmsChipFlowRow(
+        horizontalSpacing = 6.dp,
+        verticalSpacing = 6.dp,
+    ) {
+        PassbookExpenseCategory.entries.forEach { category ->
+            val key = PassbookCategoryKey.of(category)
+            PrivateSmsFilterChip(
+                selected = selectedCategoryKey == key,
+                onClick = { onSelectCategoryKey(key) },
+                label = { Text(stringResource(category.labelResId)) },
+                modifier = Modifier.testTag(PassbookMerchantRulesTestTags.categoryChip(key.rawKey)),
+            )
+        }
+        customCategories.forEach { custom ->
+            PrivateSmsFilterChip(
+                selected = selectedCategoryKey == custom.key,
+                onClick = { onSelectCategoryKey(custom.key) },
+                label = { Text(custom.label) },
+                modifier = Modifier.testTag(PassbookMerchantRulesTestTags.categoryChip(custom.key.rawKey)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MerchantRuleLivePreviewCard(preview: PassbookMerchantRuleMatchPreview) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookMerchantRulesTestTags.PREVIEW_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_merchant_rules_preview_title),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.passbook_merchant_rules_preview_matches, preview.totalMatchedCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES),
+            )
+            Text(
+                text =
+                    if (preview.conflictingOverrideCount > 0) {
+                        stringResource(
+                            R.string.passbook_merchant_rules_preview_conflicts,
+                            preview.conflictingOverrideCount,
+                        )
+                    } else {
+                        stringResource(R.string.passbook_merchant_rules_preview_no_conflicts)
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color =
+                    if (preview.conflictingOverrideCount > 0) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                modifier = Modifier.testTag(PassbookMerchantRulesTestTags.PREVIEW_CONFLICTS),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MerchantRulesListSection(
+    allCount: Int,
+    filteredRows: List<MerchantRuleDisplayRow>,
+    onEdit: (PassbookMerchantRuleEntry) -> Unit,
+    onRequestApplyRetroactively: (MerchantRuleDisplayRow) -> Unit,
+    onRequestDelete: (PassbookMerchantRuleEntry) -> Unit,
+) {
+    if (filteredRows.isEmpty()) {
+        Text(
+            text =
+                stringResource(
+                    if (allCount == 0) {
+                        R.string.passbook_merchant_rules_empty_state
+                    } else {
+                        R.string.passbook_merchant_rules_empty_filtered
+                    },
+                ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+                    .testTag(PassbookMerchantRulesTestTags.EMPTY_STATE),
+        )
+        return
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        filteredRows.forEach { row ->
+            MerchantRuleListItemCard(
+                row = row,
+                onEdit = { onEdit(row.entry) },
+                onApplyRetroactively = { onRequestApplyRetroactively(row) },
+                onDelete = { onRequestDelete(row.entry) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MerchantRuleListItemCard(
+    row: MerchantRuleDisplayRow,
+    onEdit: () -> Unit,
+    onApplyRetroactively: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val modeLabel =
+        stringResource(
+            if (row.entry.matchMode == PassbookMerchantRuleMatchMode.EXACT) {
+                R.string.passbook_merchant_rules_mode_exact
+            } else {
+                R.string.passbook_merchant_rules_mode_contains
+            },
+        )
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookMerchantRulesTestTags.ruleRow(row.entry.matchMode, row.entry.pattern)),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = row.entry.pattern,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = modeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = row.categoryLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(R.string.passbook_merchant_rules_row_matches, row.preview.totalMatchedCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (row.preview.conflictingOverrideCount > 0) {
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.passbook_merchant_rules_row_conflicts,
+                                row.preview.conflictingOverrideCount,
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(
+                    onClick = onEdit,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookMerchantRulesTestTags.editButton(row.entry.matchMode, row.entry.pattern)),
+                ) {
+                    Text(stringResource(R.string.passbook_merchant_rules_edit_action))
+                }
+                if (row.preview.conflictingOverrideCount > 0) {
+                    TextButton(
+                        onClick = onApplyRetroactively,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(
+                                    PassbookMerchantRulesTestTags.applyButton(
+                                        row.entry.matchMode,
+                                        row.entry.pattern,
+                                    ),
+                                ),
+                    ) {
+                        Text(stringResource(R.string.passbook_merchant_rules_apply_retroactive_action))
+                    }
+                }
+                TextButton(
+                    onClick = onDelete,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(
+                                PassbookMerchantRulesTestTags.deleteButton(
+                                    row.entry.matchMode,
+                                    row.entry.pattern,
+                                ),
+                            ),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_merchant_rules_delete_action),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun resolveLocalizedCategoryLabel(
+    key: PassbookCategoryKey,
+    customCategoriesById: Map<String, PassbookCustomCategory>,
+    resources: android.content.res.Resources,
+): String {
+    val resolved = resolvePassbookCategory(key, customCategoriesById)
+    return resolved.builtIn?.let { resources.getString(it.labelResId) } ?: resolved.label
+}
+
+private fun buildMerchantRuleDisplayRows(
+    exactRules: Map<String, PassbookCategoryKey>,
+    patternRules: List<PassbookMerchantPatternRule>,
+    allTransactions: List<FinancialTransaction>,
+    categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    resolveCategoryLabel: (PassbookCategoryKey) -> String,
+): List<MerchantRuleDisplayRow> {
+    val entries =
+        buildList(exactRules.size + patternRules.size) {
+            exactRules.entries
+                .sortedBy { it.key }
+                .forEach { (pattern, key) ->
+                    add(
+                        PassbookMerchantRuleEntry(
+                            pattern = pattern,
+                            matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                            categoryKey = key,
+                        ),
+                    )
+                }
+            patternRules
+                .sortedBy { it.pattern }
+                .forEach { rule ->
+                    add(
+                        PassbookMerchantRuleEntry(
+                            pattern = rule.pattern,
+                            matchMode = rule.matchMode,
+                            categoryKey = rule.categoryKey,
+                        ),
+                    )
+                }
+        }
+    return entries.map { entry ->
+        MerchantRuleDisplayRow(
+            entry = entry,
+            categoryLabel = resolveCategoryLabel(entry.categoryKey),
+            preview =
+                PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
+                    transactions = allTransactions,
+                    categoryKeyOverrides = categoryKeyOverrides,
+                    pattern = entry.pattern,
+                    matchMode = entry.matchMode,
+                    targetCategoryKey = entry.categoryKey,
+                ),
+        )
+    }
+}
+
+private fun filterMerchantRuleRows(
+    rows: List<MerchantRuleDisplayRow>,
+    searchQuery: String,
+    modeFilter: RuleModeFilter,
+): List<MerchantRuleDisplayRow> {
+    val trimmed = searchQuery.trim()
+    return rows.filter { row ->
+        val matchesMode =
+            when (modeFilter) {
+                RuleModeFilter.ALL -> true
+                RuleModeFilter.EXACT -> row.entry.matchMode == PassbookMerchantRuleMatchMode.EXACT
+                RuleModeFilter.CONTAINS -> row.entry.matchMode == PassbookMerchantRuleMatchMode.CONTAINS
+            }
+        val matchesQuery =
+            trimmed.isEmpty() ||
+                row.entry.pattern.contains(trimmed, ignoreCase = true) ||
+                row.categoryLabel.contains(trimmed, ignoreCase = true)
+        matchesMode && matchesQuery
+    }
+}

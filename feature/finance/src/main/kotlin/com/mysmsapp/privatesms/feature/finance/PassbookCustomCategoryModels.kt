@@ -108,6 +108,59 @@ sealed interface PassbookCustomCategoryCreateResult {
     ) : PassbookCustomCategoryCreateResult
 }
 
+enum class PassbookMerchantRuleMatchMode {
+    EXACT,
+    CONTAINS,
+}
+
+/**
+ * Pattern-based merchant categorization rule persisted alongside exact merchant rules
+ * under `passbook_merchant_category_rules_json`.
+ */
+data class PassbookMerchantPatternRule(
+    val pattern: String,
+    val categoryKey: PassbookCategoryKey,
+    val matchMode: PassbookMerchantRuleMatchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+)
+
+/**
+ * Unified representation of either an exact or contains merchant rule for the Rules Manager UI.
+ */
+data class PassbookMerchantRuleEntry(
+    val pattern: String,
+    val matchMode: PassbookMerchantRuleMatchMode,
+    val categoryKey: PassbookCategoryKey,
+)
+
+enum class PassbookMerchantRuleValidationError {
+    EMPTY_PATTERN,
+    DUPLICATE_RULE,
+    LIMIT_REACHED,
+    INVALID_CATEGORY,
+}
+
+sealed interface PassbookMerchantRuleSaveResult {
+    data class Saved(
+        val rule: PassbookMerchantRuleEntry,
+    ) : PassbookMerchantRuleSaveResult
+
+    data class Invalid(
+        val error: PassbookMerchantRuleValidationError,
+    ) : PassbookMerchantRuleSaveResult
+}
+
+/**
+ * Live match preview summary for a candidate or saved merchant rule against historical transactions.
+ */
+data class PassbookMerchantRuleMatchPreview(
+    val totalMatchedCount: Int = 0,
+    val conflictingOverrideCount: Int = 0,
+    val conflictingTransactionIds: Set<String> = emptySet(),
+) {
+    val alreadyMatchingCount: Int
+        get() = (totalMatchedCount - conflictingOverrideCount).coerceAtLeast(0)
+}
+
 private val WHITESPACE_REGEX = Regex("\\s+")
 
 internal fun normalizeCustomCategoryLabel(raw: String): String =

@@ -313,6 +313,17 @@ fun PassbookScreen(
     onSaveOfflineFxRate: ((String, Long) -> Unit)? = null,
     onRemoveOfflineFxRate: ((String) -> Unit)? = null,
     onSaveTransactionBilledInrOverride: ((String, Long?) -> Unit)? = null,
+    onSaveMerchantRule: (
+        (
+            pattern: String,
+            matchMode: PassbookMerchantRuleMatchMode,
+            categoryKey: PassbookCategoryKey,
+            replacingPattern: String?,
+            replacingMatchMode: PassbookMerchantRuleMatchMode?,
+        ) -> PassbookMerchantRuleSaveResult
+    )? = null,
+    onDeleteMerchantRule: ((String, PassbookMerchantRuleMatchMode) -> Boolean)? = null,
+    onApplyMerchantRuleRetroactively: ((String, PassbookMerchantRuleMatchMode, PassbookCategoryKey) -> Int)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -342,6 +353,30 @@ fun PassbookScreen(
             PassbookCustomCategoryStoreRegistry
                 .getOrCreate(context)
                 .setMerchantCategoryRule(merchantNormalized, categoryKey)
+        }
+    val effectiveOnSaveMerchantRule: (
+        String,
+        PassbookMerchantRuleMatchMode,
+        PassbookCategoryKey,
+        String?,
+        PassbookMerchantRuleMatchMode?,
+    ) -> PassbookMerchantRuleSaveResult =
+        onSaveMerchantRule ?: { pattern, matchMode, categoryKey, replacingPattern, replacingMatchMode ->
+            PassbookCustomCategoryStoreRegistry
+                .getOrCreate(context)
+                .saveMerchantRule(
+                    pattern = pattern,
+                    matchMode = matchMode,
+                    categoryKey = categoryKey,
+                    replacingPattern = replacingPattern,
+                    replacingMatchMode = replacingMatchMode,
+                )
+        }
+    val effectiveOnDeleteMerchantRule: (String, PassbookMerchantRuleMatchMode) -> Boolean =
+        onDeleteMerchantRule ?: { pattern, matchMode ->
+            PassbookCustomCategoryStoreRegistry
+                .getOrCreate(context)
+                .deleteMerchantRule(pattern, matchMode)
         }
     val effectiveOnAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult =
         onAddCustomCategory ?: { label ->
@@ -781,6 +816,14 @@ fun PassbookScreen(
     var openManageAccountsInManualAddMode by remember { mutableStateOf(false) }
     var showOfflineFxRatesSheet by remember { mutableStateOf(false) }
     var offlineFxInitialCurrencyCode by remember { mutableStateOf<String?>(null) }
+    var showMerchantRulesSheet by remember { mutableStateOf(false) }
+    var merchantRulesInitialPattern by remember { mutableStateOf("") }
+    LaunchedEffect(state.isFinanceLocked) {
+        if (state.isFinanceLocked) {
+            showMerchantRulesSheet = false
+            merchantRulesInitialPattern = ""
+        }
+    }
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var pendingExportFormat by remember { mutableStateOf<PassbookExportFormat?>(null) }
@@ -2018,6 +2061,7 @@ fun PassbookScreen(
                                 categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
                                 manualCashCategories = state.manualCashCategories,
                                 merchantCategoryRules = effectiveState.merchantCategoryRules,
+                                merchantPatternRules = effectiveState.merchantPatternRules,
                                 transactionAnnotations = effectiveState.transactionAnnotations,
                                 refundDisplayInfoByTxnId = effectiveState.refundDisplayInfoByTxnId,
                                 minAmountPaise = effectiveState.minAmountPaise,
@@ -2064,6 +2108,15 @@ fun PassbookScreen(
                                     editingManualCashExpense = null
                                     showManualCashEditor = true
                                 },
+                                onOpenMerchantRules =
+                                    if (!state.isFinanceLocked) {
+                                        {
+                                            merchantRulesInitialPattern = ""
+                                            showMerchantRulesSheet = true
+                                        }
+                                    } else {
+                                        null
+                                    },
                                 onImportCsvClick =
                                     onOpenCsvImportSheet?.let { openImport ->
                                         {
@@ -2813,6 +2866,45 @@ fun PassbookScreen(
             )
         }
 
+        if (showMerchantRulesSheet && !state.isFinanceLocked) {
+            PassbookMerchantRulesSheet(
+                exactRules = effectiveState.merchantCategoryRules,
+                patternRules = effectiveState.merchantPatternRules,
+                customCategories = effectiveState.customCategories,
+                allTransactions = summary.allTransactions,
+                categoryKeyOverrides = effectiveState.effectiveCategoryKeyOverrides,
+                initialDraftPattern = merchantRulesInitialPattern,
+                onSaveRule = effectiveOnSaveMerchantRule,
+                onDeleteRule = effectiveOnDeleteMerchantRule,
+                onApplyRuleRetroactively = { pattern, matchMode, categoryKey ->
+                    if (onApplyMerchantRuleRetroactively != null) {
+                        onApplyMerchantRuleRetroactively(pattern, matchMode, categoryKey)
+                    } else {
+                        val preview =
+                            PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
+                                transactions = summary.allTransactions,
+                                categoryKeyOverrides = effectiveState.effectiveCategoryKeyOverrides,
+                                pattern = pattern,
+                                matchMode = matchMode,
+                                targetCategoryKey = categoryKey,
+                            )
+                        if (preview.conflictingTransactionIds.isNotEmpty()) {
+                            PassbookCategoryOverrideStoreRegistry
+                                .getOrCreate(context)
+                                .applyCategoryKeyOverrides(
+                                    preview.conflictingTransactionIds.associateWith { null },
+                                )
+                        }
+                        preview.conflictingOverrideCount
+                    }
+                },
+                onDismiss = {
+                    showMerchantRulesSheet = false
+                    merchantRulesInitialPattern = ""
+                },
+            )
+        }
+
         if (selectedTxn != null && !state.isFinanceLocked) {
             val selectedManualExpense =
                 remember(state.manualCashExpenses, selectedTxn.id) {
@@ -2834,6 +2926,17 @@ fun PassbookScreen(
                 currentCategoryKeyOverride = currentCategoryKeyOverride,
                 customCategories = state.customCategories,
                 activeMerchantRuleKey = state.merchantCategoryRules[merchantRuleKey],
+                merchantPatternRules = effectiveState.merchantPatternRules,
+                onOpenMerchantRules =
+                    if (!state.isFinanceLocked) {
+                        { initialPattern ->
+                            onSelectTransaction(null)
+                            merchantRulesInitialPattern = initialPattern
+                            showMerchantRulesSheet = true
+                        }
+                    } else {
+                        null
+                    },
                 annotation = state.transactionAnnotations[selectedTxn.id],
                 manualCashExpense = selectedManualExpense,
                 allTransactions = summary.allTransactions,
@@ -4701,6 +4804,8 @@ private fun TransactionDetailOverlay(
     currentCategoryKeyOverride: PassbookCategoryKey?,
     customCategories: List<PassbookCustomCategory> = emptyList(),
     activeMerchantRuleKey: PassbookCategoryKey? = null,
+    merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+    onOpenMerchantRules: ((String) -> Unit)? = null,
     annotation: TransactionAnnotation? = null,
     manualCashExpense: ManualCashExpense? = null,
     allTransactions: List<FinancialTransaction> = emptyList(),
@@ -5290,6 +5395,8 @@ private fun TransactionDetailOverlay(
                         merchantRuleKey = effectiveMerchantRuleKey,
                         merchantDisplayName = effectiveMerchantDisplay,
                         activeMerchantRuleKey = activeMerchantRuleKey,
+                        merchantPatternRules = merchantPatternRules,
+                        onOpenMerchantRules = onOpenMerchantRules,
                         applyToMerchant = applyToMerchant,
                         onToggleApplyToMerchant = { applyToMerchant = it },
                         onSelectCategoryKeyOverride = { key ->
@@ -6335,6 +6442,8 @@ private fun CategoryOverrideSelector(
     merchantRuleKey: String,
     merchantDisplayName: String,
     activeMerchantRuleKey: PassbookCategoryKey?,
+    merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+    onOpenMerchantRules: ((String) -> Unit)? = null,
     applyToMerchant: Boolean,
     onToggleApplyToMerchant: (Boolean) -> Unit,
     onSelectCategoryKeyOverride: (PassbookCategoryKey?) -> Unit,
@@ -6345,7 +6454,7 @@ private fun CategoryOverrideSelector(
 ) {
     val resources = LocalResources.current
     val autoCategoryKey =
-        remember(transaction, merchantRuleKey, activeMerchantRuleKey, customCategories) {
+        remember(transaction, merchantRuleKey, activeMerchantRuleKey, merchantPatternRules, customCategories) {
             val rules =
                 if (merchantRuleKey.isNotEmpty() && activeMerchantRuleKey != null) {
                     mapOf(merchantRuleKey to activeMerchantRuleKey)
@@ -6355,6 +6464,7 @@ private fun CategoryOverrideSelector(
             PassbookExpenseCategorizer.categorizeKey(
                 txn = transaction,
                 merchantRules = rules,
+                merchantPatternRules = merchantPatternRules,
                 validCustomCategoryIds = customCategories.mapTo(hashSetOf()) { it.id },
             )
         }
@@ -6427,6 +6537,28 @@ private fun CategoryOverrideSelector(
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             ),
                         modifier = Modifier.testTag("detail_split_categories_toggle_button"),
+                    )
+                }
+                if (onOpenMerchantRules != null) {
+                    PrivateSmsFilterChip(
+                        selected = false,
+                        onClick = { onOpenMerchantRules(merchantRuleKey) },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.passbook_merchant_rules_manage_shortcut),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        role = Role.Button,
+                        shape = CircleShape,
+                        colors =
+                            FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                labelColor = MaterialTheme.colorScheme.primary,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        modifier = Modifier.testTag(PassbookMerchantRulesTestTags.MANAGE_SHORTCUT_BUTTON),
                     )
                 }
             }

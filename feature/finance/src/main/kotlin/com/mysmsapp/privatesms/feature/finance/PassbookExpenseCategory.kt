@@ -595,14 +595,16 @@ object PassbookExpenseCategorizer {
      * Resolves a transaction's category key with strict deterministic precedence:
      * 1. Per-transaction override ([categoryOverrideKey])
      * 2. Exact normalized merchant rule ([merchantRules])
-     * 3. Built-in transfer / keyword matching
-     * 4. [PassbookExpenseCategory.OTHER] fallback (including when a referenced custom category was deleted)
+     * 3. Longest matching contains rule ([merchantPatternRules]) with lexicographical tie-breaking
+     * 4. Built-in transfer / keyword matching
+     * 5. [PassbookExpenseCategory.OTHER] fallback (including when a referenced custom category was deleted)
      */
     fun categorizeKey(
         txn: FinancialTransaction,
         categoryOverrideKey: PassbookCategoryKey? = null,
         merchantRules: Map<String, PassbookCategoryKey> = emptyMap(),
         validCustomCategoryIds: Set<String>? = null,
+        merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     ): PassbookCategoryKey {
         if (categoryOverrideKey != null) {
             return resolveValidOrFallbackKey(categoryOverrideKey, validCustomCategoryIds)
@@ -614,7 +616,93 @@ object PassbookExpenseCategorizer {
                 return resolveValidOrFallbackKey(matchedRule, validCustomCategoryIds)
             }
         }
+        val matchedPatternRule = findMatchingPatternRule(txn, merchantPatternRules)
+        if (matchedPatternRule != null) {
+            return resolveValidOrFallbackKey(matchedPatternRule.categoryKey, validCustomCategoryIds)
+        }
         return PassbookCategoryKey.of(categorize(txn, categoryOverride = null))
+    }
+
+    internal fun findMatchingPatternRule(
+        txn: FinancialTransaction,
+        merchantPatternRules: List<PassbookMerchantPatternRule>,
+    ): PassbookMerchantPatternRule? {
+        if (merchantPatternRules.isEmpty()) return null
+        val normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized)
+        val normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName)
+        if (normalizedMerchant.isEmpty() && normalizedDisplay.isEmpty()) return null
+        var bestRule: PassbookMerchantPatternRule? = null
+        var bestPattern = ""
+        for (rule in merchantPatternRules) {
+            val normalizedPattern =
+                normalizedContainsPatternOrNull(rule) ?: continue
+            if (!matchesContainsPattern(normalizedMerchant, normalizedDisplay, normalizedPattern)) continue
+            if (isHigherPriorityContainsPattern(normalizedPattern, bestPattern, hasBest = bestRule != null)) {
+                bestRule = rule
+                bestPattern = normalizedPattern
+            }
+        }
+        return bestRule
+    }
+
+    internal fun matchesMerchantRule(
+        txn: FinancialTransaction,
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+    ): Boolean {
+        val normalizedPattern = normalizeMerchantRuleKey(pattern)
+        if (normalizedPattern.isEmpty()) return false
+        return when (matchMode) {
+            PassbookMerchantRuleMatchMode.EXACT ->
+                resolveMerchantRuleLookupKey(txn) == normalizedPattern
+
+            PassbookMerchantRuleMatchMode.CONTAINS -> {
+                val normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized)
+                val normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName)
+                (normalizedMerchant.isNotEmpty() && normalizedMerchant.contains(normalizedPattern)) ||
+                    (normalizedDisplay.isNotEmpty() && normalizedDisplay.contains(normalizedPattern))
+            }
+        }
+    }
+
+    internal fun computeMerchantRuleMatchPreview(
+        transactions: List<FinancialTransaction>,
+        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+        targetCategoryKey: PassbookCategoryKey,
+    ): PassbookMerchantRuleMatchPreview {
+        val normalizedPattern = normalizeMerchantRuleKey(pattern)
+        if (normalizedPattern.isEmpty() || transactions.isEmpty()) {
+            return PassbookMerchantRuleMatchPreview()
+        }
+        var totalMatched = 0
+        val conflictingIds = LinkedHashSet<String>()
+        for (txn in transactions) {
+            if (!matchesMerchantRule(txn, normalizedPattern, matchMode)) continue
+            totalMatched += 1
+            val existingOverride = categoryKeyOverrides[txn.id]
+            if (existingOverride != null && existingOverride != targetCategoryKey) {
+                conflictingIds.add(txn.id)
+            }
+        }
+        return PassbookMerchantRuleMatchPreview(
+            totalMatchedCount = totalMatched,
+            conflictingOverrideCount = conflictingIds.size,
+            conflictingTransactionIds = conflictingIds,
+        )
+    }
+
+    private fun isHigherPriorityContainsPattern(
+        candidate: String,
+        currentBest: String,
+        hasBest: Boolean,
+    ): Boolean {
+        if (!hasBest) return true
+        if (candidate.length != currentBest.length) {
+            return candidate.length > currentBest.length
+        }
+        return candidate < currentBest
     }
 
     internal fun resolveMerchantRuleLookupKey(txn: FinancialTransaction): String =
@@ -633,3 +721,16 @@ object PassbookExpenseCategorizer {
         return PassbookCategoryKey.of(PassbookExpenseCategory.OTHER)
     }
 }
+
+private fun normalizedContainsPatternOrNull(rule: PassbookMerchantPatternRule): String? {
+    if (rule.matchMode != PassbookMerchantRuleMatchMode.CONTAINS) return null
+    return normalizeMerchantRuleKey(rule.pattern).ifEmpty { null }
+}
+
+private fun matchesContainsPattern(
+    normalizedMerchant: String,
+    normalizedDisplay: String,
+    normalizedPattern: String,
+): Boolean =
+    (normalizedMerchant.isNotEmpty() && normalizedMerchant.contains(normalizedPattern)) ||
+        (normalizedDisplay.isNotEmpty() && normalizedDisplay.contains(normalizedPattern))

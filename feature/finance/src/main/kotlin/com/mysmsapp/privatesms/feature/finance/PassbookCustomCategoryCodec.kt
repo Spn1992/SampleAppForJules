@@ -10,12 +10,15 @@ import java.util.Locale
 internal data class PersistedPassbookCustomCategoryMetadata(
     val customCategories: List<PassbookCustomCategory>,
     val merchantRules: Map<String, PassbookCategoryKey>,
+    val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
 )
 
 /**
- * Dedicated versioned JSON codec for custom Passbook expense categories and exact
- * `merchantNormalized` category rules persisted in encrypted SQLCipher `app_metadata`.
+ * Dedicated versioned JSON codec for custom Passbook expense categories, exact
+ * `merchantNormalized` category rules, and `CONTAINS` pattern rules persisted in encrypted
+ * SQLCipher `app_metadata`.
  */
+@Suppress("TooManyFunctions")
 internal object PassbookCustomCategoryCodec {
     internal const val SCHEMA_VERSION: Int = 1
     internal const val METADATA_KEY_CUSTOM_CATEGORIES: String = "passbook_custom_categories_json"
@@ -38,14 +41,23 @@ internal object PassbookCustomCategoryCodec {
                 valuesByKey[METADATA_KEY_CUSTOM_CATEGORIES],
             )
         val validCustomIds = categories.mapTo(HashSet(categories.size)) { it.id }
+        val rulesJson = valuesByKey[METADATA_KEY_MERCHANT_CATEGORY_RULES]
         val rules =
             decodeMerchantRules(
-                rawJson = valuesByKey[METADATA_KEY_MERCHANT_CATEGORY_RULES],
+                rawJson = rulesJson,
                 validCustomCategoryIds = validCustomIds,
+            )
+        val remainingCapacity = (MAX_MERCHANT_CATEGORY_RULES - rules.size).coerceAtLeast(0)
+        val patternRules =
+            decodeMerchantPatternRules(
+                rawJson = rulesJson,
+                validCustomCategoryIds = validCustomIds,
+                maxCount = remainingCapacity,
             )
         return PersistedPassbookCustomCategoryMetadata(
             customCategories = categories,
             merchantRules = rules,
+            merchantPatternRules = patternRules,
         )
     }
 
@@ -54,6 +66,7 @@ internal object PassbookCustomCategoryCodec {
         customCategories: List<PassbookCustomCategory>,
         merchantRules: Map<String, PassbookCategoryKey>,
         nowMillis: Long,
+        merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     ) {
         val existingCategories = appMetadataDao.getByKey(METADATA_KEY_CUSTOM_CATEGORIES)
         val existingRules = appMetadataDao.getByKey(METADATA_KEY_MERCHANT_CATEGORY_RULES)
@@ -67,7 +80,7 @@ internal object PassbookCustomCategoryCodec {
                 ),
                 AppMetadataEntity(
                     metadataKey = METADATA_KEY_MERCHANT_CATEGORY_RULES,
-                    metadataValue = encodeMerchantRules(merchantRules),
+                    metadataValue = encodeMerchantRules(merchantRules, merchantPatternRules),
                     createdAtEpochMillis = existingRules?.createdAtEpochMillis ?: nowMillis,
                     updatedAtEpochMillis = nowMillis,
                 ),
@@ -135,8 +148,12 @@ internal object PassbookCustomCategoryCodec {
         }
     }
 
-    fun encodeMerchantRules(rules: Map<String, PassbookCategoryKey>): String {
+    fun encodeMerchantRules(
+        rules: Map<String, PassbookCategoryKey>,
+        patternRules: List<PassbookMerchantPatternRule> = emptyList(),
+    ): String {
         val rulesObj = JSONObject()
+        var encodedExactCount = 0
         rules.entries
             .asSequence()
             .mapNotNull { (merchant, key) ->
@@ -151,11 +168,52 @@ internal object PassbookCustomCategoryCodec {
             .take(MAX_MERCHANT_CATEGORY_RULES)
             .forEach { (merchant, rawKey) ->
                 rulesObj.put(merchant, rawKey)
+                encodedExactCount += 1
             }
-        return JSONObject()
-            .put("version", SCHEMA_VERSION)
-            .put("rules", rulesObj)
-            .toString()
+        val root =
+            JSONObject()
+                .put("version", SCHEMA_VERSION)
+                .put("rules", rulesObj)
+        val remainingCapacity = (MAX_MERCHANT_CATEGORY_RULES - encodedExactCount).coerceAtLeast(0)
+        if (remainingCapacity > 0 && patternRules.isNotEmpty()) {
+            val patternArray = encodePatternRulesArray(patternRules, remainingCapacity)
+            if (patternArray.length() > 0) {
+                root.put("patternRules", patternArray)
+            }
+        }
+        return root.toString()
+    }
+
+    private fun encodePatternRulesArray(
+        patternRules: List<PassbookMerchantPatternRule>,
+        maxCount: Int,
+    ): JSONArray {
+        val deduped = LinkedHashMap<String, PassbookMerchantPatternRule>()
+        for (rule in patternRules) {
+            if (rule.matchMode != PassbookMerchantRuleMatchMode.CONTAINS) continue
+            val normalizedPattern = normalizeMerchantRuleKey(rule.pattern)
+            val normalizedKey = PassbookCategoryKey.fromPersistedOrNull(rule.categoryKey.rawKey)
+            if (normalizedPattern.isEmpty() || normalizedKey == null) continue
+            deduped[normalizedPattern] =
+                PassbookMerchantPatternRule(
+                    pattern = normalizedPattern,
+                    categoryKey = normalizedKey,
+                    matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                )
+        }
+        val array = JSONArray()
+        deduped.values
+            .sortedBy { it.pattern }
+            .take(maxCount)
+            .forEach { rule ->
+                array.put(
+                    JSONObject()
+                        .put("pattern", rule.pattern)
+                        .put("matchMode", rule.matchMode.name)
+                        .put("categoryKey", rule.categoryKey.rawKey),
+                )
+            }
+        return array
     }
 
     fun decodeMerchantRules(
@@ -184,5 +242,50 @@ internal object PassbookCustomCategoryCodec {
         } catch (_: JSONException) {
             emptyMap()
         }
+    }
+
+    fun decodeMerchantPatternRules(
+        rawJson: String?,
+        validCustomCategoryIds: Set<String>? = null,
+        maxCount: Int = MAX_MERCHANT_CATEGORY_RULES,
+    ): List<PassbookMerchantPatternRule> {
+        val raw = rawJson.orEmpty()
+        if (raw.isBlank() || maxCount <= 0) return emptyList()
+        return try {
+            val root = JSONObject(raw)
+            val array = root.optJSONArray("patternRules") ?: return emptyList()
+            val deduped = LinkedHashMap<String, PassbookMerchantPatternRule>()
+            for (i in 0 until array.length()) {
+                if (deduped.size >= maxCount) break
+                val parsed = parsePatternRuleObject(array.optJSONObject(i), validCustomCategoryIds) ?: continue
+                deduped[parsed.pattern] = parsed
+            }
+            deduped.values.toList()
+        } catch (_: JSONException) {
+            emptyList()
+        }
+    }
+
+    private fun parsePatternRuleObject(
+        obj: JSONObject?,
+        validCustomCategoryIds: Set<String>?,
+    ): PassbookMerchantPatternRule? {
+        if (obj == null) return null
+        val normalizedPattern = normalizeMerchantRuleKey(obj.optString("pattern"))
+        val parsedKey = PassbookCategoryKey.fromPersistedOrNull(obj.optString("categoryKey"))
+        if (normalizedPattern.isEmpty() || parsedKey == null) return null
+        val customId = parsedKey.customIdOrNull
+        if (customId != null && validCustomCategoryIds != null && customId !in validCustomCategoryIds) {
+            return null
+        }
+        val rawMode = obj.optString("matchMode", PassbookMerchantRuleMatchMode.CONTAINS.name).trim()
+        if (!rawMode.equals(PassbookMerchantRuleMatchMode.CONTAINS.name, ignoreCase = true)) {
+            return null
+        }
+        return PassbookMerchantPatternRule(
+            pattern = normalizedPattern,
+            categoryKey = parsedKey,
+            matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+        )
     }
 }

@@ -175,6 +175,7 @@ object PassbookBudgetAlertEvaluationSupport {
                             hiddenAccountIds = localMeta.hiddenAccountIds,
                             categoryKeyOverrides = categoryKeyOverrides,
                             merchantCategoryRules = customMeta.merchantRules,
+                            merchantPatternRules = customMeta.merchantPatternRules,
                             customCategories = customMeta.customCategories,
                             transactionAnnotations = localMeta.annotations,
                             refundLinks = localMeta.refundLinks,
@@ -317,6 +318,7 @@ object PassbookBudgetAlertEvaluationSupport {
                     categoryOverrideKey = overrideKey,
                     merchantRules = customMeta.merchantRules,
                     validCustomCategoryIds = validCustomIds,
+                    merchantPatternRules = customMeta.merchantPatternRules,
                 )
             val fallbackCategory = resolvePassbookCategory(resolvedKey, customCategoriesById)
             val allocations =

@@ -121,6 +121,7 @@ data class PassbookPdfStatementOptions(
     val categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
     val manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
     val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
+    val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     val customCategories: List<PassbookCustomCategory> = emptyList(),
     val refundLinks: List<RefundLink> = emptyList(),
     val annotations: Map<String, TransactionAnnotation> = emptyMap(),
@@ -299,6 +300,7 @@ private object StatementDataBuilder {
                 categoryOverrideKey = effectiveOverrideKey,
                 merchantRules = options.merchantCategoryRules,
                 validCustomCategoryIds = customCategoriesById.keys,
+                merchantPatternRules = options.merchantPatternRules,
             )
         return resolvePassbookCategory(resolvedKey, customCategoriesById)
     }

@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
@@ -23,6 +25,7 @@ import javax.inject.Singleton
 interface PassbookCustomCategoryStore {
     val customCategories: StateFlow<List<PassbookCustomCategory>>
     val merchantRules: StateFlow<Map<String, PassbookCategoryKey>>
+    val merchantPatternRules: StateFlow<List<PassbookMerchantPatternRule>>
 
     fun addCustomCategory(rawLabel: String): PassbookCustomCategoryCreateResult
 
@@ -32,6 +35,19 @@ interface PassbookCustomCategoryStore {
         merchantNormalized: String,
         categoryKey: PassbookCategoryKey?,
     )
+
+    fun saveMerchantRule(
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+        categoryKey: PassbookCategoryKey,
+        replacingPattern: String? = null,
+        replacingMatchMode: PassbookMerchantRuleMatchMode? = null,
+    ): PassbookMerchantRuleSaveResult
+
+    fun deleteMerchantRule(
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+    ): Boolean
 
     fun clearAll()
 }
@@ -47,6 +63,7 @@ class InMemoryPassbookCustomCategoryStore(
             .replace("-", "")
             .take(12)
     },
+    initialMerchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
 ) : PassbookCustomCategoryStore {
     private val lock = Any()
     private val _customCategories = MutableStateFlow(initialCustomCategories.take(MAX_CUSTOM_CATEGORIES))
@@ -54,6 +71,15 @@ class InMemoryPassbookCustomCategoryStore(
 
     private val _merchantRules = MutableStateFlow(sanitizeMerchantRules(initialMerchantRules))
     override val merchantRules: StateFlow<Map<String, PassbookCategoryKey>> = _merchantRules.asStateFlow()
+
+    private val _merchantPatternRules =
+        MutableStateFlow(
+            sanitizeMerchantPatternRules(
+                rules = initialMerchantPatternRules,
+                maxCount = (MAX_MERCHANT_CATEGORY_RULES - _merchantRules.value.size).coerceAtLeast(0),
+            ),
+        )
+    override val merchantPatternRules: StateFlow<List<PassbookMerchantPatternRule>> = _merchantPatternRules.asStateFlow()
 
     override fun addCustomCategory(rawLabel: String): PassbookCustomCategoryCreateResult =
         synchronized(lock) {
@@ -84,6 +110,7 @@ class InMemoryPassbookCustomCategoryStore(
             val targetKey = PassbookCategoryKey.custom(trimmedId)
             _customCategories.value = nextCategories
             _merchantRules.value = _merchantRules.value.filterValues { it != targetKey }
+            _merchantPatternRules.value = _merchantPatternRules.value.filterNot { it.categoryKey == targetKey }
             true
         }
 
@@ -100,14 +127,61 @@ class InMemoryPassbookCustomCategoryStore(
                     merchantNormalized = normalizedMerchant,
                     categoryKey = categoryKey,
                     validCustomIds = _customCategories.value.mapTo(HashSet()) { it.id },
+                    reservedPatternRuleCount = _merchantPatternRules.value.size,
                 )
         }
     }
+
+    override fun saveMerchantRule(
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+        categoryKey: PassbookCategoryKey,
+        replacingPattern: String?,
+        replacingMatchMode: PassbookMerchantRuleMatchMode?,
+    ): PassbookMerchantRuleSaveResult =
+        synchronized(lock) {
+            val applied =
+                applySaveMerchantRule(
+                    exactRules = _merchantRules.value,
+                    patternRules = _merchantPatternRules.value,
+                    pattern = pattern,
+                    matchMode = matchMode,
+                    categoryKey = categoryKey,
+                    replacingPattern = replacingPattern,
+                    replacingMatchMode = replacingMatchMode,
+                    validCustomIds = _customCategories.value.mapTo(HashSet()) { it.id },
+                )
+            if (applied.result is PassbookMerchantRuleSaveResult.Saved) {
+                _merchantRules.value = applied.exactRules
+                _merchantPatternRules.value = applied.patternRules
+            }
+            applied.result
+        }
+
+    override fun deleteMerchantRule(
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+    ): Boolean =
+        synchronized(lock) {
+            val applied =
+                applyDeleteMerchantRule(
+                    exactRules = _merchantRules.value,
+                    patternRules = _merchantPatternRules.value,
+                    pattern = pattern,
+                    matchMode = matchMode,
+                )
+            if (applied.changed) {
+                _merchantRules.value = applied.exactRules
+                _merchantPatternRules.value = applied.patternRules
+            }
+            applied.changed
+        }
 
     override fun clearAll() {
         synchronized(lock) {
             _customCategories.value = emptyList()
             _merchantRules.value = emptyMap()
+            _merchantPatternRules.value = emptyList()
         }
     }
 }
@@ -137,6 +211,9 @@ class RoomPassbookCustomCategoryStore(
     private val _merchantRules = MutableStateFlow<Map<String, PassbookCategoryKey>>(emptyMap())
     override val merchantRules: StateFlow<Map<String, PassbookCategoryKey>> = _merchantRules.asStateFlow()
 
+    private val _merchantPatternRules = MutableStateFlow<List<PassbookMerchantPatternRule>>(emptyList())
+    override val merchantPatternRules: StateFlow<List<PassbookMerchantPatternRule>> = _merchantPatternRules.asStateFlow()
+
     private val coordinator =
         PassbookRoomStoreCoordinator(
             ioDispatcher = ioDispatcher,
@@ -159,6 +236,7 @@ class RoomPassbookCustomCategoryStore(
             applyLocked = { snapshot ->
                 _customCategories.value = snapshot.customCategories
                 _merchantRules.value = snapshot.merchantRules
+                _merchantPatternRules.value = snapshot.merchantPatternRules
                 isHydrated = true
             },
             waitForJob = hydrateJob,
@@ -189,7 +267,7 @@ class RoomPassbookCustomCategoryStore(
             if (!isHydrated) {
                 pendingMutations.addLast(CustomCategoryMutation.AddCustomCategory(created))
             } else {
-                schedulePersistLocked(nextCategories, _merchantRules.value)
+                schedulePersistLocked(nextCategories, _merchantRules.value, _merchantPatternRules.value)
             }
             PassbookCustomCategoryCreateResult.Created(created)
         }
@@ -204,12 +282,14 @@ class RoomPassbookCustomCategoryStore(
             if (!removedLocally && isHydrated) return@withLock false
             val targetKey = PassbookCategoryKey.custom(trimmedId)
             val nextRules = _merchantRules.value.filterValues { it != targetKey }
+            val nextPatternRules = _merchantPatternRules.value.filterNot { it.categoryKey == targetKey }
             _customCategories.value = nextCategories
             _merchantRules.value = nextRules
+            _merchantPatternRules.value = nextPatternRules
             if (!isHydrated) {
                 pendingMutations.addLast(CustomCategoryMutation.DeleteCustomCategory(trimmedId))
             } else {
-                schedulePersistLocked(nextCategories, nextRules)
+                schedulePersistLocked(nextCategories, nextRules, nextPatternRules)
             }
             true
         }
@@ -235,6 +315,7 @@ class RoomPassbookCustomCategoryStore(
                     merchantNormalized = normalizedMerchant,
                     categoryKey = categoryKey,
                     validCustomIds = validCustomIds,
+                    reservedPatternRuleCount = _merchantPatternRules.value.size,
                 )
             val changed = nextRules != previousRules
             if (changed) {
@@ -248,10 +329,91 @@ class RoomPassbookCustomCategoryStore(
                     ),
                 )
             } else if (changed) {
-                schedulePersistLocked(_customCategories.value, nextRules)
+                schedulePersistLocked(_customCategories.value, nextRules, _merchantPatternRules.value)
             }
         }
     }
+
+    override fun saveMerchantRule(
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+        categoryKey: PassbookCategoryKey,
+        replacingPattern: String?,
+        replacingMatchMode: PassbookMerchantRuleMatchMode?,
+    ): PassbookMerchantRuleSaveResult =
+        coordinator.withLock {
+            val customId = categoryKey.customIdOrNull
+            val validCustomIds =
+                if (!isHydrated && customId != null) {
+                    _customCategories.value.mapTo(HashSet()) { it.id } + customId
+                } else {
+                    _customCategories.value.mapTo(HashSet()) { it.id }
+                }
+            val applied =
+                applySaveMerchantRule(
+                    exactRules = _merchantRules.value,
+                    patternRules = _merchantPatternRules.value,
+                    pattern = pattern,
+                    matchMode = matchMode,
+                    categoryKey = categoryKey,
+                    replacingPattern = replacingPattern,
+                    replacingMatchMode = replacingMatchMode,
+                    validCustomIds = validCustomIds,
+                )
+            if (applied.result is PassbookMerchantRuleSaveResult.Saved) {
+                val changed =
+                    applied.exactRules != _merchantRules.value ||
+                        applied.patternRules != _merchantPatternRules.value
+                _merchantRules.value = applied.exactRules
+                _merchantPatternRules.value = applied.patternRules
+                if (!isHydrated) {
+                    pendingMutations.addLast(
+                        CustomCategoryMutation.SaveMerchantRule(
+                            pattern = pattern,
+                            matchMode = matchMode,
+                            categoryKey = categoryKey,
+                            replacingPattern = replacingPattern,
+                            replacingMatchMode = replacingMatchMode,
+                        ),
+                    )
+                } else if (changed) {
+                    schedulePersistLocked(_customCategories.value, applied.exactRules, applied.patternRules)
+                }
+            }
+            applied.result
+        }
+
+    override fun deleteMerchantRule(
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+    ): Boolean =
+        coordinator.withLock {
+            val applied =
+                applyDeleteMerchantRule(
+                    exactRules = _merchantRules.value,
+                    patternRules = _merchantPatternRules.value,
+                    pattern = pattern,
+                    matchMode = matchMode,
+                )
+            if (applied.changed) {
+                _merchantRules.value = applied.exactRules
+                _merchantPatternRules.value = applied.patternRules
+            }
+            if (!isHydrated) {
+                pendingMutations.addLast(
+                    CustomCategoryMutation.DeleteMerchantRule(
+                        pattern = pattern,
+                        matchMode = matchMode,
+                    ),
+                )
+                true
+            } else if (applied.changed) {
+                schedulePersistLocked(_customCategories.value, applied.exactRules, applied.patternRules)
+                true
+            } else {
+                false
+            }
+        }
 
     override fun clearAll() {
         coordinator.withLock {
@@ -262,6 +424,7 @@ class RoomPassbookCustomCategoryStore(
     private fun clearAllLocked() {
         _customCategories.value = emptyList()
         _merchantRules.value = emptyMap()
+        _merchantPatternRules.value = emptyList()
         if (!isHydrated) {
             pendingMutations.clear()
             pendingMutations.addLast(CustomCategoryMutation.ClearAll)
@@ -289,6 +452,7 @@ class RoomPassbookCustomCategoryStore(
                     customCategories = replayResult.state.customCategories,
                     merchantRules = replayResult.state.merchantRules,
                     nowMillis = clockMillis(),
+                    merchantPatternRules = replayResult.state.merchantPatternRules,
                 )
             }
         }
@@ -299,7 +463,7 @@ class RoomPassbookCustomCategoryStore(
         var state =
             if (hasClearBarrier) {
                 pendingMutations.removeFirst()
-                PersistedPassbookCustomCategoryMetadata(emptyList(), emptyMap())
+                PersistedPassbookCustomCategoryMetadata(emptyList(), emptyMap(), emptyList())
             } else {
                 persisted
             }
@@ -313,6 +477,7 @@ class RoomPassbookCustomCategoryStore(
         }
         _customCategories.value = state.customCategories
         _merchantRules.value = state.merchantRules
+        _merchantPatternRules.value = state.merchantPatternRules
         isHydrated = true
         return CustomCategoryReplayResult(
             state = state,
@@ -324,6 +489,7 @@ class RoomPassbookCustomCategoryStore(
     private fun schedulePersistLocked(
         categories: List<PassbookCustomCategory>,
         rules: Map<String, PassbookCategoryKey>,
+        patternRules: List<PassbookMerchantPatternRule>,
     ) {
         coordinator.enqueuePersistLocked {
             runCatching {
@@ -332,6 +498,7 @@ class RoomPassbookCustomCategoryStore(
                     customCategories = categories,
                     merchantRules = rules,
                     nowMillis = clockMillis(),
+                    merchantPatternRules = patternRules,
                 )
             }
         }
@@ -374,6 +541,19 @@ private sealed interface CustomCategoryMutation {
         val categoryKey: PassbookCategoryKey?,
     ) : CustomCategoryMutation
 
+    data class SaveMerchantRule(
+        val pattern: String,
+        val matchMode: PassbookMerchantRuleMatchMode,
+        val categoryKey: PassbookCategoryKey,
+        val replacingPattern: String?,
+        val replacingMatchMode: PassbookMerchantRuleMatchMode?,
+    ) : CustomCategoryMutation
+
+    data class DeleteMerchantRule(
+        val pattern: String,
+        val matchMode: PassbookMerchantRuleMatchMode,
+    ) : CustomCategoryMutation
+
     data object ClearAll : CustomCategoryMutation
 }
 
@@ -387,60 +567,129 @@ private fun applyCustomCategoryMutation(
     command: CustomCategoryMutation,
 ): CustomCategoryMutationApplied =
     when (command) {
-        is CustomCategoryMutation.AddCustomCategory -> {
-            val existing = state.customCategories
-            val duplicate =
-                existing.any {
-                    it.id == command.category.id || it.label.equals(command.category.label, ignoreCase = true)
-                }
-            if (duplicate || existing.size >= MAX_CUSTOM_CATEGORIES) {
-                CustomCategoryMutationApplied(state = state, changed = false)
-            } else {
-                CustomCategoryMutationApplied(
-                    state = state.copy(customCategories = existing + command.category),
-                    changed = true,
-                )
-            }
-        }
-
-        is CustomCategoryMutation.DeleteCustomCategory -> {
-            val nextCategories = state.customCategories.filterNot { it.id == command.categoryId }
-            val targetKey = PassbookCategoryKey.custom(command.categoryId)
-            val nextRules = state.merchantRules.filterValues { it != targetKey }
-            val changed =
-                nextCategories.size != state.customCategories.size ||
-                    nextRules.size != state.merchantRules.size
+        is CustomCategoryMutation.AddCustomCategory -> applyAddCustomCategoryMutation(state, command)
+        is CustomCategoryMutation.DeleteCustomCategory -> applyDeleteCustomCategoryMutation(state, command)
+        is CustomCategoryMutation.SetMerchantCategoryRule -> applySetMerchantCategoryRuleMutation(state, command)
+        is CustomCategoryMutation.SaveMerchantRule -> applySaveMerchantRuleMutation(state, command)
+        is CustomCategoryMutation.DeleteMerchantRule -> applyDeleteMerchantRuleMutation(state, command)
+        CustomCategoryMutation.ClearAll ->
             CustomCategoryMutationApplied(
-                state =
-                    PersistedPassbookCustomCategoryMetadata(
-                        customCategories = nextCategories,
-                        merchantRules = nextRules,
-                    ),
-                changed = changed,
+                state = PersistedPassbookCustomCategoryMetadata(emptyList(), emptyMap(), emptyList()),
+                changed =
+                    state.customCategories.isNotEmpty() ||
+                        state.merchantRules.isNotEmpty() ||
+                        state.merchantPatternRules.isNotEmpty(),
             )
-        }
-
-        is CustomCategoryMutation.SetMerchantCategoryRule -> {
-            val nextRules =
-                updateMerchantRuleMap(
-                    current = state.merchantRules,
-                    merchantNormalized = command.merchantNormalized,
-                    categoryKey = command.categoryKey,
-                    validCustomIds = state.customCategories.mapTo(HashSet()) { it.id },
-                )
-            CustomCategoryMutationApplied(
-                state = state.copy(merchantRules = nextRules),
-                changed = nextRules != state.merchantRules,
-            )
-        }
-
-        CustomCategoryMutation.ClearAll -> {
-            CustomCategoryMutationApplied(
-                state = PersistedPassbookCustomCategoryMetadata(emptyList(), emptyMap()),
-                changed = state.customCategories.isNotEmpty() || state.merchantRules.isNotEmpty(),
-            )
-        }
     }
+
+private fun applyAddCustomCategoryMutation(
+    state: PersistedPassbookCustomCategoryMetadata,
+    command: CustomCategoryMutation.AddCustomCategory,
+): CustomCategoryMutationApplied {
+    val existing = state.customCategories
+    val duplicate =
+        existing.any {
+            it.id == command.category.id || it.label.equals(command.category.label, ignoreCase = true)
+        }
+    return if (duplicate || existing.size >= MAX_CUSTOM_CATEGORIES) {
+        CustomCategoryMutationApplied(state = state, changed = false)
+    } else {
+        CustomCategoryMutationApplied(
+            state = state.copy(customCategories = existing + command.category),
+            changed = true,
+        )
+    }
+}
+
+private fun applyDeleteCustomCategoryMutation(
+    state: PersistedPassbookCustomCategoryMetadata,
+    command: CustomCategoryMutation.DeleteCustomCategory,
+): CustomCategoryMutationApplied {
+    val nextCategories = state.customCategories.filterNot { it.id == command.categoryId }
+    val targetKey = PassbookCategoryKey.custom(command.categoryId)
+    val nextRules = state.merchantRules.filterValues { it != targetKey }
+    val nextPatternRules = state.merchantPatternRules.filterNot { it.categoryKey == targetKey }
+    val changed =
+        nextCategories.size != state.customCategories.size ||
+            nextRules.size != state.merchantRules.size ||
+            nextPatternRules.size != state.merchantPatternRules.size
+    return CustomCategoryMutationApplied(
+        state =
+            PersistedPassbookCustomCategoryMetadata(
+                customCategories = nextCategories,
+                merchantRules = nextRules,
+                merchantPatternRules = nextPatternRules,
+            ),
+        changed = changed,
+    )
+}
+
+private fun applySetMerchantCategoryRuleMutation(
+    state: PersistedPassbookCustomCategoryMetadata,
+    command: CustomCategoryMutation.SetMerchantCategoryRule,
+): CustomCategoryMutationApplied {
+    val nextRules =
+        updateMerchantRuleMap(
+            current = state.merchantRules,
+            merchantNormalized = command.merchantNormalized,
+            categoryKey = command.categoryKey,
+            validCustomIds = state.customCategories.mapTo(HashSet()) { it.id },
+            reservedPatternRuleCount = state.merchantPatternRules.size,
+        )
+    return CustomCategoryMutationApplied(
+        state = state.copy(merchantRules = nextRules),
+        changed = nextRules != state.merchantRules,
+    )
+}
+
+private fun applySaveMerchantRuleMutation(
+    state: PersistedPassbookCustomCategoryMetadata,
+    command: CustomCategoryMutation.SaveMerchantRule,
+): CustomCategoryMutationApplied {
+    val applied =
+        applySaveMerchantRule(
+            exactRules = state.merchantRules,
+            patternRules = state.merchantPatternRules,
+            pattern = command.pattern,
+            matchMode = command.matchMode,
+            categoryKey = command.categoryKey,
+            replacingPattern = command.replacingPattern,
+            replacingMatchMode = command.replacingMatchMode,
+            validCustomIds = state.customCategories.mapTo(HashSet()) { it.id },
+        )
+    val changed =
+        applied.result is PassbookMerchantRuleSaveResult.Saved &&
+            (applied.exactRules != state.merchantRules || applied.patternRules != state.merchantPatternRules)
+    return CustomCategoryMutationApplied(
+        state =
+            state.copy(
+                merchantRules = applied.exactRules,
+                merchantPatternRules = applied.patternRules,
+            ),
+        changed = changed,
+    )
+}
+
+private fun applyDeleteMerchantRuleMutation(
+    state: PersistedPassbookCustomCategoryMetadata,
+    command: CustomCategoryMutation.DeleteMerchantRule,
+): CustomCategoryMutationApplied {
+    val applied =
+        applyDeleteMerchantRule(
+            exactRules = state.merchantRules,
+            patternRules = state.merchantPatternRules,
+            pattern = command.pattern,
+            matchMode = command.matchMode,
+        )
+    return CustomCategoryMutationApplied(
+        state =
+            state.copy(
+                merchantRules = applied.exactRules,
+                merchantPatternRules = applied.patternRules,
+            ),
+        changed = applied.changed,
+    )
+}
 
 private fun validateNewCustomCategory(
     rawLabel: String,
@@ -498,11 +747,35 @@ private fun sanitizeMerchantRules(rules: Map<String, PassbookCategoryKey>): Map<
     return result
 }
 
+private fun sanitizeMerchantPatternRules(
+    rules: List<PassbookMerchantPatternRule>,
+    maxCount: Int,
+): List<PassbookMerchantPatternRule> {
+    if (rules.isEmpty() || maxCount <= 0) return emptyList()
+    val deduped = LinkedHashMap<String, PassbookMerchantPatternRule>()
+    for (rule in rules) {
+        if (deduped.size >= maxCount) break
+        if (rule.matchMode != PassbookMerchantRuleMatchMode.CONTAINS) continue
+        val normalizedPattern = normalizeMerchantRuleKey(rule.pattern)
+        val parsedKey = PassbookCategoryKey.fromPersistedOrNull(rule.categoryKey.rawKey)
+        if (normalizedPattern.isNotEmpty() && parsedKey != null) {
+            deduped[normalizedPattern] =
+                PassbookMerchantPatternRule(
+                    pattern = normalizedPattern,
+                    categoryKey = parsedKey,
+                    matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                )
+        }
+    }
+    return deduped.values.toList()
+}
+
 private fun updateMerchantRuleMap(
     current: Map<String, PassbookCategoryKey>,
     merchantNormalized: String,
     categoryKey: PassbookCategoryKey?,
     validCustomIds: Set<String>,
+    reservedPatternRuleCount: Int = 0,
 ): Map<String, PassbookCategoryKey> {
     if (categoryKey == null) {
         return current - merchantNormalized
@@ -511,14 +784,173 @@ private fun updateMerchantRuleMap(
     if (customId != null && customId !in validCustomIds) {
         return current
     }
+    val maxExactCapacity = (MAX_MERCHANT_CATEGORY_RULES - reservedPatternRuleCount).coerceAtLeast(0)
+    if (maxExactCapacity == 0) {
+        return current
+    }
     val updated = LinkedHashMap(current)
     updated.remove(merchantNormalized)
-    while (updated.size >= MAX_MERCHANT_CATEGORY_RULES) {
+    while (updated.size >= maxExactCapacity) {
         val oldestKey = updated.keys.firstOrNull() ?: break
         updated.remove(oldestKey)
     }
     updated[merchantNormalized] = categoryKey
     return updated
+}
+
+private data class SaveMerchantRuleOutcome(
+    val exactRules: Map<String, PassbookCategoryKey>,
+    val patternRules: List<PassbookMerchantPatternRule>,
+    val result: PassbookMerchantRuleSaveResult,
+)
+
+private data class DeleteMerchantRuleOutcome(
+    val exactRules: Map<String, PassbookCategoryKey>,
+    val patternRules: List<PassbookMerchantPatternRule>,
+    val changed: Boolean,
+)
+
+@Suppress("LongParameterList")
+private fun applySaveMerchantRule(
+    exactRules: Map<String, PassbookCategoryKey>,
+    patternRules: List<PassbookMerchantPatternRule>,
+    pattern: String,
+    matchMode: PassbookMerchantRuleMatchMode,
+    categoryKey: PassbookCategoryKey,
+    replacingPattern: String?,
+    replacingMatchMode: PassbookMerchantRuleMatchMode?,
+    validCustomIds: Set<String>,
+): SaveMerchantRuleOutcome {
+    val normalizedPattern = normalizeMerchantRuleKey(pattern)
+    val parsedKey = PassbookCategoryKey.fromPersistedOrNull(categoryKey.rawKey)
+    val baseExact = removeReplacingExactRule(exactRules, replacingPattern, replacingMatchMode)
+    val basePattern = removeReplacingPatternRule(patternRules, replacingPattern, replacingMatchMode)
+    val validationError =
+        validateMerchantRuleSave(
+            normalizedPattern = normalizedPattern,
+            parsedKey = parsedKey,
+            matchMode = matchMode,
+            baseExact = baseExact,
+            basePattern = basePattern,
+            validCustomIds = validCustomIds,
+        )
+    if (validationError != null) {
+        return SaveMerchantRuleOutcome(
+            exactRules = exactRules,
+            patternRules = patternRules,
+            result = PassbookMerchantRuleSaveResult.Invalid(validationError),
+        )
+    }
+    val validKey = parsedKey!!
+    val nextExact =
+        if (matchMode == PassbookMerchantRuleMatchMode.EXACT) {
+            LinkedHashMap(baseExact).apply { put(normalizedPattern, validKey) }
+        } else {
+            baseExact
+        }
+    val nextPattern =
+        if (matchMode == PassbookMerchantRuleMatchMode.CONTAINS) {
+            basePattern +
+                PassbookMerchantPatternRule(
+                    pattern = normalizedPattern,
+                    categoryKey = validKey,
+                    matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                )
+        } else {
+            basePattern
+        }
+    return SaveMerchantRuleOutcome(
+        exactRules = nextExact,
+        patternRules = nextPattern,
+        result =
+            PassbookMerchantRuleSaveResult.Saved(
+                PassbookMerchantRuleEntry(
+                    pattern = normalizedPattern,
+                    matchMode = matchMode,
+                    categoryKey = validKey,
+                ),
+            ),
+    )
+}
+
+private fun removeReplacingExactRule(
+    exactRules: Map<String, PassbookCategoryKey>,
+    replacingPattern: String?,
+    replacingMatchMode: PassbookMerchantRuleMatchMode?,
+): Map<String, PassbookCategoryKey> {
+    val normalized = replacingPattern?.let(::normalizeMerchantRuleKey)?.takeIf { it.isNotEmpty() } ?: return exactRules
+    return if (replacingMatchMode == PassbookMerchantRuleMatchMode.EXACT) exactRules - normalized else exactRules
+}
+
+private fun removeReplacingPatternRule(
+    patternRules: List<PassbookMerchantPatternRule>,
+    replacingPattern: String?,
+    replacingMatchMode: PassbookMerchantRuleMatchMode?,
+): List<PassbookMerchantPatternRule> {
+    val normalized = replacingPattern?.let(::normalizeMerchantRuleKey)?.takeIf { it.isNotEmpty() } ?: return patternRules
+    return if (replacingMatchMode == PassbookMerchantRuleMatchMode.CONTAINS) {
+        patternRules.filterNot { normalizeMerchantRuleKey(it.pattern) == normalized }
+    } else {
+        patternRules
+    }
+}
+
+@Suppress("LongParameterList", "ReturnCount")
+private fun validateMerchantRuleSave(
+    normalizedPattern: String,
+    parsedKey: PassbookCategoryKey?,
+    matchMode: PassbookMerchantRuleMatchMode,
+    baseExact: Map<String, PassbookCategoryKey>,
+    basePattern: List<PassbookMerchantPatternRule>,
+    validCustomIds: Set<String>,
+): PassbookMerchantRuleValidationError? {
+    if (normalizedPattern.isEmpty()) return PassbookMerchantRuleValidationError.EMPTY_PATTERN
+    val customId = parsedKey?.customIdOrNull
+    if (parsedKey == null || (customId != null && customId !in validCustomIds)) {
+        return PassbookMerchantRuleValidationError.INVALID_CATEGORY
+    }
+    val isDuplicate =
+        when (matchMode) {
+            PassbookMerchantRuleMatchMode.EXACT -> normalizedPattern in baseExact
+            PassbookMerchantRuleMatchMode.CONTAINS ->
+                basePattern.any { normalizeMerchantRuleKey(it.pattern) == normalizedPattern }
+        }
+    if (isDuplicate) return PassbookMerchantRuleValidationError.DUPLICATE_RULE
+    if (baseExact.size + basePattern.size >= MAX_MERCHANT_CATEGORY_RULES) {
+        return PassbookMerchantRuleValidationError.LIMIT_REACHED
+    }
+    return null
+}
+
+private fun applyDeleteMerchantRule(
+    exactRules: Map<String, PassbookCategoryKey>,
+    patternRules: List<PassbookMerchantPatternRule>,
+    pattern: String,
+    matchMode: PassbookMerchantRuleMatchMode,
+): DeleteMerchantRuleOutcome {
+    val normalizedPattern = normalizeMerchantRuleKey(pattern)
+    if (normalizedPattern.isEmpty()) {
+        return DeleteMerchantRuleOutcome(exactRules = exactRules, patternRules = patternRules, changed = false)
+    }
+    return when (matchMode) {
+        PassbookMerchantRuleMatchMode.EXACT -> {
+            val nextExact = exactRules - normalizedPattern
+            DeleteMerchantRuleOutcome(
+                exactRules = nextExact,
+                patternRules = patternRules,
+                changed = nextExact.size != exactRules.size,
+            )
+        }
+
+        PassbookMerchantRuleMatchMode.CONTAINS -> {
+            val nextPattern = patternRules.filterNot { normalizeMerchantRuleKey(it.pattern) == normalizedPattern }
+            DeleteMerchantRuleOutcome(
+                exactRules = exactRules,
+                patternRules = nextPattern,
+                changed = nextPattern.size != patternRules.size,
+            )
+        }
+    }
 }
 
 internal object PassbookCustomCategoryStoreRegistry :
