@@ -3,12 +3,18 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +45,8 @@ import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +69,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
@@ -518,7 +527,38 @@ fun Modifier.selectableActionItem(
     )
 }
 
+/**
+ * Shared accessible long-click-only modifier satisfying WCAG 2.2 SC 2.1.1 (Keyboard, Level A,
+ * Techniques G202 and G90), SC 2.4.7 (Focus Visible, Level AA, Technique G195), and SC 4.1.2
+ * (Name, Role, Value, Level A, Techniques G135 and G10).
+ *
+ * Supports touch long-press, keyboard/switch focus with a high-contrast visible focus border and
+ * platform focus indication, keyboard activation (`Spacebar`, `Enter`, `DirectionCenter`, `Menu`,
+ * `Shift+F10`), [Role.Button] semantics, localized `onLongClick`, and matching
+ * [CustomAccessibilityAction] without attaching a misleading no-op `onClick` handler (avoiding
+ * WCAG Failure F54).
+ */
+@Composable
+fun Modifier.longClickOnlyAction(
+    onLongClick: () -> Unit,
+    longClickLabel: String,
+    shape: Shape = MaterialTheme.shapes.small,
+    focusBorderColor: Color = MaterialTheme.colorScheme.primary,
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+): Modifier =
+    this.then(
+        SelectableCardModifiers.longClickOnly(
+            onLongClick = onLongClick,
+            longClickLabel = longClickLabel,
+            shape = shape,
+            focusBorderColor = focusBorderColor,
+            interactionSource = interactionSource,
+            contentModifier = Modifier,
+        ),
+    )
+
 @Suppress("LongParameterList")
+@Composable
 private fun buildSelectableActionPrimaryModifier(
     isSelected: Boolean,
     isSelectionMode: Boolean,
@@ -628,12 +668,18 @@ private object SelectableCardModifiers {
             }.then(contentModifier)
     }
 
+    @Composable
     fun longClickOnly(
         onLongClick: () -> Unit,
         longClickLabel: String,
-        contentModifier: Modifier,
-    ): Modifier =
-        Modifier
+        shape: Shape = MaterialTheme.shapes.small,
+        focusBorderColor: Color = MaterialTheme.colorScheme.primary,
+        interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+        contentModifier: Modifier = Modifier,
+    ): Modifier {
+        val isFocused by interactionSource.collectIsFocusedAsState()
+        val indication: Indication? = LocalIndication.current
+        return Modifier
             .onKeyEvent { event ->
                 if (isLongClickOnlyActivationKey(event)) {
                     onLongClick()
@@ -641,10 +687,24 @@ private object SelectableCardModifiers {
                 } else {
                     false
                 }
-            }.focusable()
+            }.let { base ->
+                if (isFocused) {
+                    base.border(
+                        width = 2.dp,
+                        color = focusBorderColor,
+                        shape = shape,
+                    )
+                } else {
+                    base
+                }
+            }.indication(
+                interactionSource = interactionSource,
+                indication = indication,
+            ).focusable(interactionSource = interactionSource)
             .pointerInput(onLongClick) {
                 detectTapGestures(onLongPress = { onLongClick() })
             }.semantics(mergeDescendants = true) {
+                role = Role.Button
                 onLongClick(label = longClickLabel) {
                     onLongClick()
                     true
@@ -657,6 +717,7 @@ private object SelectableCardModifiers {
                         },
                     )
             }.then(contentModifier)
+    }
 
     fun isContextMenuKey(event: KeyEvent): Boolean =
         event.type == KeyEventType.KeyUp &&
