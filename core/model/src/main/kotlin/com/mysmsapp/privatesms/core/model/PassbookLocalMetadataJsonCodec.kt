@@ -46,6 +46,14 @@ data class PassbookTransactionAnnotationWireRecord(
     val excludedFromSpend: Boolean = false,
     val personalSharePaise: Long? = null,
     val categorySplits: List<PassbookCategorySplitWireRecord> = emptyList(),
+    val billedInrOverridePaise: Long? = null,
+)
+
+@Serializable
+data class PassbookOfflineFxRateWireRecord(
+    val currencyCode: String,
+    val rateMicroInrPerUnit: Long,
+    val updatedAtEpochMillis: Long = 0L,
 )
 
 @Serializable
@@ -79,7 +87,9 @@ object PassbookLocalMetadataJsonCodec {
     const val MAX_FINANCIAL_MONTH_START_DAY: Int = 28
     const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
     const val METADATA_KEY_CASH_WALLET_OPENING_BALANCE: String = "passbook_local_cash_wallet_opening_balance_json"
+    const val METADATA_KEY_OFFLINE_FX_RATES: String = "passbook_local_offline_fx_rates_json"
     const val MAX_ACCOUNT_NICKNAME_LENGTH: Int = 48
+    private val ISO_CURRENCY_CODE_REGEX = Regex("^[A-Z]{3}$")
 
     private val json =
         Json {
@@ -154,12 +164,14 @@ object PassbookLocalMetadataJsonCodec {
             if (item.excludedFromSpend) null else item.personalSharePaise?.takeIf { it > 0L }
         val normalizedSplits =
             if (item.excludedFromSpend) emptyList() else normalizeCategorySplits(item.categorySplits)
+        val normalizedBilledInrOverride = item.billedInrOverridePaise?.takeIf { it > 0L }
         val hasContent =
             item.note.isNotBlank() ||
                 item.tags.isNotEmpty() ||
                 item.excludedFromSpend ||
                 normalizedPersonalShare != null ||
-                normalizedSplits.isNotEmpty()
+                normalizedSplits.isNotEmpty() ||
+                normalizedBilledInrOverride != null
         if (!hasContent) return null
         return buildJsonObject {
             put("transactionId", item.transactionId)
@@ -170,6 +182,9 @@ object PassbookLocalMetadataJsonCodec {
             if (normalizedPersonalShare != null) put("personalSharePaise", normalizedPersonalShare)
             if (normalizedSplits.isNotEmpty()) {
                 put("categorySplits", encodeCategorySplitsArray(normalizedSplits))
+            }
+            if (normalizedBilledInrOverride != null) {
+                put("billedInrOverridePaise", normalizedBilledInrOverride)
             }
         }
     }
@@ -364,6 +379,66 @@ object PassbookLocalMetadataJsonCodec {
         return obj.toString()
     }
 
+    fun normalizeOfflineFxCurrencyCode(rawCode: String?): String? {
+        val normalized = rawCode?.trim()?.uppercase(Locale.ENGLISH).orEmpty()
+        if (!ISO_CURRENCY_CODE_REGEX.matches(normalized)) return null
+        if (normalized == FinancialTransaction.DEFAULT_CURRENCY_CODE) return null
+        return normalized
+    }
+
+    fun normalizeOfflineFxRates(rates: Collection<PassbookOfflineFxRateWireRecord>): List<PassbookOfflineFxRateWireRecord> {
+        if (rates.isEmpty()) return emptyList()
+        val byCode = LinkedHashMap<String, PassbookOfflineFxRateWireRecord>(rates.size)
+        for (rate in rates) {
+            val code = normalizeOfflineFxCurrencyCode(rate.currencyCode) ?: continue
+            if (rate.rateMicroInrPerUnit <= 0L) continue
+            byCode[code] =
+                PassbookOfflineFxRateWireRecord(
+                    currencyCode = code,
+                    rateMicroInrPerUnit = rate.rateMicroInrPerUnit,
+                    updatedAtEpochMillis = rate.updatedAtEpochMillis.coerceAtLeast(0L),
+                )
+        }
+        return byCode.values.sortedBy { it.currencyCode }
+    }
+
+    fun decodeOfflineFxRates(rawJson: String?): List<PassbookOfflineFxRateWireRecord> {
+        val array = parseJsonArrayOrNull(rawJson) ?: return emptyList()
+        val parsed = ArrayList<PassbookOfflineFxRateWireRecord>(array.size)
+        for (element in array) {
+            val obj = element as? JsonObject ?: continue
+            val code = normalizeOfflineFxCurrencyCode(obj.optTrimmedString("currencyCode")) ?: continue
+            val rateMicro = obj.optPositiveLongOrNull("rateMicroInrPerUnit") ?: continue
+            val updatedAt = obj.optNonNegativeLongOrNull("updatedAtEpochMillis") ?: 0L
+            parsed.add(
+                PassbookOfflineFxRateWireRecord(
+                    currencyCode = code,
+                    rateMicroInrPerUnit = rateMicro,
+                    updatedAtEpochMillis = updatedAt,
+                ),
+            )
+        }
+        return normalizeOfflineFxRates(parsed)
+    }
+
+    fun encodeOfflineFxRates(rates: Collection<PassbookOfflineFxRateWireRecord>): String {
+        val array =
+            buildJsonArray {
+                normalizeOfflineFxRates(rates).forEach { rate ->
+                    add(
+                        buildJsonObject {
+                            put("currencyCode", rate.currencyCode)
+                            put("rateMicroInrPerUnit", rate.rateMicroInrPerUnit)
+                            if (rate.updatedAtEpochMillis > 0L) {
+                                put("updatedAtEpochMillis", rate.updatedAtEpochMillis)
+                            }
+                        },
+                    )
+                }
+            }
+        return array.toString()
+    }
+
     fun normalizeTagList(tags: List<String>): List<String> {
         if (tags.isEmpty()) return emptyList()
         val seen = HashSet<String>(tags.size)
@@ -454,12 +529,14 @@ object PassbookLocalMetadataJsonCodec {
         val rawPersonalShare = obj.optPositiveLongOrNull("personalSharePaise")
         val personalSharePaise = if (excludedFromSpend) null else rawPersonalShare
         val categorySplits = if (excludedFromSpend) emptyList() else decodeCategorySplitsArray(obj["categorySplits"])
+        val billedInrOverridePaise = obj.optPositiveLongOrNull("billedInrOverridePaise")
         val hasContent =
             note.isNotEmpty() ||
                 tags.isNotEmpty() ||
                 excludedFromSpend ||
                 personalSharePaise != null ||
-                categorySplits.isNotEmpty()
+                categorySplits.isNotEmpty() ||
+                billedInrOverridePaise != null
         if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txnId,
@@ -469,6 +546,7 @@ object PassbookLocalMetadataJsonCodec {
             excludedFromSpend = excludedFromSpend,
             personalSharePaise = personalSharePaise,
             categorySplits = categorySplits,
+            billedInrOverridePaise = billedInrOverridePaise,
         )
     }
 

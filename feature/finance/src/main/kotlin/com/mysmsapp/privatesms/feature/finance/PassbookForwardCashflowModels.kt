@@ -178,6 +178,8 @@ data class PassbookForwardCashflowInput(
     val zoneId: ZoneId = INDIA_ZONE,
     val manualRecurringTemplates: List<ManualRecurringTemplate> = emptyList(),
     val processedOccurrenceKeys: Set<String> = emptySet(),
+    val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
 ) {
     companion object {
         val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
@@ -335,10 +337,17 @@ object PassbookForwardCashflowCalculator {
         input.openUpcomingMandates
             .asSequence()
             .filter { it.mandateStatus == MandateLifecycleStatus.OPEN }
-            .filter { it.isInr && it.amountPaise > 0L }
+            .filter { it.amountPaise > 0L }
             .filter { it.accountId !in input.hiddenAccountIds }
             .filter { input.selectedAccountId == null || it.accountId == input.selectedAccountId }
             .forEach { mandate ->
+                val amountInrPaise =
+                    PassbookOfflineFxResolver.resolveInrPaise(
+                        transaction = mandate,
+                        annotation = input.transactionAnnotations[mandate.id],
+                        offlineFxRates = input.offlineFxRates,
+                    ) ?: return@forEach
+                if (amountInrPaise <= 0L) return@forEach
                 val dueEpoch = mandate.scheduledDebitEpochMillis ?: mandate.occurredAtEpochMillis
                 val dueDate = forecastLocalDateOf(dueEpoch, input.zoneId)
                 if (dueDate.isAfter(windowEnd)) return@forEach
@@ -350,7 +359,7 @@ object PassbookForwardCashflowCalculator {
                         source = PassbookCalendarBillSource.UPCOMING_MANDATE,
                         dueDate = dueDate,
                         title = mandate.merchantDisplayName,
-                        amountPaise = mandate.amountPaise,
+                        amountPaise = amountInrPaise,
                         accountId = mandate.accountId,
                         accountLast4 = mandate.last4,
                         isOverdue = dueDate.isBefore(today),
@@ -472,8 +481,15 @@ object PassbookForwardCashflowCalculator {
             .asSequence()
             .filter { isEligibleIncomeCredit(it, input) }
             .forEach { txn ->
+                val incomeInrPaise =
+                    PassbookOfflineFxResolver.resolveInrPaise(
+                        transaction = txn,
+                        annotation = input.transactionAnnotations[txn.id],
+                        offlineFxRates = input.offlineFxRates,
+                    ) ?: return@forEach
+                if (incomeInrPaise <= 0L) return@forEach
                 val ym = YearMonth.from(forecastLocalDateOf(txn.occurredAtEpochMillis, input.zoneId))
-                incomeByMonth[ym] = (incomeByMonth[ym] ?: 0L) + txn.amountPaise
+                incomeByMonth[ym] = (incomeByMonth[ym] ?: 0L) + incomeInrPaise
             }
         if (incomeByMonth.isEmpty()) {
             return InferredIncomeBaseline(
@@ -624,8 +640,7 @@ private fun isEligibleIncomeCredit(
     input: PassbookForwardCashflowInput,
 ): Boolean {
     val withinScope =
-        txn.isInr &&
-            txn.amountPaise > 0L &&
+        txn.amountPaise > 0L &&
             txn.occurredAtEpochMillis <= input.referenceTimeMillis &&
             txn.accountId !in input.hiddenAccountIds &&
             (input.selectedAccountId == null || txn.accountId == input.selectedAccountId)

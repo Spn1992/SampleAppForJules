@@ -122,7 +122,6 @@ class PassbookBudgetAlertEvaluator(
         val window = bounds.first until bounds.second
         return updatedTransactions.any { txn ->
             txn.sourceSmsId in dirtyIdSet &&
-                txn.isInr &&
                 txn.countsTowardMonthlySpend &&
                 txn.amountPaise > 0L &&
                 txn.occurredAtEpochMillis in window
