@@ -283,6 +283,34 @@ internal object RestoreStatusFormatter {
                 "IOU settlement",
                 "IOU settlements",
             ),
+        ) + passbookNetWorthAndCsvSpecs(counts)
+
+    private fun passbookNetWorthAndCsvSpecs(counts: RestoredOrganizationCounts): List<RestoredPluralSpec> =
+        listOf(
+            RestoredPluralSpec(
+                counts.passbookManualAccountsRestored,
+                R.plurals.backup_restore_org_manual_accounts,
+                "manual account",
+                "manual accounts",
+            ),
+            RestoredPluralSpec(
+                counts.passbookNetWorthSnapshotsRestored,
+                R.plurals.backup_restore_org_net_worth_snapshots,
+                "net worth snapshot",
+                "net worth snapshots",
+            ),
+            RestoredPluralSpec(
+                counts.passbookCsvImportBatchesRestored,
+                R.plurals.backup_restore_org_csv_import_batches,
+                "CSV import batch",
+                "CSV import batches",
+            ),
+            RestoredPluralSpec(
+                counts.passbookCsvImportedTransactionsRestored,
+                R.plurals.backup_restore_org_csv_imported_transactions,
+                "CSV transaction",
+                "CSV transactions",
+            ),
         )
 }
 

@@ -112,4 +112,10 @@ interface PassbookNetWorthDao {
 
     @Upsert
     suspend fun upsertSnapshot(entity: PassbookNetWorthSnapshotEntity)
+
+    @Upsert
+    suspend fun upsertSnapshots(entities: List<PassbookNetWorthSnapshotEntity>)
+
+    @Query("DELETE FROM passbook_net_worth_snapshots WHERE snapshot_id IN (:snapshotIds)")
+    suspend fun deleteSnapshotsByIds(snapshotIds: List<String>)
 }

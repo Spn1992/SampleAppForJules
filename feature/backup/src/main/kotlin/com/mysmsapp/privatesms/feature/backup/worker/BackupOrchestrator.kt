@@ -1078,6 +1078,11 @@ class BackupOrchestrator
                                             NdjsonArchiveRecord.PassbookIouSettlementLink(settlementLink),
                                         )
                                     }
+                                    writePassbookNetWorthAndCsvRecords(
+                                        dataSource = dataSource,
+                                        ndjsonWriter = ndjsonWriter,
+                                        scopeFilter = scopeFilter,
+                                    )
                                     for (smartReminder in passbookSmartReminders) {
                                         val enriched =
                                             enrichSmartReminderRecord(
@@ -1481,6 +1486,68 @@ private fun reuseExistingScheduledBlob(
     if (!existsLocally) return 0
     referencedBlobTable[knownSha] = ref
     return 1
+}
+
+private suspend fun writePassbookNetWorthAndCsvRecords(
+    dataSource: StreamingBackupDataSource,
+    ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    scopeFilter: BackupScopeFilter,
+) {
+    if (scopeFilter.hasThreadFilter) return
+    dataSource.passbookManualAccounts().collect { manualAccount ->
+        if (!matchesScopedStandaloneRecord(manualAccount.updatedAtEpochMillis, scopeFilter)) {
+            return@collect
+        }
+        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualAccount(manualAccount))
+    }
+    dataSource.passbookNetWorthSnapshots().collect { snapshot ->
+        if (!scopeFilter.isUnfiltered &&
+            !scopeFilter.matchesYearMonth(
+                yearMonth = snapshot.monthKey,
+                fallbackUpdatedAtEpochMs = snapshot.capturedAtEpochMillis,
+            )
+        ) {
+            return@collect
+        }
+        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookNetWorthSnapshot(snapshot))
+    }
+    writePassbookCsvImportRecords(
+        dataSource = dataSource,
+        ndjsonWriter = ndjsonWriter,
+        scopeFilter = scopeFilter,
+    )
+}
+
+private suspend fun writePassbookCsvImportRecords(
+    dataSource: StreamingBackupDataSource,
+    ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    scopeFilter: BackupScopeFilter,
+) {
+    if (scopeFilter.isUnfiltered) {
+        dataSource.passbookCsvImportBatches().collect { batch ->
+            ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportBatch(batch))
+        }
+        dataSource.passbookCsvImportedTransactions().collect { transaction ->
+            ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportedTransaction(transaction))
+        }
+        return
+    }
+    val requiredBatchIds = HashSet<String>()
+    dataSource.passbookCsvImportedTransactions().collect { transaction ->
+        if (scopeFilter.matchesTimestamp(transaction.occurredAtEpochMillis)) {
+            requiredBatchIds.add(transaction.batchId)
+        }
+    }
+    dataSource.passbookCsvImportBatches().collect { batch ->
+        if (batch.batchId in requiredBatchIds || scopeFilter.matchesTimestamp(batch.importedAtEpochMillis)) {
+            ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportBatch(batch))
+        }
+    }
+    dataSource.passbookCsvImportedTransactions().collect { transaction ->
+        if (scopeFilter.matchesTimestamp(transaction.occurredAtEpochMillis)) {
+            ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportedTransaction(transaction))
+        }
+    }
 }
 
 private suspend fun filterSettingsForBackup(

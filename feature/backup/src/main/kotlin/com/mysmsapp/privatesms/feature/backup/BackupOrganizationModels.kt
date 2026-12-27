@@ -697,6 +697,70 @@ data class PassbookIouSettlementLinkBackupRecord(
     val updatedAtEpochMillis: Long,
 )
 
+@Serializable
+data class PassbookManualAccountBackupRecord(
+    val accountId: String,
+    val name: String,
+    val side: String,
+    val category: String,
+    val currentBalancePaise: Long,
+    val currencyCode: String = "INR",
+    val note: String? = null,
+    val isHidden: Boolean = false,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PassbookNetWorthSnapshotBackupRecord(
+    val snapshotId: String,
+    val monthKey: String,
+    val liquidAssetsPaise: Long,
+    val manualAssetsPaise: Long,
+    val cardDuesPaise: Long,
+    val manualLiabilitiesPaise: Long,
+    val netWorthPaise: Long,
+    val capturedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PassbookCsvImportBatchBackupRecord(
+    val batchId: String,
+    val fileName: String,
+    val sourcePreset: String,
+    val totalRows: Int,
+    val importedCount: Int,
+    val duplicateSkippedCount: Int,
+    val errorCount: Int,
+    val importedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PassbookCsvImportedTransactionBackupRecord(
+    val id: String,
+    val batchId: String,
+    val rowNumber: Int,
+    val accountId: String,
+    val institution: String,
+    val accountKind: String,
+    val last4: String,
+    val state: String,
+    val rrn: String? = null,
+    val merchantRaw: String,
+    val merchantNormalized: String,
+    val merchantDisplayName: String,
+    val amountPaise: Long,
+    val occurredAtEpochMillis: Long,
+    val paymentRail: String,
+    val direction: String,
+    val currencyCode: String = "INR",
+    val categoryName: String? = null,
+    val tagsSerialized: String? = null,
+    val note: String? = null,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
 data class RestoredOrganizationCounts(
     val blockRulesRestored: Int = 0,
     val keywordSortingRulesRestored: Int = 0,
@@ -725,6 +789,10 @@ data class RestoredOrganizationCounts(
     val passbookSavingsGoalContributionsRestored: Int = 0,
     val passbookIouEntriesRestored: Int = 0,
     val passbookIouSettlementLinksRestored: Int = 0,
+    val passbookManualAccountsRestored: Int = 0,
+    val passbookNetWorthSnapshotsRestored: Int = 0,
+    val passbookCsvImportBatchesRestored: Int = 0,
+    val passbookCsvImportedTransactionsRestored: Int = 0,
     val trai1909ReportsRestored: Int = 0,
 ) {
     val totalItems: Int
@@ -756,6 +824,10 @@ data class RestoredOrganizationCounts(
                 passbookSavingsGoalContributionsRestored +
                 passbookIouEntriesRestored +
                 passbookIouSettlementLinksRestored +
+                passbookManualAccountsRestored +
+                passbookNetWorthSnapshotsRestored +
+                passbookCsvImportBatchesRestored +
+                passbookCsvImportedTransactionsRestored +
                 trai1909ReportsRestored
 }
 

@@ -64,6 +64,10 @@ object NdjsonArchiveRecordClassifier {
             is NdjsonArchiveRecord.PassbookSavingsGoalContribution,
             is NdjsonArchiveRecord.PassbookIouEntry,
             is NdjsonArchiveRecord.PassbookIouSettlementLink,
+            is NdjsonArchiveRecord.PassbookManualAccount,
+            is NdjsonArchiveRecord.PassbookNetWorthSnapshot,
+            is NdjsonArchiveRecord.PassbookCsvImportBatch,
+            is NdjsonArchiveRecord.PassbookCsvImportedTransaction,
             is NdjsonArchiveRecord.PassbookSmartReminder,
             -> RestoreDatasetBucket.FINANCE
 

@@ -131,6 +131,10 @@ class WaveN671ArchivePreviewClassifierTest {
                     "savings-goal-contribution" to listOf(sampleHeader(), samplePassbookSavingsGoalContribution()),
                     "iou-entry" to listOf(sampleHeader(), samplePassbookIouEntry()),
                     "iou-settlement-link" to listOf(sampleHeader(), samplePassbookIouSettlementLink()),
+                    "manual-account" to listOf(sampleHeader(), samplePassbookManualAccount()),
+                    "net-worth-snapshot" to listOf(sampleHeader(), samplePassbookNetWorthSnapshot()),
+                    "csv-import-batch" to listOf(sampleHeader(), samplePassbookCsvImportBatch()),
+                    "csv-imported-transaction" to listOf(sampleHeader(), samplePassbookCsvImportedTransaction()),
                     "passbook-header-metadata" to listOf(sampleHeader(settings = passbookHeaderSettings)),
                 )
 
@@ -188,8 +192,8 @@ class WaveN671ArchivePreviewClassifierTest {
                     assertEquals(6, restorePreview.rulesCount)
                     // 1 reminder type: Reminder
                     assertEquals(1, restorePreview.remindersCount)
-                    // 15 finance types (Finance + 14 Passbook*) + 2 Passbook header keys
-                    assertEquals(17, restorePreview.financeCount)
+                    // 19 finance types (Finance + 18 Passbook*) + 2 Passbook header keys
+                    assertEquals(21, restorePreview.financeCount)
                     // 3 thread preference types + 2 allowlisted non-Passbook header keys
                     assertEquals(5, restorePreview.settingsCount)
 
@@ -601,6 +605,10 @@ private fun allSubtypeFixturesWithExpectedBuckets(
         samplePassbookSavingsGoalContribution() to RestoreDatasetBucket.FINANCE,
         samplePassbookIouEntry() to RestoreDatasetBucket.FINANCE,
         samplePassbookIouSettlementLink() to RestoreDatasetBucket.FINANCE,
+        samplePassbookManualAccount() to RestoreDatasetBucket.FINANCE,
+        samplePassbookNetWorthSnapshot() to RestoreDatasetBucket.FINANCE,
+        samplePassbookCsvImportBatch() to RestoreDatasetBucket.FINANCE,
+        samplePassbookCsvImportedTransaction() to RestoreDatasetBucket.FINANCE,
         NdjsonArchiveRecord.PassbookSmartReminder(
             PassbookSmartReminderBackupRecord(
                 reminderId = "smart-1",
@@ -675,6 +683,70 @@ private fun samplePassbookIouSettlementLink(): NdjsonArchiveRecord.PassbookIouSe
             settledAtEpochMillis = 1_500L,
             createdAtEpochMillis = 1_500L,
             updatedAtEpochMillis = 1_500L,
+        ),
+    )
+
+private fun samplePassbookManualAccount(): NdjsonArchiveRecord.PassbookManualAccount =
+    NdjsonArchiveRecord.PassbookManualAccount(
+        PassbookManualAccountBackupRecord(
+            accountId = "manual-1",
+            name = "Fixed Deposit",
+            side = "ASSET",
+            category = "FIXED_DEPOSIT",
+            currentBalancePaise = 500_000L,
+            createdAtEpochMillis = 1_000L,
+            updatedAtEpochMillis = 1_000L,
+        ),
+    )
+
+private fun samplePassbookNetWorthSnapshot(): NdjsonArchiveRecord.PassbookNetWorthSnapshot =
+    NdjsonArchiveRecord.PassbookNetWorthSnapshot(
+        PassbookNetWorthSnapshotBackupRecord(
+            snapshotId = "nw_snapshot_2026-03",
+            monthKey = "2026-03",
+            liquidAssetsPaise = 200_000L,
+            manualAssetsPaise = 500_000L,
+            cardDuesPaise = 50_000L,
+            manualLiabilitiesPaise = 100_000L,
+            netWorthPaise = 550_000L,
+            capturedAtEpochMillis = 1_000L,
+        ),
+    )
+
+private fun samplePassbookCsvImportBatch(): NdjsonArchiveRecord.PassbookCsvImportBatch =
+    NdjsonArchiveRecord.PassbookCsvImportBatch(
+        PassbookCsvImportBatchBackupRecord(
+            batchId = "batch-1",
+            fileName = "hdfc_march.csv",
+            sourcePreset = "HDFC_BANK",
+            totalRows = 10,
+            importedCount = 10,
+            duplicateSkippedCount = 0,
+            errorCount = 0,
+            importedAtEpochMillis = 1_000L,
+        ),
+    )
+
+private fun samplePassbookCsvImportedTransaction(): NdjsonArchiveRecord.PassbookCsvImportedTransaction =
+    NdjsonArchiveRecord.PassbookCsvImportedTransaction(
+        PassbookCsvImportedTransactionBackupRecord(
+            id = "csv_import:batch-1:1",
+            batchId = "batch-1",
+            rowNumber = 1,
+            accountId = "acct-hdfc-1234",
+            institution = "HDFC Bank",
+            accountKind = "BANK",
+            last4 = "1234",
+            state = "POSTED_EXPENSE",
+            merchantRaw = "SWIGGY",
+            merchantNormalized = "swiggy",
+            merchantDisplayName = "Swiggy",
+            amountPaise = 45_000L,
+            occurredAtEpochMillis = 1_000L,
+            paymentRail = "UPI",
+            direction = "DEBIT",
+            createdAtEpochMillis = 1_000L,
+            updatedAtEpochMillis = 1_000L,
         ),
     )
 

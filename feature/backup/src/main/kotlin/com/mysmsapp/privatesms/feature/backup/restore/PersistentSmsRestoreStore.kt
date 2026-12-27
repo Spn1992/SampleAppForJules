@@ -25,12 +25,16 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.ImportedFinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.ImportedStatementBatchEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PassbookIouEntryEntity
 import com.mysmsapp.privatesms.core.database.PassbookIouSettlementLinkEntity
+import com.mysmsapp.privatesms.core.database.PassbookManualAccountEntity
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.database.PassbookNetWorthSnapshotEntity
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalContributionEntity
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalEntity
@@ -111,11 +115,15 @@ import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsThreadAddressBatchResolver
 import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportBatchBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportedTransactionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookManualAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookNetWorthSnapshotBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalBackupRecord
@@ -3097,6 +3105,142 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             createdAtEpochMillis = record.createdAtEpochMillis,
             updatedAtEpochMillis = record.updatedAtEpochMillis,
         )
+    }
+
+    override suspend fun restorePassbookManualAccountsBatch(accounts: List<PassbookManualAccountBackupRecord>): Int {
+        if (accounts.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookNetWorthDao()
+            val existingById = dao.getAllManualAccountsSnapshot().associateByTo(mutableMapOf()) { it.accountId }
+            val pendingById = LinkedHashMap<String, PassbookManualAccountEntity>()
+            var restored = 0
+            for (record in accounts) {
+                val entity = sanitizeManualAccountBackupRecord(record, existingById) ?: continue
+                existingById[entity.accountId] = entity
+                pendingById[entity.accountId] = entity
+                restored++
+            }
+            for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertManualAccounts(chunk)
+            }
+            restored
+        }
+    }
+
+    override suspend fun restorePassbookNetWorthSnapshotsBatch(snapshots: List<PassbookNetWorthSnapshotBackupRecord>): Int {
+        if (snapshots.isEmpty()) return 0
+        return withRestoreIoContext {
+            val database = databaseProvider.get()
+            val dao = database.passbookNetWorthDao()
+            val plan = planNetWorthSnapshotMerge(dao.getAllSnapshotsSnapshot(), snapshots)
+            if (plan.winners.isNotEmpty() || plan.staleIdsToDelete.isNotEmpty()) {
+                database.withTransaction {
+                    for (chunk in plan.staleIdsToDelete.chunked(DB_BATCH_CHUNK_SIZE)) {
+                        dao.deleteSnapshotsByIds(chunk)
+                    }
+                    for (chunk in plan.winners.chunked(DB_BATCH_CHUNK_SIZE)) {
+                        dao.upsertSnapshots(chunk)
+                    }
+                }
+            }
+            plan.winners.size
+        }
+    }
+
+    private data class NetWorthSnapshotMergePlan(
+        val winners: List<PassbookNetWorthSnapshotEntity>,
+        val staleIdsToDelete: List<String>,
+    )
+
+    private fun planNetWorthSnapshotMerge(
+        existingRows: List<PassbookNetWorthSnapshotEntity>,
+        incoming: List<PassbookNetWorthSnapshotBackupRecord>,
+    ): NetWorthSnapshotMergePlan {
+        val persistedIds = existingRows.mapTo(HashSet(existingRows.size)) { it.snapshotId }
+        val existingById = existingRows.associateByTo(mutableMapOf()) { it.snapshotId }
+        val existingByMonth = existingRows.associateByTo(mutableMapOf()) { it.monthKey }
+        val pendingByMonth = LinkedHashMap<String, PassbookNetWorthSnapshotEntity>()
+        val staleIdsToDelete = LinkedHashSet<String>()
+        for (record in incoming) {
+            val candidate = sanitizeNetWorthSnapshotBackupRecord(record) ?: continue
+            val existingForMonth = existingByMonth[candidate.monthKey]
+            val existingForId = existingById[candidate.snapshotId]
+            if (isStaleNetWorthSnapshot(candidate, existingForMonth, existingForId)) continue
+            if (existingForMonth != null && existingForMonth.snapshotId != candidate.snapshotId) {
+                existingById.remove(existingForMonth.snapshotId)
+                if (existingForMonth.snapshotId in persistedIds) {
+                    staleIdsToDelete.add(existingForMonth.snapshotId)
+                }
+            }
+            if (existingForId != null && existingForId.monthKey != candidate.monthKey) {
+                existingByMonth.remove(existingForId.monthKey)
+                pendingByMonth.remove(existingForId.monthKey)
+            }
+            existingById[candidate.snapshotId] = candidate
+            existingByMonth[candidate.monthKey] = candidate
+            pendingByMonth[candidate.monthKey] = candidate
+        }
+        return NetWorthSnapshotMergePlan(
+            winners = pendingByMonth.values.toList(),
+            staleIdsToDelete = staleIdsToDelete.toList(),
+        )
+    }
+
+    private fun isStaleNetWorthSnapshot(
+        candidate: PassbookNetWorthSnapshotEntity,
+        existingForMonth: PassbookNetWorthSnapshotEntity?,
+        existingForId: PassbookNetWorthSnapshotEntity?,
+    ): Boolean {
+        val monthNewer = existingForMonth != null && existingForMonth.capturedAtEpochMillis > candidate.capturedAtEpochMillis
+        val idNewer = existingForId != null && existingForId.capturedAtEpochMillis > candidate.capturedAtEpochMillis
+        return monthNewer || idNewer
+    }
+
+    override suspend fun restorePassbookCsvImportBatchesBatch(batches: List<PassbookCsvImportBatchBackupRecord>): Int {
+        if (batches.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookCsvImportDao()
+            val existingById = dao.getAllBatchesSnapshot().associateByTo(mutableMapOf()) { it.batchId }
+            val pendingById = LinkedHashMap<String, ImportedStatementBatchEntity>()
+            var restored = 0
+            for (record in batches) {
+                val entity = sanitizeCsvImportBatchBackupRecord(record, existingById) ?: continue
+                existingById[entity.batchId] = entity
+                pendingById[entity.batchId] = entity
+                restored++
+            }
+            for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertBatches(chunk)
+            }
+            restored
+        }
+    }
+
+    override suspend fun restorePassbookCsvImportedTransactionsBatch(transactions: List<PassbookCsvImportedTransactionBackupRecord>): Int {
+        if (transactions.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookCsvImportDao()
+            val existingBatchIds = dao.getAllBatchesSnapshot().mapTo(HashSet()) { it.batchId }
+            if (existingBatchIds.isEmpty()) return@withRestoreIoContext 0
+            val existingById = dao.getAllTransactionsSnapshot().associateByTo(mutableMapOf()) { it.id }
+            val pendingById = LinkedHashMap<String, ImportedFinancialTransactionEntity>()
+            var restored = 0
+            for (record in transactions) {
+                val entity =
+                    sanitizeCsvImportedTransactionBackupRecord(
+                        record = record,
+                        existingBatchIds = existingBatchIds,
+                        existingById = existingById,
+                    ) ?: continue
+                existingById[entity.id] = entity
+                pendingById[entity.id] = entity
+                restored++
+            }
+            for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertTransactions(chunk)
+            }
+            restored
+        }
     }
 
     override suspend fun restorePassbookSmartRemindersBatch(

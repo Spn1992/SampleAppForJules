@@ -439,6 +439,22 @@
         <item quantity="one">%1$d IOU settlement</item>
         <item quantity="other">%1$d IOU settlements</item>
     </plurals>
+    <plurals name="backup_restore_org_manual_accounts">
+        <item quantity="one">%1$d manual account</item>
+        <item quantity="other">%1$d manual accounts</item>
+    </plurals>
+    <plurals name="backup_restore_org_net_worth_snapshots">
+        <item quantity="one">%1$d net worth snapshot</item>
+        <item quantity="other">%1$d net worth snapshots</item>
+    </plurals>
+    <plurals name="backup_restore_org_csv_import_batches">
+        <item quantity="one">%1$d CSV import batch</item>
+        <item quantity="other">%1$d CSV import batches</item>
+    </plurals>
+    <plurals name="backup_restore_org_csv_imported_transactions">
+        <item quantity="one">%1$d CSV transaction</item>
+        <item quantity="other">%1$d CSV transactions</item>
+    </plurals>
     <plurals name="backup_restore_summary_sorting_rules">
         <item quantity="one">%1$d sorting rule</item>
         <item quantity="other">%1$d sorting rules</item>

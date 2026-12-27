@@ -55,11 +55,15 @@ import com.mysmsapp.privatesms.feature.backup.MmsThreadAddressBatchResolver
 import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategorySplitBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportBatchBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportedTransactionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookManualAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookNetWorthSnapshotBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
@@ -1012,6 +1016,98 @@ internal class StreamingDeviceBackupDataSource(
                         amountPaise = entity.amountPaise,
                         note = entity.note,
                         settledAtEpochMillis = entity.settledAtEpochMillis,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookManualAccounts(): Flow<PassbookManualAccountBackupRecord> =
+        flow {
+            for (entity in database.passbookNetWorthDao().getAllManualAccountsSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookManualAccountBackupRecord(
+                        accountId = entity.accountId,
+                        name = entity.name,
+                        side = entity.side,
+                        category = entity.category,
+                        currentBalancePaise = entity.currentBalancePaise,
+                        currencyCode = entity.currencyCode,
+                        note = entity.note,
+                        isHidden = entity.isHidden,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookNetWorthSnapshots(): Flow<PassbookNetWorthSnapshotBackupRecord> =
+        flow {
+            for (entity in database.passbookNetWorthDao().getAllSnapshotsSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookNetWorthSnapshotBackupRecord(
+                        snapshotId = entity.snapshotId,
+                        monthKey = entity.monthKey,
+                        liquidAssetsPaise = entity.liquidAssetsPaise,
+                        manualAssetsPaise = entity.manualAssetsPaise,
+                        cardDuesPaise = entity.cardDuesPaise,
+                        manualLiabilitiesPaise = entity.manualLiabilitiesPaise,
+                        netWorthPaise = entity.netWorthPaise,
+                        capturedAtEpochMillis = entity.capturedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookCsvImportBatches(): Flow<PassbookCsvImportBatchBackupRecord> =
+        flow {
+            for (entity in database.passbookCsvImportDao().getAllBatchesSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookCsvImportBatchBackupRecord(
+                        batchId = entity.batchId,
+                        fileName = entity.fileName,
+                        sourcePreset = entity.sourcePreset,
+                        totalRows = entity.totalRows,
+                        importedCount = entity.importedCount,
+                        duplicateSkippedCount = entity.duplicateSkippedCount,
+                        errorCount = entity.errorCount,
+                        importedAtEpochMillis = entity.importedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookCsvImportedTransactions(): Flow<PassbookCsvImportedTransactionBackupRecord> =
+        flow {
+            for (entity in database.passbookCsvImportDao().getAllTransactionsSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookCsvImportedTransactionBackupRecord(
+                        id = entity.id,
+                        batchId = entity.batchId,
+                        rowNumber = entity.rowNumber,
+                        accountId = entity.accountId,
+                        institution = entity.institution,
+                        accountKind = entity.accountKind.name,
+                        last4 = entity.last4,
+                        state = entity.state.name,
+                        rrn = entity.rrn,
+                        merchantRaw = entity.merchantRaw,
+                        merchantNormalized = entity.merchantNormalized,
+                        merchantDisplayName = entity.merchantDisplayName,
+                        amountPaise = entity.amountPaise,
+                        occurredAtEpochMillis = entity.occurredAtEpochMillis,
+                        paymentRail = entity.paymentRail.name,
+                        direction = entity.direction.name,
+                        currencyCode = entity.currencyCode,
+                        categoryName = entity.categoryName,
+                        tagsSerialized = entity.tagsSerialized,
+                        note = entity.note,
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
                     ),
