@@ -8140,6 +8140,10 @@ private fun ConversationReplyBar(
                 if (pendingAttachments.isNotEmpty()) {
                     StagedAttachmentStrip(
                         attachments = pendingAttachments.map { it.toStagedAttachmentItem() },
+                        modifier =
+                            Modifier
+                                .heightIn(max = 144.dp)
+                                .verticalScroll(rememberScrollState()),
                         onRemoveAttachment = onRemoveAttachment,
                         stripTestTag = "conversation_attachment_strip",
                         removeButtonTestTag = { index -> "remove_attachment_$index" },

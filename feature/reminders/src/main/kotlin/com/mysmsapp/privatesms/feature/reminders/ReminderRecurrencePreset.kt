@@ -125,7 +125,7 @@ internal fun ReminderRecurrenceChipRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         PrivateSmsSingleSelectChipGroup(
-            layout = SingleSelectChipLayout.HorizontalScroll,
+            layout = SingleSelectChipLayout.FlowWrap,
         ) {
             ReminderRecurrencePreset.entries.forEach { preset ->
                 val selected = selectedPreset == preset

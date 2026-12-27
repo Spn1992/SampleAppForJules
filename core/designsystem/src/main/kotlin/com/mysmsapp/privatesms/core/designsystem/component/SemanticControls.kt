@@ -737,6 +737,10 @@ private object SelectableCardModifiers {
  * Layout mode for [PrivateSmsSingleSelectChipGroup].
  */
 enum class SingleSelectChipLayout {
+    @Deprecated(
+        message = "Use SingleSelectChipLayout.FlowWrap to avoid nested horizontal scrolling (WCAG 2.2 SC 1.4.10 Reflow).",
+        replaceWith = ReplaceWith("FlowWrap"),
+    )
     HorizontalScroll,
     FlowWrap,
 }
@@ -830,7 +834,9 @@ fun PrivateSmsSingleSelectChipGroup(
     content: @Composable SingleSelectChipGroupScope.() -> Unit,
 ) {
     when (layout) {
-        SingleSelectChipLayout.HorizontalScroll -> {
+        @Suppress("DEPRECATION")
+        SingleSelectChipLayout.HorizontalScroll,
+        -> {
             Row(
                 modifier =
                     modifier

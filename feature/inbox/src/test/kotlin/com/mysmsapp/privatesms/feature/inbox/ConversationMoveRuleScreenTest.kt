@@ -207,6 +207,7 @@ class ConversationMoveRuleScreenTest {
 
         // Re-select loan message and open Why is this here? sheet
         composeRule.onNodeWithTag("sms_bubble_sms:2").performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("why_is_this_here_card").performClick()
         composeRule.waitForIdle()
@@ -687,6 +688,7 @@ class ConversationMoveRuleScreenTest {
 
         // Re-open Move sheet and verify Escape dismisses it
         composeRule.onNodeWithTag("sms_bubble_sms:2").performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
         composeRule
             .onNode(hasTestTag("move_message_bottom_sheet") and hasAnyAncestor(isDialog()))

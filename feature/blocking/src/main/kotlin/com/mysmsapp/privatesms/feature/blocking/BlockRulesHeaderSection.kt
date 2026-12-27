@@ -97,7 +97,7 @@ internal fun BlockRulesHeaderSection(
 
         // Rule type filter row
         PrivateSmsSingleSelectChipGroup(
-            layout = SingleSelectChipLayout.HorizontalScroll,
+            layout = SingleSelectChipLayout.FlowWrap,
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalSpacing = 8.dp,
             groupModifier = Modifier.testTag("blocking_rule_kind_filter_row"),

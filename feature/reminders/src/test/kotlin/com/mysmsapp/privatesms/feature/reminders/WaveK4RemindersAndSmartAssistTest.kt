@@ -13,11 +13,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -456,6 +459,7 @@ class WaveK4RemindersAndSmartAssistTest {
         composeRule.onNodeWithText("Copied PNR 8421904412").assertIsDisplayed()
 
         // Bill card exposes one-tap Pay Bill button
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("reminder_card_$billId"))
         composeRule
             .onNodeWithTag("smart_assist_pay_bill_$billId")
             .performScrollTo()

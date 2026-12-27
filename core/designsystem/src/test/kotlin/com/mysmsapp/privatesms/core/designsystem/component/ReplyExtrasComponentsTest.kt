@@ -3,10 +3,16 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -19,11 +25,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -241,6 +249,7 @@ class ReplyExtrasComponentsTest {
                     chipTestTag = { index -> "quick_chip_$index" },
                     onManageTemplates = { manageClicks++ },
                     manageChipTestTag = "quick_manage_chip",
+                    maxTemplatesHeight = 144.dp,
                 )
             }
         }
@@ -305,5 +314,56 @@ class ReplyExtrasComponentsTest {
 
         assertEquals(1, retryClicks)
         assertEquals(1, dismissClicks)
+    }
+
+    @Test
+    fun quickReplyTemplateStrip_wrapsAllChipsWithin320dpAt200PercentFontScaleWithoutHorizontalScroll() {
+        val templates = listOf("On my way", "Call you back", "Running 10 mins late", "See you soon")
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp).testTag("quick_reply_reflow_container")) {
+                        QuickReplyTemplateStrip(
+                            templates = templates,
+                            onSelectTemplate = {},
+                            stripTestTag = "quick_strip_reflow",
+                            chipTestTag = { index -> "quick_reflow_chip_$index" },
+                            onManageTemplates = {},
+                            manageChipTestTag = "quick_reflow_manage",
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val container = composeRule.onNodeWithTag("quick_reply_reflow_container").fetchSemanticsNode().boundsInRoot
+        val chipBounds =
+            templates.indices.map { index ->
+                val node = composeRule.onNodeWithTag("quick_reflow_chip_$index").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                node.fetchSemanticsNode().boundsInRoot
+            }
+        chipBounds.forEachIndexed { index, bounds ->
+            assertTrue(
+                "Chip $index should remain within 320dp container ($bounds vs $container)",
+                bounds.left >= container.left - 1f && bounds.right <= container.right + 1f,
+            )
+        }
+        assertTrue(
+            "Expected multi-row wrapping at 320dp / 2.0f fontScale",
+            chipBounds.maxOf { it.top } >= chipBounds.minOf { it.bottom } - 1f,
+        )
+        val manageBounds =
+            composeRule
+                .onNodeWithTag("quick_reflow_manage")
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue(
+            "Manage chip should remain within 320dp container ($manageBounds vs $container)",
+            manageBounds.right <= container.right + 1f,
+        )
     }
 }

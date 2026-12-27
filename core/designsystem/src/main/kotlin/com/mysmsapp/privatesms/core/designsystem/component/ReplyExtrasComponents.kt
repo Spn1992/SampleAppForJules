@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Tune
@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -147,26 +148,31 @@ fun QuickReplyTemplateStrip(
     manageChipTestTag: String = "${stripTestTag}_manage",
     manageChipLabel: String = stringResource(R.string.quick_reply_manage_chip_label),
     templatesRowTestTag: String = "${stripTestTag}_templates",
+    maxTemplatesHeight: Dp = Dp.Unspecified,
 ) {
     if (templates.isEmpty() && onManageTemplates == null) return
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
-    Row(
+    Column(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(stripTestTag),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (templates.isNotEmpty()) {
-            Row(
-                modifier =
+            val templatesModifier =
+                if (maxTemplatesHeight != Dp.Unspecified) {
                     Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState())
-                        .testTag(templatesRowTestTag),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                        .heightIn(max = maxTemplatesHeight)
+                        .verticalScroll(rememberScrollState())
+                        .testTag(templatesRowTestTag)
+                } else {
+                    Modifier.testTag(templatesRowTestTag)
+                }
+            PrivateSmsChipFlowRow(
+                modifier = templatesModifier,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp,
             ) {
                 templates.forEachIndexed { index, template ->
                     AssistChip(
