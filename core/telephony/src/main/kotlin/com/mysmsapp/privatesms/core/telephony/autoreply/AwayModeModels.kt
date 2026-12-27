@@ -179,11 +179,15 @@ data class AwayModeScheduleRule(
  */
 sealed interface AwayModeActivation {
     val preset: AwayModePreset
+    val nextExpirationEpochMillis: Long?
 
     data class Manual(
         override val preset: AwayModePreset,
         val expiresAtEpochMillis: Long?,
-    ) : AwayModeActivation
+    ) : AwayModeActivation {
+        override val nextExpirationEpochMillis: Long?
+            get() = expiresAtEpochMillis
+    }
 
     data class Scheduled(
         val rule: AwayModeScheduleRule,
@@ -191,6 +195,8 @@ sealed interface AwayModeActivation {
     ) : AwayModeActivation {
         override val preset: AwayModePreset
             get() = rule.preset
+        override val nextExpirationEpochMillis: Long
+            get() = windowEndsAtEpochMillis
     }
 }
 

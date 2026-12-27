@@ -218,10 +218,11 @@ class AwayModeExpirationAndRebootTest {
         }
 
     @Test
-    fun `reconcile preserves active recurring schedule notification when manual expiry elapses`() =
+    fun `reconcile preserves active recurring schedule notification and schedules window end when manual expiry elapses`() =
         runTest {
             val utc = ZoneId.of("UTC")
             val mondayAt0830 = ZonedDateTime.of(2026, 6, 1, 8, 30, 0, 0, utc).toInstant().toEpochMilli()
+            val mondayAt0900 = ZonedDateTime.of(2026, 6, 1, 9, 0, 0, 0, utc).toInstant().toEpochMilli()
             store.setEnabled(true, nowMillis = mondayAt0830 - 60 * 60_000L)
             store.setExpiresAtEpochMillis(mondayAt0830 - 5 * 60_000L, nowMillis = mondayAt0830 - 60 * 60_000L)
             store.upsertScheduleRule(
@@ -252,7 +253,107 @@ class AwayModeExpirationAndRebootTest {
             assertNull(reconciled.expiresAtEpochMillis)
             assertEquals(0, statusNotifier.cancelCount)
             assertNotNull(statusNotifier.lastShown)
+            assertEquals(listOf(mondayAt0900), expirationScheduler.scheduledExpiries)
+            assertEquals(0, expirationScheduler.cancelCount)
+        }
+
+    @Test
+    fun `AwayModeExpirationWorker dismisses notification and cancels expiration when recurring schedule ends`() =
+        runTest {
+            val utc = ZoneId.of("UTC")
+            val mondayAt0900 = ZonedDateTime.of(2026, 6, 1, 9, 0, 0, 0, utc).toInstant().toEpochMilli()
+            store.upsertScheduleRule(
+                AwayModeScheduleRule(
+                    id = "commute",
+                    label = "Morning Commute",
+                    enabled = true,
+                    activeDays = setOf(DayOfWeek.MONDAY),
+                    startMinutesOfDay = 8 * 60,
+                    endMinutesOfDay = 9 * 60,
+                    preset = AwayModePreset.DRIVING,
+                ),
+                nowMillis = mondayAt0900 - 30 * 60_000L,
+            )
+
+            val reconciler =
+                AwayModeLifecycleReconciler(
+                    preferencesStore = store,
+                    statusNotifier = statusNotifier,
+                    expirationScheduler = expirationScheduler,
+                    isUserUnlocked = { true },
+                    clockMillis = { mondayAt0900 },
+                    zoneIdProvider = { utc },
+                )
+            AwayModeExpirationWorker.testReconcilerOverride = reconciler
+            AwayModeExpirationWorker.testClockEpochMsOverride = { mondayAt0900 }
+
+            val worker = TestListenableWorkerBuilder<AwayModeExpirationWorker>(context).build()
+            val result = worker.doWork()
+
+            assertEquals(ListenableWorker.Result.success(), result)
+            assertEquals(1, statusNotifier.cancelCount)
+            assertNull(statusNotifier.lastShown)
+            assertTrue(expirationScheduler.scheduledExpiries.isEmpty())
             assertEquals(1, expirationScheduler.cancelCount)
+        }
+
+    @Test
+    fun `reconcile transitions notification and schedules next expiration for back-to-back and overlapping schedules`() =
+        runTest {
+            val utc = ZoneId.of("UTC")
+            val mondayAt0845 = ZonedDateTime.of(2026, 6, 1, 8, 45, 0, 0, utc).toInstant().toEpochMilli()
+            val mondayAt0900 = ZonedDateTime.of(2026, 6, 1, 9, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val mondayAt1200 = ZonedDateTime.of(2026, 6, 1, 12, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val firstRule =
+                AwayModeScheduleRule(
+                    id = "commute",
+                    label = "Commute",
+                    enabled = true,
+                    activeDays = setOf(DayOfWeek.MONDAY),
+                    startMinutesOfDay = 8 * 60,
+                    endMinutesOfDay = 9 * 60,
+                    preset = AwayModePreset.DRIVING,
+                )
+            val adjacentRule =
+                AwayModeScheduleRule(
+                    id = "focus",
+                    label = "Deep Work",
+                    enabled = true,
+                    activeDays = setOf(DayOfWeek.MONDAY),
+                    startMinutesOfDay = 9 * 60,
+                    endMinutesOfDay = 12 * 60,
+                    preset = AwayModePreset.MEETING,
+                )
+            store.setScheduleRules(listOf(firstRule, adjacentRule), nowMillis = mondayAt0845)
+
+            val reconciler =
+                AwayModeLifecycleReconciler(
+                    preferencesStore = store,
+                    statusNotifier = statusNotifier,
+                    expirationScheduler = expirationScheduler,
+                    isUserUnlocked = { true },
+                    clockMillis = { mondayAt0900 },
+                    zoneIdProvider = { utc },
+                )
+
+            reconciler.reconcile(mondayAt0900)
+            assertEquals(0, statusNotifier.cancelCount)
+            assertNotNull(statusNotifier.lastShown)
+            assertEquals(listOf(mondayAt1200), expirationScheduler.scheduledExpiries)
+            assertEquals(0, expirationScheduler.cancelCount)
+
+            // Overlapping rule (08:30..11:00) takes over at 09:00 when 08:00..09:00 ends
+            val mondayAt1100 = ZonedDateTime.of(2026, 6, 1, 11, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val overlappingRule = adjacentRule.copy(id = "overlap", startMinutesOfDay = 8 * 60 + 30, endMinutesOfDay = 11 * 60)
+            store.setScheduleRules(listOf(firstRule, overlappingRule), nowMillis = mondayAt0845)
+
+            reconciler.reconcile(mondayAt0845)
+            assertEquals(mondayAt0900, expirationScheduler.scheduledExpiries.last())
+
+            reconciler.reconcile(mondayAt0900)
+            assertEquals(mondayAt1100, expirationScheduler.scheduledExpiries.last())
+            assertEquals(0, statusNotifier.cancelCount)
+            assertEquals(0, expirationScheduler.cancelCount)
         }
 
     @Test
@@ -381,6 +482,49 @@ class AwayModeExpirationAndRebootTest {
             assertEquals(0, statusNotifier.cancelCount)
             assertTrue(expirationScheduler.scheduledExpiries.isEmpty())
             assertEquals(1, expirationScheduler.cancelCount)
+        }
+
+    @Test
+    fun `ScheduleLifecycleReceiver on BOOT_COMPLETED restores active recurring schedule and schedules window end`() =
+        runTest {
+            val utc = ZoneId.of("UTC")
+            val mondayAt0830 = ZonedDateTime.of(2026, 6, 1, 8, 30, 0, 0, utc).toInstant().toEpochMilli()
+            val mondayAt0900 = ZonedDateTime.of(2026, 6, 1, 9, 0, 0, 0, utc).toInstant().toEpochMilli()
+            store.upsertScheduleRule(
+                AwayModeScheduleRule(
+                    id = "commute",
+                    label = "Morning Commute",
+                    enabled = true,
+                    activeDays = setOf(DayOfWeek.MONDAY),
+                    startMinutesOfDay = 8 * 60,
+                    endMinutesOfDay = 9 * 60,
+                    preset = AwayModePreset.DRIVING,
+                ),
+                nowMillis = mondayAt0830 - 30 * 60_000L,
+            )
+
+            val reconciler =
+                AwayModeLifecycleReconciler(
+                    preferencesStore = store,
+                    statusNotifier = statusNotifier,
+                    expirationScheduler = expirationScheduler,
+                    isUserUnlocked = { true },
+                    clockMillis = { mondayAt0830 },
+                    zoneIdProvider = { utc },
+                )
+            val receiver =
+                ScheduleLifecycleReceiver(
+                    coordinator = createDirectBootCoordinator(),
+                    dispatcher = UnconfinedTestDispatcher(testScheduler),
+                    awayModeReconciler = reconciler,
+                )
+
+            receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+
+            assertNotNull(statusNotifier.lastShown)
+            assertEquals(0, statusNotifier.cancelCount)
+            assertEquals(listOf(mondayAt0900), expirationScheduler.scheduledExpiries)
+            assertEquals(0, expirationScheduler.cancelCount)
         }
 
     private fun createDirectBootCoordinator(userUnlocked: Boolean = true): DirectBootScheduleCoordinator {

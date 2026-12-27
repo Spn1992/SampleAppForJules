@@ -3705,12 +3705,13 @@ class SettingsViewModel private constructor(
         settings: AwayModeSettings,
         nowMillis: Long,
     ) {
-        if (settings.resolveActiveActivation(nowMillis) != null) {
+        val activation = settings.resolveActiveActivation(nowMillis)
+        if (activation != null) {
             awayModeStatusNotifier?.showOrUpdate(settings, nowMillis)
         } else {
             awayModeStatusNotifier?.cancel()
         }
-        val futureExpiry = settings.expiresAtEpochMillis?.takeIf { settings.isEnabled && it > nowMillis }
+        val futureExpiry = activation?.nextExpirationEpochMillis?.takeIf { it > nowMillis }
         if (futureExpiry != null) {
             awayModeExpirationScheduler?.scheduleExpiration(futureExpiry, nowMillis)
         } else {
@@ -3927,7 +3928,7 @@ class SettingsViewModel private constructor(
                     newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_schedule_saved)),
             )
         }
-        awayModeStatusNotifier?.showOrUpdate(updated)
+        syncAwayModeStatusAndExpiration(updated, awayModeClockMillis())
         viewModelScope.launch(ioDispatcher) {
             if (acknowledgeCarrierCost) {
                 awayModePreferencesStore?.setCarrierCostAcknowledged(true)
@@ -3967,7 +3968,7 @@ class SettingsViewModel private constructor(
                 schedulePausedUntilEpochMillis = if (enabled) null else current.schedulePausedUntilEpochMillis,
             )
         _uiState.update { it.copy(awayModeSettings = updated) }
-        awayModeStatusNotifier?.showOrUpdate(updated)
+        syncAwayModeStatusAndExpiration(updated, awayModeClockMillis())
         viewModelScope.launch(ioDispatcher) {
             if (acknowledgeCarrierCost) {
                 awayModePreferencesStore?.setCarrierCostAcknowledged(true)
@@ -3988,7 +3989,7 @@ class SettingsViewModel private constructor(
                     newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_schedule_deleted)),
             )
         }
-        awayModeStatusNotifier?.showOrUpdate(updated)
+        syncAwayModeStatusAndExpiration(updated, awayModeClockMillis())
         viewModelScope.launch(ioDispatcher) {
             awayModePreferencesStore?.deleteScheduleRule(ruleId)
         }
