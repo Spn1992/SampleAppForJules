@@ -20,8 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
-      contents: write
+      contents: read
       pull-requests: read
+    outputs:
+      head_ref: ${{ steps.validate-pr.outputs.head_ref }}
+      head_sha: ${{ steps.validate-pr.outputs.head_sha }}
+      metadata_changed: ${{ steps.prepare-metadata-artifact.outputs.metadata_changed }}
+      metadata_sha256: ${{ steps.prepare-metadata-artifact.outputs.metadata_sha256 }}
     steps:
       - name: Validate target Dependabot pull request
         id: validate-pr
@@ -41,6 +46,7 @@ jobs:
           PR_AUTHOR="$(printf '%s' "$PR_JSON" | jq -r '.user.login')"
           HEAD_REPO="$(printf '%s' "$PR_JSON" | jq -r '.head.repo.full_name // ""')"
           HEAD_REF="$(printf '%s' "$PR_JSON" | jq -r '.head.ref // ""')"
+          HEAD_SHA="$(printf '%s' "$PR_JSON" | jq -r '.head.sha // ""')"
 
           if [ "$PR_STATE" != "open" ]; then
             echo "::error::PR #${PR_NUMBER} is not open (state='${PR_STATE}')."
@@ -62,6 +68,11 @@ jobs:
             exit 1
           fi
 
+          if ! printf '%s' "$HEAD_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Unable to resolve valid 40-character head SHA for PR #${PR_NUMBER} (got '${HEAD_SHA}')."
+            exit 1
+          fi
+
           CHANGED_FILES="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
           if [ -z "$CHANGED_FILES" ]; then
             echo "::error::PR #${PR_NUMBER} has no changed files."
@@ -79,14 +90,18 @@ jobs:
             esac
           done <<< "$CHANGED_FILES"
 
-          echo "Validated open dependabot[bot] PR #${PR_NUMBER} on branch '${HEAD_REF}'."
-          echo "head_ref=${HEAD_REF}" >> "$GITHUB_OUTPUT"
+          echo "Validated open dependabot[bot] PR #${PR_NUMBER} on branch '${HEAD_REF}' at commit '${HEAD_SHA}'."
+          {
+            echo "head_ref=${HEAD_REF}"
+            echo "head_sha=${HEAD_SHA}"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Checkout validated Dependabot PR branch
+      - name: Checkout validated Dependabot PR commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.validate-pr.outputs.head_ref }}
+          ref: ${{ steps.validate-pr.outputs.head_sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
@@ -97,21 +112,127 @@ jobs:
           chmod +x scripts/ci/refresh_verification_metadata.sh
           ./scripts/ci/refresh_verification_metadata.sh --stage all --max-workers=2
 
-      - name: Commit and push updated verification-metadata.xml
-        env:
-          PR_NUMBER: ${{ inputs.pr_number }}
-          HEAD_REF: ${{ steps.validate-pr.outputs.head_ref }}
+      - name: Check verification-metadata.xml diff and record SHA-256 digest
+        id: prepare-metadata-artifact
         run: |
           set -euo pipefail
           if git diff --quiet -- gradle/verification-metadata.xml; then
-            echo "No changes to gradle/verification-metadata.xml; nothing to commit."
+            echo "No changes to gradle/verification-metadata.xml; nothing to upload or commit."
+            {
+              echo "metadata_changed=false"
+              echo "metadata_sha256="
+            } >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          METADATA_SHA256="$(sha256sum gradle/verification-metadata.xml | awk '{print $1}')"
+          if ! printf '%s' "$METADATA_SHA256" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::Failed to compute valid SHA-256 digest for gradle/verification-metadata.xml."
+            exit 1
+          fi
+
+          echo "Computed SHA-256 digest for updated gradle/verification-metadata.xml: ${METADATA_SHA256}"
+          {
+            echo "metadata_changed=true"
+            echo "metadata_sha256=${METADATA_SHA256}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload updated verification-metadata.xml artifact
+        if: steps.prepare-metadata-artifact.outputs.metadata_changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gradle-verification-metadata
+          path: gradle/verification-metadata.xml
+          if-no-files-found: error
+          retention-days: 1
+
+  commit-verification-metadata:
+    needs: [refresh-verification-metadata]
+    if: needs.refresh-verification-metadata.outputs.metadata_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Checkout validated Dependabot PR commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.refresh-verification-metadata.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download updated verification-metadata.xml artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gradle-verification-metadata
+          path: ${{ runner.temp }}/verification-metadata
+
+      - name: Verify artifact SHA-256 digest and apply verification-metadata.xml
+        env:
+          EXPECTED_SHA256: ${{ needs.refresh-verification-metadata.outputs.metadata_sha256 }}
+        run: |
+          set -euo pipefail
+          ARTIFACT_FILE="$RUNNER_TEMP/verification-metadata/verification-metadata.xml"
+          if [ ! -s "$ARTIFACT_FILE" ]; then
+            echo "::error::Downloaded verification-metadata.xml artifact is missing or empty."
+            exit 1
+          fi
+
+          if ! printf '%s' "$EXPECTED_SHA256" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::Invalid upstream SHA-256 digest '${EXPECTED_SHA256}'."
+            exit 1
+          fi
+
+          ACTUAL_SHA256="$(sha256sum "$ARTIFACT_FILE" | awk '{print $1}')"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Artifact SHA-256 mismatch: expected '${EXPECTED_SHA256}', got '${ACTUAL_SHA256}'."
+            exit 1
+          fi
+
+          cp "$ARTIFACT_FILE" gradle/verification-metadata.xml
+
+          UNTRACKED_FILES="$(git ls-files --others --exclude-standard)"
+          if [ -n "$UNTRACKED_FILES" ]; then
+            echo "::error::Unexpected untracked files detected: ${UNTRACKED_FILES}"
+            exit 1
+          fi
+
+          CHANGED_PATHS="$(git diff --name-only)"
+          if [ "$CHANGED_PATHS" != "gradle/verification-metadata.xml" ]; then
+            echo "::error::Expected only gradle/verification-metadata.xml to change, got: ${CHANGED_PATHS}"
+            exit 1
+          fi
+
+      - name: Commit and push updated verification-metadata.xml
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_REF: ${{ needs.refresh-verification-metadata.outputs.head_ref }}
+          HEAD_SHA: ${{ needs.refresh-verification-metadata.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$HEAD_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Invalid head_sha '${HEAD_SHA}'."
+            exit 1
+          fi
+
+          CURRENT_HEAD="$(git rev-parse HEAD)"
+          if [ "$CURRENT_HEAD" != "$HEAD_SHA" ]; then
+            echo "::error::Checked-out HEAD '${CURRENT_HEAD}' does not match validated head_sha '${HEAD_SHA}'."
+            exit 1
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- gradle/verification-metadata.xml
           git commit -m "chore(deps): refresh Gradle verification metadata for PR #${PR_NUMBER}"
-          git push origin "HEAD:${HEAD_REF}"
-          echo "Pushed updated gradle/verification-metadata.xml to '${HEAD_REF}'."
+
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="$AUTH_HEADER" \
+            git push --force-with-lease="refs/heads/${HEAD_REF}:${HEAD_SHA}" origin "HEAD:refs/heads/${HEAD_REF}"
+
+          echo "Pushed updated gradle/verification-metadata.xml to '${HEAD_REF}' from validated base '${HEAD_SHA}'."
           echo "Note: Commits pushed with GITHUB_TOKEN do not automatically re-trigger pull_request workflows; close and reopen PR #${PR_NUMBER} to re-run Android CI."

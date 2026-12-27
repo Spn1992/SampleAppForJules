@@ -639,6 +639,91 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
     }
 
     @Test
+    fun `every GitHub Actions checkout disables credential persistence and refresh workflow isolates write privileges`() {
+        val workflowsDir = File(repoRoot, ".github/workflows")
+        val workflowFiles =
+            workflowsDir
+                .listFiles { file -> file.isFile && (file.extension == "yml" || file.extension == "yaml") }
+                ?.sortedBy { it.name }
+                .orEmpty()
+        assertTrue(workflowFiles.isNotEmpty(), "Expected at least one workflow file under .github/workflows")
+
+        val checkoutRegex = Regex("""(?m)^\s*(?:-\s+)?uses:\s*actions/checkout@[0-9a-f]{40}\b""")
+        val persistFalseRegex = Regex("""(?m)^\s+persist-credentials:\s*false\s*(?:#.*)?$""")
+        var totalCheckouts = 0
+
+        workflowFiles.forEach { workflowFile ->
+            parseWorkflowJobs(workflowFile).forEach { (jobName, jobBlock) ->
+                val stepBlocks = extractWorkflowStepBlocks(jobBlock)
+                stepBlocks.forEachIndexed { idx, stepBlock ->
+                    if (checkoutRegex.containsMatchIn(stepBlock)) {
+                        totalCheckouts++
+                        assertTrue(
+                            persistFalseRegex.containsMatchIn(stepBlock),
+                            "${workflowFile.name} job '$jobName' step #${idx + 1} uses actions/checkout " +
+                                "without 'persist-credentials: false'",
+                        )
+                    }
+                }
+            }
+        }
+        assertTrue(
+            totalCheckouts >= 16,
+            "Expected at least 16 hardened actions/checkout steps across .github/workflows/, found $totalCheckouts",
+        )
+        assertRefreshWorkflowPrivilegeSplit(workflowsDir)
+    }
+
+    private fun assertRefreshWorkflowPrivilegeSplit(workflowsDir: File) {
+        val refreshJobs = parseWorkflowJobs(File(workflowsDir, "refresh-gradle-verification.yml"))
+        val refreshJob = refreshJobs.getValue("refresh-verification-metadata")
+        val commitJob = refreshJobs.getValue("commit-verification-metadata")
+
+        assertFalse(
+            refreshJob.contains("contents: write"),
+            "refresh-verification-metadata must remain read-only and must not grant contents: write",
+        )
+        assertTrue(
+            refreshJob.contains("contents: read") && refreshJob.contains("pull-requests: read"),
+            "refresh-verification-metadata must declare contents: read and pull-requests: read",
+        )
+        assertTrue(
+            refreshJob.contains("ref: \${{ steps.validate-pr.outputs.head_sha }}"),
+            "refresh-verification-metadata must check out the validated head_sha commit instead of mutable head_ref",
+        )
+        assertFalse(
+            Regex("""(?m)^\s+ref:\s*\$\{\{\s*steps\.validate-pr\.outputs\.head_ref\s*\}\}""").containsMatchIn(refreshJob),
+            "refresh-verification-metadata must not check out mutable head_ref",
+        )
+
+        assertTrue(
+            commitJob.contains("contents: write") && commitJob.contains("pull-requests: read"),
+            "commit-verification-metadata must scope contents: write and pull-requests: read to the commit job",
+        )
+        assertFalse(
+            commitJob.contains("./gradlew") ||
+                commitJob.contains("refresh_verification_metadata.sh") ||
+                commitJob.contains("setup-android-gradle"),
+            "commit-verification-metadata must not execute Gradle commands",
+        )
+    }
+
+    private fun extractWorkflowStepBlocks(jobBlock: String): List<String> {
+        val lines = jobBlock.lines()
+        val stepsStart = lines.indexOfFirst { it.trimEnd() == "    steps:" }
+        if (stepsStart < 0) return emptyList()
+        val blocks = mutableListOf<MutableList<String>>()
+        for (line in lines.drop(stepsStart + 1)) {
+            if (line.startsWith("      - ")) {
+                blocks.add(mutableListOf(line))
+            } else if (blocks.isNotEmpty()) {
+                blocks.last().add(line)
+            }
+        }
+        return blocks.map { it.joinToString("\n") }
+    }
+
+    @Test
     fun `CI and release workflows install verified security scanners without raw curl downloads`() {
         val rawCurlScannerRegex = Regex("""\bcurl\b[\s\S]{0,200}(gitleaks|osv-scanner)""", RegexOption.IGNORE_CASE)
         val directScannerUrlRegex =
