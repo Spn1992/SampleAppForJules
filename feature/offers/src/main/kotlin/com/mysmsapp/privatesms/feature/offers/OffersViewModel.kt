@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -449,7 +450,7 @@ class OffersViewModel
         private val extractedOfferDao: ExtractedOfferDao,
         private val clockMillis: () -> Long = { System.currentTimeMillis() },
         private val zoneId: () -> ZoneId = { ZoneId.systemDefault() },
-        private val clockRefreshIntervalMillis: Long = DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS,
+        private val clockRefreshIntervalMillis: Long? = null,
         private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
         private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         private val mapper: OffersStateMapper = OffersUiStateMapper,
@@ -470,7 +471,7 @@ class OffersViewModel
             extractedOfferDao = extractedOfferDao,
             clockMillis = { System.currentTimeMillis() },
             zoneId = { ZoneId.systemDefault() },
-            clockRefreshIntervalMillis = DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS,
+            clockRefreshIntervalMillis = null,
             computationDispatcher = Dispatchers.Default,
             ioDispatcher = Dispatchers.IO,
             mapper = OffersUiStateMapper,
@@ -540,52 +541,101 @@ class OffersViewModel
         val events: Flow<OffersUiEvent> = eventsChannel.receiveAsFlow()
         val expiredClearEvents: Flow<ExpiredOffersClearedEvent> = expiredClearEventsChannel.receiveAsFlow()
 
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val offersStreamFlow: Flow<OffersStreamState> =
+            loadRetryTrigger
+                .flatMapLatest {
+                    flow {
+                        isStreamFailed = false
+                        emit(OffersStreamState.Loading)
+                        emitAll(
+                            extractedOfferDao
+                                .observeVisibleOffers(nowMillis = clockMillis())
+                                .distinctUntilChanged()
+                                .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
+                                    isStreamFailed = false
+                                    val (statusesById, expiriesById) =
+                                        withContext(computationDispatcher) {
+                                            entities.associate { it.offerId to it.status } to
+                                                entities.associate { it.offerId to it.expiryEpochMillis }
+                                        }
+                                    latestStatusByOfferId = statusesById
+                                    latestExpiryByOfferId = expiriesById
+                                    errorFlow.update { current ->
+                                        if (current is OffersErrorState.LoadFailure) null else current
+                                    }
+                                    OffersStreamState.Loaded(entities)
+                                },
+                        )
+                    }.catch { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        isStreamFailed = true
+                        errorFlow.value =
+                            OffersErrorState.LoadFailure(
+                                message = resources?.getString(R.string.offers_error_load) ?: LOAD_ERROR_MESSAGE,
+                            )
+                        emit(OffersStreamState.Failed)
+                    }
+                }.shareIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(),
+                    replay = 1,
+                )
+
+        @OptIn(ExperimentalCoroutinesApi::class)
         private val clockRefreshTickerFlow: Flow<Long> =
-            flow {
-                while (true) {
-                    delay(clockRefreshIntervalMillis)
-                    clockTickFlow.value = clockMillis()
+            combine(
+                offersStreamFlow,
+                clockTickFlow,
+            ) { streamState, currentClockMillis ->
+                streamState to currentClockMillis
+            }.flatMapLatest { (streamState, currentClockMillis) ->
+                flow {
+                    val maxIntervalMillis = clockRefreshIntervalMillis
+                    if (maxIntervalMillis == Long.MAX_VALUE) return@flow
+                    val entities = (streamState as? OffersStreamState.Loaded)?.entities ?: return@flow
+                    while (true) {
+                        val delayMillis =
+                            computeNextClockRefreshDelayMillis(
+                                entities = entities,
+                                baselineClockMillis = currentClockMillis,
+                                maxIntervalMillis = maxIntervalMillis,
+                            ) ?: return@flow
+                        delay(delayMillis)
+                        val refreshedNowMillis = clockMillis()
+                        if (refreshedNowMillis != clockTickFlow.value) {
+                            clockTickFlow.value = refreshedNowMillis
+                        } else if (maxIntervalMillis == null) {
+                            return@flow
+                        }
+                    }
                 }
             }
+
+        private suspend fun computeNextClockRefreshDelayMillis(
+            entities: List<ExtractedOfferEntity>,
+            baselineClockMillis: Long,
+            maxIntervalMillis: Long?,
+        ): Long? {
+            val nowMillis = maxOf(baselineClockMillis, clockMillis())
+            val nextBoundaryMillis =
+                withContext(computationDispatcher) {
+                    OffersUiStateMapper.nextClockBoundaryMillis(
+                        entities = entities,
+                        nowMillis = nowMillis,
+                        zoneId = zoneId(),
+                    )
+                } ?: return null
+            val boundaryDelayMillis = (nextBoundaryMillis - nowMillis).coerceAtLeast(1L)
+            return if (maxIntervalMillis != null) {
+                minOf(boundaryDelayMillis, maxIntervalMillis.coerceAtLeast(1L))
+            } else {
+                boundaryDelayMillis
+            }
+        }
 
         private val activeClockFlow: Flow<Long> =
             merge(clockTickFlow, clockRefreshTickerFlow).distinctUntilChanged()
-
-        @OptIn(ExperimentalCoroutinesApi::class)
-        private val offersStreamFlow: Flow<OffersStreamState> =
-            loadRetryTrigger.flatMapLatest {
-                flow {
-                    isStreamFailed = false
-                    emit(OffersStreamState.Loading)
-                    emitAll(
-                        extractedOfferDao
-                            .observeVisibleOffers(nowMillis = clockMillis())
-                            .distinctUntilChanged()
-                            .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
-                                isStreamFailed = false
-                                val (statusesById, expiriesById) =
-                                    withContext(computationDispatcher) {
-                                        entities.associate { it.offerId to it.status } to
-                                            entities.associate { it.offerId to it.expiryEpochMillis }
-                                    }
-                                latestStatusByOfferId = statusesById
-                                latestExpiryByOfferId = expiriesById
-                                errorFlow.update { current ->
-                                    if (current is OffersErrorState.LoadFailure) null else current
-                                }
-                                OffersStreamState.Loaded(entities)
-                            },
-                    )
-                }.catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    isStreamFailed = true
-                    errorFlow.value =
-                        OffersErrorState.LoadFailure(
-                            message = resources?.getString(R.string.offers_error_load) ?: LOAD_ERROR_MESSAGE,
-                        )
-                    emit(OffersStreamState.Failed)
-                }
-            }
 
         private val mappedOffersFlow: Flow<MappedOffersStreamState> =
             combine(
