@@ -112,23 +112,17 @@ class AndroidAwayModeStatusNotifier private constructor(
         settings: AwayModeSettings,
         nowEpochMillis: Long,
     ) {
-        if (!settings.isEnabled || settings.isExpiredAt(nowEpochMillis)) {
+        val activation = settings.resolveActiveActivation(nowEpochMillis, ZoneId.systemDefault())
+        if (activation == null) {
             cancel()
             return
         }
         if (!canPostNotifications()) return
         ensureStatusChannel()
 
-        val presetLabel = presetLabel(settings.activePreset)
+        val presetLabel = presetLabel(activation.preset)
         val title = context.getString(R.string.away_mode_notification_title, presetLabel)
-        val expiresAt = settings.expiresAtEpochMillis
-        val contentText =
-            if (expiresAt != null && expiresAt > nowEpochMillis) {
-                val formattedTime = formatAwayModeExpiryTime(expiresAt)
-                context.getString(R.string.away_mode_notification_body_until, formattedTime)
-            } else {
-                context.getString(R.string.away_mode_notification_body_manual)
-            }
+        val contentText = buildContentText(activation, nowEpochMillis)
 
         val isLocked = isWholeAppLocked
         val builder =
@@ -166,6 +160,35 @@ class AndroidAwayModeStatusNotifier private constructor(
                 .notify(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID, builder.build())
         }
     }
+
+    private fun buildContentText(
+        activation: AwayModeActivation,
+        nowEpochMillis: Long,
+    ): String =
+        when (activation) {
+            is AwayModeActivation.Manual -> {
+                val expiresAt = activation.expiresAtEpochMillis
+                if (expiresAt != null && expiresAt > nowEpochMillis) {
+                    val formattedTime = formatAwayModeExpiryTime(expiresAt)
+                    context.getString(R.string.away_mode_notification_body_until, formattedTime)
+                } else {
+                    context.getString(R.string.away_mode_notification_body_manual)
+                }
+            }
+            is AwayModeActivation.Scheduled -> {
+                val formattedTime = formatAwayModeExpiryTime(activation.windowEndsAtEpochMillis)
+                val scheduleLabel = activation.rule.label.trim()
+                if (scheduleLabel.isNotEmpty()) {
+                    context.getString(
+                        R.string.away_mode_notification_body_scheduled_labeled,
+                        scheduleLabel,
+                        formattedTime,
+                    )
+                } else {
+                    context.getString(R.string.away_mode_notification_body_scheduled, formattedTime)
+                }
+            }
+        }
 
     private fun buildTurnOffPendingIntent(): PendingIntent =
         PendingIntent.getBroadcast(

@@ -61,6 +61,8 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreferencesStore
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeReplyLogEntry
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeScheduleRule
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeStatusNotifier
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
@@ -174,6 +176,7 @@ data class SettingsUiState(
     val inboxPreviewLineDensity: InboxPreviewLineDensityOption = InboxPreviewLineDensityOption.DEFAULT,
     val inboxSortMode: InboxSortMode = InboxSortMode.DEFAULT,
     val awayModeSettings: AwayModeSettings = AwayModeSettings(),
+    val awayModeReplyLog: List<AwayModeReplyLogEntry> = emptyList(),
 ) {
     val systemHealthChecklist: SystemHealthChecklistState
         get() =
@@ -635,6 +638,11 @@ class SettingsViewModel private constructor(
                 awayModePreferencesStore.observeSettings().collect { awaySettings ->
                     _uiState.update { it.copy(awayModeSettings = awaySettings) }
                     awayModeStatusNotifier?.showOrUpdate(awaySettings)
+                }
+            }
+            viewModelScope.launch {
+                awayModePreferencesStore.observeReplyLog().collect { replyLog ->
+                    _uiState.update { it.copy(awayModeReplyLog = replyLog) }
                 }
             }
         }
@@ -3659,6 +3667,130 @@ class SettingsViewModel private constructor(
         _uiState.update { it.copy(awayModeSettings = updated) }
         viewModelScope.launch(ioDispatcher) {
             awayModePreferencesStore?.setSimEnabled(subscriptionId, enabled)
+        }
+    }
+
+    fun onUpsertAwayModeScheduleRule(rule: AwayModeScheduleRule) {
+        val current = _uiState.value.awayModeSettings
+        if (rule.enabled && !current.carrierCostAcknowledged) return
+        applyUpsertAwayModeScheduleRule(rule = rule, acknowledgeCarrierCost = false)
+    }
+
+    fun onConfirmAwayModeCarrierCostAndUpsertScheduleRule(rule: AwayModeScheduleRule) {
+        applyUpsertAwayModeScheduleRule(rule = rule, acknowledgeCarrierCost = true)
+    }
+
+    private fun applyUpsertAwayModeScheduleRule(
+        rule: AwayModeScheduleRule,
+        acknowledgeCarrierCost: Boolean,
+    ) {
+        val current = _uiState.value.awayModeSettings
+        val sanitizedId = rule.id.trim()
+        if (sanitizedId.isEmpty() || rule.activeDays.isEmpty()) return
+        val sanitized =
+            rule.copy(
+                id = sanitizedId,
+                label = rule.label.trim().take(AwayModeSettings.MAX_SCHEDULE_RULE_LABEL_LENGTH),
+                startMinutesOfDay = AwayModeScheduleRule.normalizeMinutesOfDay(rule.startMinutesOfDay),
+                endMinutesOfDay = AwayModeScheduleRule.normalizeMinutesOfDay(rule.endMinutesOfDay),
+            )
+        val existingIndex = current.scheduleRules.indexOfFirst { it.id == sanitized.id }
+        val updatedRules =
+            when {
+                existingIndex >= 0 -> current.scheduleRules.toMutableList().apply { set(existingIndex, sanitized) }
+                current.scheduleRules.size < AwayModeSettings.MAX_SCHEDULE_RULES -> current.scheduleRules + sanitized
+                else -> return
+            }
+        val updated =
+            current.copy(
+                carrierCostAcknowledged = current.carrierCostAcknowledged || acknowledgeCarrierCost,
+                scheduleRules = updatedRules,
+                schedulePausedUntilEpochMillis = if (sanitized.enabled) null else current.schedulePausedUntilEpochMillis,
+            )
+        _uiState.update {
+            it.copy(
+                awayModeSettings = updated,
+                snackbarEvent =
+                    newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_schedule_saved)),
+            )
+        }
+        awayModeStatusNotifier?.showOrUpdate(updated)
+        viewModelScope.launch(ioDispatcher) {
+            if (acknowledgeCarrierCost) {
+                awayModePreferencesStore?.setCarrierCostAcknowledged(true)
+            }
+            awayModePreferencesStore?.upsertScheduleRule(sanitized)
+        }
+    }
+
+    fun onToggleAwayModeScheduleRuleEnabled(
+        ruleId: String,
+        enabled: Boolean,
+    ) {
+        val current = _uiState.value.awayModeSettings
+        if (enabled && !current.carrierCostAcknowledged) return
+        applyToggleAwayModeScheduleRule(ruleId = ruleId, enabled = enabled, acknowledgeCarrierCost = false)
+    }
+
+    fun onConfirmAwayModeCarrierCostAndEnableScheduleRule(ruleId: String) {
+        applyToggleAwayModeScheduleRule(ruleId = ruleId, enabled = true, acknowledgeCarrierCost = true)
+    }
+
+    private fun applyToggleAwayModeScheduleRule(
+        ruleId: String,
+        enabled: Boolean,
+        acknowledgeCarrierCost: Boolean,
+    ) {
+        val current = _uiState.value.awayModeSettings
+        if (current.scheduleRules.none { it.id == ruleId }) return
+        val updatedRules =
+            current.scheduleRules.map { rule ->
+                if (rule.id == ruleId) rule.copy(enabled = enabled) else rule
+            }
+        val updated =
+            current.copy(
+                carrierCostAcknowledged = current.carrierCostAcknowledged || acknowledgeCarrierCost,
+                scheduleRules = updatedRules,
+                schedulePausedUntilEpochMillis = if (enabled) null else current.schedulePausedUntilEpochMillis,
+            )
+        _uiState.update { it.copy(awayModeSettings = updated) }
+        awayModeStatusNotifier?.showOrUpdate(updated)
+        viewModelScope.launch(ioDispatcher) {
+            if (acknowledgeCarrierCost) {
+                awayModePreferencesStore?.setCarrierCostAcknowledged(true)
+            }
+            awayModePreferencesStore?.setScheduleRuleEnabled(ruleId, enabled)
+        }
+    }
+
+    fun onDeleteAwayModeScheduleRule(ruleId: String) {
+        val current = _uiState.value.awayModeSettings
+        if (current.scheduleRules.none { it.id == ruleId }) return
+        val updatedRules = current.scheduleRules.filterNot { it.id == ruleId }
+        val updated = current.copy(scheduleRules = updatedRules)
+        _uiState.update {
+            it.copy(
+                awayModeSettings = updated,
+                snackbarEvent =
+                    newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_schedule_deleted)),
+            )
+        }
+        awayModeStatusNotifier?.showOrUpdate(updated)
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.deleteScheduleRule(ruleId)
+        }
+    }
+
+    fun onClearAwayModeReplyLog() {
+        _uiState.update {
+            it.copy(
+                awayModeReplyLog = emptyList(),
+                snackbarEvent =
+                    newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_log_cleared)),
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.clearReplyLog()
         }
     }
 

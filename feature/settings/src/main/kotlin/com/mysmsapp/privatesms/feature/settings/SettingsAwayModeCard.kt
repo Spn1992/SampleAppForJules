@@ -51,10 +51,14 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeReplyLogEntry
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeScheduleRule
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -65,8 +69,8 @@ import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 private val AWAY_MODE_EXPIRY_DATE_TIME_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
-private fun formatAwayModeExpiryTimestamp(
-    expiresAtEpochMillis: Long,
+internal fun formatAwayModeTimestamp(
+    epochMillis: Long,
     locale: Locale = Locale.getDefault(),
     zoneId: ZoneId = ZoneId.systemDefault(),
 ): String {
@@ -77,7 +81,7 @@ private fun formatAwayModeExpiryTimestamp(
                 .withLocale(targetLocale)
         }
     return Instant
-        .ofEpochMilli(expiresAtEpochMillis)
+        .ofEpochMilli(epochMillis)
         .atZone(zoneId)
         .format(formatter)
 }
@@ -111,6 +115,21 @@ object AwayModeTestTags {
     const val BACK_DISCARD_DIALOG = "settings_away_mode_back_discard_dialog"
     const val BACK_DISCARD_CONFIRM_BUTTON = "settings_away_mode_back_discard_confirm_button"
     const val BACK_DISCARD_KEEP_BUTTON = "settings_away_mode_back_discard_keep_button"
+    const val SCHEDULES_SECTION = "settings_away_mode_schedules_section"
+    const val SCHEDULES_EMPTY = "settings_away_mode_schedules_empty"
+    const val SCHEDULES_LIMIT_NOTICE = "settings_away_mode_schedules_limit_notice"
+    const val SCHEDULE_ADD_BUTTON = "settings_away_mode_schedule_add_button"
+    const val SCHEDULE_EDITOR_DIALOG = "settings_away_mode_schedule_editor_dialog"
+    const val SCHEDULE_EDITOR_LABEL_INPUT = "settings_away_mode_schedule_editor_label_input"
+    const val SCHEDULE_EDITOR_START_BUTTON = "settings_away_mode_schedule_editor_start_button"
+    const val SCHEDULE_EDITOR_END_BUTTON = "settings_away_mode_schedule_editor_end_button"
+    const val SCHEDULE_EDITOR_TIME_PANEL = "settings_away_mode_schedule_editor_time_panel"
+    const val SCHEDULE_EDITOR_TIME_DONE_BUTTON = "settings_away_mode_schedule_editor_time_done_button"
+    const val SCHEDULE_EDITOR_SAVE_BUTTON = "settings_away_mode_schedule_editor_save_button"
+    const val SCHEDULE_EDITOR_CANCEL_BUTTON = "settings_away_mode_schedule_editor_cancel_button"
+    const val REPLY_LOG_SECTION = "settings_away_mode_reply_log_section"
+    const val REPLY_LOG_EMPTY = "settings_away_mode_reply_log_empty"
+    const val REPLY_LOG_CLEAR_BUTTON = "settings_away_mode_reply_log_clear_button"
 
     fun presetOption(preset: AwayModePreset): String = "settings_away_mode_preset_${preset.storageKey}"
 
@@ -123,6 +142,20 @@ object AwayModeTestTags {
     fun exclusionRemoveButton(entry: String): String = "settings_away_mode_exclusion_remove_$entry"
 
     fun simToggle(subscriptionId: Int): String = "settings_away_mode_sim_toggle_$subscriptionId"
+
+    fun scheduleRow(ruleId: String): String = "settings_away_mode_schedule_row_$ruleId"
+
+    fun scheduleToggle(ruleId: String): String = "settings_away_mode_schedule_toggle_$ruleId"
+
+    fun scheduleEditButton(ruleId: String): String = "settings_away_mode_schedule_edit_$ruleId"
+
+    fun scheduleDeleteButton(ruleId: String): String = "settings_away_mode_schedule_delete_$ruleId"
+
+    fun scheduleEditorPreset(preset: AwayModePreset): String = "settings_away_mode_schedule_editor_preset_${preset.storageKey}"
+
+    fun scheduleEditorDay(day: DayOfWeek): String = "settings_away_mode_schedule_editor_day_${day.value}"
+
+    fun replyLogEntry(index: Int): String = "settings_away_mode_reply_log_entry_$index"
 }
 
 @Composable
@@ -142,10 +175,20 @@ internal fun SettingsAwayModeCard(
     onTogglePauseWhileRoaming: (Boolean) -> Unit,
     onToggleSimEnabled: (subscriptionId: Int, enabled: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    replyLog: List<AwayModeReplyLogEntry> = emptyList(),
+    onUpsertScheduleRule: (AwayModeScheduleRule) -> Unit = {},
+    onConfirmCarrierCostAndUpsertScheduleRule: (AwayModeScheduleRule) -> Unit = {},
+    onToggleScheduleRuleEnabled: (ruleId: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onConfirmCarrierCostAndEnableScheduleRule: (ruleId: String) -> Unit = {},
+    onDeleteScheduleRule: (ruleId: String) -> Unit = {},
+    onClearReplyLog: () -> Unit = {},
     onUnsavedChangesChanged: (Boolean) -> Unit = {},
 ) {
-    var showCarrierCostDialog by remember { mutableStateOf(false) }
+    FlagSecureScreenEffect(enabled = true)
+    var pendingCarrierCostAction by remember { mutableStateOf<PendingCarrierCostAction?>(null) }
     var showCustomExpiryDialog by remember { mutableStateOf(false) }
+    var showScheduleEditorDialog by remember { mutableStateOf(false) }
+    var editingScheduleRule by remember { mutableStateOf<AwayModeScheduleRule?>(null) }
     var pendingPresetSwitch by remember { mutableStateOf<AwayModePreset?>(null) }
     var isConfigurationExpanded by remember { mutableStateOf(settings.isEnabled) }
     LaunchedEffect(settings.isEnabled) {
@@ -183,7 +226,7 @@ internal fun SettingsAwayModeCard(
                 checked = settings.isEnabled,
                 onCheckedChange = { desired ->
                     if (desired && !settings.carrierCostAcknowledged) {
-                        showCarrierCostDialog = true
+                        pendingCarrierCostAction = PendingCarrierCostAction.EnableManual
                     } else {
                         onToggleEnabled(desired)
                     }
@@ -261,32 +304,99 @@ internal fun SettingsAwayModeCard(
                     onSelectCooldownMinutes = onSelectCooldownMinutes,
                     onTogglePauseWhileRoaming = onTogglePauseWhileRoaming,
                     onToggleSimEnabled = onToggleSimEnabled,
+                    replyLog = replyLog,
+                    onAddScheduleClick = {
+                        editingScheduleRule = null
+                        showScheduleEditorDialog = true
+                    },
+                    onEditScheduleClick = { rule ->
+                        editingScheduleRule = rule
+                        showScheduleEditorDialog = true
+                    },
+                    onToggleScheduleEnabled = { ruleId, enabled ->
+                        if (enabled && !settings.carrierCostAcknowledged) {
+                            pendingCarrierCostAction = PendingCarrierCostAction.EnableScheduleRule(ruleId)
+                        } else {
+                            onToggleScheduleRuleEnabled(ruleId, enabled)
+                        }
+                    },
+                    onDeleteSchedule = onDeleteScheduleRule,
+                    onClearReplyLog = onClearReplyLog,
                 )
             }
         }
     }
 
     AwayModeDialogs(
-        showCarrierCostDialog = showCarrierCostDialog,
+        showCarrierCostDialog = pendingCarrierCostAction != null,
         showCustomExpiryDialog = showCustomExpiryDialog,
+        showScheduleEditorDialog = showScheduleEditorDialog,
+        editingScheduleRule = editingScheduleRule,
         pendingPresetSwitch = pendingPresetSwitch,
         onConfirmCarrierCost = {
-            showCarrierCostDialog = false
-            onConfirmCarrierCostAndEnable()
+            val action = pendingCarrierCostAction
+            pendingCarrierCostAction = null
+            dispatchCarrierCostAction(
+                action = action,
+                onConfirmCarrierCostAndEnable = onConfirmCarrierCostAndEnable,
+                onConfirmCarrierCostAndUpsertScheduleRule = onConfirmCarrierCostAndUpsertScheduleRule,
+                onConfirmCarrierCostAndEnableScheduleRule = onConfirmCarrierCostAndEnableScheduleRule,
+            )
         },
-        onDismissCarrierCost = { showCarrierCostDialog = false },
+        onDismissCarrierCost = { pendingCarrierCostAction = null },
         onConfirmCustomExpiryMinutes = { minutes ->
             showCustomExpiryDialog = false
             expiryChoiceState.selectCustom()
             onSetExpiryDurationMinutes(minutes)
         },
         onDismissCustomExpiry = { showCustomExpiryDialog = false },
+        onSaveScheduleRule = { savedRule ->
+            showScheduleEditorDialog = false
+            editingScheduleRule = null
+            if (savedRule.enabled && !settings.carrierCostAcknowledged) {
+                pendingCarrierCostAction = PendingCarrierCostAction.UpsertScheduleRule(savedRule)
+            } else {
+                onUpsertScheduleRule(savedRule)
+            }
+        },
+        onDismissScheduleEditor = {
+            showScheduleEditorDialog = false
+            editingScheduleRule = null
+        },
         onConfirmPresetSwitch = { targetPreset ->
             pendingPresetSwitch = null
             onSelectPreset(targetPreset)
         },
         onKeepEditingPreset = { pendingPresetSwitch = null },
     )
+}
+
+private sealed interface PendingCarrierCostAction {
+    data object EnableManual : PendingCarrierCostAction
+
+    data class UpsertScheduleRule(
+        val rule: AwayModeScheduleRule,
+    ) : PendingCarrierCostAction
+
+    data class EnableScheduleRule(
+        val ruleId: String,
+    ) : PendingCarrierCostAction
+}
+
+private fun dispatchCarrierCostAction(
+    action: PendingCarrierCostAction?,
+    onConfirmCarrierCostAndEnable: () -> Unit,
+    onConfirmCarrierCostAndUpsertScheduleRule: (AwayModeScheduleRule) -> Unit,
+    onConfirmCarrierCostAndEnableScheduleRule: (ruleId: String) -> Unit,
+) {
+    when (action) {
+        PendingCarrierCostAction.EnableManual -> onConfirmCarrierCostAndEnable()
+        is PendingCarrierCostAction.UpsertScheduleRule ->
+            onConfirmCarrierCostAndUpsertScheduleRule(action.rule)
+        is PendingCarrierCostAction.EnableScheduleRule ->
+            onConfirmCarrierCostAndEnableScheduleRule(action.ruleId)
+        null -> Unit
+    }
 }
 
 private fun handlePresetSelection(
@@ -396,11 +506,15 @@ private fun AwayModeConfigDisclosureButton(
 private fun AwayModeDialogs(
     showCarrierCostDialog: Boolean,
     showCustomExpiryDialog: Boolean,
+    showScheduleEditorDialog: Boolean,
+    editingScheduleRule: AwayModeScheduleRule?,
     pendingPresetSwitch: AwayModePreset?,
     onConfirmCarrierCost: () -> Unit,
     onDismissCarrierCost: () -> Unit,
     onConfirmCustomExpiryMinutes: (Int) -> Unit,
     onDismissCustomExpiry: () -> Unit,
+    onSaveScheduleRule: (AwayModeScheduleRule) -> Unit,
+    onDismissScheduleEditor: () -> Unit,
     onConfirmPresetSwitch: (AwayModePreset) -> Unit,
     onKeepEditingPreset: () -> Unit,
 ) {
@@ -415,6 +529,14 @@ private fun AwayModeDialogs(
         AwayModeCustomExpiryDialog(
             onConfirmMinutes = onConfirmCustomExpiryMinutes,
             onDismiss = onDismissCustomExpiry,
+        )
+    }
+
+    if (showScheduleEditorDialog) {
+        AwayModeScheduleEditorDialog(
+            initialRule = editingScheduleRule,
+            onSave = onSaveScheduleRule,
+            onDismiss = onDismissScheduleEditor,
         )
     }
 
@@ -449,6 +571,12 @@ private fun AwayModeConfigurationSections(
     onSelectCooldownMinutes: (Int) -> Unit,
     onTogglePauseWhileRoaming: (Boolean) -> Unit,
     onToggleSimEnabled: (subscriptionId: Int, enabled: Boolean) -> Unit,
+    replyLog: List<AwayModeReplyLogEntry>,
+    onAddScheduleClick: () -> Unit,
+    onEditScheduleClick: (AwayModeScheduleRule) -> Unit,
+    onToggleScheduleEnabled: (ruleId: String, enabled: Boolean) -> Unit,
+    onDeleteSchedule: (ruleId: String) -> Unit,
+    onClearReplyLog: () -> Unit,
 ) {
     HorizontalDivider()
     AwayModePresetSection(
@@ -467,6 +595,15 @@ private fun AwayModeConfigurationSections(
         activeExpiryChoice = activeExpiryChoice,
         onSetExpiryDurationMinutes = onSetExpiryDurationMinutes,
         onOpenCustomExpiryDialog = onOpenCustomExpiryDialog,
+    )
+
+    HorizontalDivider()
+    AwayModeRecurringSchedulesSection(
+        scheduleRules = settings.scheduleRules,
+        onAddScheduleClick = onAddScheduleClick,
+        onEditScheduleClick = onEditScheduleClick,
+        onToggleScheduleEnabled = onToggleScheduleEnabled,
+        onDeleteSchedule = onDeleteSchedule,
     )
 
     HorizontalDivider()
@@ -507,6 +644,13 @@ private fun AwayModeConfigurationSections(
             onToggleSimEnabled = onToggleSimEnabled,
         )
     }
+
+    HorizontalDivider()
+    AwayModeReplyLogSection(
+        replyLog = replyLog,
+        activeSims = activeSims,
+        onClearReplyLog = onClearReplyLog,
+    )
 
     HorizontalDivider()
     Text(
@@ -663,7 +807,7 @@ private fun AwayModeExpirySection(
             val locale = LocalLocale.current.platformLocale
             val formattedTime =
                 remember(expiresAtEpochMillis, locale) {
-                    formatAwayModeExpiryTimestamp(expiresAtEpochMillis, locale)
+                    formatAwayModeTimestamp(expiresAtEpochMillis, locale)
                 }
             Row(
                 modifier = Modifier.fillMaxWidth(),

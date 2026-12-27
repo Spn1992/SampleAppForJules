@@ -20,6 +20,7 @@ import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -59,6 +60,7 @@ class AwayModeAutoReplyEvaluator private constructor(
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
     private val isUserUnlocked: () -> Boolean,
     private val clockMillis: () -> Long,
+    private val zoneIdProvider: () -> ZoneId,
 ) {
     private val cooldownMutex = Mutex()
 
@@ -89,6 +91,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         vaultTrashDaoProvider = { vaultTrashDao.get() },
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
         clockMillis = { System.currentTimeMillis() },
+        zoneIdProvider = { ZoneId.systemDefault() },
     )
 
     internal constructor(
@@ -101,6 +104,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         vaultTrashDao: VaultTrashDao? = null,
         isUserUnlocked: () -> Boolean = { true },
         clockMillis: () -> Long = { System.currentTimeMillis() },
+        zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
     ) : this(
         preferencesStoreProvider = { preferencesStore },
         statusNotifier = statusNotifier,
@@ -111,6 +115,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         vaultTrashDaoProvider = vaultTrashDao?.let { dao -> { dao } },
         isUserUnlocked = isUserUnlocked,
         clockMillis = clockMillis,
+        zoneIdProvider = zoneIdProvider,
     )
 
     @Suppress("ReturnCount", "CyclomaticComplexMethod", "LongMethod")
@@ -126,17 +131,30 @@ class AwayModeAutoReplyEvaluator private constructor(
             runCatchingNonCancellation { preferencesStoreProvider() }.getOrNull()
                 ?: return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.DISABLED)
         val nowMillis = clockMillis()
-        val settings = store.loadSettings()
-        if (!settings.isEnabled) {
+        val zoneId = zoneIdProvider()
+        val loadedSettings = store.loadSettings()
+        val wasManualExpired = loadedSettings.isEnabled && loadedSettings.isExpiredAt(nowMillis)
+        val settings =
+            if (wasManualExpired) {
+                runCatchingNonCancellation { store.deactivateAwayMode(nowMillis) }
+                loadedSettings.copy(isEnabled = false, expiresAtEpochMillis = null)
+            } else {
+                loadedSettings
+            }
+
+        val activation = settings.resolveActiveActivation(nowMillis, zoneId)
+        if (activation == null) {
+            if (wasManualExpired) {
+                statusNotifier.cancel()
+                return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.EXPIRED)
+            }
+            if (settings.isSchedulePausedAt(nowMillis) && settings.findMatchingScheduleRule(nowMillis, zoneId) != null) {
+                return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.SCHEDULE_PAUSED)
+            }
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.DISABLED)
         }
-        if (settings.isExpiredAt(nowMillis)) {
-            runCatchingNonCancellation { store.deactivateAwayMode(nowMillis) }
-            statusNotifier.cancel()
-            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.EXPIRED)
-        }
 
-        val replyBody = settings.activeReplyText().trim()
+        val replyBody = settings.messageForPreset(activation.preset).trim()
         if (replyBody.isEmpty()) {
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.EMPTY_REPLY)
         }
@@ -175,6 +193,38 @@ class AwayModeAutoReplyEvaluator private constructor(
         }
 
         val result = sendOutboundSms(rawSender, replyBody, targetSubId, nowMillis)
+        val loggedSubId =
+            (result as? OutboundSmsResult.Sent)
+                ?.resolvedSubId
+                ?.takeIf(AwayModeSettings::isValidSubscriptionId)
+                ?: targetSubId
+        val deliveryOutcome =
+            if (result is OutboundSmsResult.Sent) {
+                AwayModeReplyDeliveryOutcome.SENT
+            } else {
+                AwayModeReplyDeliveryOutcome.FAILED
+            }
+        val ruleLabel =
+            (activation as? AwayModeActivation.Scheduled)
+                ?.rule
+                ?.label
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        runCatchingNonCancellation {
+            store.appendReplyLogEntry(
+                AwayModeReplyLogEntry(
+                    sentAtEpochMillis = nowMillis,
+                    normalizedSender = normalizedSender,
+                    preset = activation.preset,
+                    ruleLabel = ruleLabel,
+                    subscriptionId = loggedSubId,
+                    outcome = deliveryOutcome,
+                ),
+            )
+        }
+        if (activation is AwayModeActivation.Scheduled) {
+            runCatchingNonCancellation { statusNotifier.showOrUpdate(settings, nowMillis) }
+        }
         return AwayModeEvaluationOutcome.Replied(
             normalizedSender = normalizedSender,
             subId = targetSubId,

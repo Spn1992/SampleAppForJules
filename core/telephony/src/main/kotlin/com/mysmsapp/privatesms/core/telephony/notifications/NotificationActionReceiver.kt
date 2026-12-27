@@ -992,7 +992,7 @@ class NotificationActionReceiver(
                             vaultAuthSessionManagerOverride ?: resolved?.vaultAuthSessionManager,
                     )
             if (store != null) {
-                runCatching { store.deactivateAwayMode() }
+                runCatching { store.pauseCurrentScheduledWindowOrDeactivate() }
                     .onFailure { if (it is CancellationException) throw it }
             }
             notifier.cancel()

@@ -77,6 +77,8 @@
     <string name="away_mode_notification_title">Away Mode active · %1$s</string>
     <string name="away_mode_notification_body_manual">Auto-reply is on. Tap Turn Off to stop automatic replies.</string>
     <string name="away_mode_notification_body_until">Auto-reply is on until %1$s. Tap Turn Off to stop early.</string>
+    <string name="away_mode_notification_body_scheduled">Scheduled auto-reply active until %1$s. Tap Turn Off to pause this window.</string>
+    <string name="away_mode_notification_body_scheduled_labeled">%1$s active until %2$s. Tap Turn Off to pause this window.</string>
     <string name="away_mode_notification_action_turn_off">Turn Off</string>
     <string name="away_mode_preset_driving">Driving</string>
     <string name="away_mode_preset_meeting">Meeting</string>

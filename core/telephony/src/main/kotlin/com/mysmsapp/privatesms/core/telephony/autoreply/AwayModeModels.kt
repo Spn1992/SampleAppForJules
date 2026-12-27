@@ -4,6 +4,10 @@ import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.Locale
 
 /**
@@ -55,6 +59,172 @@ enum class AwayModeAudienceScope(
 }
 
 /**
+ * Recurring weekly Away Mode schedule rule evaluated in device local time ([ZoneId.systemDefault]).
+ *
+ * Times are minutes since midnight (`0..1439`). When `startMinutesOfDay > endMinutesOfDay`
+ * (for example `22:00` to `07:00`), the window crosses midnight and attributes the post-midnight
+ * segment (`00:00..endMinutesOfDay`) to the preceding weekday (`dayOfWeek.minus(1)`).
+ */
+data class AwayModeScheduleRule(
+    val id: String,
+    val label: String = "",
+    val enabled: Boolean = true,
+    val activeDays: Set<DayOfWeek> = WEEKDAYS,
+    val startMinutesOfDay: Int = DEFAULT_START_MINUTES,
+    val endMinutesOfDay: Int = DEFAULT_END_MINUTES,
+    val preset: AwayModePreset = AwayModePreset.DRIVING,
+) {
+    val normalizedStartMinutes: Int
+        get() = normalizeMinutesOfDay(startMinutesOfDay)
+
+    val normalizedEndMinutes: Int
+        get() = normalizeMinutesOfDay(endMinutesOfDay)
+
+    val crossesMidnight: Boolean
+        get() = normalizedStartMinutes > normalizedEndMinutes
+
+    fun isActiveAt(
+        epochMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Boolean {
+        if (!enabled || activeDays.isEmpty()) return false
+        val zoned = Instant.ofEpochMilli(epochMillis).atZone(zoneId)
+        val dayOfWeek = zoned.dayOfWeek
+        val minuteOfDay = zoned.hour * MINUTES_PER_HOUR + zoned.minute
+        val start = normalizedStartMinutes
+        val end = normalizedEndMinutes
+        return when {
+            start == end -> dayOfWeek in activeDays
+            start < end -> dayOfWeek in activeDays && minuteOfDay in start until end
+            else -> {
+                val inEveningSegment = minuteOfDay >= start && dayOfWeek in activeDays
+                val inMorningRolloverSegment = minuteOfDay < end && dayOfWeek.minus(1) in activeDays
+                inEveningSegment || inMorningRolloverSegment
+            }
+        }
+    }
+
+    fun currentWindowEndEpochMillis(
+        epochMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long? {
+        if (!isActiveAt(epochMillis, zoneId)) return null
+        val zoned = Instant.ofEpochMilli(epochMillis).atZone(zoneId)
+        val start = normalizedStartMinutes
+        val end = normalizedEndMinutes
+        val minuteOfDay = zoned.hour * MINUTES_PER_HOUR + zoned.minute
+        val endDate =
+            when {
+                start == end -> zoned.toLocalDate().plusDays(1)
+                start < end -> zoned.toLocalDate()
+                minuteOfDay >= start -> zoned.toLocalDate().plusDays(1)
+                else -> zoned.toLocalDate()
+            }
+        val endTime =
+            if (start == end) {
+                LocalTime.MIDNIGHT
+            } else {
+                LocalTime.of(end / MINUTES_PER_HOUR, end % MINUTES_PER_HOUR)
+            }
+        val candidate = endDate.atTime(endTime).atZone(zoneId)
+        val resolved =
+            if (candidate.toInstant().toEpochMilli() <= epochMillis) {
+                candidate.withLaterOffsetAtOverlap()
+            } else {
+                candidate
+            }
+        return resolved.toInstant().toEpochMilli()
+    }
+
+    companion object {
+        const val MINUTES_PER_HOUR: Int = 60
+        const val MINUTES_PER_DAY: Int = 24 * MINUTES_PER_HOUR
+        const val DEFAULT_START_MINUTES: Int = 8 * MINUTES_PER_HOUR
+        const val DEFAULT_END_MINUTES: Int = 9 * MINUTES_PER_HOUR
+
+        val WEEKDAYS: Set<DayOfWeek> =
+            setOf(
+                DayOfWeek.MONDAY,
+                DayOfWeek.TUESDAY,
+                DayOfWeek.WEDNESDAY,
+                DayOfWeek.THURSDAY,
+                DayOfWeek.FRIDAY,
+            )
+
+        fun normalizeMinutesOfDay(minutes: Int): Int {
+            val mod = minutes % MINUTES_PER_DAY
+            return if (mod < 0) mod + MINUTES_PER_DAY else mod
+        }
+
+        fun serializeDays(days: Set<DayOfWeek>): String =
+            DayOfWeek.entries
+                .filter { it in days }
+                .joinToString(separator = ",") { it.name }
+
+        fun parseDays(raw: String?): Set<DayOfWeek> {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return emptySet()
+            return trimmed
+                .split(',')
+                .mapNotNull { token ->
+                    val normalized = token.trim().uppercase(Locale.ROOT)
+                    DayOfWeek.entries.firstOrNull { it.name == normalized }
+                }.toSet()
+        }
+    }
+}
+
+/**
+ * Resolved effective activation state for Away Mode at a given instant.
+ */
+sealed interface AwayModeActivation {
+    val preset: AwayModePreset
+
+    data class Manual(
+        override val preset: AwayModePreset,
+        val expiresAtEpochMillis: Long?,
+    ) : AwayModeActivation
+
+    data class Scheduled(
+        val rule: AwayModeScheduleRule,
+        val windowEndsAtEpochMillis: Long,
+    ) : AwayModeActivation {
+        override val preset: AwayModePreset
+            get() = rule.preset
+    }
+}
+
+/**
+ * Local send outcome recorded in the bounded encrypted Away Mode reply log.
+ */
+enum class AwayModeReplyDeliveryOutcome(
+    val storageKey: String,
+) {
+    SENT("sent"),
+    FAILED("failed"),
+    ;
+
+    companion object {
+        fun fromStorageKey(raw: String?): AwayModeReplyDeliveryOutcome {
+            val cleaned = raw?.trim()?.lowercase(Locale.ROOT)
+            return entries.firstOrNull { it.storageKey == cleaned } ?: FAILED
+        }
+    }
+}
+
+/**
+ * Single entry in the bounded local encrypted Away Mode auto-reply log.
+ */
+data class AwayModeReplyLogEntry(
+    val sentAtEpochMillis: Long,
+    val normalizedSender: String,
+    val preset: AwayModePreset,
+    val ruleLabel: String? = null,
+    val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+    val outcome: AwayModeReplyDeliveryOutcome,
+)
+
+/**
  * Immutable persisted configuration for offline Away Mode auto-reply.
  */
 data class AwayModeSettings(
@@ -68,6 +238,8 @@ data class AwayModeSettings(
     val carrierCostAcknowledged: Boolean = false,
     val expiresAtEpochMillis: Long? = null,
     val disabledSubscriptionIds: Set<Int> = emptySet(),
+    val scheduleRules: List<AwayModeScheduleRule> = emptyList(),
+    val schedulePausedUntilEpochMillis: Long? = null,
 ) {
     fun messageForPreset(preset: AwayModePreset): String =
         presetMessages[preset]?.trim()?.takeIf { it.isNotEmpty() } ?: preset.defaultReplyText
@@ -75,6 +247,35 @@ data class AwayModeSettings(
     fun activeReplyText(): String = messageForPreset(activePreset)
 
     fun isExpiredAt(nowEpochMillis: Long): Boolean = expiresAtEpochMillis != null && nowEpochMillis >= expiresAtEpochMillis
+
+    fun isSchedulePausedAt(nowEpochMillis: Long): Boolean =
+        schedulePausedUntilEpochMillis != null && nowEpochMillis < schedulePausedUntilEpochMillis
+
+    fun findMatchingScheduleRule(
+        nowEpochMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): AwayModeScheduleRule? = scheduleRules.firstOrNull { rule -> rule.isActiveAt(nowEpochMillis, zoneId) }
+
+    fun resolveActiveActivation(
+        nowEpochMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): AwayModeActivation? {
+        if (isEnabled && !isExpiredAt(nowEpochMillis)) {
+            return AwayModeActivation.Manual(
+                preset = activePreset,
+                expiresAtEpochMillis = expiresAtEpochMillis,
+            )
+        }
+        if (isSchedulePausedAt(nowEpochMillis)) {
+            return null
+        }
+        val matchingRule = findMatchingScheduleRule(nowEpochMillis, zoneId) ?: return null
+        val windowEndsAt = matchingRule.currentWindowEndEpochMillis(nowEpochMillis, zoneId) ?: return null
+        return AwayModeActivation.Scheduled(
+            rule = matchingRule,
+            windowEndsAtEpochMillis = windowEndsAt,
+        )
+    }
 
     fun isSimEnabled(subscriptionId: Int): Boolean {
         if (!isValidSubscriptionId(subscriptionId)) {
@@ -112,6 +313,9 @@ data class AwayModeSettings(
         const val MAX_COOLDOWN_MINUTES: Int = 24 * 60
         const val DEFAULT_PAUSE_WHILE_ROAMING: Boolean = true
         const val MAX_REPLY_MESSAGE_LENGTH: Int = 320
+        const val MAX_SCHEDULE_RULES: Int = 5
+        const val MAX_SCHEDULE_RULE_LABEL_LENGTH: Int = 48
+        const val MAX_REPLY_LOG_ENTRIES: Int = 50
 
         val COOLDOWN_PRESET_MINUTES: List<Int> = listOf(15, 30, 60, 180, 360, 720, 1440)
         val EXPIRY_DURATION_PRESET_MINUTES: List<Int> = listOf(30, 60, 120, 240, 480, 1440)
@@ -153,6 +357,9 @@ object AwayModeMetadataKeys {
     const val KEY_CARRIER_COST_ACKNOWLEDGED = "away_mode_carrier_cost_acknowledged"
     const val KEY_EXPIRES_AT_EPOCH_MS = "away_mode_expires_at_epoch_ms"
     const val KEY_DISABLED_SUB_IDS = "away_mode_disabled_sub_ids"
+    const val KEY_SCHEDULE_RULES = "away_mode_schedule_rules"
+    const val KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS = "away_mode_schedule_paused_until_epoch_ms"
+    const val KEY_REPLY_LOG = "away_mode_reply_log"
     const val COOLDOWN_TIMESTAMP_PREFIX = "away_mode_cooldown_ts:"
 
     val ALL_SETTING_KEYS: List<String> =
@@ -169,6 +376,8 @@ object AwayModeMetadataKeys {
             KEY_CARRIER_COST_ACKNOWLEDGED,
             KEY_EXPIRES_AT_EPOCH_MS,
             KEY_DISABLED_SUB_IDS,
+            KEY_SCHEDULE_RULES,
+            KEY_SCHEDULE_PAUSED_UNTIL_EPOCH_MS,
         )
 
     fun presetMessageKey(preset: AwayModePreset): String =
@@ -185,6 +394,7 @@ enum class AwayModeSkipReason {
     DIRECT_BOOT_LOCKED,
     DISABLED,
     EXPIRED,
+    SCHEDULE_PAUSED,
     EMPTY_REPLY,
     NOT_ONE_TO_ONE_SMS,
     VAULTED_THREAD,

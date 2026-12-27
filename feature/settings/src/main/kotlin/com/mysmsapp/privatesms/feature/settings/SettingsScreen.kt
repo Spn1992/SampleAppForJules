@@ -118,6 +118,7 @@ import com.mysmsapp.privatesms.core.security.rememberBiometricAvailability
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeScheduleRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -810,6 +811,14 @@ fun SettingsRoute(
             onSelectAwayModeCooldownMinutes = viewModel::onSelectAwayModeCooldownMinutes,
             onToggleAwayModePauseWhileRoaming = viewModel::onToggleAwayModePauseWhileRoaming,
             onToggleAwayModeSimEnabled = viewModel::onToggleAwayModeSimEnabled,
+            onUpsertAwayModeScheduleRule = viewModel::onUpsertAwayModeScheduleRule,
+            onConfirmAwayModeCarrierCostAndUpsertScheduleRule =
+                viewModel::onConfirmAwayModeCarrierCostAndUpsertScheduleRule,
+            onToggleAwayModeScheduleRuleEnabled = viewModel::onToggleAwayModeScheduleRuleEnabled,
+            onConfirmAwayModeCarrierCostAndEnableScheduleRule =
+                viewModel::onConfirmAwayModeCarrierCostAndEnableScheduleRule,
+            onDeleteAwayModeScheduleRule = viewModel::onDeleteAwayModeScheduleRule,
+            onClearAwayModeReplyLog = viewModel::onClearAwayModeReplyLog,
             onSnackbarEventConsumed = viewModel::onSnackbarEventConsumed,
         )
 
@@ -987,6 +996,12 @@ fun SettingsScreen(
     onSelectAwayModeCooldownMinutes: (Int) -> Unit = {},
     onToggleAwayModePauseWhileRoaming: (Boolean) -> Unit = {},
     onToggleAwayModeSimEnabled: (subscriptionId: Int, enabled: Boolean) -> Unit = { _, _ -> },
+    onUpsertAwayModeScheduleRule: (AwayModeScheduleRule) -> Unit = {},
+    onConfirmAwayModeCarrierCostAndUpsertScheduleRule: (AwayModeScheduleRule) -> Unit = {},
+    onToggleAwayModeScheduleRuleEnabled: (ruleId: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onConfirmAwayModeCarrierCostAndEnableScheduleRule: (ruleId: String) -> Unit = {},
+    onDeleteAwayModeScheduleRule: (ruleId: String) -> Unit = {},
+    onClearAwayModeReplyLog: () -> Unit = {},
     onSnackbarEventConsumed: (Long) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1662,6 +1677,15 @@ fun SettingsScreen(
                             onSelectCooldownMinutes = onSelectAwayModeCooldownMinutes,
                             onTogglePauseWhileRoaming = onToggleAwayModePauseWhileRoaming,
                             onToggleSimEnabled = onToggleAwayModeSimEnabled,
+                            replyLog = uiState.awayModeReplyLog,
+                            onUpsertScheduleRule = onUpsertAwayModeScheduleRule,
+                            onConfirmCarrierCostAndUpsertScheduleRule =
+                            onConfirmAwayModeCarrierCostAndUpsertScheduleRule,
+                            onToggleScheduleRuleEnabled = onToggleAwayModeScheduleRuleEnabled,
+                            onConfirmCarrierCostAndEnableScheduleRule =
+                            onConfirmAwayModeCarrierCostAndEnableScheduleRule,
+                            onDeleteScheduleRule = onDeleteAwayModeScheduleRule,
+                            onClearReplyLog = onClearAwayModeReplyLog,
                             onUnsavedChangesChanged = { hasUnsavedAwayModeChanges = it },
                         )
                     }
