@@ -337,7 +337,10 @@ class DeterministicCouponExtractor : CouponExtractorBoundary {
                 .Builder()
                 .apply {
                     for (brand in INDIAN_BRANDS) {
-                        addPatterns(brand.normalized, *brand.bodyTokens.toTypedArray())
+                        val priority = addValue(brand.normalized)
+                        for (token in brand.bodyTokens) {
+                            addPattern(priority, token, requireWordBoundary = true)
+                        }
                     }
                 }.build()
 
