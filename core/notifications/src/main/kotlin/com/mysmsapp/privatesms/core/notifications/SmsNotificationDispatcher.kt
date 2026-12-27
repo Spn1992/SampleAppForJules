@@ -274,6 +274,8 @@ interface SmsNotificationDispatcher {
         otpMetadata: OtpNotificationMetadata = OtpNotificationMetadata(),
         isScamFlagged: Boolean = false,
         routingOptions: IncomingNotificationRoutingOptions = IncomingNotificationRoutingOptions(),
+        mediaAttachment: NotificationMediaAttachment? = null,
+        mediaAttachmentProvider: (suspend () -> NotificationMediaAttachment?)? = null,
     ) = notifyIncomingMms(
         mmsUri = mmsUri,
         sender = sender,
@@ -493,6 +495,15 @@ object NotificationChannelRouter {
 }
 
 /**
+ * Ephemeral, privacy-gated media attachment preview (such as a bounded, EXIF-stripped MMS image
+ * thumbnail vended via `FileProvider`) attached to a `MessagingStyle.Message` via `setData`.
+ */
+data class NotificationMediaAttachment(
+    val mimeType: String,
+    val contentUri: Uri,
+)
+
+/**
  * Optional routing and safety metadata passed to [SmsNotificationDispatcher] for incoming
  * SMS/MMS notifications.
  */
@@ -526,6 +537,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val text: String,
         val timestampMs: Long,
         val senderName: String?,
+        val mediaAttachment: NotificationMediaAttachment? = null,
     )
 
     private data class ThreadNotificationState(
@@ -569,6 +581,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         val previewText: String,
         val otpExtractionInput: String?,
         val smartRepliesEnabled: Boolean,
+        val mediaAttachment: NotificationMediaAttachment? = null,
+        val mediaAttachmentProvider: (suspend () -> NotificationMediaAttachment?)? = null,
     )
 
     private data class ResolvedIncomingDispatchContext(
@@ -1003,6 +1017,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         otpMetadata: OtpNotificationMetadata,
         isScamFlagged: Boolean,
         routingOptions: IncomingNotificationRoutingOptions,
+        mediaAttachment: NotificationMediaAttachment?,
+        mediaAttachmentProvider: (suspend () -> NotificationMediaAttachment?)?,
     ) {
         val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
         val preview =
@@ -1030,6 +1046,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                 previewText = preview,
                 otpExtractionInput = subject,
                 smartRepliesEnabled = false,
+                mediaAttachment = mediaAttachment,
+                mediaAttachmentProvider = mediaAttachmentProvider,
             ),
         )
     }
@@ -1264,6 +1282,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         dispatchContext: ResolvedIncomingDispatchContext,
         display: ResolvedIncomingDisplayPayload,
         nowEpochMs: Long,
+        mediaAttachment: NotificationMediaAttachment?,
     ): List<ThreadMessageEntry> =
         recordThreadMessage(
             notificationId = dispatchContext.notificationId,
@@ -1278,6 +1297,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     text = display.displayText,
                     timestampMs = nowEpochMs,
                     senderName = display.displayTitle,
+                    mediaAttachment = mediaAttachment,
                 ),
             isScamOrPhishing = dispatchContext.scamOrPhishing || dispatchContext.effectiveCategory == SmsCategory.SPAM,
             isGroupThread = request.routingOptions.isGroupThread,
@@ -1285,22 +1305,84 @@ class AndroidSmsNotificationDispatcher private constructor(
             silentOverride = dispatchContext.silentOverride,
         )
 
+    private suspend fun resolveEligibleMediaAttachmentSuspend(
+        request: IncomingNotificationDispatchRequest,
+        dispatchContext: ResolvedIncomingDispatchContext,
+    ): NotificationMediaAttachment? {
+        val eligible =
+            request.isMms &&
+                !request.isScamFlagged &&
+                !dispatchContext.scamOrPhishing &&
+                dispatchContext.effectiveCategory != SmsCategory.SPAM &&
+                !isWholeAppLocked() &&
+                dispatchContext.previewPrivacyMode != NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+        if (!eligible) return null
+        val candidate =
+            request.mediaAttachment
+                ?: request.mediaAttachmentProvider?.let { provider ->
+                    runCatching { provider.invoke() }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.getOrNull()
+                }
+        return candidate?.takeIf { isAttachableImagePreview(it) }
+    }
+
+    private fun isAttachableImagePreview(attachment: NotificationMediaAttachment): Boolean {
+        val mime =
+            attachment.mimeType
+                .substringBefore(';')
+                .trim()
+                .lowercase(Locale.ROOT)
+        return mime.startsWith("image/") && attachment.contentUri.scheme == "content"
+    }
+
+    private fun shouldAttachMessageMedia(
+        attachment: NotificationMediaAttachment?,
+        previewPrivacyMode: NotificationPreviewPrivacyMode,
+    ): Boolean =
+        attachment != null &&
+            previewPrivacyMode != NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT &&
+            isAttachableImagePreview(attachment)
+
+    private fun grantSystemUiReadPermission(contentUri: Uri) {
+        if (contentUri.scheme != "content") return
+        runCatching {
+            context.grantUriPermission(
+                SYSTEM_UI_PACKAGE_NAME,
+                contentUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+    }
+
+    private suspend fun resolveConfiguredClipboardDelaySecondsSuspend(
+        otpCode: String?,
+        request: IncomingNotificationDispatchRequest,
+        dispatchContext: ResolvedIncomingDispatchContext,
+    ): Int? =
+        if (otpCode != null && !request.otpMetadata.clipboardAutoClearExplicitlyConfigured) {
+            OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySecondsSuspend(context, dispatchContext.stores)
+        } else {
+            null
+        }
+
     private suspend fun dispatchStandardIncomingNotificationSuspend(
         request: IncomingNotificationDispatchRequest,
         dispatchContext: ResolvedIncomingDispatchContext,
     ) {
         val display = resolveIncomingDisplayPayload(request = request, dispatchContext = dispatchContext)
         val configuredClipboardDelaySeconds =
-            if (display.otpCode != null && !request.otpMetadata.clipboardAutoClearExplicitlyConfigured) {
-                OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySecondsSuspend(
-                    context = context,
-                    stores = dispatchContext.stores,
-                )
-            } else {
-                null
-            }
+            resolveConfiguredClipboardDelaySecondsSuspend(display.otpCode, request, dispatchContext)
         val nowEpochMs = clockMillis()
-        val entries = recordIncomingThreadMessage(request, dispatchContext, display, nowEpochMs)
+        val entries =
+            recordIncomingThreadMessage(
+                request = request,
+                dispatchContext = dispatchContext,
+                display = display,
+                nowEpochMs = nowEpochMs,
+                mediaAttachment = resolveEligibleMediaAttachmentSuspend(request, dispatchContext),
+            )
         val actionSlotsConfig =
             if (display.otpCode == null) {
                 resolveNotificationActionSlotsConfigSuspend(dispatchContext.stores)
@@ -2404,7 +2486,13 @@ class AndroidSmsNotificationDispatcher private constructor(
                 } else {
                     entry.text
                 }
-            messagingStyle.addMessage(entryText, entry.timestampMs, senderPerson)
+            val message = NotificationCompat.MessagingStyle.Message(entryText, entry.timestampMs, senderPerson)
+            val attachment = entry.mediaAttachment
+            if (shouldAttachMessageMedia(attachment, previewPrivacyMode) && attachment != null) {
+                grantSystemUiReadPermission(attachment.contentUri)
+                message.setData(attachment.mimeType, attachment.contentUri)
+            }
+            messagingStyle.addMessage(message)
         }
 
         val builder =
@@ -3371,6 +3459,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     }
 
     companion object {
+        private const val SYSTEM_UI_PACKAGE_NAME = "com.android.systemui"
         private const val MAX_THREAD_HISTORY_MESSAGES = 20
         private const val THREAD_ID_HASH_MASK = 0x3FFFFFFF
         private const val THREAD_ID_OFFSET = 1000

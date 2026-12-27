@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.core.telephony.custody
 
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
@@ -16,16 +18,20 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.NotificationMediaAttachment
 import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.SyncReconciliationReport
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAutoReplyEvaluator
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeInboundCandidate
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
@@ -191,6 +197,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
     private val inboxThreadSummaryDaoProvider: (() -> InboxThreadSummaryDao?)?,
     private val awayModeAutoReplyEvaluatorProvider: (() -> AwayModeAutoReplyEvaluator?)?,
     private val trai1909ReportDaoProvider: (() -> Trai1909ReportDao?)?,
+    private val mmsPduStagingStoreProvider: (() -> MmsPduStagingStore?)?,
+    private val mmsStagedFilePruneSchedulerProvider: (() -> MmsStagedFilePruneScheduler?)?,
     private val isUserUnlocked: () -> Boolean,
 ) {
     @Inject
@@ -213,6 +221,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         inboxThreadSummaryDao: Lazy<InboxThreadSummaryDao>,
         awayModeAutoReplyEvaluator: Lazy<AwayModeAutoReplyEvaluator>,
         trai1909ReportDao: Lazy<Trai1909ReportDao>,
+        mmsPduStagingStore: Lazy<MmsPduStagingStore>,
+        mmsStagedFilePruneScheduler: Lazy<MmsStagedFilePruneScheduler>,
     ) : this(
         context = context,
         notificationDispatcher = notificationDispatcher,
@@ -234,6 +244,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         inboxThreadSummaryDaoProvider = { inboxThreadSummaryDao.get() },
         awayModeAutoReplyEvaluatorProvider = { awayModeAutoReplyEvaluator.get() },
         trai1909ReportDaoProvider = { trai1909ReportDao.get() },
+        mmsPduStagingStoreProvider = { mmsPduStagingStore.get() },
+        mmsStagedFilePruneSchedulerProvider = { mmsStagedFilePruneScheduler.get() },
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )
 
@@ -258,6 +270,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
         awayModeAutoReplyEvaluator: AwayModeAutoReplyEvaluator? = null,
         trai1909ReportDao: Trai1909ReportDao? = null,
+        mmsPduStagingStore: MmsPduStagingStore? = null,
+        mmsStagedFilePruneScheduler: MmsStagedFilePruneScheduler? = null,
         isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
     ) : this(
         context = context,
@@ -280,6 +294,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         inboxThreadSummaryDaoProvider = inboxThreadSummaryDao?.let { dao -> { dao } },
         awayModeAutoReplyEvaluatorProvider = awayModeAutoReplyEvaluator?.let { evaluator -> { evaluator } },
         trai1909ReportDaoProvider = trai1909ReportDao?.let { dao -> { dao } },
+        mmsPduStagingStoreProvider = mmsPduStagingStore?.let { store -> { store } },
+        mmsStagedFilePruneSchedulerProvider = mmsStagedFilePruneScheduler?.let { scheduler -> { scheduler } },
         isUserUnlocked = isUserUnlocked,
     )
 
@@ -578,6 +594,19 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                     } else {
                         senderDisplayName
                     }
+                val mediaAttachmentProvider: (suspend () -> NotificationMediaAttachment?)? =
+                    if (!request.retryableDownloadPending && !evaluation.isScamFlagged) {
+                        {
+                            stageNotificationThumbnailForMms(
+                                context = context,
+                                mmsUri = request.mmsUri,
+                                mmsPduStagingStoreProvider = mmsPduStagingStoreProvider,
+                                mmsStagedFilePruneSchedulerProvider = mmsStagedFilePruneSchedulerProvider,
+                            )
+                        }
+                    } else {
+                        null
+                    }
                 notificationDispatcher.notifyIncomingMmsSuspend(
                     mmsUri = request.mmsUri,
                     sender = effectiveSender,
@@ -590,8 +619,85 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                     otpMetadata = otpMetadata,
                     isScamFlagged = evaluation.isScamFlagged,
                     routingOptions = routingOptions,
+                    mediaAttachmentProvider = mediaAttachmentProvider,
                 )
             }
         }
     }
+}
+
+private fun stageNotificationThumbnailForMms(
+    context: Context?,
+    mmsUri: Uri,
+    mmsPduStagingStoreProvider: (() -> MmsPduStagingStore?)?,
+    mmsStagedFilePruneSchedulerProvider: (() -> MmsStagedFilePruneScheduler?)?,
+): NotificationMediaAttachment? {
+    val appContext = context ?: return null
+    val imagePart = resolveFirstDownloadedRasterImagePart(appContext, mmsUri) ?: return null
+    val store =
+        mmsPduStagingStoreProvider
+            ?.let { provider -> runCatchingNonCancellation { provider.invoke() }.getOrNull() }
+            ?: MmsPduStagingStore(appContext)
+    val staged =
+        runCatchingNonCancellation {
+            store.stageNotificationThumbnail(
+                sourceUri = imagePart.partUri,
+                mimeType = imagePart.mimeType,
+            )
+        }.getOrNull() ?: return null
+    mmsStagedFilePruneSchedulerProvider?.let { schedulerProvider ->
+        runCatchingNonCancellation { schedulerProvider.invoke()?.scheduleOrphanPrune() }
+    }
+    return NotificationMediaAttachment(
+        mimeType = staged.mimeType,
+        contentUri = staged.contentUri,
+    )
+}
+
+private data class ResolvedMmsImagePart(
+    val partUri: Uri,
+    val mimeType: String,
+)
+
+@Suppress("ReturnCount")
+private fun resolveFirstDownloadedRasterImagePart(
+    context: Context,
+    mmsUri: Uri,
+): ResolvedMmsImagePart? {
+    val mmsId = runCatchingNonCancellation { ContentUris.parseId(mmsUri) }.getOrNull() ?: return null
+    if (mmsId <= 0L) return null
+    val partCollectionUri = MmsUris.partUriForMessage(mmsId)
+    val projection =
+        arrayOf(
+            Telephony.Mms.Part._ID,
+            Telephony.Mms.Part.CONTENT_TYPE,
+            Telephony.Mms.Part._DATA,
+        )
+    return runCatchingNonCancellation {
+        context.contentResolver
+            .query(
+                partCollectionUri,
+                projection,
+                null,
+                null,
+                "${Telephony.Mms.Part.SEQ} ASC, ${Telephony.Mms.Part._ID} ASC",
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(Telephony.Mms.Part._ID)
+                val ctIdx = cursor.getColumnIndex(Telephony.Mms.Part.CONTENT_TYPE)
+                if (idIdx < 0 || ctIdx < 0) return@use null
+                while (cursor.moveToNext()) {
+                    val partId = cursor.getLong(idIdx)
+                    if (partId <= 0L) continue
+                    val rawMime = cursor.getString(ctIdx).orEmpty()
+                    val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(rawMime)
+                    if (normalizedMime in MmsPduStagingStore.SUPPORTED_NOTIFICATION_THUMBNAIL_MIME_TYPES) {
+                        return@use ResolvedMmsImagePart(
+                            partUri = MmsUris.singlePartUri(partId),
+                            mimeType = normalizedMime,
+                        )
+                    }
+                }
+                null
+            }
+    }.getOrNull()
 }
