@@ -10,12 +10,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -468,16 +472,32 @@ class SearchGroupingAndBidirectionalSortTest {
             }
         }
 
-        // Control row chips exist, are >= 48dp tall, and stay within 360dp width (no horizontal clipping)
+        // Control row chips exist, are >= 48dp tall, expose radio/button semantics, and stay within 360dp width
+        val inSelectableGroup = hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
         val messagesBounds =
             composeRule
-                .onNodeWithTag(
-                    "offline_search_grouping_messages",
-                ).assertIsDisplayed()
+                .onNodeWithTag("offline_search_grouping_messages")
+                .assertIsDisplayed()
                 .assertIsSelected()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .assert(inSelectableGroup)
                 .getUnclippedBoundsInRoot()
-        val convBounds = composeRule.onNodeWithTag("offline_search_grouping_conversations").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val sortBounds = composeRule.onNodeWithTag("offline_search_sort_order_chip").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val convBounds =
+            composeRule
+                .onNodeWithTag("offline_search_grouping_conversations")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .assert(inSelectableGroup)
+                .getUnclippedBoundsInRoot()
+        val sortBounds =
+            composeRule
+                .onNodeWithTag("offline_search_sort_order_chip")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+                .assert(!inSelectableGroup)
+                .getUnclippedBoundsInRoot()
 
         assertTrue("Messages chip height >= 48dp", messagesBounds.height >= 48.dp)
         assertTrue("Conversations chip height >= 48dp", convBounds.height >= 48.dp)
@@ -499,27 +519,61 @@ class SearchGroupingAndBidirectionalSortTest {
         composeRule.onNodeWithTag("offline_search_grouping_conversations").performClick()
         composeRule.waitForIdle()
         assertEquals(SearchResultGrouping.CONVERSATIONS, groupingState.value)
-        composeRule.onNodeWithTag("offline_search_group_10").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("offline_search_group_10")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
         composeRule.onNodeWithText("2 matches").assertIsDisplayed()
         composeRule.onNodeWithText("Showing 1 conversation across full inbox history").assertIsDisplayed()
 
-        // Open thread directly
+        // Open thread directly (non-nested interactive sibling)
+        val noClickableAncestor = !hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
         val openThreadBounds =
             composeRule
-                .onNodeWithTag(
-                    "offline_search_group_open_thread_10",
-                ).assertIsDisplayed()
+                .onNodeWithTag("offline_search_group_open_thread_10")
+                .assertIsDisplayed()
+                .assert(noClickableAncestor)
                 .getUnclippedBoundsInRoot()
         assertTrue("Open thread button height >= 48dp", openThreadBounds.height >= 48.dp)
         composeRule.onNodeWithTag("offline_search_group_open_thread_10").performClick()
         assertEquals(10L, openedThreadId)
 
-        // Expand group and tap inline message match
-        composeRule.onNodeWithTag("offline_search_group_expand_10").performClick()
+        // Expand group via sibling disclosure button and tap inline message match
+        composeRule
+            .onNodeWithTag("offline_search_group_expand_10")
+            .assert(noClickableAncestor)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+            .performClick()
         composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("offline_search_group_expand_10")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
         composeRule.onNodeWithTag("offline_search_group_expanded_10").assertIsDisplayed()
         composeRule.onNodeWithTag("offline_search_result_100").assertIsDisplayed().performClick()
         assertEquals("sms:100", openedMessageId)
+    }
+
+    @Test
+    fun resultsControlRow_rendersStandaloneSortActionChipWhenGroupingDisabled() {
+        var toggled = 0
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchResultsControlRow(
+                    resultGrouping = SearchResultGrouping.MESSAGES,
+                    sortOrder = SearchSortOrder.NEWEST_FIRST,
+                    onSetResultGrouping = null,
+                    onToggleSortOrder = { toggled += 1 },
+                )
+            }
+        }
+        composeRule
+            .onNodeWithTag("offline_search_sort_order_chip")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            .performClick()
+        assertEquals(1, toggled)
     }
 
     private fun sampleRecord(

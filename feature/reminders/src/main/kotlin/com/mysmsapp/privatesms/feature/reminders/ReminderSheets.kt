@@ -6,7 +6,6 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -35,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -44,6 +42,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateTimePickerModalTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateTimePickerModals
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateTimePickerSection
@@ -57,6 +56,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissio
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.rememberCustomDateTimePickerState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -644,7 +644,13 @@ internal fun SnoozeDurationBottomSheet(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("snooze_option_${option.testTagSuffix}"),
+                            .let { base ->
+                                if (option == SnoozeDurationOption.CUSTOM) {
+                                    base.disclosureState(expanded = showCustomPicker)
+                                } else {
+                                    base
+                                }
+                            }.testTag("snooze_option_${option.testTagSuffix}"),
                 ) {
                     Text(optionLabel, style = MaterialTheme.typography.labelLarge)
                 }
@@ -679,30 +685,30 @@ private fun SheetHeaderRow(
     closeTestTag: String,
     onDismiss: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() },
-        )
-        IconButton(
-            onClick = onDismiss,
-            modifier =
-                Modifier
-                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .testTag(closeTestTag),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = stringResource(R.string.reminder_sheet_close_cd_format, title),
+    AdaptiveHeaderRow(
+        titleContent = { titleModifier ->
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = titleModifier.semantics { heading() },
             )
-        }
-    }
+        },
+        trailingContent = {
+            IconButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag(closeTestTag),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.reminder_sheet_close_cd_format, title),
+                )
+            }
+        },
+    )
 }
 
 @Composable

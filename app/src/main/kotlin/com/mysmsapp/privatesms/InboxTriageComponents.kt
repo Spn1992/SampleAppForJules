@@ -73,9 +73,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -271,17 +274,18 @@ internal fun InboxSortFilterChip(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             properties = PopupProperties(focusable = true, securePolicy = SecureFlagPolicy.Inherit),
-            modifier = Modifier.testTag(InboxTestTags.SORT_MENU),
+            modifier =
+                Modifier
+                    .selectableGroup()
+                    .testTag(InboxTestTags.SORT_MENU),
         ) {
             InboxSortMode.entries.forEach { mode ->
                 val isSelected = mode == selectedSortMode
                 val optionLabel = mode.inboxLabel()
-                val optionCd =
-                    if (isSelected) {
-                        stringResource(R.string.inbox_sort_option_selected_cd_format, optionLabel)
-                    } else {
-                        optionLabel
-                    }
+                val selectOption = {
+                    expanded = false
+                    onSelectSortMode(mode)
+                }
                 DropdownMenuItem(
                     text = {
                         Text(
@@ -300,15 +304,20 @@ internal fun InboxSortFilterChip(
                         } else {
                             null
                         },
-                    onClick = {
-                        expanded = false
-                        onSelectSortMode(mode)
-                    },
+                    onClick = selectOption,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .semantics { contentDescription = optionCd }
-                            .testTag(InboxTestTags.sortOption(mode)),
+                            .testTag(InboxTestTags.sortOption(mode))
+                            .clearAndSetSemantics {
+                                contentDescription = optionLabel
+                                selected = isSelected
+                                role = Role.RadioButton
+                                onClick {
+                                    selectOption()
+                                    true
+                                }
+                            },
                 )
             }
         }
