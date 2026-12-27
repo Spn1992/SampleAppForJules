@@ -51,6 +51,7 @@ data class RolloverHistoryResolutionInput(
     val hiddenAccountIds: Set<String> = emptySet(),
     val categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
     val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
+    val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     val customCategories: List<PassbookCustomCategory> = emptyList(),
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     val refundLinks: List<RefundLink> = emptyList(),
@@ -264,6 +265,7 @@ object BudgetRolloverHistoryResolver {
                     categoryOverrideKey = overrideKey,
                     merchantRules = input.merchantCategoryRules,
                     validCustomCategoryIds = validCustomIds,
+                    merchantPatternRules = input.merchantPatternRules,
                 )
             resolvePassbookCategory(resolvedKey, customCategoriesById)
         }

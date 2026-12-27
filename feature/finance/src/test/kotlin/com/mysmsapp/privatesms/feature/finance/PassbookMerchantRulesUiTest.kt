@@ -1,0 +1,310 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.app.Application
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
+class PassbookMerchantRulesUiTest {
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val app = ApplicationProvider.getApplicationContext<Application>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                Shadows.shadowOf(app.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    private class RulesSheetHarness(
+        val transactions: List<FinancialTransaction>,
+    ) {
+        val store =
+            InMemoryPassbookCustomCategoryStore().apply {
+                saveMerchantRule(
+                    pattern = "swiggy instamart",
+                    matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                    categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+                )
+            }
+        var exactRules by mutableStateOf(store.merchantRules.value)
+        var patternRules by mutableStateOf(store.merchantPatternRules.value)
+        var overrides by mutableStateOf(
+            mapOf("t1" to PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING)),
+        )
+
+        fun saveRule(
+            pattern: String,
+            mode: PassbookMerchantRuleMatchMode,
+            categoryKey: PassbookCategoryKey,
+            repPattern: String?,
+            repMode: PassbookMerchantRuleMatchMode?,
+        ): PassbookMerchantRuleSaveResult {
+            val res = store.saveMerchantRule(pattern, mode, categoryKey, repPattern, repMode)
+            exactRules = store.merchantRules.value
+            patternRules = store.merchantPatternRules.value
+            return res
+        }
+
+        fun deleteRule(
+            pattern: String,
+            mode: PassbookMerchantRuleMatchMode,
+        ): Boolean {
+            val removed = store.deleteMerchantRule(pattern, mode)
+            exactRules = store.merchantRules.value
+            patternRules = store.merchantPatternRules.value
+            return removed
+        }
+
+        fun applyRetroactively(
+            pattern: String,
+            mode: PassbookMerchantRuleMatchMode,
+            categoryKey: PassbookCategoryKey,
+        ): Int {
+            val preview =
+                PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
+                    transactions = transactions,
+                    categoryKeyOverrides = overrides,
+                    pattern = pattern,
+                    matchMode = mode,
+                    targetCategoryKey = categoryKey,
+                )
+            overrides = overrides - preview.conflictingTransactionIds
+            return preview.conflictingOverrideCount
+        }
+    }
+
+    @Test
+    fun rulesSheet_searchFilterCreateEditDeleteAndRetroactiveApply() {
+        val harness =
+            RulesSheetHarness(
+                listOf(
+                    sampleTxn("t1", "uber trip", "Uber Trip"),
+                    sampleTxn("t2", "uber auto", "Uber Auto"),
+                    sampleTxn("t3", "swiggy instamart", "Swiggy Instamart"),
+                ),
+            )
+        setRulesSheetContent(harness)
+
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.ADD_RULE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.PATTERN_INPUT).performTextInput("uber")
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.categoryChip(PassbookExpenseCategory.TRAVEL.name))
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES).performScrollTo().assertTextContains("2", substring = true)
+        composeRule
+            .onNodeWithTag(
+                PassbookMerchantRulesTestTags.PREVIEW_CONFLICTS,
+            ).performScrollTo()
+            .assertTextContains("1", substring = true)
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SAVE_BUTTON).performScrollTo().performClick()
+
+        val uberRowTag = PassbookMerchantRulesTestTags.ruleRow(PassbookMerchantRuleMatchMode.CONTAINS, "uber")
+        composeRule.onNodeWithTag(uberRowTag).performScrollTo().assertIsDisplayed()
+        maybeCaptureScreenshot()
+
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.FILTER_CONTAINS).performScrollTo().performClick()
+        composeRule.onNodeWithTag(uberRowTag).performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.ruleRow(PassbookMerchantRuleMatchMode.EXACT, "swiggy instamart"))
+            .assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.applyButton(PassbookMerchantRuleMatchMode.CONTAINS, "uber"))
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.APPLY_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.APPLY_CONFIRM_BUTTON).performClick()
+        assertTrue(harness.overrides.isEmpty())
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.FEEDBACK_BANNER).performScrollTo().assertIsDisplayed()
+
+        verifyEditAndDeleteRule(harness)
+    }
+
+    @Test
+    fun passbookScreen_hidesRulesEntryWhenLockedAndOpensFromActivityAndDetailShortcut() {
+        val txn = sampleTxn("t1", "uber trip", "Uber Trip")
+        var locked by mutableStateOf(true)
+        var selectedId by mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = emptyList(),
+                            summary = sampleSummary(txn),
+                            isFinanceLocked = locked,
+                            selectedTab = PassbookTab.ACTIVITY,
+                            selectedTransactionId = selectedId,
+                        ),
+                    selectedTab = PassbookTab.ACTIVITY,
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = { selectedId = it },
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.OPEN_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SHEET).assertDoesNotExist()
+
+        locked = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.OPEN_BUTTON).assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SHEET).assertIsDisplayed()
+
+        locked = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SHEET).assertDoesNotExist()
+
+        locked = false
+        selectedId = txn.id
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.MANAGE_SHORTCUT_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.PATTERN_INPUT).assertTextContains("uber trip", substring = true)
+    }
+
+    private fun setRulesSheetContent(harness: RulesSheetHarness) {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookMerchantRulesSheet(
+                    exactRules = harness.exactRules,
+                    patternRules = harness.patternRules,
+                    customCategories = emptyList(),
+                    allTransactions = harness.transactions,
+                    categoryKeyOverrides = harness.overrides,
+                    onSaveRule = harness::saveRule,
+                    onDeleteRule = harness::deleteRule,
+                    onApplyRuleRetroactively = harness::applyRetroactively,
+                    onDismiss = {},
+                )
+            }
+        }
+    }
+
+    private fun maybeCaptureScreenshot() {
+        if (System.getenv("CAPTURE_MERCHANT_RULES_SCREENSHOT") == "true") {
+            val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            FileOutputStream(File("/tmp/passbook_merchant_rules_manager.png")).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        }
+    }
+
+    private fun verifyEditAndDeleteRule(harness: RulesSheetHarness) {
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.editButton(PassbookMerchantRuleMatchMode.CONTAINS, "uber"))
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.PATTERN_INPUT).performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.PATTERN_INPUT).performTextInput("uber ride")
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SAVE_BUTTON).performScrollTo().performClick()
+        assertEquals(listOf("uber ride"), harness.patternRules.map { it.pattern })
+
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.deleteButton(PassbookMerchantRuleMatchMode.CONTAINS, "uber ride"))
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.DELETE_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.DELETE_CONFIRM_BUTTON).performClick()
+        assertTrue(harness.patternRules.isEmpty())
+    }
+
+    private fun sampleSummary(txn: FinancialTransaction): MonthlyPassbookSummary =
+        MonthlyPassbookSummary(
+            monthLabel = "Nov 2026",
+            netSpendPaise = txn.amountPaise,
+            settledExpenseCount = 1,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = emptyList(),
+            openUpcomingMandates = emptyList(),
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = listOf(txn),
+            allTransactions = listOf(txn),
+            syncedReminders = emptyList(),
+            spendChartBuckets = emptyList(),
+        )
+
+    private fun sampleTxn(
+        id: String,
+        merchantNormalized: String,
+        merchantDisplay: String,
+    ): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = "sms-$id",
+            accountId = "acct-hdfc-1234",
+            institution = "HDFC",
+            last4 = "1234",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            direction = TransactionDirection.DEBIT,
+            amountPaise = 25_000L,
+            merchantDisplayName = merchantDisplay,
+            merchantNormalized = merchantNormalized,
+            merchantRaw = merchantDisplay,
+            paymentRail = PaymentRail.UPI,
+            state = FinancialTransactionState.POSTED_EXPENSE,
+            occurredAtEpochMillis = 1_794_652_800_000L,
+        )
+}
