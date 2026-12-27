@@ -33,7 +33,6 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +61,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
@@ -580,15 +580,12 @@ private fun PrivateVaultReplyComposerBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     activeSims.forEach { sim ->
-                        FilterChip(
+                        PrivateSmsFilterChip(
                             selected = sim.subscriptionId == effectiveSelectedSubId,
                             onClick = { onSelectSim(sim.subscriptionId) },
                             enabled = isDefaultSmsApp && !isSending,
                             label = { Text(text = sim.chipLabel) },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("vault_sim_chip_${sim.subscriptionId}"),
+                            modifier = Modifier.testTag("vault_sim_chip_${sim.subscriptionId}"),
                         )
                     }
                 }
