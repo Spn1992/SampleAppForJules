@@ -327,4 +327,18 @@
     <string name="custom_folder_accent_amber">Amber</string>
     <string name="custom_folder_accent_green">Green</string>
     <string name="custom_folder_accent_slate">Slate</string>
+
+    <!-- PrivateSmsPhotoLightbox defaults -->
+    <string name="photo_lightbox_close_cd">Close photo viewer</string>
+    <string name="photo_lightbox_loading_cd">Loading photo</string>
+    <string name="photo_lightbox_load_failed">Unable to load photo</string>
+    <string name="photo_lightbox_previous_cd">Previous photo</string>
+    <string name="photo_lightbox_next_cd">Next photo</string>
+    <string name="photo_lightbox_zoom_in_cd">Zoom in</string>
+    <string name="photo_lightbox_zoom_out_cd">Zoom out</string>
+    <string name="photo_lightbox_reset_zoom_cd">Reset zoom</string>
+    <string name="photo_lightbox_pan_left_cd">Pan left</string>
+    <string name="photo_lightbox_pan_up_cd">Pan up</string>
+    <string name="photo_lightbox_pan_down_cd">Pan down</string>
+    <string name="photo_lightbox_pan_right_cd">Pan right</string>
 </resources>
