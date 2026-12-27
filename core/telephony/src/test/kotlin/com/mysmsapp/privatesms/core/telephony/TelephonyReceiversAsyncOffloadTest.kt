@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ContentProvider
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -510,7 +511,21 @@ class TelephonyReceiversAsyncOffloadTest {
             selection: String?,
             selectionArgs: Array<out String>?,
             sortOrder: String?,
-        ): Cursor = MatrixCursor(projection ?: arrayOf(BaseColumns._ID))
+        ): Cursor {
+            val cols = projection ?: arrayOf(BaseColumns._ID)
+            val cursor = MatrixCursor(cols)
+            val path = uri.path.orEmpty()
+            val singleRowId =
+                if (!path.endsWith("/addr") && !path.endsWith("/part")) {
+                    runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }
+                } else {
+                    null
+                }
+            if (singleRowId != null) {
+                cursor.addRow(Array<Any?>(cols.size) { index -> if (cols[index] == BaseColumns._ID) singleRowId else null })
+            }
+            return cursor
+        }
 
         override fun getType(uri: Uri): String? = null
 
