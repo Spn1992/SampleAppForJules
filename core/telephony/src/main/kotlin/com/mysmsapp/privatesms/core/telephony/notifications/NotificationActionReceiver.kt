@@ -44,8 +44,10 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.autoreply.AndroidAwayModeStatusNotifier
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeExpirationScheduler
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreferencesStore
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeStatusNotifier
+import com.mysmsapp.privatesms.core.telephony.autoreply.WorkManagerAwayModeExpirationScheduler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
@@ -102,6 +104,8 @@ interface NotificationActionEntryPoint {
 
     fun awayModeStatusNotifier(): AwayModeStatusNotifier
 
+    fun awayModeExpirationScheduler(): AwayModeExpirationScheduler
+
     fun appMetadataDao(): AppMetadataDao
 
     fun threadTriageStateDao(): ThreadTriageStateDao
@@ -126,6 +130,7 @@ private data class ResolvedNotificationActionDependencies(
     val activeSimProvider: ActiveSimProvider? = null,
     val awayModePreferencesStore: AwayModePreferencesStore? = null,
     val awayModeStatusNotifier: AwayModeStatusNotifier? = null,
+    val awayModeExpirationScheduler: AwayModeExpirationScheduler? = null,
     val appMetadataDao: AppMetadataDao? = null,
     val threadTriageStateDao: ThreadTriageStateDao? = null,
     val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
@@ -190,6 +195,7 @@ private object NotificationActionDependencyResolver {
                 activeSimProvider = ep.activeSimProvider(),
                 awayModePreferencesStore = ep.awayModePreferencesStore(),
                 awayModeStatusNotifier = ep.awayModeStatusNotifier(),
+                awayModeExpirationScheduler = ep.awayModeExpirationScheduler(),
                 appMetadataDao = ep.appMetadataDao(),
                 threadTriageStateDao = ep.threadTriageStateDao(),
                 conversationNotificationPreferenceDao = ep.conversationNotificationPreferenceDao(),
@@ -251,6 +257,7 @@ class NotificationActionReceiver(
     private val activeSimProviderOverride: ActiveSimProvider? = null,
     private val awayModePreferencesStoreOverride: AwayModePreferencesStore? = null,
     private val awayModeStatusNotifierOverride: AwayModeStatusNotifier? = null,
+    private val awayModeExpirationSchedulerOverride: AwayModeExpirationScheduler? = null,
     private val appMetadataDaoOverride: AppMetadataDao? = null,
     private val threadTriageStateDaoOverride: ThreadTriageStateDao? = null,
     private val conversationNotificationPreferenceDaoOverride: ConversationNotificationPreferenceDao? = null,
@@ -1109,24 +1116,33 @@ class NotificationActionReceiver(
             defaultNotificationId = AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID,
         ) {
             val resolved =
-                if (awayModePreferencesStoreOverride != null && awayModeStatusNotifierOverride != null) {
+                if (awayModePreferencesStoreOverride != null &&
+                    awayModeStatusNotifierOverride != null &&
+                    awayModeExpirationSchedulerOverride != null
+                ) {
                     null
                 } else {
                     NotificationActionDependencyResolver.resolve(context)
                 }
             val store = awayModePreferencesStoreOverride ?: resolved?.awayModePreferencesStore
+            val appContext = context.applicationContext ?: context
             val notifier =
                 awayModeStatusNotifierOverride
                     ?: resolved?.awayModeStatusNotifier
                     ?: AndroidAwayModeStatusNotifier(
-                        context = context.applicationContext ?: context,
+                        context = appContext,
                         vaultAuthSessionManager =
                             vaultAuthSessionManagerOverride ?: resolved?.vaultAuthSessionManager,
                     )
+            val expirationScheduler =
+                awayModeExpirationSchedulerOverride
+                    ?: resolved?.awayModeExpirationScheduler
+                    ?: WorkManagerAwayModeExpirationScheduler(appContext)
             if (store != null) {
                 runCatching { store.pauseCurrentScheduledWindowOrDeactivate() }
                     .onFailure { if (it is CancellationException) throw it }
             }
+            runCatching { expirationScheduler.cancelExpiration() }
             notifier.cancel()
         }
     }

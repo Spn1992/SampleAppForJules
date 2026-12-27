@@ -5,10 +5,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeLifecycleReconciler
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import dagger.hilt.internal.GeneratedComponentManagerHolder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +23,8 @@ interface ScheduleReceiverEntryPoint {
     fun coordinatorLazy(): dagger.Lazy<DirectBootScheduleCoordinator>
 
     fun radioDispatcherLazy(): dagger.Lazy<ScheduledSmsRadioDispatcher>
+
+    fun awayModeReconcilerLazy(): dagger.Lazy<AwayModeLifecycleReconciler>
 }
 
 /**
@@ -35,13 +39,16 @@ interface ScheduleReceiverEntryPoint {
  */
 class ScheduleLifecycleReceiver() : BroadcastReceiver() {
     private var coordinatorOverride: DirectBootScheduleCoordinator? = null
+    private var awayModeReconcilerOverride: AwayModeLifecycleReconciler? = null
     private var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     constructor(
         coordinator: DirectBootScheduleCoordinator,
         dispatcher: CoroutineDispatcher,
+        awayModeReconciler: AwayModeLifecycleReconciler? = null,
     ) : this() {
         this.coordinatorOverride = coordinator
+        this.awayModeReconcilerOverride = awayModeReconciler
         this.ioDispatcher = dispatcher
     }
 
@@ -64,15 +71,43 @@ class ScheduleLifecycleReceiver() : BroadcastReceiver() {
                             .get()
                     coordinator.reconcileAll(reason)
                 }
+                if (shouldReconcileAwayMode(reason)) {
+                    runCatching {
+                        val awayModeReconciler =
+                            awayModeReconcilerOverride ?: resolveAwayModeReconciler(appContext)
+                        awayModeReconciler?.reconcile()
+                    }
+                }
             } finally {
                 pendingResult?.finish()
             }
         }
     }
 
+    private fun resolveAwayModeReconciler(appContext: Context): AwayModeLifecycleReconciler? {
+        if (appContext !is GeneratedComponentManagerHolder) return null
+        return EntryPointAccessors
+            .fromApplication(
+                appContext,
+                ScheduleReceiverEntryPoint::class.java,
+            ).awayModeReconcilerLazy()
+            .get()
+    }
+
     companion object {
         const val ACTION_EXACT_ALARM_PERMISSION_CHANGED =
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+
+        internal fun shouldReconcileAwayMode(reason: ReconcileReason): Boolean =
+            when (reason) {
+                ReconcileReason.BOOT_COMPLETED,
+                ReconcileReason.USER_UNLOCKED,
+                ReconcileReason.PACKAGE_REPLACED,
+                ReconcileReason.TIME_OR_TIMEZONE_CHANGED,
+                -> true
+
+                else -> false
+            }
 
         fun mapActionToReconcileReason(action: String?): ReconcileReason? =
             when (action) {

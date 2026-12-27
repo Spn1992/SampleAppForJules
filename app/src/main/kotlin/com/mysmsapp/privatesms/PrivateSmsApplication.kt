@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
 import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorkerFactory
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeLifecycleReconciler
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
@@ -86,6 +87,9 @@ class PrivateSmsApplication :
     @Inject
     lateinit var notificationPreviewPreferencesStore: Lazy<NotificationPreviewPreferencesStore>
 
+    @Inject
+    lateinit var awayModeLifecycleReconciler: Lazy<AwayModeLifecycleReconciler>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -135,6 +139,10 @@ class PrivateSmsApplication :
                         if (::launcherAliasManager.isInitialized) {
                             runCatching { launcherAliasManager.get().reconcileOnStartup() }
                         }
+                        if (::awayModeLifecycleReconciler.isInitialized) {
+                            runCatching { awayModeLifecycleReconciler.get().reconcile() }
+                                .onFailure { if (it is CancellationException) throw it }
+                        }
                         InboxUnreadWidgetProvider.requestRefresh(context)
                     }
                     val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
@@ -181,6 +189,10 @@ class PrivateSmsApplication :
                 }
                 if (::launcherAliasManager.isInitialized) {
                     runCatching { launcherAliasManager.get().reconcileOnStartup() }
+                }
+                if (::awayModeLifecycleReconciler.isInitialized) {
+                    runCatching { awayModeLifecycleReconciler.get().reconcile() }
+                        .onFailure { if (it is CancellationException) throw it }
                 }
             }
             startAppLockWidgetObserverIfNeeded()

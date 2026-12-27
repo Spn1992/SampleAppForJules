@@ -62,6 +62,7 @@ import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeExpirationScheduler
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreferencesStore
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeReplyLogEntry
@@ -275,6 +276,8 @@ class SettingsViewModel private constructor(
     private val inboxPreferencesStore: InboxPreferencesStore? = null,
     private val awayModePreferencesStore: AwayModePreferencesStore? = null,
     private val awayModeStatusNotifier: AwayModeStatusNotifier? = null,
+    private val awayModeExpirationScheduler: AwayModeExpirationScheduler? = null,
+    private val awayModeClockMillis: () -> Long = System::currentTimeMillis,
     private val quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
     private val exactAlarmCapability: ExactAlarmCapability? = null,
     private val backupHealthProvider: BackupHealthProvider? = null,
@@ -319,6 +322,7 @@ class SettingsViewModel private constructor(
         inboxPreferencesStore: InboxPreferencesStore,
         awayModePreferencesStore: AwayModePreferencesStore,
         awayModeStatusNotifier: AwayModeStatusNotifier,
+        awayModeExpirationScheduler: AwayModeExpirationScheduler,
         quietHoursPreferencesStore: QuietHoursPreferencesStore,
         exactAlarmCapability: ExactAlarmCapability,
         backupHealthProvider: BackupHealthProvider,
@@ -358,6 +362,7 @@ class SettingsViewModel private constructor(
         inboxPreferencesStore = inboxPreferencesStore,
         awayModePreferencesStore = awayModePreferencesStore,
         awayModeStatusNotifier = awayModeStatusNotifier,
+        awayModeExpirationScheduler = awayModeExpirationScheduler,
         quietHoursPreferencesStore = quietHoursPreferencesStore,
         exactAlarmCapability = exactAlarmCapability,
         backupHealthProvider = backupHealthProvider,
@@ -464,6 +469,8 @@ class SettingsViewModel private constructor(
         inboxPreferencesStore: InboxPreferencesStore? = null,
         awayModePreferencesStore: AwayModePreferencesStore? = null,
         awayModeStatusNotifier: AwayModeStatusNotifier? = null,
+        awayModeExpirationScheduler: AwayModeExpirationScheduler? = null,
+        awayModeClockMillis: () -> Long = System::currentTimeMillis,
         quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
         exactAlarmCapability: ExactAlarmCapability? = null,
         backupHealthProvider: BackupHealthProvider? = null,
@@ -511,6 +518,8 @@ class SettingsViewModel private constructor(
         inboxPreferencesStore = inboxPreferencesStore,
         awayModePreferencesStore = awayModePreferencesStore,
         awayModeStatusNotifier = awayModeStatusNotifier,
+        awayModeExpirationScheduler = awayModeExpirationScheduler,
+        awayModeClockMillis = awayModeClockMillis,
         quietHoursPreferencesStore = quietHoursPreferencesStore,
         exactAlarmCapability = exactAlarmCapability,
         backupHealthProvider = backupHealthProvider,
@@ -652,8 +661,10 @@ class SettingsViewModel private constructor(
         if (awayModePreferencesStore != null) {
             viewModelScope.launch {
                 awayModePreferencesStore.observeSettings().collect { awaySettings ->
-                    _uiState.update { it.copy(awayModeSettings = awaySettings) }
-                    awayModeStatusNotifier?.showOrUpdate(awaySettings)
+                    val nowMillis = awayModeClockMillis()
+                    val reconciled = reconcileObservedAwayModeSettings(awaySettings, nowMillis)
+                    _uiState.update { it.copy(awayModeSettings = reconciled) }
+                    syncAwayModeStatusAndExpiration(reconciled, nowMillis)
                 }
             }
             viewModelScope.launch {
@@ -3564,9 +3575,12 @@ class SettingsViewModel private constructor(
     fun onToggleAwayModeEnabled(enabled: Boolean) {
         val current = _uiState.value.awayModeSettings
         if (enabled && !current.carrierCostAcknowledged) return
+        val nowMillis = awayModeClockMillis()
+        val hadStalePastExpiry = enabled && current.isExpiredAt(nowMillis)
+        val validExpiresAt = if (enabled) current.expiresAtEpochMillis?.takeIf { it > nowMillis } else null
         val updated =
             if (enabled) {
-                current.copy(isEnabled = true)
+                current.copy(isEnabled = true, expiresAtEpochMillis = validExpiresAt)
             } else {
                 current.copy(isEnabled = false, expiresAtEpochMillis = null)
             }
@@ -3576,21 +3590,29 @@ class SettingsViewModel private constructor(
                 snackbarEvent = newSnackbarEvent(awayModeStatusMessage(updated)),
             )
         }
-        awayModeStatusNotifier?.showOrUpdate(updated)
+        syncAwayModeStatusAndExpiration(updated, nowMillis)
         viewModelScope.launch(ioDispatcher) {
             if (enabled) {
-                awayModePreferencesStore?.setEnabled(true)
+                if (hadStalePastExpiry) {
+                    awayModePreferencesStore?.setExpiresAtEpochMillis(null, nowMillis)
+                }
+                awayModePreferencesStore?.setEnabled(true, nowMillis)
             } else {
-                awayModePreferencesStore?.deactivateAwayMode()
+                awayModePreferencesStore?.deactivateAwayMode(nowMillis)
             }
         }
     }
 
     fun onConfirmAwayModeCarrierCostAndEnable() {
+        val current = _uiState.value.awayModeSettings
+        val nowMillis = awayModeClockMillis()
+        val hadStalePastExpiry = current.isExpiredAt(nowMillis)
+        val validExpiresAt = current.expiresAtEpochMillis?.takeIf { it > nowMillis }
         val updated =
-            _uiState.value.awayModeSettings.copy(
+            current.copy(
                 carrierCostAcknowledged = true,
                 isEnabled = true,
+                expiresAtEpochMillis = validExpiresAt,
             )
         _uiState.update {
             it.copy(
@@ -3598,10 +3620,13 @@ class SettingsViewModel private constructor(
                 snackbarEvent = newSnackbarEvent(awayModeStatusMessage(updated)),
             )
         }
-        awayModeStatusNotifier?.showOrUpdate(updated)
+        syncAwayModeStatusAndExpiration(updated, nowMillis)
         viewModelScope.launch(ioDispatcher) {
-            awayModePreferencesStore?.setCarrierCostAcknowledged(true)
-            awayModePreferencesStore?.setEnabled(true)
+            if (hadStalePastExpiry) {
+                awayModePreferencesStore?.setExpiresAtEpochMillis(null, nowMillis)
+            }
+            awayModePreferencesStore?.setCarrierCostAcknowledged(true, nowMillis)
+            awayModePreferencesStore?.setEnabled(true, nowMillis)
         }
     }
 
@@ -3640,15 +3665,56 @@ class SettingsViewModel private constructor(
     }
 
     fun onSetAwayModeExpiryDurationMinutes(durationMinutes: Int?) {
-        val nowMillis = System.currentTimeMillis()
+        val nowMillis = awayModeClockMillis()
         val expiresAt = durationMinutes?.takeIf { it > 0 }?.let { nowMillis + it * 60_000L }
         val updated = _uiState.value.awayModeSettings.copy(expiresAtEpochMillis = expiresAt)
         _uiState.update { it.copy(awayModeSettings = updated) }
         if (updated.isEnabled) {
-            awayModeStatusNotifier?.showOrUpdate(updated, nowMillis)
+            syncAwayModeStatusAndExpiration(updated, nowMillis)
+        } else {
+            awayModeExpirationScheduler?.cancelExpiration()
         }
         viewModelScope.launch(ioDispatcher) {
             awayModePreferencesStore?.setExpiresAtEpochMillis(expiresAt, nowMillis)
+        }
+    }
+
+    private fun reconcileObservedAwayModeSettings(
+        awaySettings: AwayModeSettings,
+        nowMillis: Long,
+    ): AwayModeSettings =
+        when {
+            awaySettings.isEnabled && awaySettings.isExpiredAt(nowMillis) -> {
+                viewModelScope.launch(ioDispatcher) {
+                    awayModePreferencesStore?.deactivateAwayMode(nowMillis)
+                }
+                awaySettings.copy(isEnabled = false, expiresAtEpochMillis = null)
+            }
+
+            !awaySettings.isEnabled && awaySettings.isExpiredAt(nowMillis) -> {
+                viewModelScope.launch(ioDispatcher) {
+                    awayModePreferencesStore?.setExpiresAtEpochMillis(null, nowMillis)
+                }
+                awaySettings.copy(expiresAtEpochMillis = null)
+            }
+
+            else -> awaySettings
+        }
+
+    private fun syncAwayModeStatusAndExpiration(
+        settings: AwayModeSettings,
+        nowMillis: Long,
+    ) {
+        if (settings.resolveActiveActivation(nowMillis) != null) {
+            awayModeStatusNotifier?.showOrUpdate(settings, nowMillis)
+        } else {
+            awayModeStatusNotifier?.cancel()
+        }
+        val futureExpiry = settings.expiresAtEpochMillis?.takeIf { settings.isEnabled && it > nowMillis }
+        if (futureExpiry != null) {
+            awayModeExpirationScheduler?.scheduleExpiration(futureExpiry, nowMillis)
+        } else {
+            awayModeExpirationScheduler?.cancelExpiration()
         }
     }
 
