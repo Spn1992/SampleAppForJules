@@ -185,3 +185,76 @@ fun rememberLightboxZoomFocusController(
         )
     }
 }
+
+private enum class LightboxNavButton {
+    Previous,
+    Next,
+}
+
+/**
+ * Holds [FocusRequester]s and focus-tracking callbacks for photo lightbox Previous/Next paging
+ * buttons so keyboard focus transitions cleanly when reaching the first or last photo
+ * (WCAG 2.2 SC 2.4.3).
+ */
+class LightboxNavFocusController(
+    val prevFocusRequester: FocusRequester,
+    val nextFocusRequester: FocusRequester,
+    val onPreviousFocusChanged: (Boolean) -> Unit,
+    val onNextFocusChanged: (Boolean) -> Unit,
+)
+
+/**
+ * Remembers a [LightboxNavFocusController] that transfers keyboard focus from a newly disabled
+ * Previous or Next button to the opposite enabled nav button, or to [closeButtonFocusRequester]
+ * if neither nav button is enabled.
+ */
+@Composable
+fun rememberLightboxNavFocusController(
+    canGoPrevious: Boolean,
+    canGoNext: Boolean,
+    closeButtonFocusRequester: FocusRequester,
+): LightboxNavFocusController {
+    val prevFocusRequester = remember { FocusRequester() }
+    val nextFocusRequester = remember { FocusRequester() }
+    var focusedNavButton by remember { mutableStateOf<LightboxNavButton?>(null) }
+    val latestCanGoPrevious by rememberUpdatedState(canGoPrevious)
+    val latestCanGoNext by rememberUpdatedState(canGoNext)
+    val latestCloseButtonFocusRequester by rememberUpdatedState(closeButtonFocusRequester)
+
+    LaunchedEffect(canGoPrevious) {
+        if (!canGoPrevious && focusedNavButton == LightboxNavButton.Previous) {
+            focusedNavButton = null
+            val target = if (latestCanGoNext) nextFocusRequester else latestCloseButtonFocusRequester
+            runCatching { target.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(canGoNext) {
+        if (!canGoNext && focusedNavButton == LightboxNavButton.Next) {
+            focusedNavButton = null
+            val target = if (latestCanGoPrevious) prevFocusRequester else latestCloseButtonFocusRequester
+            runCatching { target.requestFocus() }
+        }
+    }
+
+    return remember(prevFocusRequester, nextFocusRequester) {
+        LightboxNavFocusController(
+            prevFocusRequester = prevFocusRequester,
+            nextFocusRequester = nextFocusRequester,
+            onPreviousFocusChanged = { focused ->
+                if (focused) {
+                    focusedNavButton = LightboxNavButton.Previous
+                } else if (latestCanGoPrevious && focusedNavButton == LightboxNavButton.Previous) {
+                    focusedNavButton = null
+                }
+            },
+            onNextFocusChanged = { focused ->
+                if (focused) {
+                    focusedNavButton = LightboxNavButton.Next
+                } else if (latestCanGoNext && focusedNavButton == LightboxNavButton.Next) {
+                    focusedNavButton = null
+                }
+            },
+        )
+    }
+}

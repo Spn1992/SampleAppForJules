@@ -42,6 +42,12 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.designsystem.component.PHOTO_LIGHTBOX_DEFAULT_MAX_ZOOM_SCALE
+import com.mysmsapp.privatesms.core.designsystem.component.PHOTO_LIGHTBOX_MIN_ZOOM_SCALE
+import com.mysmsapp.privatesms.core.designsystem.component.PHOTO_LIGHTBOX_ZOOM_STEP
+import com.mysmsapp.privatesms.core.designsystem.component.clampPhotoLightboxZoomOffset
+import com.mysmsapp.privatesms.core.designsystem.component.formatPhotoLightboxZoomPercentage
+import com.mysmsapp.privatesms.core.designsystem.component.stepPhotoLightboxZoomScale
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
@@ -350,12 +356,18 @@ class MmsMediaViewerAndRetryTest {
     @Test
     fun `zoom helpers clamp scale and offset and MediaStore save helpers map collections and sanitize filenames`() =
         runBlocking {
-            assertEquals(1.5f, stepZoomScale(1f, ZOOM_STEP))
-            assertEquals(MIN_ZOOM_SCALE, stepZoomScale(1f, -ZOOM_STEP))
-            assertEquals(MAX_ZOOM_SCALE, stepZoomScale(MAX_ZOOM_SCALE, ZOOM_STEP))
-            assertEquals(Offset.Zero, clampZoomOffset(Offset(100f, 100f), MIN_ZOOM_SCALE, IntSize(400, 800)))
-            assertEquals(Offset(200f, -400f), clampZoomOffset(Offset(500f, -900f), 2f, IntSize(400, 800)))
-            assertEquals("150%", formatZoomPercentage(1.5f))
+            assertEquals(1.5f, stepPhotoLightboxZoomScale(1f, PHOTO_LIGHTBOX_ZOOM_STEP))
+            assertEquals(PHOTO_LIGHTBOX_MIN_ZOOM_SCALE, stepPhotoLightboxZoomScale(1f, -PHOTO_LIGHTBOX_ZOOM_STEP))
+            assertEquals(
+                PHOTO_LIGHTBOX_DEFAULT_MAX_ZOOM_SCALE,
+                stepPhotoLightboxZoomScale(PHOTO_LIGHTBOX_DEFAULT_MAX_ZOOM_SCALE, PHOTO_LIGHTBOX_ZOOM_STEP),
+            )
+            assertEquals(
+                Offset.Zero,
+                clampPhotoLightboxZoomOffset(Offset(100f, 100f), PHOTO_LIGHTBOX_MIN_ZOOM_SCALE, IntSize(400, 800)),
+            )
+            assertEquals(Offset(200f, -400f), clampPhotoLightboxZoomOffset(Offset(500f, -900f), 2f, IntSize(400, 800)))
+            assertEquals("150%", formatPhotoLightboxZoomPercentage(1.5f))
 
             assertEquals("Gallery", resolveMediaStoreDestination("image/jpeg").destinationLabel)
             assertEquals("Gallery", resolveMediaStoreDestination("video/mp4").destinationLabel)
