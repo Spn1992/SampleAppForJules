@@ -138,6 +138,82 @@ class WaveN245VaultAccessibleSnackbarTest {
         assertNull(visuals?.actionLabel)
     }
 
+    @Test
+    fun showActionFeedback_withExtendedTimeout_staysIndefiniteAndInvokesAction() {
+        lateinit var coordinator: VaultRouteFeedbackCoordinator
+        var undoCount = 0
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            coordinator =
+                remember(scope) {
+                    VaultRouteFeedbackCoordinator(
+                        scope = scope,
+                        accessibilityManager = FixedAccessibilityManager(30_000L),
+                    )
+                }
+            MySmsTheme {
+                SnackbarHost(hostState = coordinator.snackbarHostState)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            coordinator.showActionFeedback(
+                message = "Moved private message to encrypted Recycle Bin.",
+                actionLabel = "Undo",
+                onAction = { undoCount++ },
+            )
+        }
+        composeRule.waitForIdle()
+
+        val visuals = coordinator.snackbarHostState.currentSnackbarData?.visuals
+        assertNotNull(visuals)
+        assertEquals(SnackbarDuration.Indefinite, visuals?.duration)
+        assertTrue(visuals?.withDismissAction == true)
+        composeRule.onNodeWithContentDescription("Dismiss").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, undoCount)
+    }
+
+    @Test
+    fun showActionFeedback_withDefaultTimeout_usesLongWithDismissAction() {
+        lateinit var coordinator: VaultRouteFeedbackCoordinator
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            coordinator =
+                remember(scope) {
+                    VaultRouteFeedbackCoordinator(
+                        scope = scope,
+                        accessibilityManager = FixedAccessibilityManager(10_000L),
+                    )
+                }
+            MySmsTheme {
+                SnackbarHost(hostState = coordinator.snackbarHostState)
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(200L)
+        composeRule.waitForIdle()
+
+        coordinator.showActionFeedback(
+            message = "Moved 2 messages to Recycle Bin.",
+            actionLabel = "Undo",
+            onAction = {},
+        )
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+
+        val visuals = coordinator.snackbarHostState.currentSnackbarData?.visuals
+        assertNotNull(visuals)
+        assertEquals(SnackbarDuration.Long, visuals?.duration)
+        assertEquals("Undo", visuals?.actionLabel)
+        assertTrue(visuals?.withDismissAction == true)
+    }
+
     private class FixedAccessibilityManager(
         private val recommendedTimeoutMillis: Long,
     ) : AccessibilityManager {

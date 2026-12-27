@@ -126,6 +126,8 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("unvault_btn_$id1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_cleartext_unvault_confirm_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
                 .onAllNodesWithText("Conversation restored to your standard inbox.")

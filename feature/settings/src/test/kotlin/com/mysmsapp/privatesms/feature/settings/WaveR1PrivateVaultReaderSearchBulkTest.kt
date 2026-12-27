@@ -161,10 +161,14 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
 
-        // 4. Multi-select via Select button -> Select All -> bulk Unvault in single batch call
+        // 4. Multi-select via Select button -> Select All -> bulk Unvault confirms cleartext dialog in single batch call
         composeRule.onNodeWithTag("private_vault_select_btn").performClick()
         composeRule.onNodeWithTag("private_vault_select_all_btn").performClick()
         composeRule.onNodeWithTag("private_vault_bulk_unvault_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_cleartext_unvault_dialog").assertIsDisplayed()
+        assertEquals(emptyList<List<Long>>(), unvaultedBatches)
+        composeRule.onNodeWithTag("private_vault_cleartext_unvault_confirm_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(listOf(201L, 202L)), unvaultedBatches)
 

@@ -124,8 +124,12 @@ class PrivateVaultConversationThreadsUiTest {
         composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed()
         composeRule.onNodeWithText("1 message", useUnmergedTree = true).assertIsDisplayed()
 
-        // Selecting Alice's thread unvaults all messages in the thread
+        // Selecting Alice's thread opens cleartext confirmation before unvaulting all messages in the thread
         composeRule.onNodeWithTag("unvault_btn_102").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_cleartext_unvault_dialog").assertIsDisplayed()
+        assertEquals(emptyList<List<Long>>(), unvaultedBatches)
+        composeRule.onNodeWithTag("private_vault_cleartext_unvault_confirm_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(listOf(101L, 102L)), unvaultedBatches)
     }

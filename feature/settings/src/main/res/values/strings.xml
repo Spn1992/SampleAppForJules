@@ -884,6 +884,16 @@
         <item quantity="one">Moved %1$d message to Recycle Bin.</item>
         <item quantity="other">Moved %1$d messages to Recycle Bin.</item>
     </plurals>
+    <string name="private_vault_cleartext_unvault_title">Move Private Vault items to Inbox?</string>
+    <string name="private_vault_cleartext_unvault_confirm_cta">Move to Inbox</string>
+    <plurals name="private_vault_cleartext_unvault_thread_body">
+        <item quantity="one">Move %1$d message from %2$s out of Private Vault? It will be restored as an unencrypted message in your phone\'s standard SMS storage.</item>
+        <item quantity="other">Move %1$d messages from %2$s out of Private Vault? They will be restored as unencrypted messages in your phone\'s standard SMS storage.</item>
+    </plurals>
+    <plurals name="private_vault_cleartext_unvault_bulk_body">
+        <item quantity="one">Move %1$d selected message out of Private Vault? It will be restored as an unencrypted message in your phone\'s standard SMS storage.</item>
+        <item quantity="other">Move %1$d selected messages out of Private Vault? They will be restored as unencrypted messages in your phone\'s standard SMS storage.</item>
+    </plurals>
 
     <!-- Wave R1: Categorized Settings Hub & Sub-Screens -->
     <string name="settings_hub_appearance_inbox_summary_format">%1$s • %2$s • Default tab: %3$s • %4$s</string>
@@ -1073,6 +1083,7 @@
     <string name="vault_discreet_alerts_error_unavailable">Discreet Vault alert settings are unavailable right now.</string>
     <string name="vault_discreet_alerts_error_save_failed">Couldn\'t save discreet Vault alert settings. Please try again.</string>
     <string name="vault_action_retry">Retry</string>
+    <string name="vault_action_undo">Undo</string>
     <string name="vault_error_unvault_failed">Couldn\'t restore conversation to your standard inbox. Please try again.</string>
     <string name="vault_error_move_to_bin_failed">Couldn\'t move message to Recycle Bin. Please try again.</string>
     <string name="bin_error_restore_failed">Couldn\'t restore message from Recycle Bin. Please try again.</string>

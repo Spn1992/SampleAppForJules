@@ -107,6 +107,26 @@ internal class VaultRouteFeedbackCoordinator(
         }
     }
 
+    fun showActionFeedback(
+        message: String,
+        actionLabel: String,
+        onAction: () -> Unit,
+    ) {
+        scope.launch(Dispatchers.Main.immediate) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result =
+                showAccessibleActionSnackbar(
+                    snackbarHostState = snackbarHostState,
+                    accessibilityManager = accessibilityManager,
+                    message = message,
+                    actionLabel = actionLabel,
+                )
+            if (result == SnackbarResult.ActionPerformed) {
+                onAction.invoke()
+            }
+        }
+    }
+
     fun dismissTransientFeedback() {
         snackbarHostState.currentSnackbarData?.dismiss()
     }
@@ -184,6 +204,7 @@ internal data class VaultRouteStrings(
     val restoredToSmsMsg: String,
     val restoredToVaultMsg: String,
     val retryActionLabel: String,
+    val undoActionLabel: String,
     val unvaultErrorMsg: String,
     val moveToBinErrorMsg: String,
     val restoreFromBinErrorMsg: String,
@@ -225,6 +246,7 @@ internal fun rememberVaultRouteStrings(): VaultRouteStrings =
         restoredToSmsMsg = stringResource(R.string.bin_status_restored_to_sms),
         restoredToVaultMsg = stringResource(R.string.bin_status_restored_to_vault),
         retryActionLabel = stringResource(R.string.vault_action_retry),
+        undoActionLabel = stringResource(R.string.vault_action_undo),
         unvaultErrorMsg = stringResource(R.string.vault_error_unvault_failed),
         moveToBinErrorMsg = stringResource(R.string.vault_error_move_to_bin_failed),
         restoreFromBinErrorMsg = stringResource(R.string.bin_error_restore_failed),
