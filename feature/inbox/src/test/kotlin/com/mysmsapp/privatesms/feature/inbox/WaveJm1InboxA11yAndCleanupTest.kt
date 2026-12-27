@@ -71,6 +71,10 @@ class WaveJm1InboxA11yAndCleanupTest {
         composeRule
             .onNodeWithTag("role_banner_offboarding_guard")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag("role_banner_offboarding_guard_status")
+            .assertExists()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 

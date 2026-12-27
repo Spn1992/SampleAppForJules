@@ -16,6 +16,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -146,7 +148,12 @@ class InboxRemindMeNotificationPermissionTest {
     ) {
         val banner = composeRule.onNodeWithTag(bannerTag)
         banner.assertIsDisplayed()
-        banner.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        banner.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(bannerTag)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertExists()
         val settingsButton = composeRule.onNodeWithTag(settingsButtonTag)
         settingsButton.assertIsDisplayed()
         settingsButton.assertHeightIsAtLeast(48.dp)

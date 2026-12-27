@@ -200,36 +200,34 @@ class WaveJm1ComposeAccessibilityFixesTest {
         }
         composeRule.waitForIdle()
 
+        val statusTextTag = "send_delay_countdown_status"
         composeRule
             .onNodeWithTag(ComposeTestTags.SEND_DELAY_COUNTDOWN_BANNER)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag(statusTextTag)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        val initialAnnouncement = contentDescriptionOfTag(ComposeTestTags.SEND_DELAY_COUNTDOWN_BANNER)
+        val initialAnnouncement = contentDescriptionOfTag(statusTextTag)
         assertEquals("Sending SMS in 8 seconds…", initialAnnouncement)
 
-        composeRule.onNodeWithTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON).assertHeightIsAtLeast(48.dp)
-        val undoVisibleLabel = visibleTextOfTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON)
-        val undoCd = contentDescriptionOfTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON)
-        assertEquals("Undo", undoVisibleLabel)
-        assertTrue(
-            "Undo contentDescription must start with visible label '$undoVisibleLabel', was: $undoCd",
-            undoCd.startsWith(undoVisibleLabel),
-        )
+        assertUndoButtonLabelInName()
 
         // Per-second ticks 8 -> 7 -> 6 must NOT churn the polite live-region announcement
         remaining = 7
         composeRule.waitForIdle()
         remaining = 6
         composeRule.waitForIdle()
-        assertEquals(initialAnnouncement, contentDescriptionOfTag(ComposeTestTags.SEND_DELAY_COUNTDOWN_BANNER))
+        assertEquals(initialAnnouncement, contentDescriptionOfTag(statusTextTag))
 
         // Pausing updates the polite live-region announcement
         composeRule
-            .onNodeWithTag(ComposeTestTags.SEND_DELAY_PAUSE_RESUME_BUTTON)
-            .assertIsDisplayed()
+            .onNodeWithTag(
+                ComposeTestTags.SEND_DELAY_PAUSE_RESUME_BUTTON,
+            ).assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeRule.waitForIdle()
-        val pausedAnnouncement = contentDescriptionOfTag(ComposeTestTags.SEND_DELAY_COUNTDOWN_BANNER)
+        val pausedAnnouncement = contentDescriptionOfTag(statusTextTag)
         assertTrue("Paused announcement should announce pause state, was: $pausedAnnouncement", pausedAnnouncement.contains("paused"))
 
         // Extending (+10s) triggers callback and updates announcement
@@ -240,7 +238,7 @@ class WaveJm1ComposeAccessibilityFixesTest {
             .performClick()
         composeRule.waitForIdle()
         assertEquals(1, extendedClicks)
-        val extendedAnnouncement = contentDescriptionOfTag(ComposeTestTags.SEND_DELAY_COUNTDOWN_BANNER)
+        val extendedAnnouncement = contentDescriptionOfTag(statusTextTag)
         assertTrue("Extended announcement should announce 16 seconds, was: $extendedAnnouncement", extendedAnnouncement.contains("16"))
     }
 
@@ -465,6 +463,17 @@ class WaveJm1ComposeAccessibilityFixesTest {
             appMetadataDao = dao,
             mmsSmsManagerGateway = mmsGateway,
             ioDispatcher = Dispatchers.Unconfined,
+        )
+    }
+
+    private fun assertUndoButtonLabelInName() {
+        composeRule.onNodeWithTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON).assertHeightIsAtLeast(48.dp)
+        val undoVisibleLabel = visibleTextOfTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON)
+        val undoCd = contentDescriptionOfTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON)
+        assertEquals("Undo", undoVisibleLabel)
+        assertTrue(
+            "Undo contentDescription must start with visible label '$undoVisibleLabel', was: $undoCd",
+            undoCd.startsWith(undoVisibleLabel),
         )
     }
 }

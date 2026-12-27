@@ -216,11 +216,15 @@ class NotificationPermissionGuardTest {
 
         val banner = composeRule.onNodeWithTag(NotificationPermissionGuardTestTags.BLOCKED_BANNER)
         banner.assertIsDisplayed()
-        banner.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule.onNodeWithText("Notifications are blocked in Android Settings.").assertIsDisplayed()
+        banner.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText("Notifications are blocked in Android Settings.")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
         val button = composeRule.onNodeWithTag(NotificationPermissionGuardTestTags.OPEN_SETTINGS_BUTTON)
         button.assertIsDisplayed()
+        button.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         button.assertHeightIsAtLeast(48.dp)
         button.performClick()
         assertEquals(1, openSettingsClicks)

@@ -230,9 +230,13 @@ class OfflineSearchViewModelAndScreenTest {
         composeRule.runOnUiThread { activeError.value = null }
         composeRule.waitForIdle()
 
+        composeRule
+            .onNodeWithTag("offline_search_empty_results")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         val emptyNode =
             composeRule
-                .onNodeWithTag("offline_search_empty_results")
+                .onNodeWithTag("offline_search_empty_results_status")
                 .assertIsDisplayed()
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
                 .fetchSemanticsNode()

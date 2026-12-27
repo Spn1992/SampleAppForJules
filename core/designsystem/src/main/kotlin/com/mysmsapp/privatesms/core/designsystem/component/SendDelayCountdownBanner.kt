@@ -18,7 +18,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.shouldAnnounceSendDelayCountdown
@@ -34,6 +33,7 @@ data class SendDelayCountdownBannerTestTags(
     val pauseResumeButton: String = "send_delay_pause_resume_button",
     val extendButton: String = "send_delay_extend_button",
     val sendNowButton: String = "send_delay_send_now_button",
+    val statusText: String = "send_delay_countdown_status",
 ) {
     companion object {
         val Default = SendDelayCountdownBannerTestTags()
@@ -103,10 +103,11 @@ fun rememberSendDelayAnnouncement(
 /**
  * Shared accessible send-delay countdown banner used across Compose and Conversation reply flows.
  *
- * Wraps [AccessibleStatusBanner] with [AccessibleStatusBannerSeverity.Info], suppresses the inner
- * live region (`liveRegionMode = null`), and applies a polite [liveRegion] with throttled
- * [contentDescription] on the outer banner modifier. All action controls (`Undo`, optional
- * `Pause`/`Resume`, optional `+10s`, and optional `Send now`) enforce a `48.dp` minimum height.
+ * Wraps [AccessibleStatusBanner] with [AccessibleStatusBannerSeverity.Info] and passes a polite
+ * [LiveRegionMode.Polite] with throttled [contentDescription] via `statusTextModifier` so
+ * announcements stay isolated from its interactive action buttons. All action controls (`Undo`,
+ * optional `Pause`/`Resume`, optional `+10s`, and optional `Send now`) enforce a `48.dp` minimum
+ * height.
  */
 @Suppress("LongParameterList")
 @Composable
@@ -168,14 +169,13 @@ fun SendDelayCountdownBanner(
     AccessibleStatusBanner(
         message = visibleMessage,
         severity = AccessibleStatusBannerSeverity.Info,
-        liveRegionMode = null,
-        modifier =
-            modifier
-                .testTag(testTags.banner)
-                .semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    contentDescription = announcementMessage
-                },
+        liveRegionMode = LiveRegionMode.Polite,
+        statusTextTestTag = testTags.statusText,
+        statusTextModifier =
+            Modifier.semantics {
+                contentDescription = announcementMessage
+            },
+        modifier = modifier.testTag(testTags.banner),
         actionsContent = {
             OutlinedButton(
                 onClick = onCancelClick,

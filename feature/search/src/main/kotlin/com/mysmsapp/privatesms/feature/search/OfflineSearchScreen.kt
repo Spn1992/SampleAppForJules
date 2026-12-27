@@ -682,7 +682,7 @@ private fun dispatchOpenResult(
 }
 
 @Composable
-private fun OfflineSearchEmptyResults(
+internal fun OfflineSearchEmptyResults(
     hasActiveFilters: Boolean,
     onClearFilters: () -> Unit,
     missingCustomFolderName: String? = null,
@@ -693,7 +693,6 @@ private fun OfflineSearchEmptyResults(
     sortOrder: SearchSortOrder = SearchSortOrder.NEWEST_FIRST,
     modifier: Modifier = Modifier,
 ) {
-    val hasActionButtons = hasActiveFilters || hasMore
     val titleText =
         if (missingCustomFolderName != null) {
             stringResource(R.string.offline_search_empty_deleted_folder_title)
@@ -712,34 +711,42 @@ private fun OfflineSearchEmptyResults(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 24.dp, horizontal = 16.dp)
-                .semantics(mergeDescendants = !hasActionButtons) {
-                    liveRegion = LiveRegionMode.Polite
-                }.testTag("offline_search_empty_results"),
+                .testTag("offline_search_empty_results"),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = Icons.Outlined.SearchOff,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(36.dp),
-            )
-            Text(
-                text = titleText,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text = bodyText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+            Column(
+                modifier =
+                    Modifier
+                        .semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        }.testTag("offline_search_empty_results_status"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SearchOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(36.dp),
+                )
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = bodyText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
             if (hasMore) {
                 OfflineSearchLoadMoreButton(
                     isLoadingMore = isLoadingMore,

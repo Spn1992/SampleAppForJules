@@ -48,7 +48,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
@@ -97,48 +96,15 @@ fun ExactTimingPausedBanner(
     onAllowExactTimingClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(ScheduleStatusTestTags.EXACT_TIMING_BANNER)
-                .semantics { liveRegion = LiveRegionMode.Polite },
+    val allowExactTimingCd = stringResource(R.string.schedule_allow_exact_timing_cd)
+    AccessibleStatusBanner(
+        title = stringResource(R.string.schedule_exact_timing_paused_title),
+        message = stringResource(R.string.schedule_exact_timing_paused_body),
+        severity = AccessibleStatusBannerSeverity.Warning,
+        leadingIcon = Icons.Outlined.WarningAmber,
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.errorContainer,
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.WarningAmber,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier =
-                        Modifier
-                            .padding(top = 2.dp)
-                            .size(22.dp),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = stringResource(R.string.schedule_exact_timing_paused_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = stringResource(R.string.schedule_exact_timing_paused_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.92f),
-                    )
-                }
-            }
-
-            val allowExactTimingCd = stringResource(R.string.schedule_allow_exact_timing_cd)
+        modifier = modifier.testTag(ScheduleStatusTestTags.EXACT_TIMING_BANNER),
+        actionsContent = {
             PrivateSmsPrimaryButton(
                 onClick = onAllowExactTimingClick,
                 modifier =
@@ -156,8 +122,8 @@ fun ExactTimingPausedBanner(
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 /**

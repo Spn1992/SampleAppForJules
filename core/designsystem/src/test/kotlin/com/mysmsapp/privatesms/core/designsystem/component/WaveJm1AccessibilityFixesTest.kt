@@ -38,7 +38,15 @@ class WaveJm1AccessibilityFixesTest {
         composeRule
             .onNodeWithTag(ScheduleStatusTestTags.EXACT_TIMING_BANNER)
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(ScheduleStatusTestTags.ALLOW_EXACT_TIMING_BUTTON)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         val repeatedIconNodes =
             composeRule
                 .onAllNodesWithContentDescription("Exact timing warning", useUnmergedTree = true)

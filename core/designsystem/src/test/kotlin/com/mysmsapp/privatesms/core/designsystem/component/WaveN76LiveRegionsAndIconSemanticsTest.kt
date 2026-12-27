@@ -42,8 +42,17 @@ class WaveN76LiveRegionsAndIconSemanticsTest {
             composeRule
                 .onNodeWithTag(ScheduleStatusTestTags.EXACT_TIMING_BANNER, useUnmergedTree = true)
                 .assertIsDisplayed()
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
                 .fetchSemanticsNode()
+
+        composeRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(ScheduleStatusTestTags.ALLOW_EXACT_TIMING_BUTTON)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
 
         val nonButtonDescriptions =
             banner

@@ -87,6 +87,8 @@ import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
@@ -327,42 +329,15 @@ fun LostDefaultSmsBanner(
     onRestoreClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsTestTags.LOST_ROLE_BANNER)
-                .semantics { liveRegion = LiveRegionMode.Polite },
+    AccessibleStatusBanner(
+        title = stringResource(R.string.settings_lost_default_sms_title, appName),
+        message = stringResource(R.string.settings_lost_default_sms_body),
+        severity = AccessibleStatusBannerSeverity.Warning,
+        leadingIcon = Icons.Filled.WarningAmber,
+        iconTint = MaterialTheme.colorScheme.onErrorContainer,
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.errorContainer,
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.WarningAmber,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(22.dp),
-                )
-                Text(
-                    text = stringResource(R.string.settings_lost_default_sms_title, appName),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
-
-            Text(
-                text = stringResource(R.string.settings_lost_default_sms_body),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-
+        modifier = modifier.testTag(SettingsTestTags.LOST_ROLE_BANNER),
+        actionsContent = {
             PrivateSmsPrimaryButton(
                 onClick = onRestoreClick,
                 modifier =
@@ -377,8 +352,8 @@ fun LostDefaultSmsBanner(
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -2313,101 +2288,80 @@ internal fun SettingsDefaultSmsRoleCard(
     uiState: SettingsUiState,
     onRestoreDefaultSmsClick: () -> Unit,
 ) {
-    Surface(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD)
-                .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = MaterialTheme.shapes.large,
-        color =
+    val showRestoreAction = !uiState.isSmsRoleHeld && !uiState.showRestrictedUnlockGuide
+    AccessibleStatusBanner(
+        title =
+            if (uiState.isSmsRoleHeld) {
+                stringResource(R.string.settings_default_sms_active_title)
+            } else {
+                stringResource(R.string.settings_default_sms_inactive_title)
+            },
+        message =
+            if (uiState.isSmsRoleHeld) {
+                stringResource(R.string.settings_default_sms_active_body, uiState.appName)
+            } else {
+                stringResource(R.string.settings_default_sms_inactive_body, uiState.appName)
+            },
+        severity =
+            if (uiState.isSmsRoleHeld) {
+                AccessibleStatusBannerSeverity.Info
+            } else {
+                AccessibleStatusBannerSeverity.Warning
+            },
+        leadingIcon =
+            if (uiState.isSmsRoleHeld) {
+                Icons.Filled.CheckCircle
+            } else {
+                Icons.Filled.WarningAmber
+            },
+        containerColor =
             if (uiState.isSmsRoleHeld) {
                 MaterialTheme.colorScheme.surfaceContainerLow
             } else {
                 MaterialTheme.colorScheme.errorContainer
             },
+        contentColor =
+            if (uiState.isSmsRoleHeld) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onErrorContainer
+            },
+        iconTint =
+            if (uiState.isSmsRoleHeld) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onErrorContainer
+            },
+        shape = MaterialTheme.shapes.large,
         border =
             if (uiState.isSmsRoleHeld) {
                 BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.cardBorder)
             } else {
                 null
             },
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector =
-                        if (uiState.isSmsRoleHeld) {
-                            Icons.Filled.CheckCircle
-                        } else {
-                            Icons.Filled.WarningAmber
-                        },
-                    contentDescription = null,
-                    tint =
-                        if (uiState.isSmsRoleHeld) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        },
-                )
-                Text(
-                    text =
-                        if (uiState.isSmsRoleHeld) {
-                            stringResource(R.string.settings_default_sms_active_title)
-                        } else {
-                            stringResource(R.string.settings_default_sms_inactive_title)
-                        },
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                    color =
-                        if (uiState.isSmsRoleHeld) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        },
-                )
-            }
-
-            Text(
-                text =
-                    if (uiState.isSmsRoleHeld) {
-                        stringResource(R.string.settings_default_sms_active_body, uiState.appName)
-                    } else {
-                        stringResource(R.string.settings_default_sms_inactive_body, uiState.appName)
-                    },
-                style = MaterialTheme.typography.bodySmall,
-                color =
-                    if (uiState.isSmsRoleHeld) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    },
-            )
-
-            if (!uiState.isSmsRoleHeld && !uiState.showRestrictedUnlockGuide) {
-                PrivateSmsPrimaryButton(
-                    onClick = onRestoreDefaultSmsClick,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsTestTags.SETTINGS_RESTORE_ROLE_BUTTON),
-                    shape = CircleShape,
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_default_sms_restore_cta),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+        modifier = Modifier.testTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD),
+        actionsContent =
+            if (showRestoreAction) {
+                {
+                    PrivateSmsPrimaryButton(
+                        onClick = onRestoreDefaultSmsClick,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(SettingsTestTags.SETTINGS_RESTORE_ROLE_BUTTON),
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_default_sms_restore_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
-            }
-        }
-    }
+            } else {
+                null
+            },
+    )
 }
 
 internal fun resolveAppVersionLabel(context: Context): String =

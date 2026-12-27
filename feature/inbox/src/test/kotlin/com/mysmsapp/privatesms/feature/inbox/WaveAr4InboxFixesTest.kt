@@ -128,6 +128,10 @@ class WaveAr4InboxFixesTest {
         composeRule
             .onNodeWithTag("role_banner_not_default")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag("role_banner_not_default_status")
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 

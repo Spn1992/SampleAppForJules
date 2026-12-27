@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -124,17 +125,23 @@ fun AccessibleStatusBanner(
     statusTextModifier: Modifier = Modifier,
     statusTextTestTag: String? = null,
     containerColor: Color? = null,
+    contentColor: Color? = null,
+    iconTint: Color? = null,
+    shape: Shape? = null,
     border: BorderStroke? = null,
+    leadingIconTestTag: String? = null,
     actionsHorizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
     hasInteractiveTrailingContent: Boolean = trailingContent != null,
 ) {
-    val bannerColors = colorsFor(severity)
-    val bannerShape =
-        if (severity == AccessibleStatusBannerSeverity.SecurityAlert) {
-            MaterialTheme.shapes.large
-        } else {
-            MaterialTheme.shapes.medium
-        }
+    val bannerColors =
+        resolveBannerColors(
+            severity = severity,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            iconTint = iconTint,
+            border = border,
+        )
+    val bannerShape = resolveBannerShape(severity = severity, shape = shape)
     val isolateTrailingContent = trailingContent != null && hasInteractiveTrailingContent
     val hasInteractiveSlots = actionsContent != null || isolateTrailingContent
     val fontScale = LocalDensity.current.fontScale
@@ -155,8 +162,8 @@ fun AccessibleStatusBanner(
     Surface(
         modifier = surfaceModifier,
         shape = bannerShape,
-        color = containerColor ?: bannerColors.containerColor,
-        border = border ?: bannerColors.border,
+        color = bannerColors.containerColor,
+        border = bannerColors.border,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val stackTrailing = trailingContent != null && (fontScale >= 1.5f || maxWidth < 300.dp)
@@ -181,6 +188,7 @@ fun AccessibleStatusBanner(
                         bannerColors = bannerColors,
                         leadingIcon = leadingIcon,
                         leadingIconContentDescription = leadingIconContentDescription,
+                        leadingIconTestTag = leadingIconTestTag,
                         trailingContent = trailingContent,
                         stackTrailing = stackTrailing,
                         interactiveTrailingStatusModifier =
@@ -302,6 +310,7 @@ private fun AccessibleStatusBannerBody(
     bannerColors: AccessibleStatusBannerColors,
     leadingIcon: ImageVector?,
     leadingIconContentDescription: String?,
+    leadingIconTestTag: String?,
     trailingContent: (@Composable () -> Unit)?,
     stackTrailing: Boolean,
     interactiveTrailingStatusModifier: Modifier? = null,
@@ -328,6 +337,7 @@ private fun AccessibleStatusBannerBody(
                     bannerColors = bannerColors,
                     leadingIcon = leadingIcon,
                     leadingIconContentDescription = leadingIconContentDescription,
+                    leadingIconTestTag = leadingIconTestTag,
                 )
             }
         } else {
@@ -338,6 +348,7 @@ private fun AccessibleStatusBannerBody(
                 bannerColors = bannerColors,
                 leadingIcon = leadingIcon,
                 leadingIconContentDescription = leadingIconContentDescription,
+                leadingIconTestTag = leadingIconTestTag,
             )
         }
 
@@ -367,6 +378,7 @@ private fun RowScope.AccessibleStatusBannerTextContent(
     bannerColors: AccessibleStatusBannerColors,
     leadingIcon: ImageVector?,
     leadingIconContentDescription: String?,
+    leadingIconTestTag: String?,
 ) {
     if (leadingIcon != null) {
         Icon(
@@ -376,7 +388,8 @@ private fun RowScope.AccessibleStatusBannerTextContent(
             modifier =
                 Modifier
                     .size(if (hasTitle) 22.dp else 18.dp)
-                    .padding(top = if (hasTitle) 1.dp else 0.dp),
+                    .padding(top = if (hasTitle) 1.dp else 0.dp)
+                    .withOptionalTestTag(leadingIconTestTag),
         )
     }
 
@@ -399,3 +412,32 @@ private fun RowScope.AccessibleStatusBannerTextContent(
         )
     }
 }
+
+@Composable
+private fun resolveBannerColors(
+    severity: AccessibleStatusBannerSeverity,
+    containerColor: Color?,
+    contentColor: Color?,
+    iconTint: Color?,
+    border: BorderStroke?,
+): AccessibleStatusBannerColors {
+    val defaultColors = colorsFor(severity)
+    return defaultColors.copy(
+        containerColor = containerColor ?: defaultColors.containerColor,
+        contentColor = contentColor ?: defaultColors.contentColor,
+        iconTint = iconTint ?: defaultColors.iconTint,
+        border = border ?: defaultColors.border,
+    )
+}
+
+@Composable
+private fun resolveBannerShape(
+    severity: AccessibleStatusBannerSeverity,
+    shape: Shape?,
+): Shape =
+    shape
+        ?: if (severity == AccessibleStatusBannerSeverity.SecurityAlert) {
+            MaterialTheme.shapes.large
+        } else {
+            MaterialTheme.shapes.medium
+        }

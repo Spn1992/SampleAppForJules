@@ -221,7 +221,6 @@ internal fun QuotedReplyPreviewBanner(
         modifier =
             modifier
                 .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("conversation_quoted_reply_banner"),
     ) {
         Row(
@@ -242,7 +241,12 @@ internal fun QuotedReplyPreviewBanner(
                         .background(colors.primary),
             )
             Column(
-                modifier = Modifier.weight(1f),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(

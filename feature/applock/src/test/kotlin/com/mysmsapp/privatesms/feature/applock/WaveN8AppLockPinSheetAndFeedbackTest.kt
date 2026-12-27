@@ -255,15 +255,16 @@ class WaveN8AppLockPinSheetAndFeedbackTest {
         composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performClick()
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag(AppLockTestTags.FEEDBACK_BANNER)
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
-        composeRule.onNodeWithTag(AppLockTestTags.FEEDBACK_ERROR_ICON).assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag(AppLockTestTags.FEEDBACK_INFO_ICON).fetchSemanticsNodes().size)
+        assertFeedbackBanner(
+            expectedLiveRegion = LiveRegionMode.Assertive,
+            expectedIconTag = AppLockTestTags.FEEDBACK_ERROR_ICON,
+            absentIconTag = AppLockTestTags.FEEDBACK_INFO_ICON,
+            scrollToBanner = false,
+        )
         composeRule
             .onNodeWithTag(AppLockTestTags.FEEDBACK_DISMISS_BUTTON)
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
 
@@ -281,13 +282,12 @@ class WaveN8AppLockPinSheetAndFeedbackTest {
             .performClick()
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag(AppLockTestTags.FEEDBACK_BANNER)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule.onNodeWithTag(AppLockTestTags.FEEDBACK_INFO_ICON).assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag(AppLockTestTags.FEEDBACK_ERROR_ICON).fetchSemanticsNodes().size)
+        assertFeedbackBanner(
+            expectedLiveRegion = LiveRegionMode.Polite,
+            expectedIconTag = AppLockTestTags.FEEDBACK_INFO_ICON,
+            absentIconTag = AppLockTestTags.FEEDBACK_ERROR_ICON,
+            scrollToBanner = true,
+        )
 
         captureScreenshot(File("/tmp/applock_feedback_info_banner.png"))
 
@@ -354,5 +354,31 @@ class WaveN8AppLockPinSheetAndFeedbackTest {
             FileOutputStream(outFile).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
         }
+    }
+
+    private fun assertFeedbackBanner(
+        expectedLiveRegion: LiveRegionMode,
+        expectedIconTag: String,
+        absentIconTag: String,
+        scrollToBanner: Boolean,
+    ) {
+        val bannerNode = composeRule.onNodeWithTag(AppLockTestTags.FEEDBACK_BANNER)
+        if (scrollToBanner) {
+            bannerNode.performScrollTo()
+        }
+        bannerNode
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, expectedLiveRegion))
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag(expectedIconTag, useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            0,
+            composeRule
+                .onAllNodesWithTag(absentIconTag, useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .size,
+        )
     }
 }

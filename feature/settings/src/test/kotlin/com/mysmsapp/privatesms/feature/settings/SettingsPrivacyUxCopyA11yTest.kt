@@ -166,10 +166,17 @@ class SettingsPrivacyUxCopyA11yTest {
         // Clickable hub category cards expose Role.Button and do NOT merge conflicting Heading semantics
         assertHubCategoryCardsExposeButtonWithoutHeading()
 
-        // Default SMS role card exposes polite live region on the Hub when inactive
+        // Default SMS role card exposes polite live region on its isolated status body (not outer card wrapping the action button)
         composeRule
             .scrollToSettingsTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(
+                androidx.compose.ui.test.hasParent(
+                    androidx.compose.ui.test
+                        .hasTestTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD),
+                ) and SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
 
         // Advanced cards are not rendered on the Hub until opened
         composeRule.onNodeWithTag(SettingsWaveU2TestTags.DATA_MANAGEMENT_CARD).assertDoesNotExist()

@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.inbox
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -146,14 +147,17 @@ internal fun IncomingMmsDownloadStatusCard(
         modifier =
             Modifier
                 .widthIn(max = 315.dp)
-                .testTag("mms_download_failed_bubble_${mmsMeta.mmsId}")
-                .semantics { liveRegion = LiveRegionMode.Polite },
+                .testTag("mms_download_failed_bubble_${mmsMeta.mmsId}"),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
+                modifier =
+                    Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    },
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top,
             ) {
@@ -354,7 +358,7 @@ private fun IncomingSimIndicatorBadge(
 }
 
 @Composable
-private fun IncomingOtpCopyChip(
+internal fun IncomingOtpCopyChip(
     messageId: String,
     otpCode: String,
     otpCopied: Boolean,
@@ -362,36 +366,47 @@ private fun IncomingOtpCopyChip(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    PrivateSmsInteractiveTonalSurface(
-        shape = CircleShape,
-        modifier =
-            modifier
-                .clickable(role = Role.Button, onClick = onClick)
-                .testTag("copy_otp_chip_$messageId")
-                .semantics { liveRegion = LiveRegionMode.Polite },
+    val copiedLabel = stringResource(R.string.inbox_otp_copied_format, otpCode)
+    val copyLabel = stringResource(R.string.inbox_otp_copy_format, otpCode)
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        PrivateSmsInteractiveTonalSurface(
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .clickable(role = Role.Button, onClick = onClick)
+                    .testTag("copy_otp_chip_$messageId"),
         ) {
-            Icon(
-                imageVector = Icons.Outlined.ContentCopy,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text =
-                    if (otpCopied) {
-                        stringResource(R.string.inbox_otp_copied_format, otpCode)
-                    } else {
-                        stringResource(R.string.inbox_otp_copy_format, otpCode)
-                    },
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.primary,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ContentCopy,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = if (otpCopied) copiedLabel else copyLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.primary,
+                )
+            }
         }
+        Box(
+            modifier =
+                Modifier
+                    .size(0.dp)
+                    .testTag("copy_otp_chip_status_$messageId")
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = if (otpCopied) copiedLabel else ""
+                    },
+        )
     }
 }
 
