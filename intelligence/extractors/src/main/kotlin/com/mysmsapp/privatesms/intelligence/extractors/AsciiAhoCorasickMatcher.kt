@@ -104,7 +104,7 @@ internal class AsciiAhoCorasickMatcher private constructor(
         var best = bestUnconditional
         var remaining = validGuardedMask
         while (remaining != 0L) {
-            val group = java.lang.Long.numberOfTrailingZeros(remaining)
+            val group = remaining.countTrailingZeroBits()
             val priority = groupPriorities[group]
             if (priority < best) best = priority
             remaining = remaining and (remaining - 1L)
