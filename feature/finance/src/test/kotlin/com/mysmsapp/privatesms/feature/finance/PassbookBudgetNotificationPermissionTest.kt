@@ -17,6 +17,8 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -110,13 +112,7 @@ class PassbookBudgetNotificationPermissionTest {
         toggle.assertIsOff()
         assertTrue(persistedValues.isEmpty())
 
-        val banner = composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_ALERT_PERMISSION_BANNER)
-        banner.performScrollTo()
-        banner.assertIsDisplayed()
-        banner.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        val settingsButton = composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_ALERT_OPEN_SETTINGS_BUTTON)
-        settingsButton.assertIsDisplayed()
-        settingsButton.assertHeightIsAtLeast(48.dp)
+        assertBlockedPermissionBannerSemantics()
 
         // Tap toggle ON again and grant -> turns ON, persists true, clears banner
         toggle.performScrollTo()
@@ -128,6 +124,22 @@ class PassbookBudgetNotificationPermissionTest {
         toggle.assertIsOn()
         assertEquals(listOf(true), persistedValues)
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_ALERT_PERMISSION_BANNER).assertDoesNotExist()
+    }
+
+    private fun assertBlockedPermissionBannerSemantics() {
+        val banner = composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_ALERT_PERMISSION_BANNER)
+        banner.performScrollTo()
+        banner.assertIsDisplayed()
+        banner.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(PassbookBudgetTestTags.BUDGET_ALERT_PERMISSION_BANNER)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
+        val settingsButton = composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_ALERT_OPEN_SETTINGS_BUTTON)
+        settingsButton.assertIsDisplayed()
+        settingsButton.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        settingsButton.assertHeightIsAtLeast(48.dp)
     }
 
     @Test
