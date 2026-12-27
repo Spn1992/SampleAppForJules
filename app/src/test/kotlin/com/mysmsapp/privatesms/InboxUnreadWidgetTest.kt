@@ -569,7 +569,11 @@ class InboxUnreadWidgetTest {
                 listOf(sampleSummary(1L, "AD-HDFCBK-S", "Use OTP 739104 to verify your login.", now, 1)),
             )
             val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
-            store.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS.name,
+                nowMillis = now,
+            )
 
             val state =
                 loadInboxUnreadWidgetState(
@@ -597,7 +601,11 @@ class InboxUnreadWidgetTest {
                 listOf(sampleSummary(1L, "SecretBank", "Your OTP is 987654", now, 2)),
             )
             val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
-            store.setMode(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT.name,
+                nowMillis = now,
+            )
 
             val state =
                 loadInboxUnreadWidgetState(
@@ -946,8 +954,6 @@ private fun throwingPreviewPreferencesStore(error: Throwable): NotificationPrevi
         override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = emptyFlow()
 
         override suspend fun getMode(): NotificationPreviewPrivacyMode = throw error
-
-        override suspend fun setMode(mode: NotificationPreviewPrivacyMode) = throw error
     }
 
 private fun createPendingResult(resultCode: Int): BroadcastReceiver.PendingResult =

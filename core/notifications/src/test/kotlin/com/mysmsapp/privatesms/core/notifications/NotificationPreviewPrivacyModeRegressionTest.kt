@@ -109,7 +109,11 @@ class NotificationPreviewPrivacyModeRegressionTest {
         runBlocking {
             val context = prepareContext()
             val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
-            store.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS.name,
+                nowMillis = 1_000L,
+            )
 
             val dispatcher =
                 AndroidSmsNotificationDispatcher(
@@ -126,7 +130,11 @@ class NotificationPreviewPrivacyModeRegressionTest {
                 threadId = 62L,
             )
 
-            store.setMode(NotificationPreviewPrivacyMode.HIDE_OTP_CODES)
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.HIDE_OTP_CODES.name,
+                nowMillis = 2_000L,
+            )
 
             dispatcher.notifyIncomingSms(
                 messageUri = Uri.parse("content://sms/inbox/603"),

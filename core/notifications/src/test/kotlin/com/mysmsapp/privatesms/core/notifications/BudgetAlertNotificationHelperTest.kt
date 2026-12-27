@@ -54,10 +54,6 @@ class BudgetAlertNotificationHelperTest {
             override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = flow
 
             override suspend fun getMode(): NotificationPreviewPrivacyMode = flow.value
-
-            override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
-                flow.value = mode
-            }
         }
 
     private fun unlockedVaultManager(): VaultAuthSessionManager =

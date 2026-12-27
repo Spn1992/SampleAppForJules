@@ -62,11 +62,19 @@ class NotificationPreviewPrivacyModeTest {
             assertEquals(NotificationPreviewPrivacyMode.HIDE_OTP_CODES, store.getMode())
             assertEquals(NotificationPreviewPrivacyMode.HIDE_OTP_CODES, store.observeMode().first())
 
-            store.setMode(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+            dao.upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT.name,
+                nowMillis = 1_000L,
+            )
             assertEquals(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT, store.getMode())
             assertEquals(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT, store.observeMode().first())
 
-            store.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            dao.upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS.name,
+                nowMillis = 2_000L,
+            )
             assertEquals(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS, store.getMode())
             assertEquals(
                 NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS.name,
@@ -129,7 +137,11 @@ class NotificationPreviewPrivacyModeTest {
         runBlocking {
             val context = prepareContext()
             val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
-            store.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS.name,
+                nowMillis = 1_000L,
+            )
 
             val dispatcher =
                 AndroidSmsNotificationDispatcher(
@@ -175,7 +187,11 @@ class NotificationPreviewPrivacyModeTest {
         runBlocking {
             val context = prepareContext()
             val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
-            store.setMode(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT.name,
+                nowMillis = 1_000L,
+            )
 
             val dispatcher =
                 AndroidSmsNotificationDispatcher(
@@ -261,7 +277,11 @@ class NotificationPreviewPrivacyModeTest {
         runBlocking {
             val context = prepareContext()
             val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
-            store.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS.name,
+                nowMillis = 1_000L,
+            )
 
             val lockedSessionManager =
                 VaultAuthSessionManager().apply {

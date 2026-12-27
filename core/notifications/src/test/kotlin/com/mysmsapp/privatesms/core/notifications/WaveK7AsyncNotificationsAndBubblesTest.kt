@@ -178,10 +178,6 @@ class WaveK7AsyncNotificationsAndBubblesTest {
                         if (shouldThrow) error("Simulated preferences failure")
                         return currentMode.value
                     }
-
-                    override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
-                        currentMode.value = mode
-                    }
                 }
             val dispatcher =
                 AndroidSmsNotificationDispatcher(
@@ -303,8 +299,6 @@ class WaveK7AsyncNotificationsAndBubblesTest {
 
                             override suspend fun getMode(): NotificationPreviewPrivacyMode =
                                 NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS
-
-                            override suspend fun setMode(mode: NotificationPreviewPrivacyMode) = Unit
                         },
                 )
             try {

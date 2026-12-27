@@ -62,7 +62,11 @@ class CoreNotificationsLoopFindingsRegressionTest {
             assertEquals(NotificationPreviewPrivacyMode.HIDE_OTP_CODES, store.observeMode().first())
 
             // Enable SHOW_FULL_PREVIEWS first, then toggle notification_hide_sensitive_previews = true
-            store.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            metadataDao.upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS.name,
+                nowMillis = 1_000L,
+            )
             assertEquals(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS, store.getMode())
 
             metadataDao.upsert(

@@ -98,8 +98,6 @@ class WaveN654PendingIntentCompatTest {
 
                             override suspend fun getMode(): NotificationPreviewPrivacyMode =
                                 NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS
-
-                            override suspend fun setMode(mode: NotificationPreviewPrivacyMode) = Unit
                         },
                 )
             try {

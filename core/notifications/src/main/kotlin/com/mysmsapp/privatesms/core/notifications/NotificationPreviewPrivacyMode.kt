@@ -59,8 +59,6 @@ interface NotificationPreviewPreferencesStore {
     fun observeMode(): Flow<NotificationPreviewPrivacyMode>
 
     suspend fun getMode(): NotificationPreviewPrivacyMode
-
-    suspend fun setMode(mode: NotificationPreviewPrivacyMode)
 }
 
 @Singleton
@@ -89,25 +87,6 @@ class AppMetadataNotificationPreviewPreferencesStore
                 persistedModeRaw = valuesByKey[NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE],
                 hideSensitivePreviewsRaw = valuesByKey[NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS],
             )
-        }
-
-        override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
-            val nowMillis = System.currentTimeMillis()
-            appMetadataDao.upsertValue(
-                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
-                value = mode.name,
-                nowMillis = nowMillis,
-            )
-            if (mode != NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
-                val hideEntity = appMetadataDao.getByKey(NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS)
-                if (hideEntity?.metadataValue?.trim()?.equals("true", ignoreCase = true) == true) {
-                    appMetadataDao.upsertValue(
-                        key = NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS,
-                        value = "false",
-                        nowMillis = nowMillis,
-                    )
-                }
-            }
         }
 
         private companion object {

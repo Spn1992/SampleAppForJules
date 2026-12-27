@@ -80,10 +80,7 @@ data class NotificationActionSlotAssignmentResult(
     val config: NotificationActionSlotsConfig,
     val swappedSlotIndex: Int? = null,
     val displacedAction: NotificationActionSlotOption? = null,
-) {
-    val didSwap: Boolean
-        get() = swappedSlotIndex != null
-}
+)
 
 /**
  * Ordered three-slot action button configuration and default shade mute duration for

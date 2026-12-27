@@ -61,10 +61,6 @@ class MmsNotificationImagePreviewTest {
         override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = state
 
         override suspend fun getMode(): NotificationPreviewPrivacyMode = state.value
-
-        override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
-            state.value = mode
-        }
     }
 
     private fun createDispatcher(
