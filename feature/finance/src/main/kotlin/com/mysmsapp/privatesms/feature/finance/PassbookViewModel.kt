@@ -6014,13 +6014,7 @@ class PassbookViewModel(
 
     private fun selectYearMonth(target: YearMonth) {
         val startDay = _uiState.value.financialMonthStartDay
-        val (startInclusive, endExclusive) = SmsDateFormatter.financialCycleEpochBounds(target, startDay)
-        val txnsInMonth =
-            _uiState.value.summary.allTransactions
-                .filter { it.occurredAtEpochMillis in startInclusive until endExclusive }
-        val anchorMillis =
-            txnsInMonth.maxOfOrNull { it.occurredAtEpochMillis }
-                ?: (endExclusive - 1L)
+        val (startInclusive, _) = SmsDateFormatter.financialCycleEpochBounds(target, startDay)
         val formattedLabel = PassbookDateFormatters.formatMonthYear(startInclusive)
         _uiState.update { current ->
             if (current.selectedCalendarDate == null && current.calendarDisplayedYearMonth == null) {
@@ -6032,10 +6026,40 @@ class PassbookViewModel(
                 )
             }
         }
-        setReferenceTime(
-            epochMillis = anchorMillis,
-            monthLabelOverride = formattedLabel,
-        )
+        selectMonthLabel(formattedLabel)
+    }
+
+    private fun selectMonthLabel(monthLabelOverride: String) {
+        val currentConfig = timeConfigFlow.value
+        val effectiveReferenceTime = currentConfig.pinnedReferenceTimeMillis ?: _uiState.value.referenceTimeMillis
+        timeConfigFlow.value =
+            currentConfig.copy(
+                monthLabelOverride = monthLabelOverride,
+            )
+        if (repository == null) {
+            viewModelScope.launch(defaultDispatcher) {
+                val current = _uiState.value
+                val recomputed =
+                    engine.processCorpus(
+                        messages = current.messages,
+                        userOverrides = current.userOverrides,
+                        referenceTimeEpochMillis = effectiveReferenceTime,
+                        monthLabelOverride = monthLabelOverride,
+                        persistedAccounts = current.summary.accounts,
+                    )
+                baseSummaryFlow.value =
+                    BaseLedgerState(
+                        generation = baseSummaryGeneration.incrementAndGet(),
+                        summary = recomputed,
+                        referenceTimeMillis = effectiveReferenceTime,
+                        monthLabelOverride = monthLabelOverride,
+                        overrides = current.userOverrides,
+                        isHydrated = true,
+                        persistedAvailableYearMonths = baseSummaryFlow.value.persistedAvailableYearMonths,
+                        excludedIncomeSmsIds = extractExcludedIncomeSmsIds(current.messages),
+                    )
+            }
+        }
     }
 
     fun setFinanceLockEnabled(
