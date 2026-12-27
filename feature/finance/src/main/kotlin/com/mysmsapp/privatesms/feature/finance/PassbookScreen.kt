@@ -2916,6 +2916,7 @@ fun PassbookScreen(
         if (showMerchantRulesSheet && !state.isFinanceLocked) {
             PassbookMerchantRulesSheet(
                 exactRules = effectiveState.merchantCategoryRules,
+                exactRuleLabels = effectiveState.merchantRuleLabels,
                 patternRules = effectiveState.merchantPatternRules,
                 customCategories = effectiveState.customCategories,
                 allTransactions = summary.allTransactions,
@@ -2931,9 +2932,14 @@ fun PassbookScreen(
                             PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
                                 transactions = summary.allTransactions,
                                 categoryKeyOverrides = effectiveState.effectiveCategoryKeyOverrides,
-                                pattern = pattern,
-                                matchMode = matchMode,
-                                targetCategoryKey = categoryKey,
+                                request =
+                                    PassbookMerchantRulePreviewRequest(
+                                        pattern = pattern,
+                                        matchMode = matchMode,
+                                        targetCategoryKey = categoryKey,
+                                        existingExactRules = effectiveState.merchantCategoryRules,
+                                        existingPatternRules = effectiveState.merchantPatternRules,
+                                    ),
                             )
                         if (preview.conflictingTransactionIds.isNotEmpty()) {
                             PassbookCategoryOverrideStoreRegistry
@@ -2964,7 +2970,8 @@ fun PassbookScreen(
                 } else {
                     state.effectiveCategoryKeyOverrides[selectedTxn.id]
                 }
-            val merchantRuleKey = normalizeMerchantRuleKey(selectedTxn.merchantNormalized)
+            val merchantRuleKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(selectedTxn)
+            val legacyMerchantRuleKey = normalizeMerchantRuleKey(selectedTxn.merchantNormalized)
             val linkedIouSummary = effectiveState.iouLedgerSummary.entriesBySourceTransactionId[selectedTxn.id]
             TransactionDetailOverlay(
                 transaction = selectedTxn,
@@ -2972,7 +2979,9 @@ fun PassbookScreen(
                 hideBalances = hideBalances,
                 currentCategoryKeyOverride = currentCategoryKeyOverride,
                 customCategories = state.customCategories,
-                activeMerchantRuleKey = state.merchantCategoryRules[merchantRuleKey],
+                activeMerchantRuleKey =
+                    state.merchantCategoryRules[merchantRuleKey]
+                        ?: state.merchantCategoryRules[legacyMerchantRuleKey],
                 merchantPatternRules = effectiveState.merchantPatternRules,
                 onOpenMerchantRules =
                     if (!state.isFinanceLocked) {
@@ -4994,9 +5003,9 @@ private fun TransactionDetailOverlay(
     val effectiveMerchantRuleKey =
         remember(transaction.merchantNormalized, transaction.merchantDisplayName, merchantInput) {
             if (merchantInput.trim() == transaction.merchantDisplayName.trim()) {
-                normalizeMerchantRuleKey(transaction.merchantNormalized)
+                PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(transaction)
             } else {
-                normalizeMerchantRuleKey(merchantInput)
+                normalizeExactMerchantRuleKey(merchantInput)
             }
         }
     val effectiveMerchantDisplay =
@@ -6587,9 +6596,13 @@ private fun CategoryOverrideSelector(
                     )
                 }
                 if (onOpenMerchantRules != null) {
+                    val prefillPattern =
+                        merchantDisplayName
+                            .trim()
+                            .ifEmpty { transaction.merchantDisplayName.trim().ifEmpty { merchantRuleKey } }
                     PrivateSmsFilterChip(
                         selected = false,
-                        onClick = { onOpenMerchantRules(merchantRuleKey) },
+                        onClick = { onOpenMerchantRules(prefillPattern) },
                         label = {
                             Text(
                                 text = stringResource(R.string.passbook_merchant_rules_manage_shortcut),

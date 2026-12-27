@@ -2505,6 +2505,7 @@ data class PassbookUiState(
     val customCategories: List<PassbookCustomCategory> = emptyList(),
     val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+    val merchantRuleLabels: Map<String, String> = emptyMap(),
     val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
     val budgetAlertNotificationsEnabled: Boolean = true,
     internal val filteredDismissedBudgetAlerts: Set<FilteredBudgetAlertDismissalKey> = emptySet(),
@@ -3481,6 +3482,17 @@ class PassbookViewModel(
                         current
                     } else {
                         current.copy(merchantPatternRules = patternRules)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            customCategoryStore.merchantRuleLabels.collect { ruleLabels ->
+                _uiState.update { current ->
+                    if (current.merchantRuleLabels == ruleLabels) {
+                        current
+                    } else {
+                        current.copy(merchantRuleLabels = ruleLabels)
                     }
                 }
             }
@@ -4833,9 +4845,14 @@ class PassbookViewModel(
             PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
                 transactions = currentState.summary.allTransactions,
                 categoryKeyOverrides = currentState.effectiveCategoryKeyOverrides,
-                pattern = pattern,
-                matchMode = matchMode,
-                targetCategoryKey = categoryKey,
+                request =
+                    PassbookMerchantRulePreviewRequest(
+                        pattern = pattern,
+                        matchMode = matchMode,
+                        targetCategoryKey = categoryKey,
+                        existingExactRules = currentState.merchantCategoryRules,
+                        existingPatternRules = currentState.merchantPatternRules,
+                    ),
             )
         if (preview.conflictingTransactionIds.isEmpty()) {
             return 0
@@ -4861,13 +4878,19 @@ class PassbookViewModel(
     private fun syncMerchantRulesState() {
         val latestRules = customCategoryStore.merchantRules.value
         val latestPatternRules = customCategoryStore.merchantPatternRules.value
+        val latestRuleLabels = customCategoryStore.merchantRuleLabels.value
         _uiState.update { current ->
-            if (current.merchantCategoryRules == latestRules && current.merchantPatternRules == latestPatternRules) {
+            if (
+                current.merchantCategoryRules == latestRules &&
+                current.merchantPatternRules == latestPatternRules &&
+                current.merchantRuleLabels == latestRuleLabels
+            ) {
                 current
             } else {
                 current.copy(
                     merchantCategoryRules = latestRules,
                     merchantPatternRules = latestPatternRules,
+                    merchantRuleLabels = latestRuleLabels,
                 )
             }
         }

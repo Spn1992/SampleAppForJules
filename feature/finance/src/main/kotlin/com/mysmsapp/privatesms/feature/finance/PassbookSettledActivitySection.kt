@@ -404,14 +404,9 @@ private fun SettledActivityRowSelectionSlot(
     val isSelected by remember(txn.id, selectedTransactionIdsState) {
         derivedStateOf { txn.id in selectedTransactionIdsState.value }
     }
-    val normalizedMerchantKey =
-        remember(txn.id, txn.merchantNormalized) {
-            normalizeMerchantRuleKey(txn.merchantNormalized)
-        }
     val explicitKey =
         remember(
-            txn.id,
-            normalizedMerchantKey,
+            txn,
             categoryKeyOverrides,
             categoryOverrides,
             manualCashCategories,
@@ -421,8 +416,7 @@ private fun SettledActivityRowSelectionSlot(
             categoryKeyOverrides[txn.id]
                 ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
                 ?: manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
-                ?: merchantCategoryRules[normalizedMerchantKey]
-                ?: PassbookExpenseCategorizer.findMatchingPatternRule(txn, merchantPatternRules)?.categoryKey
+                ?: resolveMerchantRuleCategoryKeyForRow(txn, merchantCategoryRules, merchantPatternRules)
         }
     val customLabel =
         remember(explicitKey, customCategories) {
@@ -497,6 +491,18 @@ private fun SettledActivityRowSelectionSlot(
         onClick = onClick,
         onLongClick = onLongClick,
     )
+}
+
+private fun resolveMerchantRuleCategoryKeyForRow(
+    txn: FinancialTransaction,
+    merchantCategoryRules: Map<String, PassbookCategoryKey>,
+    merchantPatternRules: List<PassbookMerchantPatternRule>,
+): PassbookCategoryKey? {
+    val canonicalKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(txn)
+    val legacyKey = normalizeMerchantRuleKey(txn.merchantNormalized)
+    return merchantCategoryRules[canonicalKey]
+        ?: merchantCategoryRules[legacyKey]
+        ?: PassbookExpenseCategorizer.findMatchingPatternRule(txn, merchantPatternRules)?.categoryKey
 }
 
 @Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")
