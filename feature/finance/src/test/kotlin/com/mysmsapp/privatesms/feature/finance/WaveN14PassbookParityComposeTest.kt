@@ -7,9 +7,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -236,16 +240,28 @@ class WaveN14PassbookParityComposeTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_TREND_CARD).assertIsDisplayed()
-        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.cashflowMonthRow("2026-02")).assertTextContains("-₹15,000", substring = true)
-        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.cashflowMonthRow("2026-03")).assertTextContains("+₹60,000", substring = true)
+        assertCashflowRowSemantics("2026-02", expectedCd = "₹15,000", expectedVisual = "-₹15,000")
+        assertCashflowRowSemantics("2026-03", expectedCd = "₹60,000", expectedVisual = "+₹60,000")
 
         hideBalances = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.cashflowMonthRow("2026-02")).assertTextContains("••••", substring = true)
+        assertCashflowRowSemantics("2026-02", expectedCd = "Amount hidden", expectedVisual = "••••")
 
         trend = PassbookCashflowTrendSummary()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_TREND_EMPTY).assertIsDisplayed()
+    }
+
+    private fun assertCashflowRowSemantics(
+        yearMonth: String,
+        expectedCd: String,
+        expectedVisual: String,
+    ) {
+        val tag = PassbookAnalyticsTestTags.cashflowMonthRow(yearMonth)
+        composeRule.onNodeWithTag(tag).assertContentDescriptionContains(expectedCd, substring = true)
+        composeRule
+            .onNode(hasTestTag(tag) and hasAnyDescendant(hasText(expectedVisual, substring = true)), useUnmergedTree = true)
+            .assertExists()
     }
 
     private fun singleTxnSummary(txn: FinancialTransaction): MonthlyPassbookSummary =

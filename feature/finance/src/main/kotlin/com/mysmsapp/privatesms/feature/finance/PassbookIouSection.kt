@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -244,7 +245,7 @@ internal fun PassbookIouLedgerCard(
                         } else {
                             stringResource(R.string.passbook_iou_filter_empty_open)
                         }
-                    Text(
+                    AccessibleInlineStatusText(
                         text = emptyFilterText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1276,7 +1277,13 @@ internal fun PassbookIouSettlementSheet(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = stringResource(R.string.passbook_iou_settlement_delete_cd),
+                                contentDescription =
+                                    stringResource(
+                                        R.string.passbook_iou_settlement_delete_cd,
+                                        linkDisplay.spokenText,
+                                        methodLabel,
+                                        entry.counterpartyName,
+                                    ),
                             )
                         }
                     }

@@ -16,12 +16,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -52,7 +52,7 @@ internal fun CashflowForecastContent(
     )
 
     if (activeForecast.isEmpty) {
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.passbook_cashflow_forecast_empty, selectedHorizon.days),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -184,10 +184,9 @@ private fun CashflowForecastSummaryStrip(
                         else ->
                             stringResource(R.string.passbook_cashflow_forecast_shortfall_warning)
                     }
-                Text(
+                AccessibleInlineStatusText(
                     text = shortfallWarning,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_SHORTFALL_INDICATOR),
                 )
@@ -484,7 +483,7 @@ private fun CashflowForecastMonthRow(
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
                 .testTag(PassbookAnalyticsTestTags.cashflowForecastMonthRow(point.yearMonth.toString()))
-                .semantics(mergeDescendants = true) {
+                .clearAndSetSemantics {
                     contentDescription = rowCd
                 },
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -544,7 +543,6 @@ private fun CashflowForecastMonthRow(
                 point = point,
                 includeRecurringIncome = includeRecurringIncome,
                 maxFlowPaise = maxFlowPaise,
-                rowCd = rowCd,
             )
         }
     }
@@ -555,30 +553,25 @@ private fun CashflowForecastProgressBars(
     point: PassbookForecastMonthPoint,
     includeRecurringIncome: Boolean,
     maxFlowPaise: Long,
-    rowCd: String,
 ) {
     val billsFraction = (point.projectedBillsPaise.toDouble() / maxFlowPaise.toDouble()).toFloat().coerceIn(0f, 1f)
     val incomeFraction = (point.projectedIncomePaise.toDouble() / maxFlowPaise.toDouble()).toFloat().coerceIn(0f, 1f)
     if (includeRecurringIncome) {
-        AccessibleProgressIndicator(
-            contentDescription = rowCd,
-            variant = AccessibleProgressIndicatorVariant.Linear,
-            progress = { incomeFraction },
+        CashflowDecorativeProgressBar(
+            progress = incomeFraction,
+            color = MaterialTheme.colorScheme.primary,
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .height(6.dp),
-            color = MaterialTheme.colorScheme.primary,
         )
     }
-    AccessibleProgressIndicator(
-        contentDescription = rowCd,
-        variant = AccessibleProgressIndicatorVariant.Linear,
-        progress = { billsFraction },
+    CashflowDecorativeProgressBar(
+        progress = billsFraction,
+        color = MaterialTheme.colorScheme.secondary,
         modifier =
             Modifier
                 .fillMaxWidth()
                 .height(6.dp),
-        color = MaterialTheme.colorScheme.secondary,
     )
 }
