@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
@@ -199,50 +200,80 @@ object PassbookBudgetCalculator {
     const val MAX_ROLLOVER_LOOKBACK_CYCLES: Long = 12L
 
     /**
-     * Parses a user-entered rupee string (e.g. `"15000"`, `"15,000.50"`, `"₹5,000"`) into positive
-     * paise (`Long`). Returns `null` for blank, non-numeric, zero, negative, or >2 decimal inputs.
+     * Parses a user-entered currency amount string (e.g. `"15000"`, `"15,000.50"`, `"₹5,000"`,
+     * `"¥5,000"`) into positive minor units (`Long`). Returns `null` for blank, non-numeric, zero,
+     * negative, out-of-range, or over-precision inputs for [currencyCode].
      */
-    fun parseRupeeInputToPaise(rawInput: String): Long? {
-        val cleaned =
-            rawInput
-                .trim()
-                .replace("₹", "")
-                .replace(",", "")
-                .replace(" ", "")
-        if (cleaned.isEmpty()) return null
+    fun parseRupeeInputToPaise(
+        rawInput: String,
+        currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    ): Long? = parseMinorUnitsInput(rawInput = rawInput, currencyCode = currencyCode, allowZero = false)
+
+    /**
+     * Parses a user-entered currency amount string (e.g. `"0"`, `"5000"`, `"5,000.50"`, `"₹0"`,
+     * `"¥0"`) into non-negative minor units (`Long`). Returns `null` for blank, non-numeric,
+     * negative, out-of-range, or over-precision inputs for [currencyCode].
+     */
+    fun parseNonNegativeRupeeInputToPaise(
+        rawInput: String,
+        currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    ): Long? = parseMinorUnitsInput(rawInput = rawInput, currencyCode = currencyCode, allowZero = true)
+
+    private fun parseMinorUnitsInput(
+        rawInput: String,
+        currencyCode: String,
+        allowZero: Boolean,
+    ): Long? {
+        val cleaned = stripCurrencyPrefixAndSeparators(rawInput, currencyCode)
+        if (cleaned.isEmpty() || cleaned.any { it == 'e' || it == 'E' }) return null
+        val maxScale = if (InrCurrencyFormatter.isZeroDecimalCurrency(currencyCode)) 0 else 2
+        if (maxScale == 0 && cleaned.contains('.')) return null
         val decimal = runCatching { BigDecimal(cleaned) }.getOrNull() ?: return null
-        if (decimal.signum() <= 0) return null
-        if (decimal.scale() > 2) return null
-        val paiseDecimal = decimal.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY)
-        val paise = runCatching { paiseDecimal.longValueExact() }.getOrNull() ?: return null
-        return paise.takeIf { it in 1L..MAX_RUPEES_PAISE }
+        val minSignum = if (allowZero) 0 else 1
+        if (decimal.signum() < minSignum) return null
+        if (decimal.scale() > maxScale) return null
+        val minorUnits =
+            runCatching {
+                decimal
+                    .movePointRight(maxScale)
+                    .setScale(0, RoundingMode.UNNECESSARY)
+                    .longValueExact()
+            }.getOrNull() ?: return null
+        val minValue = if (allowZero) 0L else 1L
+        return minorUnits.takeIf { it in minValue..MAX_RUPEES_PAISE }
+    }
+
+    private fun stripCurrencyPrefixAndSeparators(
+        rawInput: String,
+        currencyCode: String,
+    ): String {
+        val normalizedCode = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
+        val symbolPrefix = InrCurrencyFormatter.currencySymbolOrPrefix(normalizedCode).trim()
+        var cleaned = rawInput.trim()
+        if (cleaned.startsWith(normalizedCode, ignoreCase = true)) {
+            cleaned = cleaned.substring(normalizedCode.length).trimStart()
+        }
+        if (symbolPrefix.isNotEmpty() && cleaned.startsWith(symbolPrefix, ignoreCase = true)) {
+            cleaned = cleaned.substring(symbolPrefix.length).trimStart()
+        }
+        return cleaned
+            .replace(",", "")
+            .replace(" ", "")
+            .replace("\u00A0", "")
     }
 
     /**
-     * Parses a user-entered rupee string (e.g. `"0"`, `"5000"`, `"5,000.50"`, `"₹0"`) into
-     * non-negative paise (`Long`). Returns `null` for blank, non-numeric, negative, or >2 decimal inputs.
+     * Formats a minor-unit amount cleanly for pre-filling an amount input field according to
+     * [currencyCode]'s decimal scale.
      */
-    fun parseNonNegativeRupeeInputToPaise(rawInput: String): Long? {
-        val cleaned =
-            rawInput
-                .trim()
-                .replace("₹", "")
-                .replace(",", "")
-                .replace(" ", "")
-        if (cleaned.isEmpty()) return null
-        val decimal = runCatching { BigDecimal(cleaned) }.getOrNull() ?: return null
-        if (decimal.signum() < 0) return null
-        if (decimal.scale() > 2) return null
-        val paiseDecimal = decimal.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY)
-        val paise = runCatching { paiseDecimal.longValueExact() }.getOrNull() ?: return null
-        return paise.takeIf { it in 0L..MAX_RUPEES_PAISE }
-    }
-
-    /**
-     * Formats a paise amount cleanly for pre-filling the budget amount input field.
-     */
-    fun formatPaiseForInput(paise: Long): String {
+    fun formatPaiseForInput(
+        paise: Long,
+        currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    ): String {
         if (paise <= 0L) return ""
+        if (InrCurrencyFormatter.isZeroDecimalCurrency(currencyCode)) {
+            return paise.toString()
+        }
         val rupees = paise / 100L
         val remainder = paise % 100L
         return if (remainder == 0L) {
@@ -253,12 +284,15 @@ object PassbookBudgetCalculator {
     }
 
     /**
-     * Formats a non-negative paise amount for input pre-filling, preserving `"0"` for zero paise.
+     * Formats a non-negative minor-unit amount for input pre-filling, preserving `"0"` for zero.
      */
-    fun formatNonNegativePaiseForInput(paise: Long): String {
+    fun formatNonNegativePaiseForInput(
+        paise: Long,
+        currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    ): String {
         if (paise < 0L) return ""
         if (paise == 0L) return "0"
-        return formatPaiseForInput(paise)
+        return formatPaiseForInput(paise = paise, currencyCode = currencyCode)
     }
 
     /**

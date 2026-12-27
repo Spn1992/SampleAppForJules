@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
@@ -737,6 +739,7 @@ internal fun PassbookIouEditorDialog(
             hideBalances = hideBalances,
             existingEntry?.iouId,
             prefillAmountPaise,
+            currencyCode = effectiveCurrencyCode,
         )
     val initialDueDateMillis = existingEntry?.dueDateEpochMillis
     var selectedDueDateMillis by remember(existingEntry?.iouId) {
@@ -974,20 +977,24 @@ internal fun PassbookIouSettlementSheet(
     onDeleteSettlement: (String) -> Unit,
 ) {
     val entry = entrySummary.entry
+    val settlementCurrencyCode = PassbookIouCalculator.normalizeCurrencyCode(entry.currencyCode)
     val isSettled =
         entrySummary.remainingPaise == 0L ||
             entrySummary.effectiveStatus == PassbookIouStatus.SETTLED
     var linkTransactionMode by remember(entry.iouId) { mutableStateOf(false) }
     var selectedTxId by remember(entry.iouId) { mutableStateOf<String?>(null) }
     val initialAmountInput =
-        remember(entry.iouId, entrySummary.remainingPaise, hideBalances) {
+        remember(entry.iouId, entrySummary.remainingPaise, hideBalances, settlementCurrencyCode) {
             if (!hideBalances && entrySummary.remainingPaise > 0L) {
-                PassbookBudgetCalculator.formatPaiseForInput(entrySummary.remainingPaise)
+                PassbookBudgetCalculator.formatPaiseForInput(
+                    paise = entrySummary.remainingPaise,
+                    currencyCode = settlementCurrencyCode,
+                )
             } else {
                 ""
             }
         }
-    var amountInput by remember(entry.iouId, entrySummary.remainingPaise, hideBalances) {
+    var amountInput by remember(entry.iouId, entrySummary.remainingPaise, hideBalances, settlementCurrencyCode) {
         mutableStateOf(initialAmountInput)
     }
     var noteInput by remember(entry.iouId) { mutableStateOf("") }
@@ -1186,7 +1193,11 @@ internal fun PassbookIouSettlementSheet(
                                                 } else {
                                                     tx.amountPaise
                                                 }
-                                            amountInput = PassbookBudgetCalculator.formatPaiseForInput(suggested)
+                                            amountInput =
+                                                PassbookBudgetCalculator.formatPaiseForInput(
+                                                    paise = suggested,
+                                                    currencyCode = settlementCurrencyCode,
+                                                )
                                         }
                                     },
                                     shape = MaterialTheme.shapes.small,
@@ -1240,13 +1251,26 @@ internal fun PassbookIouSettlementSheet(
                     errorMessage = amountError,
                     errorTestTag = PassbookIouTestTags.SETTLEMENT_ERROR,
                     singleLine = true,
+                    keyboardOptions =
+                        KeyboardOptions(
+                            keyboardType =
+                                if (InrCurrencyFormatter.isZeroDecimalCurrency(settlementCurrencyCode)) {
+                                    KeyboardType.Number
+                                } else {
+                                    KeyboardType.Decimal
+                                },
+                        ),
                     modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.SETTLEMENT_AMOUNT_INPUT),
                 )
 
                 if (!hideBalances && entrySummary.remainingPaise > 0L) {
                     TextButton(
                         onClick = {
-                            amountInput = PassbookBudgetCalculator.formatPaiseForInput(entrySummary.remainingPaise)
+                            amountInput =
+                                PassbookBudgetCalculator.formatPaiseForInput(
+                                    paise = entrySummary.remainingPaise,
+                                    currencyCode = settlementCurrencyCode,
+                                )
                             amountError = null
                         },
                         modifier =
@@ -1271,7 +1295,11 @@ internal fun PassbookIouSettlementSheet(
                     primaryLabel = stringResource(R.string.passbook_iou_settlement_record_cta),
                     onDismiss = requestDismiss,
                     onPrimaryClick = {
-                        val parsedPaise = PassbookBudgetCalculator.parseRupeeInputToPaise(amountInput)
+                        val parsedPaise =
+                            PassbookBudgetCalculator.parseRupeeInputToPaise(
+                                rawInput = amountInput,
+                                currencyCode = settlementCurrencyCode,
+                            )
                         if (parsedPaise == null || parsedPaise <= 0L) {
                             amountError = errorInvalidAmount
                             transactionError = null

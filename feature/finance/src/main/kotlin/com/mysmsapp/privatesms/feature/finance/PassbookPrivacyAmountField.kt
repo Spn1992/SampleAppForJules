@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 
 internal sealed interface PassbookOptionalAmountResolution {
@@ -38,14 +39,23 @@ internal class PassbookPrivacyAmountState(
     private val savedPaise: Long?,
     hideBalances: Boolean,
     private val allowZero: Boolean = false,
+    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ) {
+    val currencyCode: String = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
+    val isZeroDecimalCurrency: Boolean = InrCurrencyFormatter.isZeroDecimalCurrency(this.currencyCode)
     private val isPrivacyProtected: Boolean = hideBalances && savedPaise != null
     private val formattedSavedValue: String? =
         savedPaise?.let { paise ->
             if (allowZero) {
-                PassbookBudgetCalculator.formatNonNegativePaiseForInput(paise)
+                PassbookBudgetCalculator.formatNonNegativePaiseForInput(
+                    paise = paise,
+                    currencyCode = this.currencyCode,
+                )
             } else {
-                PassbookBudgetCalculator.formatPaiseForInput(paise)
+                PassbookBudgetCalculator.formatPaiseForInput(
+                    paise = paise,
+                    currencyCode = this.currencyCode,
+                )
             }
         }
     private val initialText: String = if (isPrivacyProtected) "" else formattedSavedValue.orEmpty()
@@ -107,9 +117,15 @@ internal class PassbookPrivacyAmountState(
             return savedPaise
         }
         return if (allowZero) {
-            PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(text)
+            PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(
+                rawInput = text,
+                currencyCode = currencyCode,
+            )
         } else {
-            PassbookBudgetCalculator.parseRupeeInputToPaise(text)
+            PassbookBudgetCalculator.parseRupeeInputToPaise(
+                rawInput = text,
+                currencyCode = currencyCode,
+            )
         }
     }
 
@@ -123,9 +139,15 @@ internal class PassbookPrivacyAmountState(
         }
         val parsed =
             if (allowZero) {
-                PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(trimmed)
+                PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(
+                    rawInput = trimmed,
+                    currencyCode = currencyCode,
+                )
             } else {
-                PassbookBudgetCalculator.parseRupeeInputToPaise(trimmed)
+                PassbookBudgetCalculator.parseRupeeInputToPaise(
+                    rawInput = trimmed,
+                    currencyCode = currencyCode,
+                )
             }
         return if (parsed != null) {
             PassbookOptionalAmountResolution.Valid(parsed)
@@ -141,14 +163,18 @@ internal fun rememberPassbookPrivacyAmountState(
     hideBalances: Boolean,
     vararg resetKeys: Any?,
     allowZero: Boolean = false,
-): PassbookPrivacyAmountState =
-    remember(savedPaise, hideBalances, allowZero, *resetKeys) {
+    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+): PassbookPrivacyAmountState {
+    val normalizedCurrencyCode = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
+    return remember(savedPaise, hideBalances, allowZero, normalizedCurrencyCode, *resetKeys) {
         PassbookPrivacyAmountState(
             savedPaise = savedPaise,
             hideBalances = hideBalances,
             allowZero = allowZero,
+            currencyCode = normalizedCurrencyCode,
         )
     }
+}
 
 @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
@@ -261,7 +287,15 @@ internal fun PassbookPrivacyAmountField(
             errorTestTag = errorTestTag,
             trailingIcon = trailingIcon,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType =
+                        if (state.isZeroDecimalCurrency) {
+                            KeyboardType.Number
+                        } else {
+                            KeyboardType.Decimal
+                        },
+                ),
             modifier =
                 Modifier
                     .fillMaxWidth()

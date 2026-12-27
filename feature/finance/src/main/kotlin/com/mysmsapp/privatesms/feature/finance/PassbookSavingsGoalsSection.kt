@@ -565,6 +565,7 @@ internal fun PassbookSavingsGoalEditorDialog(
             savedPaise = existingGoal?.targetAmountPaise,
             hideBalances = hideBalances,
             existingGoal?.goalId,
+            currencyCode = effectiveCurrencyCode,
         )
     val initialTargetDateMillis = existingGoal?.targetDateEpochMillis
     var selectedTargetDateMillis by remember(existingGoal?.goalId) {
@@ -808,12 +809,14 @@ internal fun PassbookSavingsGoalContributionSheet(
     onLogContribution: (goalId: String, amountPaise: Long, note: String?) -> Unit,
     onDeleteContribution: (contributionId: String) -> Unit,
 ) {
+    val effectiveCurrencyCode = PassbookSavingsGoalCalculator.normalizeCurrencyCode(progress.goal.currencyCode)
     var isWithdrawal by remember(progress.goal.goalId) { mutableStateOf(false) }
     val amountState =
         rememberPassbookPrivacyAmountState(
             savedPaise = null,
             hideBalances = hideBalances,
             progress.goal.goalId,
+            currencyCode = effectiveCurrencyCode,
         )
     var note by remember(progress.goal.goalId) { mutableStateOf("") }
     var amountError by remember(progress.goal.goalId) { mutableStateOf<String?>(null) }
