@@ -277,23 +277,6 @@ object PassbookBudgetCalculator {
         }
     }
 
-    fun computeRolloverLookbackYearMonths(
-        activeYearMonth: String,
-        budgets: List<PassbookBudgetConfig>,
-    ): List<YearMonth> {
-        val activeYm = parseYearMonthOrNull(activeYearMonth) ?: return emptyList()
-        if (budgets.isEmpty()) return emptyList()
-        val requirement =
-            BudgetRolloverHistoryResolver.resolveWindowRequirement(
-                budgets = budgets,
-                activeYearMonth = activeYm,
-            )
-        return BudgetRolloverHistoryResolver.resolveLookbackYearMonths(
-            activeYearMonth = activeYm,
-            requirement = requirement,
-        )
-    }
-
     @Suppress("LongParameterList")
     fun previewCarryoverPaise(
         scopeKey: String,

@@ -50,10 +50,6 @@ interface PassbookCategoryOverrideStore {
         }
     }
 
-    fun clearCategoryOverride(transactionId: String) {
-        setCategoryKeyOverride(transactionId, null)
-    }
-
     fun clearCategoryKeyOverridesForCategory(categoryKey: PassbookCategoryKey)
 }
 

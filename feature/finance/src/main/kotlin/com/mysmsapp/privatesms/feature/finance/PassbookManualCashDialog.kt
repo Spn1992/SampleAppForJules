@@ -76,9 +76,6 @@ internal fun formatEpochMillisForCashDateDisplay(
     locale: Locale = Locale.getDefault(),
 ): String = PassbookDateFormatters.formatCashDate(epochMillis, locale = locale, zoneId = CASH_DATE_ZONE)
 
-internal fun toUtcCashDatePickerInitialMillis(epochMillis: Long): Long =
-    toUtcDatePickerInitialMillis(epochMillis = epochMillis, zoneId = CASH_DATE_ZONE)
-
 internal fun fromUtcCashDatePickerSelectedMillis(utcMillis: Long): Long =
     Instant
         .ofEpochMilli(utcMillis)
