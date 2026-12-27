@@ -640,7 +640,8 @@ private fun isEligibleIncomeCredit(
     input: PassbookForwardCashflowInput,
 ): Boolean {
     val withinScope =
-        txn.amountPaise > 0L &&
+        !isManualRecurringPostedTransaction(txn) &&
+            txn.amountPaise > 0L &&
             txn.occurredAtEpochMillis <= input.referenceTimeMillis &&
             txn.accountId !in input.hiddenAccountIds &&
             (input.selectedAccountId == null || txn.accountId == input.selectedAccountId)
