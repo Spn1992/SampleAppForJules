@@ -16,7 +16,7 @@
     <string name="backup_now_progress_cd">Creating encrypted backup</string>
     <string name="backup_drive_authorizing_progress_cd">Authorizing Google Drive sync</string>
     <string name="backup_deleting_all_cloud_progress_cd">Deleting cloud backups from Google Drive</string>
-    <string name="backup_importing_xml_progress_cd">Importing XML backup</string>
+    <string name="backup_importing_xml_progress_cd">Importing backup</string>
     <string name="backup_exporting_plaintext_progress_cd">Exporting unencrypted messages</string>
     <string name="backup_now_button">Back up now</string>
     <string name="backup_choose_folder">Choose folder</string>
@@ -127,9 +127,9 @@
     <string name="backup_content_settings_title">App settings</string>
     <string name="backup_content_settings_subtitle">Backup preferences and app configuration</string>
     <string name="backup_import_export_title">Import &amp; unencrypted export</string>
-    <string name="backup_import_export_subtitle">Import messages from SMS Backup &amp; Restore (.xml) with automatic deduplication, or export unencrypted TXT, CSV, JSON, or PDF files with OTP codes redacted.</string>
-    <string name="backup_import_xml_btn">Import SMS Backup &amp; Restore (.xml)</string>
-    <string name="backup_importing_xml_btn">Importing XML…</string>
+    <string name="backup_import_export_subtitle">Import messages from XML or JSON backups (SMS Backup &amp; Restore, Fossify, or app exports) with automatic deduplication, or export unencrypted TXT, CSV, JSON, or PDF files with OTP codes redacted.</string>
+    <string name="backup_import_xml_btn">Import backup (XML / JSON)</string>
+    <string name="backup_importing_xml_btn">Importing backup…</string>
     <string name="backup_export_plaintext_btn">Export unencrypted (TXT / CSV / JSON / PDF / XML)</string>
     <string name="backup_exporting_plaintext_btn">Exporting unencrypted…</string>
     <string name="backup_export_plaintext_dialog_title">Export unencrypted backup?</string>
@@ -232,7 +232,7 @@
     <string name="backup_restore_preview_clear_filters_btn">Clear filters</string>
     <string name="backup_restore_preview_filtered_count">%1$d matching filters (of %2$d in backup)</string>
     <string name="backup_restore_preview_filtered_count_up_to">Up to %1$d matching filters (of %2$d in backup)</string>
-    <string name="backup_xml_preview_scanning">Scanning XML backup…</string>
+    <string name="backup_xml_preview_scanning">Scanning backup…</string>
     <string name="backup_schedule_frequency_daily">Daily</string>
     <string name="backup_schedule_frequency_weekly">Weekly</string>
     <string name="backup_schedule_frequency_monthly">Monthly</string>
@@ -283,10 +283,14 @@
         <item quantity="one">%1$d attachment could not be restored</item>
         <item quantity="other">%1$d attachments could not be restored</item>
     </plurals>
-    <string name="backup_xml_import_complete">XML import complete: %1$d SMS and %2$d MMS imported, %3$s skipped.</string>
-    <string name="backup_xml_import_complete_with_attachments">XML import complete: %1$d SMS, %2$d MMS, and %3$s imported, %4$s skipped.</string>
-    <string name="backup_xml_import_complete_with_warnings">XML import complete with warnings: %1$d SMS and %2$d MMS imported; %3$s; %4$s skipped.</string>
-    <string name="backup_xml_import_complete_with_attachments_and_warnings">XML import complete with warnings: %1$d SMS, %2$d MMS, and %3$s imported; %4$s; %5$s skipped.</string>
+    <plurals name="backup_import_malformed_skipped">
+        <item quantity="one">%1$d malformed entry skipped</item>
+        <item quantity="other">%1$d malformed entries skipped</item>
+    </plurals>
+    <string name="backup_xml_import_complete">Import complete: %1$d SMS and %2$d MMS imported, %3$s skipped.</string>
+    <string name="backup_xml_import_complete_with_attachments">Import complete: %1$d SMS, %2$d MMS, and %3$s imported, %4$s skipped.</string>
+    <string name="backup_xml_import_complete_with_warnings">Import complete with warnings: %1$d SMS and %2$d MMS imported; %3$s; %4$s skipped.</string>
+    <string name="backup_xml_import_complete_with_attachments_and_warnings">Import complete with warnings: %1$d SMS, %2$d MMS, and %3$s imported; %4$s; %5$s skipped.</string>
     <string name="backup_xml_import_role_required">To import messages, set %1$s as your default messaging app first.</string>
     <string name="backup_restore_role_required">To restore messages, set %1$s as your default messaging app first.</string>
     <string name="backup_xml_import_progress">Processed %1$d · Imported %2$d SMS, %3$d MMS · Skipped %4$s</string>
@@ -481,7 +485,7 @@
     <string name="backup_auth_required_saved_key_error">Verify your identity before unlocking with this device\'s saved backup key.</string>
     <string name="backup_auth_required_plaintext_export_error">Verify your identity before exporting unencrypted messages.</string>
     <string name="backup_auth_required_drive_delete_error">Verify your identity before deleting cloud backups from Google Drive.</string>
-    <string name="backup_xml_open_file_error">Could not open selected XML file</string>
+    <string name="backup_xml_open_file_error">Could not open selected backup file</string>
     <string name="backup_plaintext_open_destination_error">Could not open destination file</string>
     <string name="backup_credentials_load_error">Local backup credentials could not be loaded</string>
     <string name="backup_drive_sync_enabled">Google Drive sync enabled</string>
@@ -508,8 +512,8 @@
     <string name="backup_drive_delete_some_remaining_skipped">Some remaining cloud backups could not be verified; cloud attachments were kept safely.</string>
     <string name="backup_drive_delete_all_progress">Deleting all cloud backups…</string>
     <string name="backup_drive_delete_all_error">Could not delete cloud backups from Google Drive. Please try again.</string>
-    <string name="backup_xml_import_reading">Reading XML backup…</string>
-    <string name="backup_xml_import_error">XML import could not be completed. Please try again.</string>
+    <string name="backup_xml_import_reading">Reading backup…</string>
+    <string name="backup_xml_import_error">Backup import could not be completed. Please try again.</string>
     <string name="backup_plaintext_export_starting">Exporting %1$s (OTPs redacted)…</string>
     <string name="backup_plaintext_export_cancelled">Unencrypted export cancelled.</string>
     <string name="backup_plaintext_export_no_matches">No messages match the selected date range. Nothing was exported.</string>
@@ -676,7 +680,7 @@
     <string name="backup_hub_security_recovery_title">Security &amp; recovery</string>
     <string name="backup_hub_security_recovery_summary">Passphrase &amp; printable recovery key</string>
     <string name="backup_hub_security_recovery_reset_summary">Recovery key reset · Save new key</string>
-    <string name="backup_hub_import_export_summary">Import XML or export TXT, CSV, JSON, PDF</string>
+    <string name="backup_hub_import_export_summary">Import XML/JSON or export TXT, CSV, JSON, PDF</string>
     <string name="backup_hub_drive_status_on">Google Drive on</string>
     <string name="backup_hub_drive_status_off">Google Drive off</string>
     <string name="backup_hub_drive_status_attention">Google Drive needs attention</string>
