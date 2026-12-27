@@ -896,9 +896,16 @@ private sealed interface BudgetEditorPendingDiscardAction {
     ) : BudgetEditorPendingDiscardAction
 
     data class SelectMerchant(
+        val targetMerchantKey: String,
         val targetDisplayName: String,
     ) : BudgetEditorPendingDiscardAction
 }
+
+private data class MerchantFormBaseline(
+    val formScopeKey: String,
+    val monthOverride: PassbookBudgetConfig?,
+    val recurring: PassbookBudgetConfig?,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
@@ -953,12 +960,33 @@ internal fun PassbookBudgetEditorDialog(
     var selectedCategoryKey by remember(initialCategoryKey, initialScopeType) {
         mutableStateOf(if (initialScopeType == PassbookBudgetScopeType.CATEGORY) initialCategoryKey else null)
     }
+    var selectedKnownMerchantKey by remember(normalizedInitialMerchantKey) {
+        mutableStateOf(normalizedInitialMerchantKey)
+    }
     var merchantInput by remember(initialMerchantText) { mutableStateOf(initialMerchantText) }
     var merchantSearchQuery by remember(initialScopeType) { mutableStateOf("") }
     var merchantSelectionToken by remember(initialScopeType) { mutableStateOf(0) }
     var showMerchantError by remember(scopeType) { mutableStateOf(false) }
+    var lockedMerchantFormBaseline by remember(scopeType, merchantSelectionToken) {
+        mutableStateOf<MerchantFormBaseline?>(null)
+    }
 
-    val normalizedMerchantKey = PassbookMonthlyBudgetEntity.normalizeMerchantKey(merchantInput)
+    val normalizedMerchantKey =
+        remember(merchantInput, selectedKnownMerchantKey, knownMerchants) {
+            val explicitKey = selectedKnownMerchantKey
+            if (explicitKey != null) {
+                explicitKey
+            } else {
+                val trimmed = merchantInput.trim()
+                val exactKnown =
+                    trimmed.takeIf { it.isNotEmpty() }?.let { query ->
+                        knownMerchants.firstOrNull { it.displayName.equals(query, ignoreCase = true) }
+                    }
+                exactKnown?.let { option ->
+                    PassbookMonthlyBudgetEntity.normalizeMerchantKey(option.merchantKey).ifEmpty { option.merchantKey }
+                } ?: PassbookMonthlyBudgetEntity.normalizeMerchantKey(merchantInput)
+            }
+        }
     val selectedScopeKey =
         when (scopeType) {
             PassbookBudgetScopeType.OVERALL -> PassbookMonthlyBudgetEntity.SCOPE_OVERALL
@@ -976,8 +1004,12 @@ internal fun PassbookBudgetEditorDialog(
             if (selectedScopeKey.isBlank()) {
                 null
             } else {
+                val canonicalSelected = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(selectedScopeKey)
                 activeYearMonth.takeIf { it.isNotBlank() }?.let { ym ->
-                    existingBudgets.firstOrNull { it.scopeKey == selectedScopeKey && it.yearMonth == ym }
+                    existingBudgets.firstOrNull {
+                        PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalSelected &&
+                            it.yearMonth == ym
+                    }
                 }
             }
         }
@@ -986,27 +1018,50 @@ internal fun PassbookBudgetEditorDialog(
             if (selectedScopeKey.isBlank()) {
                 null
             } else {
+                val canonicalSelected = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(selectedScopeKey)
                 existingBudgets.firstOrNull {
-                    it.scopeKey == selectedScopeKey && it.yearMonth == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+                    PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalSelected &&
+                        it.yearMonth == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
                 }
             }
         }
+    val activeMerchantBaseline =
+        if (scopeType == PassbookBudgetScopeType.MERCHANT) lockedMerchantFormBaseline else null
+    val formMonthOverride =
+        if (activeMerchantBaseline != null) activeMerchantBaseline.monthOverride else existingMonthOverride
+    val formRecurring =
+        if (activeMerchantBaseline != null) activeMerchantBaseline.recurring else existingRecurring
     val editorFormScopeKey =
         when (scopeType) {
             PassbookBudgetScopeType.MERCHANT ->
-                (existingMonthOverride ?: existingRecurring)?.scopeKey
+                activeMerchantBaseline?.formScopeKey
+                    ?: (existingMonthOverride ?: existingRecurring)?.let {
+                        PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey)
+                    }
                     ?: "MERCHANT_DRAFT_$merchantSelectionToken"
             PassbookBudgetScopeType.OVERALL,
             PassbookBudgetScopeType.CATEGORY,
             -> selectedScopeKey
         }
-    val initialMonthOnly = existingMonthOverride != null
-    var monthOnly by remember(editorFormScopeKey, existingMonthOverride) {
+    val lockMerchantBaselineIfNeeded: () -> Unit = {
+        if (scopeType == PassbookBudgetScopeType.MERCHANT && lockedMerchantFormBaseline == null) {
+            lockedMerchantFormBaseline =
+                MerchantFormBaseline(
+                    formScopeKey = editorFormScopeKey,
+                    monthOverride = existingMonthOverride,
+                    recurring = existingRecurring,
+                )
+        }
+    }
+    val initialMonthOnly = formMonthOverride != null
+    var monthOnly by remember(editorFormScopeKey, formMonthOverride) {
         mutableStateOf(initialMonthOnly)
     }
     val currentConfig = if (monthOnly) existingMonthOverride else existingRecurring
+    val formCurrentConfig = if (monthOnly) formMonthOverride else formRecurring
+    val effectiveFormSavedConfig = formCurrentConfig ?: formMonthOverride ?: formRecurring
     val effectiveSavedConfig = currentConfig ?: existingMonthOverride ?: existingRecurring
-    val initialRolloverPolicy = effectiveSavedConfig?.rolloverPolicy ?: BudgetRolloverPolicy.NONE
+    val initialRolloverPolicy = effectiveFormSavedConfig?.rolloverPolicy ?: BudgetRolloverPolicy.NONE
     var selectedRolloverPolicy by remember(editorFormScopeKey, monthOnly, initialRolloverPolicy) {
         mutableStateOf(initialRolloverPolicy)
     }
@@ -1019,7 +1074,7 @@ internal fun PassbookBudgetEditorDialog(
         }
     val amountState =
         rememberPassbookPrivacyAmountState(
-            savedPaise = effectiveSavedConfig?.limitPaise,
+            savedPaise = effectiveFormSavedConfig?.limitPaise,
             hideBalances = hideBalances,
             editorFormScopeKey,
             monthOnly,
@@ -1133,14 +1188,24 @@ internal fun PassbookBudgetEditorDialog(
                     merchantInput = merchantInput,
                     onMerchantInputChange = { next ->
                         merchantInput = next
+                        selectedKnownMerchantKey = null
                         showMerchantError = false
                     },
                     selectedMerchantKey = normalizedMerchantKey,
                     onSelectKnownMerchant = { option ->
-                        if (option.merchantKey != normalizedMerchantKey) {
+                        val targetMerchantKey =
+                            PassbookMonthlyBudgetEntity
+                                .normalizeMerchantKey(option.merchantKey)
+                                .ifEmpty { option.merchantKey.trim() }
+                        if (targetMerchantKey != normalizedMerchantKey) {
                             if (hasUnsavedChanges) {
-                                pendingDiscardAction = BudgetEditorPendingDiscardAction.SelectMerchant(option.displayName)
+                                pendingDiscardAction =
+                                    BudgetEditorPendingDiscardAction.SelectMerchant(
+                                        targetMerchantKey = targetMerchantKey,
+                                        targetDisplayName = option.displayName,
+                                    )
                             } else {
+                                selectedKnownMerchantKey = targetMerchantKey
                                 merchantInput = option.displayName
                                 merchantSelectionToken += 1
                                 showMerchantError = false
@@ -1189,7 +1254,10 @@ internal fun PassbookBudgetEditorDialog(
                     } else {
                         null
                     },
-                onUserValueChange = { showAmountError = false },
+                onUserValueChange = {
+                    lockMerchantBaselineIfNeeded()
+                    showAmountError = false
+                },
                 inputTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT,
                 errorTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_ERROR,
                 revealButtonTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_REVEAL_BUTTON,
@@ -1205,7 +1273,10 @@ internal fun PassbookBudgetEditorDialog(
                             .heightIn(min = 48.dp)
                             .toggleable(
                                 value = monthOnly,
-                                onValueChange = { monthOnly = it },
+                                onValueChange = {
+                                    lockMerchantBaselineIfNeeded()
+                                    monthOnly = it
+                                },
                                 role = Role.Checkbox,
                             ).testTag(PassbookBudgetTestTags.BUDGET_MONTH_ONLY_CHECKBOX),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1230,7 +1301,10 @@ internal fun PassbookBudgetEditorDialog(
 
             PassbookBudgetRolloverSelector(
                 selectedPolicy = selectedRolloverPolicy,
-                onSelectPolicy = { selectedRolloverPolicy = it },
+                onSelectPolicy = {
+                    lockMerchantBaselineIfNeeded()
+                    selectedRolloverPolicy = it
+                },
             )
 
             if (selectedRolloverPolicy.isEnabled && selectedScopeKey.isNotBlank()) {
@@ -1436,6 +1510,7 @@ internal fun PassbookBudgetEditorDialog(
                         applyScopeTypeChange(action.targetScopeType)
                     }
                     is BudgetEditorPendingDiscardAction.SelectMerchant -> {
+                        selectedKnownMerchantKey = action.targetMerchantKey
                         merchantInput = action.targetDisplayName
                         merchantSelectionToken += 1
                         showMerchantError = false
@@ -1535,8 +1610,12 @@ private fun PassbookBudgetMerchantSelector(
                     verticalSpacing = 6.dp,
                 ) {
                     filteredMerchants.forEach { option ->
+                        val canonicalOptionKey =
+                            PassbookMonthlyBudgetEntity
+                                .normalizeMerchantKey(option.merchantKey)
+                                .ifEmpty { option.merchantKey }
                         RadioChip(
-                            selected = selectedMerchantKey == option.merchantKey,
+                            selected = selectedMerchantKey == canonicalOptionKey || selectedMerchantKey == option.merchantKey,
                             onClick = { onSelectKnownMerchant(option) },
                             label = { Text(option.displayName) },
                             modifier =
