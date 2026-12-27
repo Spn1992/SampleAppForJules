@@ -77,6 +77,9 @@ object BackupWaveU2TestTags {
     const val EXPORT_PLAINTEXT_DIALOG = "backup_export_plaintext_dialog"
     const val EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX = "backup_export_plaintext_include_vault_checkbox"
     const val EXPORT_PLAINTEXT_VAULT_LOCKED_HINT = "backup_export_plaintext_vault_locked_hint"
+    const val EXPORT_PLAINTEXT_INCLUDE_MMS_MEDIA_CHECKBOX = "backup_export_plaintext_include_mms_media_checkbox"
+    const val EXPORT_PLAINTEXT_MMS_MEDIA_SIZE_NOTE = "backup_export_plaintext_mms_media_size_note"
+    const val EXPORT_PLAINTEXT_MMS_MEDIA_OMISSION_WARNING = "backup_export_plaintext_mms_media_omission_warning"
     const val EXPORT_PLAINTEXT_CONFIRM_BTN = "backup_export_plaintext_confirm_btn"
     const val EXPORT_PLAINTEXT_MATCH_COUNT_LOADING = "backup_export_plaintext_match_count_loading"
     const val EXPORT_PLAINTEXT_MATCH_COUNT = "backup_export_plaintext_match_count"
@@ -345,6 +348,7 @@ internal fun PlaintextExportConfirmationDialog(
         format: PlaintextExportFormat,
         includeVaultAndTrash: Boolean,
         dateRange: ExportDateRangeFilter,
+        includeMmsMedia: Boolean,
     ) -> Unit,
     canExportRealVault: Boolean = false,
     showVaultExportControls: Boolean = true,
@@ -355,6 +359,7 @@ internal fun PlaintextExportConfirmationDialog(
     val extendedColors = LocalPrivateSmsExtendedColors.current
     var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.TXT) }
     var includeVaultAndTrash by remember { mutableStateOf(false) }
+    var includeMmsMedia by remember { mutableStateOf(true) }
     var selectedDateRange by remember { mutableStateOf(ExportDateRangeFilter.allMessages()) }
 
     LaunchedEffect(canExportRealVault, showVaultExportControls) {
@@ -364,6 +369,7 @@ internal fun PlaintextExportConfirmationDialog(
     }
     val effectiveIncludeVaultAndTrash =
         includeVaultAndTrash && canExportRealVault && showVaultExportControls
+    val effectiveIncludeMmsMedia = selectedFormat == PlaintextExportFormat.XML && includeMmsMedia
     val canConfirmExport = !isCountingMatches && (matchedMessageCount == null || matchedMessageCount > 0)
 
     LaunchedEffect(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange) {
@@ -375,7 +381,14 @@ internal fun PlaintextExportConfirmationDialog(
         impactSummary = stringResource(R.string.backup_export_plaintext_dialog_warning),
         confirmLabel = stringResource(R.string.backup_export_plaintext_confirm_btn),
         cancelLabel = stringResource(R.string.backup_cancel),
-        onConfirm = { onConfirm(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange) },
+        onConfirm = {
+            onConfirm(
+                selectedFormat,
+                effectiveIncludeVaultAndTrash,
+                selectedDateRange,
+                effectiveIncludeMmsMedia,
+            )
+        },
         onDismiss = onDismiss,
         confirmEnabled = canConfirmExport,
         dialogTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_DIALOG,
@@ -419,6 +432,13 @@ internal fun PlaintextExportConfirmationDialog(
                             )
                         }
                     }
+                }
+
+                if (selectedFormat == PlaintextExportFormat.XML) {
+                    XmlMmsMediaOptionSection(
+                        includeMmsMedia = includeMmsMedia,
+                        onIncludeMmsMediaChange = { includeMmsMedia = it },
+                    )
                 }
 
                 if (showVaultExportControls) {
@@ -493,6 +513,60 @@ internal fun PlaintextExportConfirmationDialog(
             }
         },
     )
+}
+
+@Composable
+private fun XmlMmsMediaOptionSection(
+    includeMmsMedia: Boolean,
+    onIncludeMmsMediaChange: (Boolean) -> Unit,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    HorizontalDivider()
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .toggleable(
+                    value = includeMmsMedia,
+                    role = Role.Checkbox,
+                    onValueChange = onIncludeMmsMediaChange,
+                ).testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_MMS_MEDIA_CHECKBOX),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = includeMmsMedia,
+            onCheckedChange = null,
+            colors =
+                CheckboxDefaults.colors(
+                    checkedColor = extendedColors.primaryAction.container,
+                    checkmarkColor = extendedColors.primaryAction.content,
+                    uncheckedColor = extendedColors.controlBorder,
+                ),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.backup_export_plaintext_include_mms_media),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+    if (includeMmsMedia) {
+        Text(
+            text = stringResource(R.string.backup_export_plaintext_include_mms_media_size_note),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_SIZE_NOTE),
+        )
+    } else {
+        Text(
+            text = stringResource(R.string.backup_export_plaintext_exclude_mms_media_warning),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_OMISSION_WARNING),
+        )
+    }
 }
 
 @Composable

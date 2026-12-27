@@ -1542,23 +1542,69 @@ class BackupSettingsViewModel
                 applyZeroMatchPlaintextExportNotice(updatePreviewCount = false)
                 return
             }
-            val doneMsg =
-                resources?.getQuantityString(
-                    R.plurals.backup_plaintext_export_complete,
-                    result.exportedCount,
-                    result.exportedCount,
-                    formatUpper,
-                ) ?: "Exported ${result.exportedCount} " +
-                    "${ChoiceFormat("0#messages|1#message|2#messages").format(result.exportedCount)} " +
-                    "to unencrypted $formatUpper (OTPs redacted)."
+            val doneMsg = formatPlaintextExportCompleteMessage(result = result, formatUpper = formatUpper)
+            val outcomeKind = if (result.omittedMediaCount > 0) BackupStatusKind.WARNING else BackupStatusKind.SUCCESS
             _uiState.update {
                 it.copy(
                     isExportingPlaintext = false,
                     plaintextExportProgressLabel = doneMsg,
                     statusMessage = doneMsg,
-                    statusKind = BackupStatusKind.SUCCESS,
+                    statusKind = outcomeKind,
                     failedOperation = null,
                 )
+            }
+        }
+
+        private fun formatPlaintextExportCompleteMessage(
+            result: com.mysmsapp.privatesms.feature.backup.export.PlaintextExportResult,
+            formatUpper: String,
+        ): String {
+            val msgWord = ChoiceFormat("0#messages|1#message|2#messages").format(result.exportedCount)
+            val mediaText =
+                result.exportedMediaCount.takeIf { it > 0 }?.let { count ->
+                    resources?.getQuantityString(R.plurals.backup_plaintext_export_media_exported, count, count)
+                        ?: "$count ${ChoiceFormat("0#media attachments|1#media attachment|2#media attachments").format(count)}"
+                }
+            val omittedText =
+                result.omittedMediaCount.takeIf { it > 0 }?.let { count ->
+                    resources?.getQuantityString(R.plurals.backup_plaintext_export_media_omitted, count, count)
+                        ?: "$count ${
+                            ChoiceFormat(
+                                "0#unreadable attachments omitted|1#unreadable attachment omitted|2#unreadable attachments omitted",
+                            )
+                                .format(count)
+                        }"
+                }
+            val n = result.exportedCount
+            return when {
+                mediaText != null && omittedText != null ->
+                    resources?.getQuantityString(
+                        R.plurals.backup_plaintext_export_complete_with_media_and_omitted,
+                        n,
+                        n,
+                        mediaText,
+                        formatUpper,
+                        omittedText,
+                    ) ?: "Exported $n $msgWord and $mediaText to unencrypted $formatUpper (OTPs redacted); $omittedText."
+                omittedText != null ->
+                    resources?.getQuantityString(
+                        R.plurals.backup_plaintext_export_complete_with_omitted_media,
+                        n,
+                        n,
+                        formatUpper,
+                        omittedText,
+                    ) ?: "Exported $n $msgWord to unencrypted $formatUpper (OTPs redacted); $omittedText."
+                mediaText != null ->
+                    resources?.getQuantityString(
+                        R.plurals.backup_plaintext_export_complete_with_media,
+                        n,
+                        n,
+                        mediaText,
+                        formatUpper,
+                    ) ?: "Exported $n $msgWord and $mediaText to unencrypted $formatUpper (OTPs redacted)."
+                else ->
+                    resources?.getQuantityString(R.plurals.backup_plaintext_export_complete, n, n, formatUpper)
+                        ?: "Exported $n $msgWord to unencrypted $formatUpper (OTPs redacted)."
             }
         }
 
@@ -1743,6 +1789,7 @@ class BackupSettingsViewModel
             startEpochMs: Long? = null,
             endEpochMs: Long? = null,
             onDeleteEmptyDestination: (() -> Unit)? = null,
+            includeMmsMedia: Boolean = true,
         ) {
             if (_uiState.value.isExportingPlaintext) return
             activePlaintextPreviewCountJob?.cancel()
@@ -1810,6 +1857,7 @@ class BackupSettingsViewModel
                                                 onProgress = { progress ->
                                                     updatePlaintextExportProgress(progress.exportedCount, formatUpper)
                                                 },
+                                                includeMmsMedia = includeMmsMedia,
                                             )
                                         }
                                     }.also { exportResult ->
