@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -96,3 +97,43 @@ internal fun SystemBlocklistUnavailableReason?.toUnavailableMessageRes(): Int =
         SystemBlocklistUnavailableReason.SECURITY_EXCEPTION -> R.string.blocking_system_sync_unavailable_security
         SystemBlocklistUnavailableReason.PROVIDER_ERROR, null -> R.string.blocking_system_sync_unavailable_generic
     }
+
+@Composable
+internal fun BlockingTextResource.SystemSyncSummary.resolveSystemSyncSummary(): String {
+    val parts =
+        buildList {
+            if (importedCount > 0) {
+                add(
+                    pluralStringResource(
+                        R.plurals.blocking_count_system_sync_pulled,
+                        importedCount,
+                        importedCount,
+                    ),
+                )
+            }
+            if (pushedCount > 0) {
+                add(
+                    pluralStringResource(
+                        R.plurals.blocking_count_system_sync_pushed,
+                        pushedCount,
+                        pushedCount,
+                    ),
+                )
+            }
+            if (pushFailedCount > 0) {
+                add(
+                    pluralStringResource(
+                        R.plurals.blocking_count_system_sync_failed,
+                        pushFailedCount,
+                        pushFailedCount,
+                    ),
+                )
+            }
+        }
+    val summary = parts.joinToString(", ")
+    return if (pushFailedCount > 0) {
+        stringResource(R.string.blocking_status_system_sync_partial_failure_format, summary)
+    } else {
+        stringResource(R.string.blocking_status_system_sync_summary_format, summary)
+    }
+}

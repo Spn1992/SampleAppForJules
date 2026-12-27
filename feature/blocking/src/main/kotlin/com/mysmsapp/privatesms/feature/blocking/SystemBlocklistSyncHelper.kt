@@ -11,12 +11,20 @@ sealed interface SystemBlocklistReconcileResult {
         val importedCount: Int,
         val duplicateCount: Int,
         val skippedInvalidCount: Int,
+        val pushedCount: Int = 0,
+        val pushFailedCount: Int = 0,
+        val pushFailureReason: SystemBlocklistUnavailableReason? = null,
     ) : SystemBlocklistReconcileResult
 
     data class Unavailable(
         val reason: SystemBlocklistUnavailableReason,
     ) : SystemBlocklistReconcileResult
 }
+
+data class SystemSyncIssueEvent(
+    val version: Long,
+    val reason: SystemBlocklistUnavailableReason,
+)
 
 /**
  * Pure offline helper for normalizing, filtering, and deduplicating numeric phone numbers
@@ -172,5 +180,29 @@ internal object SystemBlocklistSyncHelper {
         }
 
         return Triple(newCandidates, duplicateCount, skippedInvalidCount)
+    }
+
+    /**
+     * Returns local numeric sender patterns from [enabledLocalNumericPatterns] that are not yet
+     * covered by [systemEntries], deduplicating by normalized/E.164 keys so each unique phone
+     * number is pushed at most once.
+     */
+    fun filterMissingLocalNumbersToPush(
+        enabledLocalNumericPatterns: List<String>,
+        systemEntries: List<SystemBlockedNumberEntry>,
+    ): List<String> {
+        val coveredKeys = HashSet<String>(systemEntries.size * 2)
+        for (entry in systemEntries) {
+            coveredKeys.addAll(extractEntryDedupKeys(entry))
+        }
+        val toPush = mutableListOf<String>()
+        for (rawPattern in enabledLocalNumericPatterns) {
+            if (!isNumericSyncableSender(rawPattern)) continue
+            val keys = extractSenderDedupKeys(rawPattern)
+            if (keys.isEmpty() || keys.any { it in coveredKeys }) continue
+            coveredKeys.addAll(keys)
+            toPush.add(rawPattern)
+        }
+        return toPush
     }
 }
