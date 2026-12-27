@@ -67,6 +67,7 @@ class RestrictedSettingsInstrumentationTest {
             assertTrue(classification.isRestrictedSettingsGuarded)
 
             // Step 1: Explanation screen is displayed first
+            dismissSystemAnrDialogIfPresent(device = device, appPackage = context.packageName)
             composeRule.onNodeWithTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON).assertIsDisplayed()
             composeRule.onNodeWithTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON).performClick()
 
@@ -98,6 +99,7 @@ class RestrictedSettingsInstrumentationTest {
                     classification.isRestrictedSettingsGuarded,
                 )
             }
+            dismissSystemAnrDialogIfPresent(device = device, appPackage = context.packageName)
             composeRule.onNodeWithTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON).assertIsDisplayed()
         }
     }
@@ -162,12 +164,68 @@ class RestrictedSettingsInstrumentationTest {
             false
         }
 
+    private fun dismissSystemAnrDialogIfPresent(
+        device: UiDevice,
+        appPackage: String,
+    ): Boolean {
+        if (device.currentPackageName != ANDROID_SYSTEM_PACKAGE) {
+            return false
+        }
+        if (isAppUnderTestAnrDialog(device, appPackage)) {
+            return false
+        }
+        val anrDismissButton =
+            findSafeDialogButtonById(device, ANDROID_ANR_CLOSE_ID, appPackage)
+                ?: findClickableControl(device, By.text(ANR_CLOSE_APP_LABEL_PATTERN), appPackage)
+                ?: findClickableControl(device, By.desc(ANR_CLOSE_APP_LABEL_PATTERN), appPackage)
+                ?: findSafeDialogButtonById(device, ANDROID_ANR_WAIT_ID, appPackage)
+                ?: return false
+        return try {
+            anrDismissButton.click()
+            device.waitForIdle()
+            true
+        } catch (_: StaleObjectException) {
+            false
+        }
+    }
+
+    private fun isAppUnderTestAnrDialog(
+        device: UiDevice,
+        appPackage: String,
+    ): Boolean {
+        if (device.currentPackageName != ANDROID_SYSTEM_PACKAGE) {
+            return false
+        }
+        return try {
+            device
+                .findObjects(By.res(ANDROID_ALERT_TITLE_ID))
+                .asSequence()
+                .filter { obj ->
+                    val pkg = obj.applicationPackage
+                    pkg.isNullOrEmpty() || pkg == ANDROID_SYSTEM_PACKAGE
+                }.mapNotNull { it.text?.trim() }
+                .any { title ->
+                    title.contains(appPackage, ignoreCase = true) ||
+                        title.contains(APP_NAME_MARKER, ignoreCase = true)
+                }
+        } catch (_: StaleObjectException) {
+            true
+        }
+    }
+
     private fun findDismissButton(
         device: UiDevice,
         appPackage: String,
     ): UiObject2? {
+        if (isAppUnderTestAnrDialog(device, appPackage)) {
+            return null
+        }
+
         findClickableControl(device, By.text(DISMISS_LABEL_PATTERN), appPackage)?.let { return it }
         findClickableControl(device, By.desc(DISMISS_LABEL_PATTERN), appPackage)?.let { return it }
+
+        findSafeDialogButtonById(device, ANDROID_ANR_CLOSE_ID, appPackage)?.let { return it }
+        findSafeDialogButtonById(device, ANDROID_ANR_WAIT_ID, appPackage)?.let { return it }
 
         val negativeButton = findSafeDialogButtonById(device, ANDROID_BUTTON_NEGATIVE_ID, appPackage)
         if (negativeButton != null) {
@@ -240,8 +298,15 @@ class RestrictedSettingsInstrumentationTest {
         device.waitForIdle()
         val resumed =
             waitUntilCondition(timeoutMs = RESUME_WAIT_TIMEOUT_MS) {
-                device.currentPackageName == appPackage &&
-                    composeRule.activityRule.scenario.state == Lifecycle.State.RESUMED
+                val inForeground = device.currentPackageName == appPackage
+                val isResumed = composeRule.activityRule.scenario.state == Lifecycle.State.RESUMED
+                if (inForeground && isResumed) {
+                    true
+                } else {
+                    dismissSystemAnrDialogIfPresent(device = device, appPackage = appPackage)
+                    device.currentPackageName == appPackage &&
+                        composeRule.activityRule.scenario.state == Lifecycle.State.RESUMED
+                }
             }
         val currentPackage = device.currentPackageName
         val lifecycleState = composeRule.activityRule.scenario.state
@@ -344,12 +409,20 @@ class RestrictedSettingsInstrumentationTest {
         const val MAX_DISMISS_ATTEMPTS = 3
         const val MAX_HIERARCHY_SUMMARY_CHARS = 2_000
 
+        const val ANDROID_SYSTEM_PACKAGE = "android"
+        const val ANDROID_ALERT_TITLE_ID = "android:id/alertTitle"
+        const val ANDROID_ANR_CLOSE_ID = "android:id/aerr_close"
+        const val ANDROID_ANR_WAIT_ID = "android:id/aerr_wait"
+        const val APP_NAME_MARKER = "MySMSApp"
+
         const val ANDROID_BUTTON_POSITIVE_ID = "android:id/button1"
         const val ANDROID_BUTTON_NEGATIVE_ID = "android:id/button2"
         const val ANDROID_BUTTON_NEUTRAL_ID = "android:id/button3"
 
+        val ANR_CLOSE_APP_LABEL_PATTERN: Pattern =
+            Pattern.compile("^close app$", Pattern.CASE_INSENSITIVE)
         val DISMISS_LABEL_PATTERN: Pattern =
-            Pattern.compile("^(ok|close|cancel|got it|dismiss)$", Pattern.CASE_INSENSITIVE)
+            Pattern.compile("^(ok|close|close app|cancel|got it|dismiss)$", Pattern.CASE_INSENSITIVE)
         val NON_DISMISS_ACTION_PATTERN: Pattern =
             Pattern.compile("(set as default|allow|learn more|settings|open|continue|grant)", Pattern.CASE_INSENSITIVE)
         val XML_NODE_REGEX = Regex("<node\\b([^>]+)>")
