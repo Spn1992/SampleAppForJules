@@ -318,6 +318,18 @@ class BackupOrchestrator
                                     } else {
                                         emptyList()
                                     }
+                                val passbookIouEntries =
+                                    if (contentSelection.includeFinance) {
+                                        dataSource.passbookIouEntries().toList()
+                                    } else {
+                                        emptyList()
+                                    }
+                                val passbookIouSettlementLinks =
+                                    if (contentSelection.includeFinance) {
+                                        dataSource.passbookIouSettlementLinks().toList()
+                                    } else {
+                                        emptyList()
+                                    }
                                 val referencedSmsProviderIds = HashSet<Long>()
                                 val referencedMmsProviderIds = HashSet<Long>()
                                 for (starred in starredMessages) {
@@ -402,6 +414,20 @@ class BackupOrchestrator
                                 for (smartReminder in passbookSmartReminders) {
                                     collectSmartReminderReferencedProviderIds(
                                         reminder = smartReminder,
+                                        referencedSmsProviderIds = referencedSmsProviderIds,
+                                        referencedMmsProviderIds = referencedMmsProviderIds,
+                                    )
+                                }
+                                for (iouEntry in passbookIouEntries) {
+                                    collectIouEntryReferencedProviderIds(
+                                        entry = iouEntry,
+                                        referencedSmsProviderIds = referencedSmsProviderIds,
+                                        referencedMmsProviderIds = referencedMmsProviderIds,
+                                    )
+                                }
+                                for (settlementLink in passbookIouSettlementLinks) {
+                                    collectIouSettlementLinkReferencedProviderIds(
+                                        link = settlementLink,
                                         referencedSmsProviderIds = referencedSmsProviderIds,
                                         referencedMmsProviderIds = referencedMmsProviderIds,
                                     )
@@ -1046,38 +1072,19 @@ class BackupOrchestrator
                                             NdjsonArchiveRecord.PassbookRecurringCommitment(commitment),
                                         )
                                     }
-                                    dataSource.passbookSavingsGoals().collect { savingsGoal ->
-                                        if (!matchesScopedStandaloneRecord(savingsGoal.updatedAtEpochMillis, scopeFilter)) {
-                                            return@collect
-                                        }
-                                        ndjsonWriter.writeRecord(
-                                            NdjsonArchiveRecord.PassbookSavingsGoal(savingsGoal),
-                                        )
-                                    }
-                                    dataSource.passbookSavingsGoalContributions().collect { contribution ->
-                                        if (!matchesScopedStandaloneRecord(contribution.occurredAtEpochMillis, scopeFilter)) {
-                                            return@collect
-                                        }
-                                        ndjsonWriter.writeRecord(
-                                            NdjsonArchiveRecord.PassbookSavingsGoalContribution(contribution),
-                                        )
-                                    }
-                                    dataSource.passbookIouEntries().collect { iouEntry ->
-                                        if (!matchesScopedStandaloneRecord(iouEntry.updatedAtEpochMillis, scopeFilter)) {
-                                            return@collect
-                                        }
-                                        ndjsonWriter.writeRecord(
-                                            NdjsonArchiveRecord.PassbookIouEntry(iouEntry),
-                                        )
-                                    }
-                                    dataSource.passbookIouSettlementLinks().collect { settlementLink ->
-                                        if (!matchesScopedStandaloneRecord(settlementLink.settledAtEpochMillis, scopeFilter)) {
-                                            return@collect
-                                        }
-                                        ndjsonWriter.writeRecord(
-                                            NdjsonArchiveRecord.PassbookIouSettlementLink(settlementLink),
-                                        )
-                                    }
+                                    writePassbookSavingsGoalRecords(
+                                        dataSource = dataSource,
+                                        ndjsonWriter = ndjsonWriter,
+                                        scopeFilter = scopeFilter,
+                                    )
+                                    writePassbookIouRecords(
+                                        iouEntries = passbookIouEntries,
+                                        settlementLinks = passbookIouSettlementLinks,
+                                        smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                        mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                        ndjsonWriter = ndjsonWriter,
+                                        scopeFilter = scopeFilter,
+                                    )
                                     writePassbookNetWorthAndCsvRecords(
                                         dataSource = dataSource,
                                         ndjsonWriter = ndjsonWriter,
@@ -1486,6 +1493,64 @@ private fun reuseExistingScheduledBlob(
     if (!existsLocally) return 0
     referencedBlobTable[knownSha] = ref
     return 1
+}
+
+private suspend fun writePassbookSavingsGoalRecords(
+    dataSource: StreamingBackupDataSource,
+    ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    scopeFilter: BackupScopeFilter,
+) {
+    if (scopeFilter.hasThreadFilter) return
+    val goals = dataSource.passbookSavingsGoals().toList()
+    val contributions = dataSource.passbookSavingsGoalContributions().toList()
+    val (includedGoals, includedContributions) =
+        selectScopedSavingsGoalsAndContributions(
+            goals = goals,
+            contributions = contributions,
+            scopeFilter = scopeFilter,
+        )
+    for (goal in includedGoals) {
+        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookSavingsGoal(goal))
+    }
+    for (contribution in includedContributions) {
+        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookSavingsGoalContribution(contribution))
+    }
+}
+
+@Suppress("LongParameterList")
+private fun writePassbookIouRecords(
+    iouEntries: List<com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord>,
+    settlementLinks: List<com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord>,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+    ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    scopeFilter: BackupScopeFilter,
+) {
+    if (scopeFilter.hasThreadFilter) return
+    val (includedEntries, includedLinks) =
+        selectScopedIouEntriesAndSettlementLinks(
+            entries = iouEntries,
+            links = settlementLinks,
+            scopeFilter = scopeFilter,
+        )
+    for (entry in includedEntries) {
+        val enriched =
+            enrichIouEntryRecord(
+                entry = entry,
+                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+            )
+        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookIouEntry(enriched))
+    }
+    for (link in includedLinks) {
+        val enriched =
+            enrichIouSettlementLinkRecord(
+                link = link,
+                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+            )
+        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookIouSettlementLink(enriched))
+    }
 }
 
 private suspend fun writePassbookNetWorthAndCsvRecords(

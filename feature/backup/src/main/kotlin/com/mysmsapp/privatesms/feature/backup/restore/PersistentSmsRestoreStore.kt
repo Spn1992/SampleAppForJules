@@ -3089,7 +3089,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             ?.let { AccountMaskValidator.redactAccountRuns(it).trim() }
             ?.takeIf { it.isNotEmpty() }
 
-    override suspend fun restorePassbookIouEntriesBatch(entries: List<PassbookIouEntryBackupRecord>): Int {
+    override suspend fun restorePassbookIouEntriesBatch(
+        entries: List<PassbookIouEntryBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
         if (entries.isEmpty()) return 0
         return withRestoreIoContext {
             val validEntries =
@@ -3107,7 +3110,12 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             val pendingById = LinkedHashMap<String, PassbookIouEntryEntity>()
             var restored = 0
             for (record in validEntries) {
-                val entity = toSanitizedIouEntryEntity(record, existingById) ?: continue
+                val entity =
+                    toSanitizedIouEntryEntity(
+                        record = record,
+                        existingById = existingById,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    ) ?: continue
                 existingById[entity.iouId] = entity
                 pendingById[entity.iouId] = entity
                 restored++
@@ -3122,6 +3130,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private fun toSanitizedIouEntryEntity(
         record: PassbookIouEntryBackupRecord,
         existingById: Map<String, PassbookIouEntryEntity>,
+        resolveSmsProviderId: (String) -> Long?,
     ): PassbookIouEntryEntity? {
         val iouId = record.iouId.trim()
         val sanitizedName = AccountMaskValidator.redactAccountRuns(record.counterpartyName).trim()
@@ -3150,6 +3159,18 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 .uppercase(java.util.Locale.ROOT)
                 .takeIf { it.length == 3 && it.all(Char::isLetter) }
                 ?: "INR"
+        val resolvedSourceTransactionId =
+            record.sourceTransactionId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { rawTxId ->
+                    resolveRelinkedTransactionId(
+                        originalTransactionId = rawTxId,
+                        fingerprint = record.sourceMessageFingerprint,
+                        protocol = record.protocol,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    )
+                }
         return PassbookIouEntryEntity(
             iouId = iouId,
             counterpartyName = sanitizedName,
@@ -3157,7 +3178,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             direction = direction,
             principalAmountPaise = record.principalAmountPaise,
             currencyCode = currencyCode,
-            sourceTransactionId = record.sourceTransactionId?.trim()?.takeIf { it.isNotEmpty() },
+            sourceTransactionId = resolvedSourceTransactionId,
             dueDateEpochMillis = record.dueDateEpochMillis,
             note = sanitizeOptionalSavingsNote(record.note),
             settlementStatus = status,
@@ -3166,7 +3187,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         )
     }
 
-    override suspend fun restorePassbookIouSettlementLinksBatch(links: List<PassbookIouSettlementLinkBackupRecord>): Int {
+    override suspend fun restorePassbookIouSettlementLinksBatch(
+        links: List<PassbookIouSettlementLinkBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
         if (links.isEmpty()) return 0
         return withRestoreIoContext {
             val validLinks =
@@ -3189,7 +3213,13 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             val pendingById = LinkedHashMap<String, PassbookIouSettlementLinkEntity>()
             var restored = 0
             for (record in matchedLinks) {
-                val entity = toSanitizedIouSettlementLinkEntity(record, existingIouIds, existingById) ?: continue
+                val entity =
+                    toSanitizedIouSettlementLinkEntity(
+                        record = record,
+                        existingIouIds = existingIouIds,
+                        existingById = existingById,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    ) ?: continue
                 existingById[entity.settlementId] = entity
                 pendingById[entity.settlementId] = entity
                 restored++
@@ -3205,16 +3235,29 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         record: PassbookIouSettlementLinkBackupRecord,
         existingIouIds: Set<String>,
         existingById: Map<String, PassbookIouSettlementLinkEntity>,
+        resolveSmsProviderId: (String) -> Long?,
     ): PassbookIouSettlementLinkEntity? {
         val settlementId = record.settlementId.trim()
         val iouId = record.iouId.trim()
         if (settlementId.isEmpty() || iouId !in existingIouIds || record.amountPaise <= 0L) return null
         val existing = existingById[settlementId]
         if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
+        val resolvedRepaymentTransactionId =
+            record.repaymentTransactionId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { rawTxId ->
+                    resolveRelinkedTransactionId(
+                        originalTransactionId = rawTxId,
+                        fingerprint = record.sourceMessageFingerprint,
+                        protocol = record.protocol,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    )
+                }
         return PassbookIouSettlementLinkEntity(
             settlementId = settlementId,
             iouId = iouId,
-            repaymentTransactionId = record.repaymentTransactionId?.trim()?.takeIf { it.isNotEmpty() },
+            repaymentTransactionId = resolvedRepaymentTransactionId,
             amountPaise = record.amountPaise,
             note = sanitizeOptionalSavingsNote(record.note),
             settledAtEpochMillis = record.settledAtEpochMillis,

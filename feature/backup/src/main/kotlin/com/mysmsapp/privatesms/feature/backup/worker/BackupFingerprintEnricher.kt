@@ -6,7 +6,11 @@ import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
+import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalContributionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
 import java.time.YearMonth
 import java.time.ZoneId
@@ -427,4 +431,122 @@ internal fun enrichSmartReminderRecord(
         sourceMessageFingerprint = resolvedFp,
         protocol = resolvedProtocol,
     )
+}
+
+internal fun collectIouEntryReferencedProviderIds(
+    entry: PassbookIouEntryBackupRecord,
+    referencedSmsProviderIds: MutableSet<Long>,
+    referencedMmsProviderIds: MutableSet<Long>,
+) {
+    if (isCanonicalFingerprint(entry.sourceMessageFingerprint)) return
+    val sourceTxId = entry.sourceTransactionId ?: return
+    collectReferencedProviderId(
+        CanonicalMessageIdCodec.parseTransactionId(sourceTxId),
+        referencedSmsProviderIds,
+        referencedMmsProviderIds,
+    )
+}
+
+internal fun enrichIouEntryRecord(
+    entry: PassbookIouEntryBackupRecord,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+): PassbookIouEntryBackupRecord {
+    val sourceTxId = entry.sourceTransactionId ?: return entry
+    val (resolvedFp, resolvedProtocol) =
+        resolvePointerFingerprintAndProtocol(
+            existingFingerprint = entry.sourceMessageFingerprint,
+            existingProtocol = entry.protocol,
+            parsed = CanonicalMessageIdCodec.parseTransactionId(sourceTxId),
+            smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+            mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+        )
+    return entry.copy(
+        sourceMessageFingerprint = resolvedFp,
+        protocol = resolvedProtocol,
+    )
+}
+
+internal fun collectIouSettlementLinkReferencedProviderIds(
+    link: PassbookIouSettlementLinkBackupRecord,
+    referencedSmsProviderIds: MutableSet<Long>,
+    referencedMmsProviderIds: MutableSet<Long>,
+) {
+    if (isCanonicalFingerprint(link.sourceMessageFingerprint)) return
+    val repaymentTxId = link.repaymentTransactionId ?: return
+    collectReferencedProviderId(
+        CanonicalMessageIdCodec.parseTransactionId(repaymentTxId),
+        referencedSmsProviderIds,
+        referencedMmsProviderIds,
+    )
+}
+
+internal fun enrichIouSettlementLinkRecord(
+    link: PassbookIouSettlementLinkBackupRecord,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+): PassbookIouSettlementLinkBackupRecord {
+    val repaymentTxId = link.repaymentTransactionId ?: return link
+    val (resolvedFp, resolvedProtocol) =
+        resolvePointerFingerprintAndProtocol(
+            existingFingerprint = link.sourceMessageFingerprint,
+            existingProtocol = link.protocol,
+            parsed = CanonicalMessageIdCodec.parseTransactionId(repaymentTxId),
+            smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+            mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+        )
+    return link.copy(
+        sourceMessageFingerprint = resolvedFp,
+        protocol = resolvedProtocol,
+    )
+}
+
+internal fun selectScopedSavingsGoalsAndContributions(
+    goals: List<PassbookSavingsGoalBackupRecord>,
+    contributions: List<PassbookSavingsGoalContributionBackupRecord>,
+    scopeFilter: BackupScopeFilter,
+): Pair<List<PassbookSavingsGoalBackupRecord>, List<PassbookSavingsGoalContributionBackupRecord>> {
+    if (scopeFilter.isUnfiltered) return goals to contributions
+    if (scopeFilter.hasThreadFilter) return emptyList<PassbookSavingsGoalBackupRecord>() to emptyList()
+    val goalIdsWithMatchingContribution = HashSet<String>()
+    for (contribution in contributions) {
+        if (scopeFilter.matchesTimestamp(contribution.occurredAtEpochMillis)) {
+            goalIdsWithMatchingContribution.add(contribution.goalId)
+        }
+    }
+    val includedGoals = ArrayList<PassbookSavingsGoalBackupRecord>()
+    val includedGoalIds = HashSet<String>()
+    for (goal in goals) {
+        if (scopeFilter.matchesTimestamp(goal.updatedAtEpochMillis) || goal.goalId in goalIdsWithMatchingContribution) {
+            includedGoals.add(goal)
+            includedGoalIds.add(goal.goalId)
+        }
+    }
+    val includedContributions = contributions.filter { it.goalId in includedGoalIds }
+    return includedGoals to includedContributions
+}
+
+internal fun selectScopedIouEntriesAndSettlementLinks(
+    entries: List<PassbookIouEntryBackupRecord>,
+    links: List<PassbookIouSettlementLinkBackupRecord>,
+    scopeFilter: BackupScopeFilter,
+): Pair<List<PassbookIouEntryBackupRecord>, List<PassbookIouSettlementLinkBackupRecord>> {
+    if (scopeFilter.isUnfiltered) return entries to links
+    if (scopeFilter.hasThreadFilter) return emptyList<PassbookIouEntryBackupRecord>() to emptyList()
+    val iouIdsWithMatchingLink = HashSet<String>()
+    for (link in links) {
+        if (scopeFilter.matchesTimestamp(link.settledAtEpochMillis)) {
+            iouIdsWithMatchingLink.add(link.iouId)
+        }
+    }
+    val includedEntries = ArrayList<PassbookIouEntryBackupRecord>()
+    val includedIouIds = HashSet<String>()
+    for (entry in entries) {
+        if (scopeFilter.matchesTimestamp(entry.updatedAtEpochMillis) || entry.iouId in iouIdsWithMatchingLink) {
+            includedEntries.add(entry)
+            includedIouIds.add(entry.iouId)
+        }
+    }
+    val includedLinks = links.filter { it.iouId in includedIouIds }
+    return includedEntries to includedLinks
 }
