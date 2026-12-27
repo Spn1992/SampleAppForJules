@@ -42,6 +42,8 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
 
 class WaveN307KeyBoundSidecarBlobSafTest {
@@ -459,9 +461,9 @@ class WaveN307KeyBoundSidecarBlobSafTest {
 
     private class FullInMemoryDriveSyncClient : DriveSyncClient {
         override val isSupportedInFlavor: Boolean = true
-        val remoteArchives = LinkedHashMap<String, Pair<DriveRemoteArchive, ByteArray>>()
-        val remoteBlobs = LinkedHashMap<String, ByteArray>()
-        private var seq = 0
+        val remoteArchives = ConcurrentHashMap<String, Pair<DriveRemoteArchive, ByteArray>>()
+        val remoteBlobs = ConcurrentHashMap<String, ByteArray>()
+        private val seq = AtomicInteger(0)
 
         fun openArchiveBytes(fileId: String): InputStream =
             ByteArrayInputStream(remoteArchives[fileId]?.second ?: error("Archive $fileId not found"))
@@ -475,14 +477,15 @@ class WaveN307KeyBoundSidecarBlobSafTest {
             keepLastN: Int,
         ): DriveUploadOutcome {
             val bytes = openArchiveStream().use { it.readBytes() }
-            val fileId = "drive-archive-${++seq}"
+            val nextSeq = seq.incrementAndGet()
+            val fileId = "drive-archive-$nextSeq"
             val archive =
                 DriveRemoteArchive(
                     fileId = fileId,
                     name = fileName,
                     scopeMode = scopeMode,
                     sizeBytes = bytes.size.toLong(),
-                    createdTimeEpochMs = 1_766_000_000_000L + seq * 1_000L,
+                    createdTimeEpochMs = 1_766_000_000_000L + nextSeq * 1_000L,
                 )
             remoteArchives[fileId] = archive to bytes
             val sorted =
@@ -558,7 +561,7 @@ class WaveN307KeyBoundSidecarBlobSafTest {
             referencedBlobShas: Set<String>,
         ): Int {
             val referencedLower = referencedBlobShas.map { it.lowercase() }.toSet()
-            val toDelete = remoteBlobs.keys.filter { it.lowercase() !in referencedLower }
+            val toDelete = remoteBlobs.keys.toList().filter { it.lowercase() !in referencedLower }
             toDelete.forEach { remoteBlobs.remove(it) }
             return toDelete.size
         }
