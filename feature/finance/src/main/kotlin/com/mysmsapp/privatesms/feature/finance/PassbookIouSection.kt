@@ -34,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -631,7 +630,6 @@ internal fun PassbookIouEditorDialog(
     referenceTimeMillis: Long = System.currentTimeMillis(),
 ) {
     val systemZone = ZoneId.systemDefault()
-    val locale = LocalLocale.current.platformLocale
     val initialCounterparty = existingEntry?.counterpartyName ?: prefillCounterpartyName
     var counterpartyInput by remember(existingEntry?.iouId, prefillCounterpartyName) {
         mutableStateOf(initialCounterparty)
@@ -677,11 +675,6 @@ internal fun PassbookIouEditorDialog(
 
     val errorCounterparty = stringResource(R.string.passbook_iou_editor_error_counterparty)
     val errorAmount = stringResource(R.string.passbook_iou_editor_error_amount)
-    val dueDateButtonCd =
-        selectedDueDateMillis?.let { millis ->
-            val formatted = PassbookDateFormatters.formatCashDate(millis, locale = locale, zoneId = systemZone)
-            stringResource(R.string.passbook_iou_editor_due_date_button_cd, formatted)
-        } ?: stringResource(R.string.passbook_iou_editor_due_date_unset_cd)
 
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
@@ -764,12 +757,11 @@ internal fun PassbookIouEditorDialog(
                 label = stringResource(R.string.passbook_iou_editor_due_date_label),
                 selectedEpochMillis = selectedDueDateMillis,
                 unsetPlaceholder = stringResource(R.string.passbook_iou_editor_due_date_unset),
-                buttonContentDescription = dueDateButtonCd,
                 onOpenDatePicker = { showDatePicker = true },
                 pickerButtonTestTag = PassbookIouTestTags.EDITOR_DUE_DATE_PICKER_BUTTON,
                 valueTextTestTag = PassbookIouTestTags.EDITOR_DUE_DATE_INPUT,
                 zoneId = systemZone,
-                clearContentDescription = stringResource(R.string.passbook_iou_editor_due_date_clear_cd),
+                clearSupplementalContext = stringResource(R.string.passbook_iou_editor_due_date_clear_cd),
                 clearButtonTestTag = PassbookIouTestTags.EDITOR_DUE_DATE_CLEAR_BUTTON,
                 onClearDate = {
                     selectedDueDateMillis = null

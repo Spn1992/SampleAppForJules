@@ -136,7 +136,6 @@
     <string name="offline_search_sort_oldest_first">Oldest</string>
     <string name="offline_search_sort_order_cd">Sort order: %1$s. Tap to switch sort order.</string>
     <string name="offline_search_group_open_thread">Open thread</string>
-    <string name="offline_search_group_open_thread_cd">Open conversation with %1$s</string>
     <string name="offline_search_group_expand_cd">Show matching messages in %1$s</string>
     <string name="offline_search_group_collapse_cd">Hide matching messages in %1$s</string>
     <string name="offline_search_group_loading_cd">Loading matching messages</string>

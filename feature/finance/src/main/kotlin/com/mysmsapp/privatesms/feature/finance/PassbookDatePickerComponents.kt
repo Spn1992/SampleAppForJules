@@ -30,10 +30,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
 import java.time.LocalDate
@@ -89,15 +90,15 @@ internal fun PassbookDateSelectorField(
     label: String,
     selectedEpochMillis: Long?,
     unsetPlaceholder: String,
-    buttonContentDescription: String,
     onOpenDatePicker: () -> Unit,
     pickerButtonTestTag: String,
     valueTextTestTag: String,
     modifier: Modifier = Modifier,
     zoneId: ZoneId = ZoneId.systemDefault(),
     actionLabel: String = stringResource(R.string.passbook_cash_pick_date_button),
+    pickerActionLabel: String = actionLabel,
     clearLabel: String = stringResource(R.string.passbook_savings_goal_date_clear),
-    clearContentDescription: String? = null,
+    clearSupplementalContext: String? = null,
     clearButtonTestTag: String? = null,
     onClearDate: (() -> Unit)? = null,
 ) {
@@ -125,7 +126,7 @@ internal fun PassbookDateSelectorField(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .semantics { contentDescription = buttonContentDescription }
+                    .semantics { onClick(label = pickerActionLabel, action = null) }
                     .testTag(pickerButtonTestTag),
         ) {
             FlowRow(
@@ -168,13 +169,10 @@ internal fun PassbookDateSelectorField(
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .let { base ->
-                            if (clearContentDescription != null) {
-                                base.semantics { contentDescription = clearContentDescription }
-                            } else {
-                                base
-                            }
-                        }.let { base ->
+                        .accessibleLabelWithContext(
+                            visibleLabel = clearLabel,
+                            supplementalContext = clearSupplementalContext,
+                        ).let { base ->
                             if (clearButtonTestTag != null) {
                                 base.testTag(clearButtonTestTag)
                             } else {

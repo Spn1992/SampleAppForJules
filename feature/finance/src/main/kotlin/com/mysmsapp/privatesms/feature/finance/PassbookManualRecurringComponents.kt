@@ -283,17 +283,10 @@ internal fun ManualRecurringScheduleFields(
         )
         val endDateEpoch = endDate?.let(PassbookManualRecurringScheduleEngine::dueDateNoonEpochMillis)
         val unsetPlaceholder = stringResource(R.string.passbook_manual_recurring_end_date_none)
-        val endDateCd =
-            if (endDateEpoch != null) {
-                formatEpochMillisForCashDateDisplay(endDateEpoch)
-            } else {
-                unsetPlaceholder
-            }
         PassbookDateSelectorField(
             label = stringResource(R.string.passbook_manual_recurring_end_date_label),
             selectedEpochMillis = endDateEpoch,
             unsetPlaceholder = unsetPlaceholder,
-            buttonContentDescription = endDateCd,
             onOpenDatePicker = onOpenEndDatePicker,
             pickerButtonTestTag = PassbookManualRecurringTestTags.END_DATE_BUTTON,
             valueTextTestTag = PassbookManualRecurringTestTags.END_DATE_VALUE,
@@ -618,7 +611,6 @@ internal fun PassbookManualRecurringTemplateSheet(
                 label = stringResource(R.string.passbook_manual_recurring_start_date_label),
                 selectedEpochMillis = startDateEpoch,
                 unsetPlaceholder = formattedStartDate,
-                buttonContentDescription = formattedStartDate,
                 onOpenDatePicker = { showStartDatePicker = true },
                 pickerButtonTestTag = PassbookManualRecurringTestTags.START_DATE_BUTTON,
                 valueTextTestTag = PassbookManualRecurringTestTags.START_DATE_VALUE,

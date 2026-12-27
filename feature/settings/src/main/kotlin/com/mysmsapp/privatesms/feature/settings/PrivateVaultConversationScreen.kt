@@ -52,7 +52,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -376,7 +375,7 @@ private fun PrivateVaultConversationBubble(
                                     mediaLabel,
                                     sizeLabel,
                                 )
-                            val previewCd =
+                            val previewActionLabel =
                                 stringResource(
                                     R.string.private_vault_reader_attachment_preview_cd,
                                     displayName,
@@ -390,11 +389,12 @@ private fun PrivateVaultConversationBubble(
                                         .heightIn(min = 48.dp)
                                         .then(
                                             if (canPreview) {
-                                                Modifier
-                                                    .semantics { contentDescription = previewCd }
-                                                    .clickable(role = Role.Button) {
-                                                        onOpenPhotoPreview?.invoke(previewablePhotos, photoIndex)
-                                                    }
+                                                Modifier.clickable(
+                                                    role = Role.Button,
+                                                    onClickLabel = previewActionLabel,
+                                                ) {
+                                                    onOpenPhotoPreview?.invoke(previewablePhotos, photoIndex)
+                                                }
                                             } else {
                                                 Modifier
                                             },

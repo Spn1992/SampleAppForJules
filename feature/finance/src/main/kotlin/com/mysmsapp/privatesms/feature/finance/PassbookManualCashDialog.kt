@@ -515,12 +515,10 @@ internal fun ManualCashDateSelectorField(
         remember(selectedEpochMillis, locale) {
             formatEpochMillisForCashDateDisplay(selectedEpochMillis, locale = locale)
         }
-    val dateButtonCd = stringResource(R.string.passbook_cash_date_button_cd, formattedDate)
     PassbookDateSelectorField(
         label = stringResource(R.string.passbook_cash_date_label),
         selectedEpochMillis = selectedEpochMillis,
         unsetPlaceholder = formattedDate,
-        buttonContentDescription = dateButtonCd,
         onOpenDatePicker = onOpenDatePicker,
         pickerButtonTestTag = PassbookManualCashTestTags.DATE_PICKER_BUTTON,
         valueTextTestTag = PassbookManualCashTestTags.DATE_INPUT,

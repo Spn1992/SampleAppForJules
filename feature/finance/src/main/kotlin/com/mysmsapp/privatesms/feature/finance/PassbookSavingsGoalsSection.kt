@@ -37,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -556,7 +555,6 @@ internal fun PassbookSavingsGoalEditorDialog(
     onDelete: ((String) -> Unit)? = null,
 ) {
     val systemZone = ZoneId.systemDefault()
-    val locale = LocalLocale.current.platformLocale
     val initialName = existingGoal?.name.orEmpty()
     var name by remember(existingGoal?.goalId) { mutableStateOf(initialName) }
     val targetAmountState =
@@ -597,11 +595,6 @@ internal fun PassbookSavingsGoalEditorDialog(
         remember(referenceTimeMillis, systemZone) {
             Instant.ofEpochMilli(referenceTimeMillis).atZone(systemZone).toLocalDate()
         }
-    val targetDateButtonCd =
-        selectedTargetDateMillis?.let { millis ->
-            val formatted = PassbookDateFormatters.formatCashDate(millis, locale = locale, zoneId = systemZone)
-            stringResource(R.string.passbook_savings_goal_date_button_cd, formatted)
-        } ?: stringResource(R.string.passbook_savings_goal_date_unset_cd)
 
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
@@ -665,12 +658,11 @@ internal fun PassbookSavingsGoalEditorDialog(
                 label = stringResource(R.string.passbook_savings_goal_date_label),
                 selectedEpochMillis = selectedTargetDateMillis,
                 unsetPlaceholder = stringResource(R.string.passbook_savings_goal_date_unset),
-                buttonContentDescription = targetDateButtonCd,
                 onOpenDatePicker = { showDatePicker = true },
                 pickerButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_DATE_PICKER_BUTTON,
                 valueTextTestTag = PassbookSavingsGoalsTestTags.EDITOR_DATE_INPUT,
                 zoneId = systemZone,
-                clearContentDescription = stringResource(R.string.passbook_savings_goal_date_clear_cd),
+                clearSupplementalContext = stringResource(R.string.passbook_savings_goal_date_clear_cd),
                 clearButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_DATE_CLEAR_BUTTON,
                 onClearDate = {
                     selectedTargetDateMillis = null

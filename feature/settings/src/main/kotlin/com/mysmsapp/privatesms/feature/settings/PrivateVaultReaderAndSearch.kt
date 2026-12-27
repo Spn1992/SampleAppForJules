@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -892,7 +891,7 @@ private fun PrivateVaultReaderAttachmentsSection(
             )
         if (attachment.isPreviewableImage && onOpenPhotoPreview != null) {
             val previewIndex = previewableImages.indexOf(attachment).coerceAtLeast(0)
-            val previewCd =
+            val previewActionLabel =
                 stringResource(R.string.private_vault_reader_attachment_preview_cd, name)
             Surface(
                 shape = MaterialTheme.shapes.medium,
@@ -901,9 +900,10 @@ private fun PrivateVaultReaderAttachmentsSection(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = "$previewCd. $summaryText"
-                        }.clickable(role = Role.Button) {
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = previewActionLabel,
+                        ) {
                             onUserInteraction()
                             onOpenPhotoPreview(previewableImages, previewIndex)
                         }.testTag("vault_reader_attachment_$index"),
