@@ -3779,6 +3779,27 @@ class PassbookViewModel(
                     ) { smsWindowTxns, csvWindowTxns ->
                         mergeDescendingByTimestamp(smsWindowTxns, ensureDescendingByTimestamp(csvWindowTxns))
                     }.distinctUntilChanged()
+                val combinedActiveCycleTransactionsFlow =
+                    combine(
+                        repo.observeCreditCardCycleTransactionsInWindow(
+                            startInclusiveMillis = request.creditCardCycleStartInclusiveMillis,
+                            endExclusiveMillis = request.creditCardCycleEndExclusiveMillis,
+                        ),
+                        csvImportStore
+                            .observeTransactionsInWindow(
+                                startInclusiveMillis = request.creditCardCycleStartInclusiveMillis,
+                                endExclusiveMillis = request.creditCardCycleEndExclusiveMillis,
+                            ).map { records ->
+                                records
+                                    .asSequence()
+                                    .map { it.transaction }
+                                    .filter { it.accountKind.isCreditCard && it.isInr }
+                                    .toList()
+                            },
+                    ) { smsCycleTxns, csvCycleTxns ->
+                        mergeDescendingByTimestamp(smsCycleTxns, ensureDescendingByTimestamp(csvCycleTxns))
+                            .distinctBy { it.id }
+                    }.distinctUntilChanged()
                 val windowAndCadenceFlow =
                     combine(
                         combinedWindowTransactionsFlow,
@@ -3786,10 +3807,7 @@ class PassbookViewModel(
                             startInclusiveMillis = cadenceStartInclusiveMillis,
                             endExclusiveMillis = request.endExclusiveMillis,
                         ),
-                        repo.observeCreditCardCycleTransactionsInWindow(
-                            startInclusiveMillis = request.creditCardCycleStartInclusiveMillis,
-                            endExclusiveMillis = request.creditCardCycleEndExclusiveMillis,
-                        ),
+                        combinedActiveCycleTransactionsFlow,
                     ) { windowTransactions, cadenceHistory, activeCycleTransactions ->
                         Triple(windowTransactions, cadenceHistory, activeCycleTransactions)
                     }.distinctUntilChanged()
@@ -3800,10 +3818,14 @@ class PassbookViewModel(
                     repo.observeReminders(),
                     repo.observeUserOverrides(),
                 ) { (windowTransactions, cadenceHistory, activeCycleTransactions), activeMandates, accounts, reminders, overrides ->
+                    val importedTransactionsForAccounts =
+                        (windowTransactions.asSequence() + activeCycleTransactions.asSequence())
+                            .filter(::isImportedCsvTransaction)
+                            .toList()
                     val mergedAccounts =
                         mergeSynthesizedImportedAccounts(
                             existingAccounts = accounts,
-                            importedTransactions = windowTransactions.filter(::isImportedCsvTransaction),
+                            importedTransactions = importedTransactionsForAccounts,
                         )
                     LedgerPipelineInput(
                         persisted =
@@ -6584,6 +6606,7 @@ class PassbookViewModel(
     private fun applyImportedRowMetadata(records: List<ImportedCsvTransactionRecord>) {
         val customCategories = customCategoryStore.customCategories.value
         val categoryUpdates = LinkedHashMap<String, PassbookCategoryKey?>()
+        val annotationUpdates = LinkedHashMap<String, TransactionAnnotation>()
         for (record in records) {
             val categoryName = record.categoryName?.trim().orEmpty()
             if (categoryName.isNotEmpty()) {
@@ -6593,12 +6616,16 @@ class PassbookViewModel(
                 }
             }
             if (record.tags.isNotEmpty() || !record.note.isNullOrBlank()) {
-                localMetadataStore.setAnnotation(
-                    transactionId = record.transaction.id,
-                    note = record.note.orEmpty(),
-                    tags = record.tags,
-                )
+                annotationUpdates[record.transaction.id] =
+                    TransactionAnnotation(
+                        transactionId = record.transaction.id,
+                        note = record.note.orEmpty(),
+                        tags = record.tags,
+                    )
             }
+        }
+        if (annotationUpdates.isNotEmpty()) {
+            localMetadataStore.setAnnotations(annotationUpdates)
         }
         if (categoryUpdates.isNotEmpty()) {
             categoryOverrideStore.applyCategoryKeyOverrides(categoryUpdates)
@@ -6608,15 +6635,16 @@ class PassbookViewModel(
     private fun cleanupUndoneBatchMetadata(records: List<ImportedCsvTransactionRecord>) {
         if (records.isEmpty()) return
         val clearedCategories = LinkedHashMap<String, PassbookCategoryKey?>()
+        val existingAnnotations = localMetadataStore.annotations.value
+        val annotationIdsToClear = ArrayList<String>()
         for (record in records) {
             clearedCategories[record.transaction.id] = null
-            if (record.transaction.id in localMetadataStore.annotations.value) {
-                localMetadataStore.setAnnotation(
-                    transactionId = record.transaction.id,
-                    note = "",
-                    tags = emptyList(),
-                )
+            if (record.transaction.id in existingAnnotations) {
+                annotationIdsToClear.add(record.transaction.id)
             }
+        }
+        if (annotationIdsToClear.isNotEmpty()) {
+            localMetadataStore.clearAnnotations(annotationIdsToClear)
         }
         categoryOverrideStore.applyCategoryKeyOverrides(clearedCategories)
     }
