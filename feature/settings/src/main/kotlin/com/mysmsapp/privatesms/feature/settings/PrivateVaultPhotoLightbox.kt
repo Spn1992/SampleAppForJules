@@ -89,7 +89,10 @@ import com.mysmsapp.privatesms.core.common.ExifOrientationHelper
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.LightboxZoomControl
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.handleLightboxZoomShortcutKeyEvent
+import com.mysmsapp.privatesms.core.designsystem.component.rememberLightboxZoomFocusController
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.security.AttachmentCryptoException
@@ -136,10 +139,6 @@ private const val VAULT_DOUBLE_TAP_ZOOM_SCALE = 2.5f
 private const val VAULT_ZOOM_STEP = 0.5f
 private const val VAULT_MIN_PAN_STEP_PX = 48f
 private const val VAULT_PAN_STEP_FRACTION = 0.15f
-
-private val VAULT_ZOOM_IN_KEYS = setOf(Key.Plus, Key.Equals, Key.NumPadAdd)
-private val VAULT_ZOOM_OUT_KEYS = setOf(Key.Minus, Key.NumPadSubtract)
-private val VAULT_RESET_ZOOM_KEYS = setOf(Key.Zero, Key.NumPad0)
 
 private enum class VaultLightboxNavButton {
     Previous,
@@ -451,6 +450,7 @@ internal fun PrivateVaultPhotoLightboxDialog(
                     onPanUp = { panBy(0f, panStepY) },
                     onPanDown = { panBy(0f, -panStepY) },
                     onPanRight = { panBy(-panStepX, 0f) },
+                    closeButtonFocusRequester = closeButtonFocusRequester,
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -803,11 +803,18 @@ private fun VaultPhotoLightboxBottomControls(
     onPanUp: () -> Unit,
     onPanDown: () -> Unit,
     onPanRight: () -> Unit,
+    closeButtonFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
     val isZoomed = scale > VAULT_MIN_ZOOM_SCALE
     val canZoomIn = scale < VAULT_MAX_ZOOM_SCALE
+    val zoomFocusController =
+        rememberLightboxZoomFocusController(
+            isZoomed = isZoomed,
+            canZoomIn = canZoomIn,
+            closeButtonFocusRequester = closeButtonFocusRequester,
+        )
     Surface(
         color = mediaOverlay.container,
         shape = MaterialTheme.shapes.extraLarge,
@@ -828,6 +835,8 @@ private fun VaultPhotoLightboxBottomControls(
                 enabled = isZoomed,
                 testTag = "vault_photo_lightbox_zoom_out",
                 focusColor = mediaOverlay.content,
+                onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.ZoomOut, it) },
+                modifier = Modifier.focusRequester(zoomFocusController.zoomOutFocusRequester),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ZoomOut,
@@ -852,6 +861,8 @@ private fun VaultPhotoLightboxBottomControls(
                 enabled = isZoomed,
                 testTag = "vault_photo_lightbox_zoom_reset",
                 focusColor = mediaOverlay.content,
+                onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.ResetZoom, it) },
+                modifier = Modifier.focusRequester(zoomFocusController.resetZoomFocusRequester),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.CenterFocusStrong,
@@ -865,6 +876,8 @@ private fun VaultPhotoLightboxBottomControls(
                 enabled = canZoomIn,
                 testTag = "vault_photo_lightbox_zoom_in",
                 focusColor = mediaOverlay.content,
+                onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.ZoomIn, it) },
+                modifier = Modifier.focusRequester(zoomFocusController.zoomInFocusRequester),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ZoomIn,
@@ -878,6 +891,8 @@ private fun VaultPhotoLightboxBottomControls(
                     onClick = onPanLeft,
                     testTag = "vault_photo_lightbox_pan_left",
                     focusColor = mediaOverlay.content,
+                    onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.PanLeft, it) },
+                    modifier = Modifier.focusRequester(zoomFocusController.panLeftFocusRequester),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
@@ -889,6 +904,8 @@ private fun VaultPhotoLightboxBottomControls(
                     onClick = onPanUp,
                     testTag = "vault_photo_lightbox_pan_up",
                     focusColor = mediaOverlay.content,
+                    onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.PanUp, it) },
+                    modifier = Modifier.focusRequester(zoomFocusController.panUpFocusRequester),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowUp,
@@ -900,6 +917,8 @@ private fun VaultPhotoLightboxBottomControls(
                     onClick = onPanDown,
                     testTag = "vault_photo_lightbox_pan_down",
                     focusColor = mediaOverlay.content,
+                    onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.PanDown, it) },
+                    modifier = Modifier.focusRequester(zoomFocusController.panDownFocusRequester),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
@@ -911,6 +930,8 @@ private fun VaultPhotoLightboxBottomControls(
                     onClick = onPanRight,
                     testTag = "vault_photo_lightbox_pan_right",
                     focusColor = mediaOverlay.content,
+                    onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.PanRight, it) },
+                    modifier = Modifier.focusRequester(zoomFocusController.panRightFocusRequester),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -1155,21 +1176,12 @@ private object VaultPhotoLightboxHelpers {
             onNextPage()
             return true
         }
-        if (!isLoaded) return false
-        return when (key) {
-            in VAULT_ZOOM_IN_KEYS -> {
-                onZoomIn()
-                true
-            }
-            in VAULT_ZOOM_OUT_KEYS -> {
-                onZoomOut()
-                true
-            }
-            in VAULT_RESET_ZOOM_KEYS -> {
-                onResetZoom()
-                true
-            }
-            else -> false
-        }
+        return handleLightboxZoomShortcutKeyEvent(
+            event = event,
+            isLoaded = isLoaded,
+            onZoomIn = onZoomIn,
+            onZoomOut = onZoomOut,
+            onResetZoom = onResetZoom,
+        )
     }
 }

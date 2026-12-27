@@ -845,8 +845,19 @@ private fun assertInitialCloseFocusAndKeyboardShortcuts(composeRule: ComposeCont
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("1 / 2")
 
-    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput { pressKey(Key.Plus) }
+    // Unmodified character zoom keys and Shift-only combinations must not change zoom (WCAG 2.1.4)
+    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput {
+        pressKey(Key.Plus)
+        pressKey(Key.Equals)
+        keyDown(Key.ShiftLeft)
+        pressKey(Key.Equals)
+        keyUp(Key.ShiftLeft)
+    }
     composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("100%")
+
+    // Modifier-gated zoom shortcuts update zoom scale
+    pressVaultCtrlShortcut(composeRule, listOf(Key.Plus))
     composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("150%")
 
     composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput {
@@ -859,16 +870,24 @@ private fun assertInitialCloseFocusAndKeyboardShortcuts(composeRule: ComposeCont
     composeRule.onNodeWithTag("vault_photo_lightbox_counter").assertTextEquals("1 / 2")
     composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("150%")
 
-    composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput { pressKey(Key.Minus) }
-    composeRule.waitForIdle()
+    pressVaultCtrlShortcut(composeRule, listOf(Key.Minus))
     composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("100%")
 
+    pressVaultCtrlShortcut(composeRule, listOf(Key.Plus, Key.Zero))
+    composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("100%")
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun pressVaultCtrlShortcut(
+    composeRule: ComposeContentTestRule,
+    keys: List<Key>,
+) {
     composeRule.onNodeWithTag("vault_photo_lightbox_dialog").performKeyInput {
-        pressKey(Key.Plus)
-        pressKey(Key.Zero)
+        keyDown(Key.CtrlLeft)
+        keys.forEach { pressKey(it) }
+        keyUp(Key.CtrlLeft)
     }
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("vault_photo_lightbox_zoom_level").assertTextContains("100%")
 }
 
 @OptIn(ExperimentalTestApi::class)
