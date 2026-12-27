@@ -16,14 +16,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 
 @Composable
@@ -84,6 +85,16 @@ internal fun CashflowForecastContent(
             hideBalances = hideBalances,
         )
     }
+
+    if (activeForecast.bills.isNotEmpty()) {
+        CashflowForecastUpcomingBillsSection(
+            bills = activeForecast.bills,
+            selectedHorizon = selectedHorizon,
+            includeRecurringIncome = includeRecurringIncome,
+            hasShortfall = activeForecast.hasShortfall,
+            hideBalances = hideBalances,
+        )
+    }
 }
 
 @Composable
@@ -95,10 +106,9 @@ private fun CashflowForecastControls(
     forecast: PassbookForwardCashflowSummary,
     hideBalances: Boolean,
 ) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        groupModifier = Modifier.testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_HORIZON_GROUP),
     ) {
         PassbookForecastHorizon.entries.forEach { horizon ->
             val horizonTag =
@@ -108,10 +118,9 @@ private fun CashflowForecastControls(
                     PassbookForecastHorizon.DAYS_90 -> PassbookAnalyticsTestTags.CASHFLOW_FORECAST_HORIZON_90D
                 }
             val horizonCd = stringResource(R.string.passbook_cashflow_forecast_horizon_cd, horizon.days)
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = selectedHorizon == horizon,
                 onClick = { onSelectHorizon(horizon) },
-                role = Role.RadioButton,
                 label = { Text(text = stringResource(horizon.labelResId)) },
                 modifier =
                     Modifier
@@ -120,18 +129,6 @@ private fun CashflowForecastControls(
             )
         }
     }
-
-    val includeIncomeCd = stringResource(R.string.passbook_cashflow_forecast_include_income_cd)
-    PrivateSmsFilterChip(
-        selected = includeRecurringIncome,
-        onClick = onToggleIncludeRecurringIncome,
-        role = Role.Switch,
-        label = { Text(text = stringResource(R.string.passbook_cashflow_forecast_include_income)) },
-        modifier =
-            Modifier
-                .testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_INCLUDE_INCOME_TOGGLE)
-                .semantics { contentDescription = includeIncomeCd },
-    )
 
     val baselineNote =
         when {
@@ -142,10 +139,12 @@ private fun CashflowForecastControls(
             }
             else -> stringResource(R.string.passbook_cashflow_forecast_income_unavailable_note)
         }
-    Text(
-        text = baselineNote,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    PrivateSmsToggleRow(
+        title = stringResource(R.string.passbook_cashflow_forecast_include_income),
+        subtitle = baselineNote,
+        checked = includeRecurringIncome,
+        onCheckedChange = { onToggleIncludeRecurringIncome() },
+        modifier = Modifier.testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_INCLUDE_INCOME_TOGGLE),
     )
 }
 
@@ -222,6 +221,13 @@ private fun CashflowForecastSummaryMetrics(
                     MaterialTheme.colorScheme.onSurface
                 },
             testTag = PassbookAnalyticsTestTags.CASHFLOW_FORECAST_BILLS_TOTAL,
+            supportingText =
+                pluralStringResource(
+                    R.plurals.passbook_cashflow_forecast_bill_count,
+                    forecast.billCount,
+                    forecast.billCount,
+                ),
+            supportingTestTag = PassbookAnalyticsTestTags.CASHFLOW_FORECAST_BILL_COUNT,
         )
         if (forecast.includeRecurringIncome) {
             val incomeDisplay = passbookMaskedAmountDisplay(forecast.totalProjectedIncomePaise, hideBalances)
@@ -281,6 +287,8 @@ private fun ForecastSummaryMetric(
     valueCd: String,
     valueColor: Color,
     testTag: String,
+    supportingText: String? = null,
+    supportingTestTag: String? = null,
 ) {
     Column(
         modifier = Modifier.mergedSemanticGroup(),
@@ -301,6 +309,19 @@ private fun ForecastSummaryMetric(
                     .testTag(testTag)
                     .semantics { contentDescription = valueCd },
         )
+        if (!supportingText.isNullOrBlank()) {
+            Text(
+                text = supportingText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    if (supportingTestTag != null) {
+                        Modifier.testTag(supportingTestTag)
+                    } else {
+                        Modifier
+                    },
+            )
+        }
     }
 }
 
@@ -418,6 +439,12 @@ private fun CashflowForecastMonthRow(
     hideBalances: Boolean,
 ) {
     val billsDisplay = passbookMaskedAmountDisplay(point.projectedBillsPaise, hideBalances)
+    val billCountText =
+        pluralStringResource(
+            R.plurals.passbook_cashflow_forecast_bill_count,
+            point.billCount,
+            point.billCount,
+        )
     val incomeDisplay = passbookMaskedAmountDisplay(point.projectedIncomePaise, hideBalances)
     val netText = formatSignedCashflowDisplay(point.netCashflowPaise, hideBalances)
     val netCd = formatSignedCashflowContentDescription(point.netCashflowPaise, hideBalances)
@@ -429,6 +456,7 @@ private fun CashflowForecastMonthRow(
                 R.string.passbook_cashflow_forecast_row_cd,
                 point.monthLabel,
                 billsDisplay.spokenText,
+                billCountText,
                 incomeDisplay.spokenText,
                 netCd,
                 endingDisplay?.spokenText ?: unavailableText,
@@ -438,6 +466,7 @@ private fun CashflowForecastMonthRow(
                 R.string.passbook_cashflow_forecast_row_bills_only_cd,
                 point.monthLabel,
                 billsDisplay.spokenText,
+                billCountText,
                 netCd,
                 endingDisplay?.spokenText ?: unavailableText,
             )
@@ -488,6 +517,12 @@ private fun CashflowForecastMonthRow(
                 text = stringResource(R.string.passbook_cashflow_forecast_bills_short, billsDisplay.visualText),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = billCountText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(PassbookAnalyticsTestTags.cashflowForecastMonthBillCount(point.yearMonth.toString())),
             )
             if (includeRecurringIncome) {
                 Text(

@@ -521,7 +521,6 @@
     <string name="passbook_cashflow_forecast_horizon_90d">90d</string>
     <string name="passbook_cashflow_forecast_horizon_cd">Project cashflow for next %1$d days</string>
     <string name="passbook_cashflow_forecast_include_income">Include recurring income</string>
-    <string name="passbook_cashflow_forecast_include_income_cd">Include inferred recurring income baseline in forecast</string>
     <string name="passbook_cashflow_forecast_bills_only_note">Bills-only projection from local mandates, recurring bills, and card dues.</string>
     <string name="passbook_cashflow_forecast_income_baseline_note">Includes estimated monthly income of %1$s from recent settled credits.</string>
     <string name="passbook_cashflow_forecast_income_unavailable_note">No settled income credits found for an income baseline yet.</string>
@@ -530,6 +529,19 @@
     <string name="passbook_cashflow_forecast_net_label">Projected net</string>
     <string name="passbook_cashflow_forecast_ending_balance_label">Est. ending liquid</string>
     <string name="passbook_cashflow_forecast_shortfall_warning">Projected shortfall · Upcoming bills exceed liquid cash</string>
+    <plurals name="passbook_cashflow_forecast_bill_count">
+        <item quantity="one">%1$d bill</item>
+        <item quantity="other">%1$d bills</item>
+    </plurals>
+    <plurals name="passbook_cashflow_forecast_upcoming_bills_header">
+        <item quantity="one">Upcoming bills (%1$d)</item>
+        <item quantity="other">Upcoming bills (%1$d)</item>
+    </plurals>
+    <plurals name="passbook_cashflow_forecast_show_more_bills">
+        <item quantity="one">Show %1$d more bill</item>
+        <item quantity="other">Show %1$d more bills</item>
+    </plurals>
+    <string name="passbook_cashflow_forecast_show_fewer_bills">Show fewer bills</string>
     <string name="passbook_cashflow_forecast_shortfall_warning_overdue_only">Projected shortfall · Overdue bills exceed liquid cash</string>
     <string name="passbook_cashflow_forecast_shortfall_warning_with_overdue">Projected shortfall · Overdue and upcoming bills exceed liquid cash</string>
     <string name="passbook_cashflow_forecast_overdue_label">Overdue</string>
@@ -545,8 +557,8 @@
     <string name="passbook_cashflow_forecast_bills_short">Bills %1$s</string>
     <string name="passbook_cashflow_forecast_income_short">Est. in %1$s</string>
     <string name="passbook_cashflow_forecast_balance_short">Bal %1$s</string>
-    <string name="passbook_cashflow_forecast_row_cd">%1$s: Projected bills %2$s, Estimated income %3$s, Net %4$s, Ending balance %5$s</string>
-    <string name="passbook_cashflow_forecast_row_bills_only_cd">%1$s: Projected bills %2$s, Net %3$s, Ending balance %4$s</string>
+    <string name="passbook_cashflow_forecast_row_cd">%1$s: Projected bills %2$s, %3$s, Estimated income %4$s, Net %5$s, Ending balance %6$s</string>
+    <string name="passbook_cashflow_forecast_row_bills_only_cd">%1$s: Projected bills %2$s, %3$s, Net %4$s, Ending balance %5$s</string>
     <string name="passbook_cashflow_forecast_empty">No upcoming bills projected in the next %1$d days.</string>
 
     <!-- Spend exclusion and split expense controls -->
