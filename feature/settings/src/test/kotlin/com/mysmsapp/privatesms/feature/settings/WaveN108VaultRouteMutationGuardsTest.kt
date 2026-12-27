@@ -202,6 +202,8 @@ class WaveN108VaultRouteMutationGuardsTest {
         // Inject TelephonyProvider insert failure -> unvaultToInbox throws VaultTrashTransitionException.
         provider.failInsertSms.set(true)
         composeRule.onNodeWithTag("unvault_btn_$id1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_cleartext_unvault_confirm_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
                 .onAllNodesWithText("Couldn't restore conversation to your standard inbox. Please try again.")

@@ -71,6 +71,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -434,6 +435,7 @@ fun PrivateVaultManagementScreen(
     var isReaderLoading by remember { mutableStateOf(false) }
     var lightboxPhotos by remember { mutableStateOf<List<VaultAttachmentMetadata>>(emptyList()) }
     var lightboxInitialIndex by remember { mutableIntStateOf(0) }
+    var pendingUnvaultTarget by remember { mutableStateOf<PendingPrivateVaultUnvaultTarget?>(null) }
 
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val onToggleVaultThreadSelection =
@@ -490,6 +492,7 @@ fun PrivateVaultManagementScreen(
             isReaderLoading = false
             lightboxPhotos = emptyList()
             lightboxInitialIndex = 0
+            pendingUnvaultTarget = null
         }
     }
 
@@ -502,6 +505,15 @@ fun PrivateVaultManagementScreen(
             isReaderLoading = false
             lightboxPhotos = emptyList()
             lightboxInitialIndex = 0
+        }
+        pendingUnvaultTarget?.let { target ->
+            val remainingIds = target.messageIds.filter { it in validIds }
+            pendingUnvaultTarget =
+                if (remainingIds.isEmpty()) {
+                    null
+                } else {
+                    target.copy(messageIds = remainingIds)
+                }
         }
     }
 
@@ -1006,9 +1018,18 @@ fun PrivateVaultManagementScreen(
                                     val ids = selectedIdsState.value.toList()
                                     if (ids.isNotEmpty()) {
                                         onUserInteraction()
-                                        onUnvaultMessagesToInbox(ids)
-                                        selectedIdsState.value = emptySet()
-                                        isSelectionMode = false
+                                        val selectedIdSet = ids.toSet()
+                                        val matchingThreads =
+                                            allGroupedThreads.filter { thread ->
+                                                thread.messageIds.any { it in selectedIdSet }
+                                            }
+                                        pendingUnvaultTarget =
+                                            PendingPrivateVaultUnvaultTarget(
+                                                messageIds = ids,
+                                                displayTitle = matchingThreads.singleOrNull()?.displayTitle,
+                                                useSingleCallback = false,
+                                                clearSelectionOnConfirm = true,
+                                            )
                                     }
                                 },
                                 onMoveSelectedToTrash = {
@@ -1060,10 +1081,14 @@ fun PrivateVaultManagementScreen(
                             onOpenThread = onOpenVaultThread,
                             onLongClick = onLongClickVaultThread,
                             onUnvaultThreadToInbox = { ids ->
-                                if (ids.size == 1) {
-                                    onUnvaultMessageToInbox(ids.first())
-                                } else if (ids.isNotEmpty()) {
-                                    onUnvaultMessagesToInbox(ids)
+                                if (ids.isNotEmpty()) {
+                                    onUserInteraction()
+                                    pendingUnvaultTarget =
+                                        PendingPrivateVaultUnvaultTarget(
+                                            messageIds = ids,
+                                            displayTitle = thread.displayTitle,
+                                            useSingleCallback = ids.size == 1,
+                                        )
                                 }
                             },
                             onMoveThreadToTrash = { ids ->
@@ -1119,11 +1144,13 @@ fun PrivateVaultManagementScreen(
             },
             onUnvault = {
                 onUserInteraction()
-                onUnvaultMessageToInbox(openReaderItem.messageMetaId)
-                readerTargetItem = null
-                readerContent = null
-                lightboxPhotos = emptyList()
-                lightboxInitialIndex = 0
+                pendingUnvaultTarget =
+                    PendingPrivateVaultUnvaultTarget(
+                        messageIds = listOf(openReaderItem.messageMetaId),
+                        displayTitle = openReaderItem.displayTitle,
+                        useSingleCallback = true,
+                        dismissReaderOnConfirm = true,
+                    )
             },
             onMoveToTrash = {
                 onUserInteraction()
@@ -1159,6 +1186,80 @@ fun PrivateVaultManagementScreen(
             },
         )
     }
+
+    if (isRealUnlocked) {
+        pendingUnvaultTarget?.let { target ->
+            PrivateVaultCleartextUnvaultConfirmDialog(
+                threadTitle = target.displayTitle,
+                messageCount = target.messageIds.size,
+                onConfirm = {
+                    pendingUnvaultTarget = null
+                    onUserInteraction()
+                    if (target.useSingleCallback && target.messageIds.size == 1) {
+                        onUnvaultMessageToInbox(target.messageIds.first())
+                    } else if (target.messageIds.isNotEmpty()) {
+                        onUnvaultMessagesToInbox(target.messageIds)
+                    }
+                    if (target.clearSelectionOnConfirm) {
+                        selectedIdsState.value = selectedIdsState.value - target.messageIds.toSet()
+                        if (selectedIdsState.value.isEmpty()) {
+                            isSelectionMode = false
+                        }
+                    }
+                    if (target.dismissReaderOnConfirm) {
+                        readerTargetItem = null
+                        readerContent = null
+                        lightboxPhotos = emptyList()
+                        lightboxInitialIndex = 0
+                    }
+                },
+                onDismiss = { pendingUnvaultTarget = null },
+            )
+        }
+    }
+}
+
+private data class PendingPrivateVaultUnvaultTarget(
+    val messageIds: List<Long>,
+    val displayTitle: String?,
+    val useSingleCallback: Boolean,
+    val clearSelectionOnConfirm: Boolean = false,
+    val dismissReaderOnConfirm: Boolean = false,
+)
+
+@Composable
+internal fun PrivateVaultCleartextUnvaultConfirmDialog(
+    threadTitle: String?,
+    messageCount: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val safeCount = maxOf(1, messageCount)
+    val impactSummary =
+        if (!threadTitle.isNullOrBlank()) {
+            pluralStringResource(
+                R.plurals.private_vault_cleartext_unvault_thread_body,
+                safeCount,
+                safeCount,
+                threadTitle,
+            )
+        } else {
+            pluralStringResource(
+                R.plurals.private_vault_cleartext_unvault_bulk_body,
+                safeCount,
+                safeCount,
+            )
+        }
+    DestructiveActionConfirmDialog(
+        title = stringResource(R.string.private_vault_cleartext_unvault_title),
+        impactSummary = impactSummary,
+        confirmLabel = stringResource(R.string.private_vault_cleartext_unvault_confirm_cta),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        dialogTestTag = "private_vault_cleartext_unvault_dialog",
+        confirmTestTag = "private_vault_cleartext_unvault_confirm_btn",
+        dismissTestTag = "private_vault_cleartext_unvault_dismiss_btn",
+    )
 }
 
 @Composable

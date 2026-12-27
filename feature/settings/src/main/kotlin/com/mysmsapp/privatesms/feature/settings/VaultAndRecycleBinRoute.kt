@@ -801,6 +801,37 @@ private fun VaultDestinationContent(
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
+            val undoMoveVaultToTrash: (List<Long>) -> Unit = { movedIds ->
+                if (movedIds.isNotEmpty() && authSessionManager.isUnlocked.value) {
+                    authSessionManager.onVaultUserInteraction()
+                    launchGuardedVaultMutation(
+                        scope = scope,
+                        feedback = feedback,
+                        errorMessage = strings.restoreFromBinErrorMsg,
+                        retryLabel = strings.retryActionLabel,
+                        precondition = { authSessionManager.isUnlocked.value },
+                        mutation = {
+                            stateMachine.restoreFromTrash(
+                                messageMetaIds = movedIds,
+                                destinationOverride = MessageStorageState.VAULT_OWNED,
+                            )
+                        },
+                        onSuccess = { restored ->
+                            val restoredMessage =
+                                if (restored.size == 1) {
+                                    strings.restoredToVaultMsg
+                                } else {
+                                    context.resources.getQuantityString(
+                                        R.plurals.recycle_bin_restored_vault_batch_status,
+                                        restored.size,
+                                        restored.size,
+                                    )
+                                }
+                            feedback.showTransientFeedback(restoredMessage)
+                        },
+                    )
+                }
+            }
             PrivateVaultManagementScreen(
                 isUnlocked = authUi.isVaultUnlocked,
                 isDecoyMode = authUi.isDecoyUnlocked,
@@ -834,8 +865,17 @@ private fun VaultDestinationContent(
                             retryLabel = strings.retryActionLabel,
                             precondition = { authSessionManager.isUnlocked.value },
                             mutation = { stateMachine.moveToTrash(listOf(id)) },
-                            onSuccess = {
-                                feedback.showTransientFeedback(strings.movedToBinMsg)
+                            onSuccess = { moved ->
+                                val movedIds = moved.map { it.messageMetaId }
+                                if (movedIds.isNotEmpty()) {
+                                    feedback.showActionFeedback(
+                                        message = strings.movedToBinMsg,
+                                        actionLabel = strings.undoActionLabel,
+                                        onAction = { undoMoveVaultToTrash(movedIds) },
+                                    )
+                                } else {
+                                    feedback.showTransientFeedback(strings.movedToBinMsg)
+                                }
                             },
                         )
                     }
@@ -874,14 +914,23 @@ private fun VaultDestinationContent(
                             precondition = { authSessionManager.isUnlocked.value },
                             mutation = { stateMachine.moveToTrash(ids) },
                             onSuccess = { moved ->
-                                val count = moved.size
+                                val movedIds = moved.map { it.messageMetaId }
+                                val count = movedIds.size
                                 val message =
                                     context.resources.getQuantityString(
                                         R.plurals.private_vault_trashed_batch_status,
                                         count,
                                         count,
                                     )
-                                feedback.showTransientFeedback(message)
+                                if (movedIds.isNotEmpty()) {
+                                    feedback.showActionFeedback(
+                                        message = message,
+                                        actionLabel = strings.undoActionLabel,
+                                        onAction = { undoMoveVaultToTrash(movedIds) },
+                                    )
+                                } else {
+                                    feedback.showTransientFeedback(message)
+                                }
                             },
                         )
                     }
