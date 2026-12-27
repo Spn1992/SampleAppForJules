@@ -288,11 +288,333 @@ class SystemBlocklistImportAndSyncTest {
             assertEquals(1, repository.getAllRulesSnapshot().size)
         }
 
+    @Test
+    fun reconcileSystemBlockedNumbers_pushesMissingLocalNumericRulesIsIdempotentAndSkipsNonNumeric() =
+        runTest {
+            systemProvider.mirrorWritesIntoEntries = true
+            repository.addRule(BlockingRuleKind.SENDER, "+919876543210", nowEpochMillis = 1_000L)
+            repository.addRule(BlockingRuleKind.SENDER, "+15551112222", nowEpochMillis = 2_000L)
+            val pausedRule = repository.addRule(BlockingRuleKind.SENDER, "+15559990000", nowEpochMillis = 3_000L)
+            repository.setRuleEnabled(pausedRule.ruleId, enabled = false, nowEpochMillis = 3_500L)
+            repository.addRule(BlockingRuleKind.SENDER, "HDFCBK", nowEpochMillis = 4_000L)
+            repository.addRule(BlockingRuleKind.HEADER, "VM-SPAMCO-P", nowEpochMillis = 5_000L)
+            repository.addRule(BlockingRuleKind.KEYWORD, "instant loan", nowEpochMillis = 6_000L)
+            repository.addRule(BlockingRuleKind.PREFIX, "140", nowEpochMillis = 7_000L)
+            repository.addRule(BlockingRuleKind.WILDCARD, "+1800*", nowEpochMillis = 8_000L)
+            repository.addRule(BlockingRuleKind.REGEX, "promo\\d+", nowEpochMillis = 9_000L)
+
+            systemProvider.entries.addAll(
+                listOf(
+                    SystemBlockedNumberEntry(originalNumber = "9876543210", e164Number = "+919876543210"),
+                    SystemBlockedNumberEntry(originalNumber = "+15553334444", e164Number = "+15553334444"),
+                ),
+            )
+
+            val firstResult = repository.reconcileSystemBlockedNumbers(nowEpochMillis = 10_000L)
+            assertTrue(firstResult is SystemBlocklistReconcileResult.Success)
+            val firstSuccess = firstResult as SystemBlocklistReconcileResult.Success
+            assertEquals(1, firstSuccess.importedCount)
+            assertEquals(1, firstSuccess.pushedCount)
+            assertEquals(0, firstSuccess.pushFailedCount)
+            assertEquals(listOf("+15551112222"), systemProvider.blockedNumbers)
+            assertTrue(repository.getAllRulesSnapshot().any { it.pattern == "+15553334444" && it.isEnabled })
+
+            // Repeat reconciliation is idempotent: no duplicate local rules or redundant system writes
+            val secondResult = repository.reconcileSystemBlockedNumbers(nowEpochMillis = 11_000L)
+            assertTrue(secondResult is SystemBlocklistReconcileResult.Success)
+            val secondSuccess = secondResult as SystemBlocklistReconcileResult.Success
+            assertEquals(0, secondSuccess.importedCount)
+            assertEquals(0, secondSuccess.pushedCount)
+            assertEquals(0, secondSuccess.pushFailedCount)
+            assertEquals(listOf("+15551112222"), systemProvider.blockedNumbers)
+        }
+
+    @Test
+    fun viewModel_enablingSyncAndSyncNow_reportsPushedPulledUpToDateAndPartialFailure() =
+        runTest(testDispatcher) {
+            systemProvider.mirrorWritesIntoEntries = true
+            repository.addRule(BlockingRuleKind.SENDER, "+15551110001", nowEpochMillis = 1_000L)
+            repository.addRule(BlockingRuleKind.SENDER, "+15551110002", nowEpochMillis = 2_000L)
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            // Enabling sync pushes existing local numeric rules and reports pushed count
+            viewModel.setSystemBlocklistSyncEnabled(true)
+            advanceUntilIdle()
+            assertEquals(2, systemProvider.blockedNumbers.size)
+            assertEquals(setOf("+15551110001", "+15551110002"), systemProvider.blockedNumbers.toSet())
+            assertFalse(viewModel.uiState.value.statusBannerIsError)
+            assertEquals(
+                BlockingTextResource.Plural(R.plurals.blocking_status_system_sync_pushed, 2),
+                viewModel.uiState.value.statusBannerRes,
+            )
+
+            // Tapping Sync now when local and Android match reports already up to date
+            viewModel.syncSystemBlocklistNow()
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.statusBannerIsError)
+            assertEquals(
+                BlockingTextResource.Plain(R.string.blocking_status_system_sync_up_to_date),
+                viewModel.uiState.value.statusBannerRes,
+            )
+
+            // Partial push failure during Sync now surfaces error banner stating local rules remain active
+            repository.setSystemBlocklistSyncEnabled(false)
+            repository.addRule(BlockingRuleKind.SENDER, "+15552220001", nowEpochMillis = 3_000L)
+            repository.addRule(BlockingRuleKind.SENDER, "+15552220002", nowEpochMillis = 4_000L)
+            repository.setSystemBlocklistSyncEnabled(true)
+            systemProvider.blockResultForNumber["+15552220001"] =
+                SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+            systemProvider.entries.add(
+                SystemBlockedNumberEntry(originalNumber = "+15553330001", e164Number = "+15553330001"),
+            )
+
+            viewModel.syncSystemBlocklistNow()
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.statusBannerIsError)
+            assertEquals(
+                BlockingTextResource.SystemSyncSummary(
+                    importedCount = 1,
+                    pushedCount = 1,
+                    pushFailedCount = 1,
+                ),
+                viewModel.uiState.value.statusBannerRes,
+            )
+            assertTrue(
+                viewModel.uiState.value.statusBannerMessage
+                    .orEmpty()
+                    .contains("local rules remain active"),
+            )
+            assertTrue(repository.getAllRulesSnapshot().any { it.pattern == "+15552220001" })
+        }
+
+    @Test
+    fun applyBlocklistImport_mergeModeMirrorsAddedEnabledNumericRulesOnly() =
+        runTest(testDispatcher) {
+            repository.setSystemBlocklistSyncEnabled(true)
+            repository.addRule(BlockingRuleKind.SENDER, "9876543210", nowEpochMillis = 1_000L)
+            systemProvider.blockedNumbers.clear()
+            systemProvider.unblockedNumbers.clear()
+
+            val mergeImport =
+                ParsedBlocklistImport(
+                    format = BlocklistImportFormat.JSON,
+                    rules =
+                        listOf(
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.SENDER,
+                                displayPattern = "+15550002222",
+                                normalizedPattern = "+15550002222",
+                                isEnabled = true,
+                            ),
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.SENDER,
+                                displayPattern = "+15550003333",
+                                normalizedPattern = "+15550003333",
+                                isEnabled = false,
+                            ),
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.SENDER,
+                                displayPattern = "VM-BANKAL-P",
+                                normalizedPattern = "vm-bankal-p",
+                                isEnabled = true,
+                            ),
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.KEYWORD,
+                                displayPattern = "free bonus",
+                                normalizedPattern = "free bonus",
+                                isEnabled = true,
+                            ),
+                        ),
+                    trustedSenders = emptyList(),
+                    inFileDuplicateCount = 0,
+                    skippedInvalidCount = 0,
+                )
+            repository.applyBlocklistImport(mergeImport, BlocklistImportMode.MERGE, nowEpochMillis = 3_000L)
+            assertEquals(listOf("+15550002222"), systemProvider.blockedNumbers)
+            assertTrue(systemProvider.unblockedNumbers.isEmpty())
+        }
+
+    @Test
+    fun applyBlocklistImport_replaceModeMirrorsNewRulesAndUnblocksUncoveredRemovedRules() =
+        runTest(testDispatcher) {
+            repository.setSystemBlocklistSyncEnabled(true)
+            repository.addRule(BlockingRuleKind.SENDER, "9876543210", nowEpochMillis = 1_000L)
+            repository.addRule(BlockingRuleKind.SENDER, "+15550001111", nowEpochMillis = 2_000L)
+            repository.addRule(BlockingRuleKind.SENDER, "+15550002222", nowEpochMillis = 2_500L)
+            systemProvider.blockedNumbers.clear()
+            systemProvider.unblockedNumbers.clear()
+
+            val replaceImport =
+                ParsedBlocklistImport(
+                    format = BlocklistImportFormat.JSON,
+                    rules =
+                        listOf(
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.SENDER,
+                                displayPattern = "+919876543210",
+                                normalizedPattern = "+919876543210",
+                                isEnabled = true,
+                            ),
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.SENDER,
+                                displayPattern = "+15550004444",
+                                normalizedPattern = "+15550004444",
+                                isEnabled = true,
+                            ),
+                        ),
+                    trustedSenders = emptyList(),
+                    inFileDuplicateCount = 0,
+                    skippedInvalidCount = 0,
+                )
+            repository.applyBlocklistImport(replaceImport, BlocklistImportMode.REPLACE, nowEpochMillis = 4_000L)
+            assertEquals(listOf("+15550004444"), systemProvider.blockedNumbers)
+            assertEquals(setOf("+15550001111", "+15550002222"), systemProvider.unblockedNumbers.toSet())
+        }
+
+    @Test
+    fun consecutiveIdenticalProviderErrors_reEmitErrorBannerAfterDismissal() =
+        runTest(testDispatcher) {
+            repository.setSystemBlocklistSyncEnabled(true)
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            systemProvider.unavailableReason = SystemBlocklistUnavailableReason.PROVIDER_ERROR
+            repository.addRule(BlockingRuleKind.SENDER, "+15554440001", nowEpochMillis = 1_000L)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.statusBannerIsError)
+            assertEquals(
+                BlockingTextResource.Plain(R.string.blocking_system_sync_unavailable_generic),
+                viewModel.uiState.value.statusBannerRes,
+            )
+
+            viewModel.dismissStatusBanner()
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.statusBannerIsError)
+            assertEquals(null, viewModel.uiState.value.statusBannerMessage)
+
+            // Second consecutive identical PROVIDER_ERROR must still surface the error banner
+            repository.addRule(BlockingRuleKind.SENDER, "+15554440002", nowEpochMillis = 2_000L)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.statusBannerIsError)
+            assertEquals(
+                BlockingTextResource.Plain(R.string.blocking_system_sync_unavailable_generic),
+                viewModel.uiState.value.statusBannerRes,
+            )
+            assertEquals(2, repository.getAllRulesSnapshot().size)
+        }
+
+    @Test
+    fun partialBatchFailureFollowedByApplied_preservesErrorAndLocalRules() =
+        runTest(testDispatcher) {
+            repository.setSystemBlocklistSyncEnabled(true)
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            // First number fails with PROVIDER_ERROR, second succeeds with Applied
+            systemProvider.blockResultForNumber["+15556660001"] =
+                SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+
+            val batchResult =
+                repository.blockQuarantinedSenders(
+                    senderAddresses = listOf("+15556660001", "+15556660002"),
+                    nowEpochMillis = 1_000L,
+                )
+            advanceUntilIdle()
+
+            assertEquals(2, batchResult.blockedCount)
+            assertEquals(listOf("+15556660002"), systemProvider.blockedNumbers)
+            assertEquals(
+                SystemBlocklistUnavailableReason.PROVIDER_ERROR,
+                repository.observeLastSystemSyncIssue().value?.reason,
+            )
+            assertTrue(viewModel.uiState.value.statusBannerIsError)
+            assertEquals(
+                BlockingTextResource.Plain(R.string.blocking_system_sync_unavailable_generic),
+                viewModel.uiState.value.statusBannerRes,
+            )
+
+            // Partial failure during rollback (unblock batch): 1st fails, 2nd succeeds
+            viewModel.dismissStatusBanner()
+            systemProvider.blockResultForNumber.clear()
+            systemProvider.unblockResultForNumber["+15556660001"] =
+                SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+
+            repository.rollbackBlockedSenders(
+                createdRuleIds = batchResult.createdRuleIds,
+                reEnabledRuleIds = batchResult.reEnabledRuleIds,
+                nowEpochMillis = 2_000L,
+            )
+            advanceUntilIdle()
+
+            assertEquals(
+                SystemBlocklistUnavailableReason.PROVIDER_ERROR,
+                repository.observeLastSystemSyncIssue().value?.reason,
+            )
+            assertTrue(viewModel.uiState.value.statusBannerIsError)
+        }
+
+    @Test
+    fun confirmBlocklistImport_surfacesSyncErrorBannerWhenSystemWriteFailsWhileKeepingLocalRules() =
+        runTest(testDispatcher) {
+            repository.setSystemBlocklistSyncEnabled(true)
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            val jsonPayload =
+                BlocklistTransferCodec.encodeToJson(
+                    rules =
+                        listOf(
+                            BlockRuleItem(
+                                ruleId = "r1",
+                                type = BlockRuleType.SENDER,
+                                pattern = "+15557770001",
+                                createdAtEpochMillis = 1_000L,
+                                kind = BlockingRuleKind.SENDER,
+                                isEnabled = true,
+                            ),
+                            BlockRuleItem(
+                                ruleId = "r2",
+                                type = BlockRuleType.SENDER,
+                                pattern = "+15557770002",
+                                createdAtEpochMillis = 2_000L,
+                                kind = BlockingRuleKind.SENDER,
+                                isEnabled = true,
+                            ),
+                        ),
+                    trustedSenders = emptyList(),
+                )
+            viewModel.prepareBlocklistImport(
+                fileNameHint = "blocklist.json",
+                openInputStream = { jsonPayload.byteInputStream() },
+            )
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.activeOverlay is BlockingOverlayState.BlocklistImportPreview)
+
+            // First mirrored number fails, second succeeds
+            systemProvider.blockResultForNumber["+15557770001"] =
+                SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+
+            viewModel.confirmBlocklistImport()
+            advanceUntilIdle()
+
+            assertEquals(BlockingOverlayState.None, viewModel.uiState.value.activeOverlay)
+            assertEquals(2, repository.getAllRulesSnapshot().size)
+            assertTrue(viewModel.uiState.value.statusBannerIsError)
+            assertEquals(
+                BlockingTextResource.Plain(R.string.blocking_system_sync_unavailable_generic),
+                viewModel.uiState.value.statusBannerRes,
+            )
+        }
+
     private class FakeSystemBlockedNumbersProvider : SystemBlockedNumbersProvider {
         var unavailableReason: SystemBlocklistUnavailableReason? = null
+        var mirrorWritesIntoEntries: Boolean = false
         val entries: MutableList<SystemBlockedNumberEntry> = mutableListOf()
         val blockedNumbers: MutableList<String> = mutableListOf()
         val unblockedNumbers: MutableList<String> = mutableListOf()
+        val blockResultForNumber: MutableMap<String, SystemBlocklistWriteResult> = mutableMapOf()
+        val unblockResultForNumber: MutableMap<String, SystemBlocklistWriteResult> = mutableMapOf()
 
         override fun isAvailable(): Boolean = unavailableReason == null
 
@@ -303,14 +625,22 @@ class SystemBlocklistImportAndSyncTest {
                 ?: SystemBlocklistReadResult.Success(entries.toList())
 
         override suspend fun blockNumber(number: String): SystemBlocklistWriteResult {
+            blockResultForNumber[number]?.let { return it }
             unavailableReason?.let { return SystemBlocklistWriteResult.Unavailable(it) }
             blockedNumbers.add(number)
+            if (mirrorWritesIntoEntries) {
+                entries.add(SystemBlockedNumberEntry(originalNumber = number, e164Number = number))
+            }
             return SystemBlocklistWriteResult.Applied
         }
 
         override suspend fun unblockNumber(number: String): SystemBlocklistWriteResult {
+            unblockResultForNumber[number]?.let { return it }
             unavailableReason?.let { return SystemBlocklistWriteResult.Unavailable(it) }
             unblockedNumbers.add(number)
+            if (mirrorWritesIntoEntries) {
+                entries.removeAll { it.originalNumber == number || it.e164Number == number }
+            }
             return SystemBlocklistWriteResult.Applied
         }
     }
