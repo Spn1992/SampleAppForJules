@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -147,6 +149,32 @@ object PassbookAccountCardsTestTags {
     const val CASH_OPENING_BALANCE_CLEAR_DISMISS_BUTTON = "passbook_cash_opening_balance_clear_dismiss_button"
 }
 
+internal enum class PassbookCarouselContentType {
+    BANK_ACCOUNT,
+    CREDIT_CARD,
+}
+
+internal fun passbookCarouselContentType(accountKind: AccountKind): PassbookCarouselContentType? =
+    when (accountKind) {
+        AccountKind.BANK_ACCOUNT -> PassbookCarouselContentType.BANK_ACCOUNT
+        AccountKind.CREDIT_CARD,
+        AccountKind.RUPAY_CREDIT_CARD,
+        -> PassbookCarouselContentType.CREDIT_CARD
+        AccountKind.WALLET -> null
+    }
+
+internal fun LazyListScope.passbookAccountCarouselItems(
+    carouselAccounts: List<FinancialAccountRef>,
+    itemContent: @Composable LazyItemScope.(index: Int, account: FinancialAccountRef) -> Unit,
+) {
+    itemsIndexed(
+        items = carouselAccounts,
+        key = { _, account -> account.accountId },
+        contentType = { _, account -> passbookCarouselContentType(account.accountKind) },
+        itemContent = itemContent,
+    )
+}
+
 @Suppress("LongParameterList")
 @Composable
 internal fun AccountAndCardGrid(
@@ -196,9 +224,8 @@ internal fun AccountAndCardGrid(
                             .fillMaxWidth()
                             .testTag("accounts_carousel"),
                 ) {
-                    itemsIndexed(
-                        items = carouselAccounts,
-                        key = { _, account -> account.accountId },
+                    passbookAccountCarouselItems(
+                        carouselAccounts = carouselAccounts,
                     ) { _, account ->
                         val isSelected = account.accountId == selectedAccountId
                         when (account.accountKind) {
@@ -348,14 +375,14 @@ private fun HiddenAccountsBanner(
     }
 }
 
-private data class PartitionedPassbookAccounts(
+internal data class PartitionedPassbookAccounts(
     val carouselAccounts: List<FinancialAccountRef>,
     val walletAccounts: List<FinancialAccountRef>,
     val firstBankId: String?,
     val firstRuPayId: String?,
 )
 
-private fun partitionPassbookAccounts(accounts: List<FinancialAccountRef>): PartitionedPassbookAccounts {
+internal fun partitionPassbookAccounts(accounts: List<FinancialAccountRef>): PartitionedPassbookAccounts {
     val carousel = ArrayList<FinancialAccountRef>(accounts.size)
     val wallets = ArrayList<FinancialAccountRef>()
     var bankId: String? = null
