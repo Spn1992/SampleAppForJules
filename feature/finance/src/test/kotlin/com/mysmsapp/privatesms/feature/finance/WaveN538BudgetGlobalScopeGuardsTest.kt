@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -390,12 +391,19 @@ class WaveN538BudgetGlobalScopeGuardsTest {
     @Test
     fun recurringBudgetAlertDismissal_whenSelectedYearMonthIsNull_persistsNullDismissedYearMonthSafely() =
         runBlocking {
+            val testDispatcher = StandardTestDispatcher()
             val budgetStore =
                 RoomPassbookBudgetStore(
                     dao = database.passbookMonthlyBudgetDao(),
                     ioDispatcher = Dispatchers.Unconfined,
                 )
-            val vm = PassbookViewModel(repository = repository, engine = engine, budgetStore = budgetStore)
+            val vm =
+                PassbookViewModel(
+                    engine = engine,
+                    budgetStore = budgetStore,
+                    defaultDispatcher = testDispatcher,
+                    ioDispatcher = testDispatcher,
+                )
             assertNull(vm.uiState.value.selectedYearMonth)
             vm.setBudgetForCategoryKey(categoryKey = null, limitPaise = 200_000L, monthOnly = false)
 
