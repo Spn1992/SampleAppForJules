@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import androidx.lifecycle.ViewModelStore
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
@@ -27,10 +28,12 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthToken
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.registerBackupViewModelInStore
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.tearDownBackupViewModelTest
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.CoroutineDispatcher
@@ -39,7 +42,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -70,6 +72,7 @@ class BackupPrefsIoOffloadTest {
     private val mainThreadName = "backup-prefs-main"
     private val ioThreadName = "backup-prefs-io"
 
+    private lateinit var viewModelStore: ViewModelStore
     private lateinit var mainExecutor: ExecutorService
     private lateinit var ioExecutor: ExecutorService
     private lateinit var mainDispatcher: CoroutineDispatcher
@@ -78,6 +81,7 @@ class BackupPrefsIoOffloadTest {
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         app = ApplicationProvider.getApplicationContext()
         mainExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, mainThreadName) }
         ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, ioThreadName) }
@@ -89,11 +93,16 @@ class BackupPrefsIoOffloadTest {
 
     @After
     fun tearDown() {
-        DriveOAuthRedirectBridge.persistenceDispatcher = Dispatchers.IO
-        DriveOAuthRedirectBridge.clearPendingRedirect(app)
-        Dispatchers.resetMain()
-        ioExecutor.shutdownNow()
-        mainExecutor.shutdownNow()
+        try {
+            tearDownBackupViewModelTest(
+                viewModelStore = viewModelStore,
+                ioExecutor,
+                mainExecutor,
+            )
+        } finally {
+            DriveOAuthRedirectBridge.persistenceDispatcher = Dispatchers.IO
+            DriveOAuthRedirectBridge.clearPendingRedirect(app)
+        }
     }
 
     @Test
@@ -328,42 +337,45 @@ class BackupPrefsIoOffloadTest {
                 override val main = mainDispatcher
             }
         val resolvedSafStorage = safStorage ?: SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), logger)
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator =
-                BackupOrchestrator(
-                    configRepository = repo,
-                    safStorage = resolvedSafStorage,
-                    driveSyncClient = driveSyncClient,
-                    logger = logger,
-                    dispatcherProvider = dispatchers,
-                ),
-            restoreManager =
-                BackupRestoreManager(
-                    store = InMemorySmsRestoreStore(),
-                    logger = logger,
-                    dispatcherProvider = dispatchers,
-                ),
-            archiveStreamOpener = archiveStreamOpener,
-            driveOAuthClient = driveOAuthClient,
-            driveSyncClient = driveSyncClient,
-            safStorage = resolvedSafStorage,
-            dispatcherProvider = dispatchers,
-            options =
-                BackupSettingsViewModelOptions(
-                    isDriveSupportedOverride = true,
-                    ioDispatcher = ioDispatcher,
-                    appName = "Private SMS",
-                    clockEpochMs = { NOW_MS },
-                    requireRestorePreview = true,
-                ),
-            archiveViewerEnvironment =
-                ArchiveViewerEnvironment(
-                    context = app,
-                    cacheRoot = tempFolder.newFolder(),
-                    factoryProvider = ArchiveViewerOpenHelperFactoryProvider { FrameworkSQLiteOpenHelperFactory() },
-                ),
-            resources = app.resources,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = repo,
+                        safStorage = resolvedSafStorage,
+                        driveSyncClient = driveSyncClient,
+                        logger = logger,
+                        dispatcherProvider = dispatchers,
+                    ),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = InMemorySmsRestoreStore(),
+                        logger = logger,
+                        dispatcherProvider = dispatchers,
+                    ),
+                archiveStreamOpener = archiveStreamOpener,
+                driveOAuthClient = driveOAuthClient,
+                driveSyncClient = driveSyncClient,
+                safStorage = resolvedSafStorage,
+                dispatcherProvider = dispatchers,
+                options =
+                    BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = true,
+                        ioDispatcher = ioDispatcher,
+                        appName = "Private SMS",
+                        clockEpochMs = { NOW_MS },
+                        requireRestorePreview = true,
+                    ),
+                archiveViewerEnvironment =
+                    ArchiveViewerEnvironment(
+                        context = app,
+                        cacheRoot = tempFolder.newFolder(),
+                        factoryProvider = ArchiveViewerOpenHelperFactoryProvider { FrameworkSQLiteOpenHelperFactory() },
+                    ),
+                resources = app.resources,
+            ),
         )
     }
 

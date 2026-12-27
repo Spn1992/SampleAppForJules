@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialogTestTags
@@ -53,7 +54,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -82,12 +82,13 @@ class WaveN638BackupPickerAndDiscardGuardsTest {
     @Test
     fun viewModel_conversationLoadErrorSetsLocalizedMessageAndRecoversOnRetryAndClearsOnDismiss() =
         runTest {
+            val viewModelStore = ViewModelStore()
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             try {
                 var shouldFail = true
                 val estimator = buildFakeEstimator(shouldFailProvider = { shouldFail })
-                val viewModel = buildViewModel(dispatcher, estimator)
+                val viewModel = buildViewModel(dispatcher, estimator, viewModelStore)
                 advanceUntilIdle()
 
                 viewModel.onOpenConversationPicker()
@@ -116,7 +117,10 @@ class WaveN638BackupPickerAndDiscardGuardsTest {
                 assertFalse(viewModel.uiState.value.showConversationPickerSheet)
                 assertNull(viewModel.uiState.value.conversationLoadError)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -317,6 +321,7 @@ class WaveN638BackupPickerAndDiscardGuardsTest {
     private fun buildViewModel(
         dispatcher: CoroutineDispatcher,
         estimator: BackupPreEstimator,
+        viewModelStore: ViewModelStore,
     ): BackupSettingsViewModel {
         val testDispatchers =
             object : DispatcherProvider {
@@ -330,29 +335,32 @@ class WaveN638BackupPickerAndDiscardGuardsTest {
                 gateway = DirectoryBackedSafTreeGateway(tempFolder.newFolder("wave_n638_saf")),
                 logger = PrivacySafeLogger(),
             )
-        return BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator =
-                BackupOrchestrator(
-                    configRepository = configRepo,
-                    safStorage = safStorage,
-                    driveSyncClient = NoOpDriveSyncClient,
-                    logger = PrivacySafeLogger(),
-                    dispatcherProvider = testDispatchers,
-                ),
-            restoreManager =
-                BackupRestoreManager(
-                    store = InMemorySmsRestoreStore(),
-                    logger = PrivacySafeLogger(),
-                    dispatcherProvider = testDispatchers,
-                ),
-            dispatcherProvider = testDispatchers,
-            options =
-                BackupSettingsViewModelOptions(
-                    ioDispatcher = dispatcher,
-                    estimateDebounceMs = 0L,
-                ),
-            preEstimator = estimator,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = configRepo,
+                        safStorage = safStorage,
+                        driveSyncClient = NoOpDriveSyncClient,
+                        logger = PrivacySafeLogger(),
+                        dispatcherProvider = testDispatchers,
+                    ),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = InMemorySmsRestoreStore(),
+                        logger = PrivacySafeLogger(),
+                        dispatcherProvider = testDispatchers,
+                    ),
+                dispatcherProvider = testDispatchers,
+                options =
+                    BackupSettingsViewModelOptions(
+                        ioDispatcher = dispatcher,
+                        estimateDebounceMs = 0L,
+                    ),
+                preEstimator = estimator,
+            ),
         )
     }
 }

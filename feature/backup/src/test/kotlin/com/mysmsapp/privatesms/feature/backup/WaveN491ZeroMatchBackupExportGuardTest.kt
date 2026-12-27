@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
@@ -54,7 +55,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -97,6 +97,8 @@ class WaveN491ZeroMatchBackupExportGuardTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    private val viewModelStore = ViewModelStore()
 
     @Test
     fun plaintextExportDialog_showsLoadingStateAndDisablesConfirmWhileCounting() {
@@ -437,7 +439,7 @@ class WaveN491ZeroMatchBackupExportGuardTest {
                 assertFalse(viewModel.uiState.value.isCountingPlaintextExportMatches)
                 assertEquals(0, viewModel.uiState.value.plaintextExportPreviewCount)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(viewModelStore) { advanceUntilIdle() }
             }
         }
 
@@ -500,7 +502,7 @@ class WaveN491ZeroMatchBackupExportGuardTest {
                 assertEquals(BackupStatusKind.INFO, viewModel.uiState.value.statusKind)
                 assertNotEquals(BackupStatusKind.SUCCESS, viewModel.uiState.value.statusKind)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(viewModelStore) { advanceUntilIdle() }
             }
         }
 
@@ -551,15 +553,18 @@ class WaveN491ZeroMatchBackupExportGuardTest {
                 pinStore = InMemoryVaultPinStore(),
                 pbkdf2Iterations = 1_000,
             )
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            dispatcherProvider = dispatcherProvider,
-            options = BackupSettingsViewModelOptions(ioDispatcher = dispatcher),
-            safStorage = safStorage,
-            resources = context.resources,
-            vaultAuthSessionManager = vaultAuth,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                dispatcherProvider = dispatcherProvider,
+                options = BackupSettingsViewModelOptions(ioDispatcher = dispatcher),
+                safStorage = safStorage,
+                resources = context.resources,
+                vaultAuthSessionManager = vaultAuth,
+            ),
         )
     }
 }

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import android.app.Application
 import android.content.Intent
 import android.provider.Telephony
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -35,7 +36,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -71,9 +71,11 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
 
     private lateinit var application: Application
     private lateinit var database: PrivateSmsDatabase
+    private lateinit var viewModelStore: ViewModelStore
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         application = ApplicationProvider.getApplicationContext()
         database =
             Room
@@ -86,8 +88,12 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
 
     @After
     fun tearDown() {
-        if (database.isOpen) {
-            database.close()
+        try {
+            viewModelStore.clear()
+        } finally {
+            if (database.isOpen) {
+                database.close()
+            }
         }
     }
 
@@ -303,7 +309,10 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
                         .orEmpty()
                 assertTrue("Expected warning text in status: $warnMsg", warnMsg.contains("warning", ignoreCase = true))
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -529,15 +538,18 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
                 logger = logger,
                 dispatcherProvider = dispatcherProvider,
             )
-        return BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { tempFolder.newFolder() },
-            dispatcherProvider = dispatcherProvider,
-            options = BackupSettingsViewModelOptions(ioDispatcher = dispatcher),
-            safStorage = safStorage,
-            resources = application.resources,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { tempFolder.newFolder() },
+                dispatcherProvider = dispatcherProvider,
+                options = BackupSettingsViewModelOptions(ioDispatcher = dispatcher),
+                safStorage = safStorage,
+                resources = application.resources,
+            ),
         )
     }
 

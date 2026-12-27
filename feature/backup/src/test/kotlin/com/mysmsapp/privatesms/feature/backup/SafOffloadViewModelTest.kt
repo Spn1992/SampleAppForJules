@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
@@ -27,7 +28,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -60,11 +60,13 @@ class SafOffloadViewModelTest {
             parallelism = 1,
         )
 
+    private lateinit var viewModelStore: ViewModelStore
     private lateinit var ioExecutor: ExecutorService
     private lateinit var ioDispatcher: CoroutineDispatcher
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         Dispatchers.setMain(Dispatchers.Unconfined)
         ioExecutor =
             Executors.newSingleThreadExecutor { runnable ->
@@ -75,8 +77,10 @@ class SafOffloadViewModelTest {
 
     @After
     fun tearDown() {
-        ioExecutor.shutdownNow()
-        Dispatchers.resetMain()
+        tearDownBackupViewModelTest(
+            viewModelStore = viewModelStore,
+            ioExecutor,
+        )
     }
 
     private fun createViewModel(repo: FakeBackupConfigRepository = FakeBackupConfigRepository()): BackupSettingsViewModel {
@@ -87,17 +91,20 @@ class SafOffloadViewModelTest {
                 DirectoryBackedSafTreeGateway(tempFolder.newFolder("saf_offload_${System.nanoTime()}")),
                 logger,
             )
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator = BackupOrchestrator(repo, safStorage, NoOpDriveSyncClient, logger, argon2Config = testArgon2),
-            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
-            options =
-                BackupSettingsViewModelOptions(
-                    isDriveSupportedOverride = false,
-                    ioDispatcher = ioDispatcher,
-                ),
-            safStorage = safStorage,
-            resources = context.resources,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator = BackupOrchestrator(repo, safStorage, NoOpDriveSyncClient, logger, argon2Config = testArgon2),
+                restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+                options =
+                    BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = false,
+                        ioDispatcher = ioDispatcher,
+                    ),
+                safStorage = safStorage,
+                resources = context.resources,
+            ),
         )
     }
 
@@ -202,26 +209,29 @@ class SafOffloadViewModelTest {
         val firstUri = "content://com.example.docs/document/first.psmsbak"
         val secondUri = "content://com.example.docs/document/second.psmsbak"
 
-        viewModel.onRestoreArchiveDocumentSelected(
-            uriString = firstUri,
-            fallbackDisplayName = "first.psmsbak",
-            resolveMetadata = {
-                firstStarted.countDown()
-                allowFirstToFinish.await(5, TimeUnit.SECONDS)
-                BackupArchiveDocumentMetadata(displayName = "first-resolved.psmsbak", sizeBytes = 100L)
-            },
-        )
+        try {
+            viewModel.onRestoreArchiveDocumentSelected(
+                uriString = firstUri,
+                fallbackDisplayName = "first.psmsbak",
+                resolveMetadata = {
+                    firstStarted.countDown()
+                    allowFirstToFinish.await(5, TimeUnit.SECONDS)
+                    BackupArchiveDocumentMetadata(displayName = "first-resolved.psmsbak", sizeBytes = 100L)
+                },
+            )
 
-        assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
 
-        viewModel.onRestoreArchiveDocumentSelected(
-            uriString = secondUri,
-            fallbackDisplayName = "second.psmsbak",
-            resolveMetadata = {
-                BackupArchiveDocumentMetadata(displayName = "second-resolved.psmsbak", sizeBytes = 200L)
-            },
-        )
-        allowFirstToFinish.countDown()
+            viewModel.onRestoreArchiveDocumentSelected(
+                uriString = secondUri,
+                fallbackDisplayName = "second.psmsbak",
+                resolveMetadata = {
+                    BackupArchiveDocumentMetadata(displayName = "second-resolved.psmsbak", sizeBytes = 200L)
+                },
+            )
+        } finally {
+            allowFirstToFinish.countDown()
+        }
 
         awaitCondition {
             viewModel.uiState.value.pendingRestoreUnlock

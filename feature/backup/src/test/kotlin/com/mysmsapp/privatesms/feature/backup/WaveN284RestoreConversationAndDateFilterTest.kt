@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -55,7 +56,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -553,6 +553,7 @@ class WaveN284RestoreConversationAndDateFilterTest {
     private fun createTestViewModel(
         store: InMemorySmsRestoreStore,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        viewModelStore: ViewModelStore,
     ): BackupSettingsViewModel {
         val logger = PrivacySafeLogger()
         val dispatcherProvider = RoundTripTestDispatcherProvider(dispatcher)
@@ -567,21 +568,25 @@ class WaveN284RestoreConversationAndDateFilterTest {
                 dispatcherProvider = dispatcherProvider,
             )
         val restoreManager = BackupRestoreManager(store = store, logger = logger, dispatcherProvider = dispatcherProvider)
-        return BackupSettingsViewModel(
-            configRepository = configRepo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { tempFolder.newFolder("vm-staging") },
-            dispatcherProvider = dispatcherProvider,
-            options = BackupSettingsViewModelOptions(ioDispatcher = dispatcher),
-            safStorage = safStorage,
-            resources = ApplicationProvider.getApplicationContext<Application>().resources,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = configRepo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { tempFolder.newFolder("vm-staging") },
+                dispatcherProvider = dispatcherProvider,
+                options = BackupSettingsViewModelOptions(ioDispatcher = dispatcher),
+                safStorage = safStorage,
+                resources = ApplicationProvider.getApplicationContext<Application>().resources,
+            ),
         )
     }
 
     @Test
     fun viewModel_xmlPreviewFlow_filtersAndImportsSelectedConversationOnConfirm() =
         runTest {
+            val viewModelStore = ViewModelStore()
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             try {
@@ -593,7 +598,7 @@ class WaveN284RestoreConversationAndDateFilterTest {
                     </smses>
                     """.trimIndent().toByteArray(StandardCharsets.UTF_8)
                 val store = InMemorySmsRestoreStore()
-                val viewModel = createTestViewModel(store, dispatcher)
+                val viewModel = createTestViewModel(store, dispatcher, viewModelStore)
                 advanceUntilIdle()
 
                 viewModel.onPreviewXmlStream(
@@ -619,7 +624,10 @@ class WaveN284RestoreConversationAndDateFilterTest {
                 assertEquals(1, store.currentMessages().size)
                 assertEquals(ALICE_NUMBER, store.currentMessages().single().address)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 

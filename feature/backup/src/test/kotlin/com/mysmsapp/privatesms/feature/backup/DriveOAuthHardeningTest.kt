@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -41,7 +42,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -65,6 +65,8 @@ import javax.crypto.KeyGenerator
 class DriveOAuthHardeningTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    private val viewModelStore = ViewModelStore()
 
     @Test
     fun pkceBrowserOAuth_blankClientIdFailsFastWithoutLaunchingBrowser() =
@@ -93,7 +95,10 @@ class DriveOAuthHardeningTest {
                         .contains("DRIVE_OAUTH_CLIENT_ID"),
                 )
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -142,7 +147,10 @@ class DriveOAuthHardeningTest {
                 assertEquals("ya29.retry_token", fixture.repo.getDriveAccessToken())
                 assertNull(fixture.repo.getPendingDriveOAuthRequest())
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -203,7 +211,10 @@ class DriveOAuthHardeningTest {
                 assertNull(repo2.getPendingDriveOAuthRequest())
                 assertNull(repo2.consumePendingDriveOAuthRedirectUri())
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -243,7 +254,10 @@ class DriveOAuthHardeningTest {
                         .contains("expired", ignoreCase = true),
                 )
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -295,7 +309,10 @@ class DriveOAuthHardeningTest {
                 assertEquals(DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN, fixture.repo.getDriveSyncStatus().grantedScopeMode)
                 assertEquals("ya29.appdata_token", fixture.repo.getDriveAccessToken())
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -337,7 +354,10 @@ class DriveOAuthHardeningTest {
                         .contains("missing folder permissions", ignoreCase = true),
                 )
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -395,32 +415,35 @@ class DriveOAuthHardeningTest {
                 iterations = Argon2idConfig.MIN_ITERATIONS,
                 parallelism = 1,
             )
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator =
-                BackupOrchestrator(
-                    configRepository = repo,
-                    safStorage = SafBackupStorage(gateway, logger),
-                    driveSyncClient = HardeningNoOpDriveSyncClient(),
-                    logger = logger,
-                    argon2Config = fastArgon2,
-                    dispatcherProvider = dispatchers,
-                    driveOAuthClient = oauthClient,
-                ),
-            restoreManager =
-                BackupRestoreManager(
-                    store = InMemorySmsRestoreStore(),
-                    logger = logger,
-                    dispatcherProvider = dispatchers,
-                ),
-            driveOAuthClient = oauthClient,
-            dispatcherProvider = dispatchers,
-            options =
-                BackupSettingsViewModelOptions(
-                    clockEpochMs = clockEpochMs,
-                    isDriveSupportedOverride = true,
-                    ioDispatcher = ioDispatcher,
-                ),
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = repo,
+                        safStorage = SafBackupStorage(gateway, logger),
+                        driveSyncClient = HardeningNoOpDriveSyncClient(),
+                        logger = logger,
+                        argon2Config = fastArgon2,
+                        dispatcherProvider = dispatchers,
+                        driveOAuthClient = oauthClient,
+                    ),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = InMemorySmsRestoreStore(),
+                        logger = logger,
+                        dispatcherProvider = dispatchers,
+                    ),
+                driveOAuthClient = oauthClient,
+                dispatcherProvider = dispatchers,
+                options =
+                    BackupSettingsViewModelOptions(
+                        clockEpochMs = clockEpochMs,
+                        isDriveSupportedOverride = true,
+                        ioDispatcher = ioDispatcher,
+                    ),
+            ),
         )
     }
 
@@ -623,7 +646,10 @@ class DriveOAuthHardeningTest {
                 assertNull(DriveOAuthRedirectBridge.consumePendingRedirect(countingContext))
                 assertEquals(2, redirectPrefs.editCallCount)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 

@@ -16,6 +16,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.Telephony
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
@@ -72,7 +73,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -164,8 +164,11 @@ class BackupProductionWiringTest {
         return archiveFile.readBytes()
     }
 
+    private lateinit var viewModelStore: ViewModelStore
+
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         application = ApplicationProvider.getApplicationContext()
         smsProvider =
             Robolectric.setupContentProvider(
@@ -177,7 +180,11 @@ class BackupProductionWiringTest {
 
     @After
     fun tearDown() {
-        database.close()
+        try {
+            viewModelStore.clear()
+        } finally {
+            database.close()
+        }
     }
 
     @Test
@@ -372,27 +379,30 @@ class BackupProductionWiringTest {
                         dispatcherProvider = testDispatchers,
                     )
                 val viewModel =
-                    BackupSettingsViewModel(
-                        configRepository = configRepo,
-                        orchestrator = orchestrator,
-                        restoreManager =
-                            BackupRestoreManager(
-                                store =
-                                    PersistentSmsRestoreStore(
-                                        context = application,
-                                        databaseProvider = Provider { database },
-                                        smsRoleController = FakeSmsRoleController(held = true),
-                                        logger = logger,
-                                        dispatcherProvider = testDispatchers,
-                                    ),
-                                logger = logger,
-                                dispatcherProvider = testDispatchers,
-                            ),
-                        dispatcherProvider = testDispatchers,
-                        options =
-                            com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
-                                clockEpochMs = { 1_764_910_000_000L },
-                            ),
+                    registerBackupViewModelInStore(
+                        viewModelStore,
+                        BackupSettingsViewModel(
+                            configRepository = configRepo,
+                            orchestrator = orchestrator,
+                            restoreManager =
+                                BackupRestoreManager(
+                                    store =
+                                        PersistentSmsRestoreStore(
+                                            context = application,
+                                            databaseProvider = Provider { database },
+                                            smsRoleController = FakeSmsRoleController(held = true),
+                                            logger = logger,
+                                            dispatcherProvider = testDispatchers,
+                                        ),
+                                    logger = logger,
+                                    dispatcherProvider = testDispatchers,
+                                ),
+                            dispatcherProvider = testDispatchers,
+                            options =
+                                com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                                    clockEpochMs = { 1_764_910_000_000L },
+                                ),
+                        ),
                     )
 
                 viewModel.onTriggerBackupNow()
@@ -475,7 +485,10 @@ class BackupProductionWiringTest {
                     restoredDb.close()
                 }
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -547,23 +560,26 @@ class BackupProductionWiringTest {
                 }
 
                 val viewModel =
-                    BackupSettingsViewModel(
-                        configRepository = configRepo,
-                        orchestrator = orchestrator,
-                        restoreManager =
-                            BackupRestoreManager(
-                                store =
-                                    PersistentSmsRestoreStore(
-                                        context = application,
-                                        databaseProvider = Provider { database },
-                                        smsRoleController = FakeSmsRoleController(held = false),
-                                        logger = logger,
-                                        dispatcherProvider = testDispatchers,
-                                    ),
-                                logger = logger,
-                                dispatcherProvider = testDispatchers,
-                            ),
-                        dispatcherProvider = testDispatchers,
+                    registerBackupViewModelInStore(
+                        viewModelStore,
+                        BackupSettingsViewModel(
+                            configRepository = configRepo,
+                            orchestrator = orchestrator,
+                            restoreManager =
+                                BackupRestoreManager(
+                                    store =
+                                        PersistentSmsRestoreStore(
+                                            context = application,
+                                            databaseProvider = Provider { database },
+                                            smsRoleController = FakeSmsRoleController(held = false),
+                                            logger = logger,
+                                            dispatcherProvider = testDispatchers,
+                                        ),
+                                    logger = logger,
+                                    dispatcherProvider = testDispatchers,
+                                ),
+                            dispatcherProvider = testDispatchers,
+                        ),
                     )
                 viewModel.onTriggerBackupNow()
                 advanceUntilIdle()
@@ -575,7 +591,10 @@ class BackupProductionWiringTest {
                 assertFalse("Must not claim backup verified", status.contains("verified", ignoreCase = true))
                 assertTrue("Must not write an empty archive", safStorage.listBackups(safUri).isEmpty())
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -760,36 +779,39 @@ class BackupProductionWiringTest {
                             override val main = mainDispatcher
                         }
                     val viewModel =
-                        BackupSettingsViewModel(
-                            configRepository = configRepo,
-                            orchestrator =
-                                BackupOrchestrator(
-                                    configRepository = configRepo,
-                                    safStorage = SafBackupStorage(safGateway, logger),
-                                    driveSyncClient = DriveSyncClientFactory.create(logger),
-                                    logger = logger,
-                                    argon2Config = testArgon2Config,
-                                    dispatcherProvider = testDispatchers,
-                                ),
-                            restoreManager =
-                                BackupRestoreManager(
-                                    store =
-                                        PersistentSmsRestoreStore(
-                                            context = application,
-                                            databaseProvider = Provider { targetDb },
-                                            smsRoleController = FakeSmsRoleController(held = false),
-                                            logger = logger,
-                                            dispatcherProvider = testDispatchers,
-                                        ),
-                                    logger = logger,
-                                    dispatcherProvider = testDispatchers,
-                                ),
-                            archiveStreamOpener = { archiveBytes.inputStream() },
-                            dispatcherProvider = testDispatchers,
-                            options =
-                                com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
-                                    ioDispatcher = mainDispatcher,
-                                ),
+                        registerBackupViewModelInStore(
+                            viewModelStore,
+                            BackupSettingsViewModel(
+                                configRepository = configRepo,
+                                orchestrator =
+                                    BackupOrchestrator(
+                                        configRepository = configRepo,
+                                        safStorage = SafBackupStorage(safGateway, logger),
+                                        driveSyncClient = DriveSyncClientFactory.create(logger),
+                                        logger = logger,
+                                        argon2Config = testArgon2Config,
+                                        dispatcherProvider = testDispatchers,
+                                    ),
+                                restoreManager =
+                                    BackupRestoreManager(
+                                        store =
+                                            PersistentSmsRestoreStore(
+                                                context = application,
+                                                databaseProvider = Provider { targetDb },
+                                                smsRoleController = FakeSmsRoleController(held = false),
+                                                logger = logger,
+                                                dispatcherProvider = testDispatchers,
+                                            ),
+                                        logger = logger,
+                                        dispatcherProvider = testDispatchers,
+                                    ),
+                                archiveStreamOpener = { archiveBytes.inputStream() },
+                                dispatcherProvider = testDispatchers,
+                                options =
+                                    com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                                        ioDispatcher = mainDispatcher,
+                                    ),
+                            ),
                         )
 
                     viewModel.onRestoreArchiveUriSelected("content://test/role-required.psmsbak")
@@ -812,7 +834,10 @@ class BackupProductionWiringTest {
                     targetDb.close()
                 }
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -1203,19 +1228,22 @@ class BackupProductionWiringTest {
         val streamOpenCount = AtomicInteger(0)
         var archiveFileOnDisk: File? = null
         val viewModel =
-            BackupSettingsViewModel(
-                configRepository = configRepo,
-                orchestrator = orchestrator,
-                restoreManager = restoreManager,
-                archiveStreamOpener =
-                    BackupArchiveStreamOpener { uriString ->
-                        observedRestoreStreamThreads += Thread.currentThread().name
-                        streamOpenCount.incrementAndGet()
-                        if (expectedRestoreUri != null) assertEquals(expectedRestoreUri, uriString)
-                        FileInputStream(requireNotNull(archiveFileOnDisk))
-                    },
-                restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { stagingDir },
-                dispatcherProvider = dispatchers,
+            registerBackupViewModelInStore(
+                viewModelStore,
+                BackupSettingsViewModel(
+                    configRepository = configRepo,
+                    orchestrator = orchestrator,
+                    restoreManager = restoreManager,
+                    archiveStreamOpener =
+                        BackupArchiveStreamOpener { uriString ->
+                            observedRestoreStreamThreads += Thread.currentThread().name
+                            streamOpenCount.incrementAndGet()
+                            if (expectedRestoreUri != null) assertEquals(expectedRestoreUri, uriString)
+                            FileInputStream(requireNotNull(archiveFileOnDisk))
+                        },
+                    restoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { stagingDir },
+                    dispatcherProvider = dispatchers,
+                ),
             )
         return DispatcherBackupFixture(
             safUri,
@@ -1245,9 +1273,11 @@ class BackupProductionWiringTest {
             Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
             block(ioExecutor.asCoroutineDispatcher(), mainDispatcher, mainExecutor)
         } finally {
-            Dispatchers.resetMain()
-            ioExecutor.shutdownNow()
-            mainExecutor.shutdownNow()
+            tearDownBackupViewModelTest(
+                viewModelStore = viewModelStore,
+                ioExecutor,
+                mainExecutor,
+            )
         }
     }
 

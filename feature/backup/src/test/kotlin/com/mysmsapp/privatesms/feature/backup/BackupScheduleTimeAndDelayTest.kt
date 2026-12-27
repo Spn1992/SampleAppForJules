@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.NetworkType
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -32,7 +33,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -61,15 +61,20 @@ class BackupScheduleTimeAndDelayTest {
     val tempFolder = TemporaryFolder()
 
     private val testDispatcher = StandardTestDispatcher()
+    private lateinit var viewModelStore: ViewModelStore
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         Dispatchers.setMain(testDispatcher)
     }
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        tearDownBackupViewModelTest(
+            viewModelStore = viewModelStore,
+            beforeResetMain = { testDispatcher.scheduler.advanceUntilIdle() },
+        )
     }
 
     @Test
@@ -242,20 +247,23 @@ class BackupScheduleTimeAndDelayTest {
                 logger = logger,
                 dispatcherProvider = dispatcherProvider,
             )
-        return BackupSettingsViewModel(
-            configRepository = configRepository,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            archiveStreamOpener = BackupArchiveStreamOpener { throw UnsupportedOperationException("unused") },
-            dispatcherProvider = dispatcherProvider,
-            options =
-                BackupSettingsViewModelOptions(
-                    onScheduleUpdated = onScheduleUpdated,
-                    isDriveSupportedOverride = true,
-                    ioDispatcher = testDispatcher,
-                ),
-            safStorage = storage,
-            driveSyncClient = driveClient,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = configRepository,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                archiveStreamOpener = BackupArchiveStreamOpener { throw UnsupportedOperationException("unused") },
+                dispatcherProvider = dispatcherProvider,
+                options =
+                    BackupSettingsViewModelOptions(
+                        onScheduleUpdated = onScheduleUpdated,
+                        isDriveSupportedOverride = true,
+                        ioDispatcher = testDispatcher,
+                    ),
+                safStorage = storage,
+                driveSyncClient = driveClient,
+            ),
         )
     }
 

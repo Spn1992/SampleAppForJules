@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -57,7 +58,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -103,9 +103,11 @@ class WaveAu7BackupAuthA11yCleanupTest {
 
     private lateinit var application: Application
     private lateinit var database: PrivateSmsDatabase
+    private lateinit var viewModelStore: ViewModelStore
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         application = ApplicationProvider.getApplicationContext()
         database =
             Room
@@ -118,7 +120,11 @@ class WaveAu7BackupAuthA11yCleanupTest {
 
     @After
     fun tearDown() {
-        database.close()
+        try {
+            viewModelStore.clear()
+        } finally {
+            database.close()
+        }
     }
 
     @Test
@@ -188,7 +194,7 @@ class WaveAu7BackupAuthA11yCleanupTest {
                 assertEquals("One-shot auth must not allow a second unauthenticated delete-all", 1, fakeDriveClient.deleteAllCalls)
                 assertEquals(BackupRetryOperation.DriveDeleteAll, viewModel.uiState.value.failedOperation)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(viewModelStore) { advanceUntilIdle() }
             }
         }
 
@@ -392,17 +398,20 @@ class WaveAu7BackupAuthA11yCleanupTest {
                 store = InMemorySmsRestoreStore(),
                 logger = logger,
             )
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            options =
-                BackupSettingsViewModelOptions(
-                    isDriveSupportedOverride = true,
-                    ioDispatcher = dispatcher,
-                ),
-            driveSyncClient = driveSyncClient,
-            financeAuthSessionManager = financeAuthSessionManager,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                options =
+                    BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = true,
+                        ioDispatcher = dispatcher,
+                    ),
+                driveSyncClient = driveSyncClient,
+                financeAuthSessionManager = financeAuthSessionManager,
+            ),
         )
     }
 

@@ -7,6 +7,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.Telephony
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
@@ -55,7 +56,6 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -508,6 +508,7 @@ class BackupPreEstimateAndScopeFiltersTest {
     @Suppress("LongMethod")
     fun `BackupSettingsViewModel debounces estimate refreshes, handles errors gracefully, and persists scope changes`() =
         runTest {
+            val viewModelStore = ViewModelStore()
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             try {
@@ -555,29 +556,32 @@ class BackupPreEstimateAndScopeFiltersTest {
                         logger = PrivacySafeLogger(),
                     )
                 val viewModel =
-                    BackupSettingsViewModel(
-                        configRepository = configRepo,
-                        orchestrator =
-                            BackupOrchestrator(
-                                configRepository = configRepo,
-                                safStorage = safStorage,
-                                driveSyncClient = NoOpDriveSyncClient,
-                                logger = PrivacySafeLogger(),
-                                dispatcherProvider = testDispatchers,
-                            ),
-                        restoreManager =
-                            BackupRestoreManager(
-                                store = InMemorySmsRestoreStore(),
-                                logger = PrivacySafeLogger(),
-                                dispatcherProvider = testDispatchers,
-                            ),
-                        dispatcherProvider = testDispatchers,
-                        options =
-                            BackupSettingsViewModelOptions(
-                                ioDispatcher = dispatcher,
-                                estimateDebounceMs = 250L,
-                            ),
-                        preEstimator = fakeEstimator,
+                    registerBackupViewModelInStore(
+                        viewModelStore,
+                        BackupSettingsViewModel(
+                            configRepository = configRepo,
+                            orchestrator =
+                                BackupOrchestrator(
+                                    configRepository = configRepo,
+                                    safStorage = safStorage,
+                                    driveSyncClient = NoOpDriveSyncClient,
+                                    logger = PrivacySafeLogger(),
+                                    dispatcherProvider = testDispatchers,
+                                ),
+                            restoreManager =
+                                BackupRestoreManager(
+                                    store = InMemorySmsRestoreStore(),
+                                    logger = PrivacySafeLogger(),
+                                    dispatcherProvider = testDispatchers,
+                                ),
+                            dispatcherProvider = testDispatchers,
+                            options =
+                                BackupSettingsViewModelOptions(
+                                    ioDispatcher = dispatcher,
+                                    estimateDebounceMs = 250L,
+                                ),
+                            preEstimator = fakeEstimator,
+                        ),
                     )
 
                 // Initial hydration triggers immediate estimate
@@ -660,7 +664,10 @@ class BackupPreEstimateAndScopeFiltersTest {
                 assertNull(configRepo.getContentSelection().customDateRangeStartEpochMs)
                 assertNull(configRepo.getContentSelection().customDateRangeEndEpochMs)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 }

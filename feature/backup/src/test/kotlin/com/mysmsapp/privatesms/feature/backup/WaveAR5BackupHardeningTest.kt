@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -65,7 +66,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -117,6 +117,7 @@ class WaveAR5BackupHardeningTest {
 
     private lateinit var application: Application
     private lateinit var database: PrivateSmsDatabase
+    private lateinit var viewModelStore: ViewModelStore
 
     private val fastArgon2 =
         Argon2idConfig(
@@ -127,6 +128,7 @@ class WaveAR5BackupHardeningTest {
 
     @Before
     fun setUp() {
+        viewModelStore = ViewModelStore()
         application = ApplicationProvider.getApplicationContext()
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
         Robolectric.setupContentProvider(FakeSmsContentProvider::class.java, "sms")
@@ -141,7 +143,11 @@ class WaveAR5BackupHardeningTest {
 
     @After
     fun tearDown() {
-        database.close()
+        try {
+            viewModelStore.clear()
+        } finally {
+            database.close()
+        }
     }
 
     @Test
@@ -175,7 +181,10 @@ class WaveAR5BackupHardeningTest {
                 advanceUntilIdle()
                 assertTrue("Authenticated plaintext export should write output", allowedOut.size() > 0)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -251,7 +260,10 @@ class WaveAR5BackupHardeningTest {
                 advanceUntilIdle()
                 assertEquals(1, deleteAllCalls)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -491,7 +503,10 @@ class WaveAR5BackupHardeningTest {
                 assertEquals(oldest.uriString, updated.pendingRestoreUnlock?.archiveUriString)
                 assertEquals(treeUri, updated.pendingRestoreUnlock?.blobTreeUri)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -576,7 +591,10 @@ class WaveAR5BackupHardeningTest {
                 )
                 assertEquals(ScheduleFrequency.WEEKLY, viewModel.uiState.value.scheduleConfig.frequency)
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
@@ -631,18 +649,21 @@ class WaveAR5BackupHardeningTest {
                 logger = logger,
                 dispatcherProvider = dispatcherProvider,
             )
-        return BackupSettingsViewModel(
-            configRepository = repo,
-            orchestrator = orchestrator,
-            restoreManager = restoreManager,
-            dispatcherProvider = dispatcherProvider,
-            options =
-                BackupSettingsViewModelOptions(
-                    isDriveSupportedOverride = true,
-                    ioDispatcher = dispatcher,
-                ),
-            safStorage = storage,
-            driveSyncClient = effectiveDriveClient,
+        return registerBackupViewModelInStore(
+            viewModelStore,
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator = orchestrator,
+                restoreManager = restoreManager,
+                dispatcherProvider = dispatcherProvider,
+                options =
+                    BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = true,
+                        ioDispatcher = dispatcher,
+                    ),
+                safStorage = storage,
+                driveSyncClient = effectiveDriveClient,
+            ),
         )
     }
 }

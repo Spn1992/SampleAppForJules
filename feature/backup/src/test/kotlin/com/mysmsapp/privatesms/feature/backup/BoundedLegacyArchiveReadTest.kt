@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import androidx.lifecycle.ViewModelStore
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.subtle.AesGcmJce
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
@@ -33,7 +34,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.encodeToString
@@ -202,6 +202,7 @@ class BoundedLegacyArchiveReadTest {
     @Test
     fun backupSettingsViewModel_onResolveRestoreConflict_handlesRevokedSafPermissionCleanly() =
         runTest {
+            val viewModelStore = ViewModelStore()
             val mainDispatcher = StandardTestDispatcher(testScheduler)
             val ioDispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(mainDispatcher)
@@ -217,18 +218,21 @@ class BoundedLegacyArchiveReadTest {
                 val openCount = AtomicInteger(0)
                 val dispatchers = TestHelpers.testDispatchers(mainDispatcher, ioDispatcher)
                 val viewModel =
-                    TestHelpers.createViewModel(
-                        tempDir = tempFolder.newFolder("vm_revoked_saf"),
-                        restoreStore = InMemorySmsRestoreStore(initialMessages = listOf(existingSms)),
-                        dispatchers = dispatchers,
-                        archiveStreamOpener =
-                            BackupArchiveStreamOpener {
-                                if (openCount.incrementAndGet() == 1) {
-                                    ByteArrayInputStream(legacyBytes)
-                                } else {
-                                    throw SecurityException("SAF read permission revoked")
-                                }
-                            },
+                    registerBackupViewModelInStore(
+                        viewModelStore,
+                        TestHelpers.createViewModel(
+                            tempDir = tempFolder.newFolder("vm_revoked_saf"),
+                            restoreStore = InMemorySmsRestoreStore(initialMessages = listOf(existingSms)),
+                            dispatchers = dispatchers,
+                            archiveStreamOpener =
+                                BackupArchiveStreamOpener {
+                                    if (openCount.incrementAndGet() == 1) {
+                                        ByteArrayInputStream(legacyBytes)
+                                    } else {
+                                        throw SecurityException("SAF read permission revoked")
+                                    }
+                                },
+                        ),
                     )
                 advanceUntilIdle()
 
@@ -250,7 +254,10 @@ class BoundedLegacyArchiveReadTest {
                         .contains("SAF", ignoreCase = true),
                 )
             } finally {
-                Dispatchers.resetMain()
+                tearDownBackupViewModelTest(
+                    viewModelStore = viewModelStore,
+                    beforeResetMain = { advanceUntilIdle() },
+                )
             }
         }
 
