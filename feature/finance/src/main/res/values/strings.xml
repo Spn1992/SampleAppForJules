@@ -249,7 +249,6 @@
     <string name="passbook_cash_date_label">Date</string>
     <string name="passbook_cash_pick_date_button">Pick date</string>
     <string name="passbook_cash_date_picker_ok">OK</string>
-    <string name="passbook_cash_date_button_cd">Expense date %1$s. Tap to pick date.</string>
     <string name="passbook_cash_save_button">Save cash expense</string>
     <string name="passbook_cash_delete_button">Delete cash expense</string>
     <string name="passbook_cash_delete_confirm_title">Delete cash expense?</string>
@@ -849,8 +848,6 @@
     <string name="passbook_savings_goal_target_hide_cd">Hide saved target amount</string>
     <string name="passbook_savings_goal_date_label">Target date (optional)</string>
     <string name="passbook_savings_goal_date_unset">No target date</string>
-    <string name="passbook_savings_goal_date_button_cd">Target date %1$s. Tap to pick date.</string>
-    <string name="passbook_savings_goal_date_unset_cd">No target date set. Tap to pick target date.</string>
     <string name="passbook_savings_goal_date_preset_3m">+3 mo</string>
     <string name="passbook_savings_goal_date_preset_6m">+6 mo</string>
     <string name="passbook_savings_goal_date_preset_12m">+1 yr</string>
@@ -925,8 +922,6 @@
     <string name="passbook_iou_editor_amount_hide_cd">Hide saved IOU amount</string>
     <string name="passbook_iou_editor_due_date_label">Due date (optional)</string>
     <string name="passbook_iou_editor_due_date_unset">No due date</string>
-    <string name="passbook_iou_editor_due_date_button_cd">Due date %1$s. Tap to pick date.</string>
-    <string name="passbook_iou_editor_due_date_unset_cd">No due date set. Tap to pick due date.</string>
     <string name="passbook_iou_editor_due_date_clear_cd">Clear due date</string>
     <string name="passbook_iou_editor_note_label">Note (optional)</string>
     <string name="passbook_iou_editor_note_placeholder">Dinner split, trip tickets…</string>

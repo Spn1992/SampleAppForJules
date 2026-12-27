@@ -207,7 +207,6 @@ internal fun InboxSortFilterChip(
     val isCustomSort = selectedSortMode != InboxSortMode.DEFAULT
     val activeModeLabel = selectedSortMode.inboxLabel()
     val chipLabel = stringResource(R.string.inbox_sort_chip_label_format, activeModeLabel)
-    val chipCd = stringResource(R.string.inbox_sort_chip_cd_format, activeModeLabel)
     val openActionLabel = stringResource(R.string.inbox_sort_chip_open_action)
     val contentColor =
         if (isCustomSort) {
@@ -226,7 +225,6 @@ internal fun InboxSortFilterChip(
                         role = Role.DropdownList,
                         onClick = { expanded = true },
                     ).semantics(mergeDescendants = true) {
-                        contentDescription = chipCd
                         onClick(label = openActionLabel, action = null)
                     },
             shape = CircleShape,

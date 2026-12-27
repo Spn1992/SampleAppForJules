@@ -63,6 +63,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -631,7 +632,7 @@ internal fun OfflineSearchConversationGroupCard(
                         },
                         titleText,
                     )
-                val openThreadCd = stringResource(R.string.offline_search_group_open_thread_cd, titleText)
+                val openThreadLabel = stringResource(R.string.offline_search_group_open_thread)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -668,10 +669,12 @@ internal fun OfflineSearchConversationGroupCard(
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
-                                .semantics { contentDescription = openThreadCd }
-                                .testTag("offline_search_group_open_thread_${group.threadId}"),
+                                .accessibleLabelWithContext(
+                                    visibleLabel = openThreadLabel,
+                                    supplementalContext = titleText,
+                                ).testTag("offline_search_group_open_thread_${group.threadId}"),
                     ) {
-                        Text(stringResource(R.string.offline_search_group_open_thread))
+                        Text(openThreadLabel)
                     }
                     IconButton(
                         onClick = onToggleExpand,

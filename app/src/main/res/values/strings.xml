@@ -43,7 +43,6 @@
     <string name="inbox_drafts_filter_clear_action">Show all conversations</string>
     <string name="inbox_drafts_filter_apply_action">Filter to conversations with drafts</string>
     <string name="inbox_sort_chip_label_format">Sort: %1$s</string>
-    <string name="inbox_sort_chip_cd_format">Sort conversations: %1$s</string>
     <string name="inbox_sort_chip_open_action">Choose conversation sort order</string>
     <string name="inbox_sort_mode_newest_first">Newest first</string>
     <string name="inbox_sort_mode_oldest_first">Oldest first</string>

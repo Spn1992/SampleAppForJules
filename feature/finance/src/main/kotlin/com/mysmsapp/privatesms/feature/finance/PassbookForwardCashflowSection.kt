@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 
 @Composable
@@ -117,15 +118,19 @@ private fun CashflowForecastControls(
                     PassbookForecastHorizon.DAYS_60 -> PassbookAnalyticsTestTags.CASHFLOW_FORECAST_HORIZON_60D
                     PassbookForecastHorizon.DAYS_90 -> PassbookAnalyticsTestTags.CASHFLOW_FORECAST_HORIZON_90D
                 }
+            val horizonLabel = stringResource(horizon.labelResId)
             val horizonCd = stringResource(R.string.passbook_cashflow_forecast_horizon_cd, horizon.days)
             RadioChip(
                 selected = selectedHorizon == horizon,
                 onClick = { onSelectHorizon(horizon) },
-                label = { Text(text = stringResource(horizon.labelResId)) },
+                label = { Text(text = horizonLabel) },
                 modifier =
                     Modifier
                         .testTag(horizonTag)
-                        .semantics { contentDescription = horizonCd },
+                        .accessibleLabelWithContext(
+                            visibleLabel = horizonLabel,
+                            supplementalContext = horizonCd,
+                        ),
             )
         }
     }

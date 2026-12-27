@@ -28,13 +28,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlin.math.abs
@@ -131,6 +131,8 @@ private fun CashflowModeToggleRow(
     mode: PassbookCashflowDisplayMode,
     onSelectMode: (PassbookCashflowDisplayMode) -> Unit,
 ) {
+    val historyLabel = stringResource(R.string.passbook_cashflow_mode_history)
+    val forecastLabel = stringResource(R.string.passbook_cashflow_mode_forecast)
     val historyCd = stringResource(R.string.passbook_cashflow_mode_history_cd)
     val forecastCd = stringResource(R.string.passbook_cashflow_mode_forecast_cd)
     PrivateSmsSingleSelectChipGroup(
@@ -140,20 +142,26 @@ private fun CashflowModeToggleRow(
         RadioChip(
             selected = mode == PassbookCashflowDisplayMode.HISTORY,
             onClick = { onSelectMode(PassbookCashflowDisplayMode.HISTORY) },
-            label = { Text(text = stringResource(R.string.passbook_cashflow_mode_history)) },
+            label = { Text(text = historyLabel) },
             modifier =
                 Modifier
                     .testTag(PassbookAnalyticsTestTags.CASHFLOW_MODE_HISTORY)
-                    .semantics { contentDescription = historyCd },
+                    .accessibleLabelWithContext(
+                        visibleLabel = historyLabel,
+                        supplementalContext = historyCd,
+                    ),
         )
         RadioChip(
             selected = mode == PassbookCashflowDisplayMode.FORECAST,
             onClick = { onSelectMode(PassbookCashflowDisplayMode.FORECAST) },
-            label = { Text(text = stringResource(R.string.passbook_cashflow_mode_forecast)) },
+            label = { Text(text = forecastLabel) },
             modifier =
                 Modifier
                     .testTag(PassbookAnalyticsTestTags.CASHFLOW_MODE_FORECAST)
-                    .semantics { contentDescription = forecastCd },
+                    .accessibleLabelWithContext(
+                        visibleLabel = forecastLabel,
+                        supplementalContext = forecastCd,
+                    ),
         )
     }
 }
