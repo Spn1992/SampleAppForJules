@@ -106,10 +106,10 @@ class PassbookFeedContentTypeTest {
                     tagSpendBreakdown = {},
                     spendTrendsCard = {},
                     cashflowTrendCard = {},
-                    iouLedgerCard = {},
                 ),
         )
         scope.slots.forEach { assertNotNull("Null contentType for ${it.key}", it.contentType) }
+        assertEquals(8, scope.slots.size)
         assertEquals(
             listOf(
                 RecordedSlot("net_spend_hero", PassbookListContentType.NET_SPEND_HERO),
@@ -120,7 +120,6 @@ class PassbookFeedContentTypeTest {
                 RecordedSlot("tag_spend_breakdown", PassbookListContentType.TAG_SPEND_BREAKDOWN),
                 RecordedSlot("spend_trends_card", PassbookListContentType.SPEND_TRENDS_CARD),
                 RecordedSlot("cashflow_trend_card", PassbookListContentType.CASHFLOW_TREND_CARD),
-                RecordedSlot("iou_ledger_card", PassbookListContentType.IOU_LEDGER_CARD),
             ),
             scope.slots,
         )
@@ -145,25 +144,58 @@ class PassbookFeedContentTypeTest {
                 ),
             showCategoryBudgets = true,
             hasUpcomingMandates = true,
+            showMerchantBudgets = true,
             slots =
                 PassbookBudgetsAndBillsTabSlots(
                     monthlyBudgetSummary = {},
                     budgetAlertBanner = {},
                     categoryBudgetsCard = {},
                     upcomingAutoPayBanner = {},
-                    savingsGoalsCard = {},
                     recurringBillsCard = {},
+                    merchantBudgetsCard = {},
                 ),
         )
         scope.slots.forEach { assertNotNull("Null contentType for ${it.key}", it.contentType) }
+        assertEquals(6, scope.slots.size)
         assertEquals(
             listOf(
                 RecordedSlot("monthly_budget_summary_card", PassbookListContentType.MONTHLY_BUDGET_SUMMARY),
                 RecordedSlot("budget_alert_overall_2026-12", PassbookListContentType.BUDGET_ALERT_BANNER),
                 RecordedSlot("category_budgets_card", PassbookListContentType.CATEGORY_BUDGETS_CARD),
+                RecordedSlot("merchant_budgets_card", PassbookListContentType.MERCHANT_BUDGETS_CARD),
                 RecordedSlot("upcoming_autopay", PassbookListContentType.UPCOMING_AUTOPAY_BANNER),
-                RecordedSlot("savings_goals_card", PassbookListContentType.SAVINGS_GOALS_CARD),
                 RecordedSlot("recurring_bills_card", PassbookListContentType.RECURRING_BILLS_CARD),
+            ),
+            scope.slots,
+        )
+    }
+
+    @Test
+    fun passbookTrackersTab_emitsNonNullLayoutMatchedContentTypes() {
+        val scope = RecordingLazyListScope()
+        scope.passbookTrackersTabItems(
+            slots =
+                PassbookTrackersTabSlots(
+                    netWorthSummaryCard = {},
+                    netWorthTrendCard = {},
+                    iouLedgerCard = {},
+                    savingsGoalsCard = {},
+                ),
+        )
+        scope.slots.forEach { assertNotNull("Null contentType for ${it.key}", it.contentType) }
+        assertEquals(
+            4,
+            scope.slots
+                .map { it.contentType }
+                .toSet()
+                .size,
+        )
+        assertEquals(
+            listOf(
+                RecordedSlot("net_worth_summary_card", PassbookListContentType.NET_WORTH_SUMMARY_CARD),
+                RecordedSlot("net_worth_trend_card", PassbookListContentType.NET_WORTH_TREND_CARD),
+                RecordedSlot("iou_ledger_card", PassbookListContentType.IOU_LEDGER_CARD),
+                RecordedSlot("savings_goals_card", PassbookListContentType.SAVINGS_GOALS_CARD),
             ),
             scope.slots,
         )

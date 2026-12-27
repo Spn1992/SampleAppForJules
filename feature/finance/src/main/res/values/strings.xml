@@ -638,7 +638,8 @@
     <string name="passbook_tabs_cd">Passbook sections</string>
     <string name="passbook_tab_overview">Overview</string>
     <string name="passbook_tab_activity">Activity</string>
-    <string name="passbook_tab_budgets_and_bills">Budgets &amp; Bills</string>
+    <string name="passbook_tab_budgets_and_bills">Budgets</string>
+    <string name="passbook_tab_trackers">Trackers</string>
     <plurals name="passbook_tab_activity_with_filters_cd">
         <item quantity="one">%1$s, %2$d active filter</item>
         <item quantity="other">%1$s, %2$d active filters</item>

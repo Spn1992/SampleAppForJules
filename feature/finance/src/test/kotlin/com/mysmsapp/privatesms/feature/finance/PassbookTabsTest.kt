@@ -228,6 +228,12 @@ class PassbookTabsTest {
             .assertHeightIsAtLeast(48.dp)
             .assert(tabRoleMatcher)
             .assertIsNotSelected()
+        composeRule
+            .onNodeWithTag(PassbookTabTestTags.TRACKERS_TAB)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(tabRoleMatcher)
+            .assertIsNotSelected()
 
         // Overview surfaces Net Spend, Accounts & Cards, and the four spend/cashflow analytics cards
         composeRule.onNodeWithTag("net_spend_title").assertIsDisplayed()
@@ -241,10 +247,12 @@ class PassbookTabsTest {
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("cashflow_trend_card")
         composeRule.onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_TREND_CARD).assertIsDisplayed()
 
-        // Settled Activity and Budgets & Bills items are not inline on Overview
+        // Settled Activity, Budgets, and Trackers items are not inline on Overview
         composeRule.onNodeWithTag("passbook_search_input").assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag("upcoming_autopay_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookIouTestTags.SECTION_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookNetWorthTestTags.SUMMARY_CARD).assertDoesNotExist()
 
         // Switch to Activity tab -> Settled Activity search, filters, Add cash, Export CSV at top
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
@@ -477,6 +485,7 @@ class PassbookTabsTest {
                 PassbookTabTestTags.OVERVIEW_TAB,
                 PassbookTabTestTags.ACTIVITY_TAB,
                 PassbookTabTestTags.BUDGETS_BILLS_TAB,
+                PassbookTabTestTags.TRACKERS_TAB,
             ).map { tag ->
                 val node = composeRule.onNodeWithTag(tag)
                 node.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
@@ -487,8 +496,13 @@ class PassbookTabsTest {
             assertTrue("Tab left bound outside container", bounds.left >= barBounds.left - 1f)
             assertTrue("Tab right bound outside container", bounds.right <= barBounds.right + 1f)
         }
-        assertFalse("Overview and Activity tabs should not overlap", tabs[0].right > tabs[1].left + 1f)
-        assertFalse("Activity and Budgets & Bills tabs should not overlap", tabs[1].right > tabs[2].left + 1f)
+        for (i in tabs.indices) {
+            for (j in i + 1 until tabs.size) {
+                val overlapsHorizontally = tabs[i].right > tabs[j].left + 1f && tabs[j].right > tabs[i].left + 1f
+                val overlapsVertically = tabs[i].bottom > tabs[j].top + 1f && tabs[j].bottom > tabs[i].top + 1f
+                assertFalse("Tabs $i and $j should not overlap", overlapsHorizontally && overlapsVertically)
+            }
+        }
     }
 
     @Test

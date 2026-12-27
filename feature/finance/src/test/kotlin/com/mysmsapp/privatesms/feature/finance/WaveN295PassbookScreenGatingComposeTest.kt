@@ -178,6 +178,15 @@ class WaveN295PassbookScreenGatingComposeTest {
     }
 
     @Test
+    fun trackersTab_skipsFilteredActivityAndBudgetSummary() {
+        val state = buildPopulatedState(selectedTab = PassbookTab.TRACKERS)
+        renderScreen(state)
+
+        assertEquals(0, state.derivedCache.filteredResultComputeCount.get())
+        assertEquals(0, state.derivedCache.budgetSummaryComputeCount.get())
+    }
+
+    @Test
     fun unlockedCsvExportDialog_onOverviewTab_computesFilteredActivityOnDemand() {
         val state = buildPopulatedState(selectedTab = PassbookTab.OVERVIEW, showExportCsvDialog = true)
         renderScreen(state)

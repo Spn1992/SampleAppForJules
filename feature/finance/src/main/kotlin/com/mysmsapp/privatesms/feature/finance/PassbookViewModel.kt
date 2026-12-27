@@ -2183,6 +2183,12 @@ class PassbookDerivedCache {
                         activityCalendarMonth = cachedCalendarMonthIfValid(state),
                     )
                 }
+            PassbookTab.TRACKERS ->
+                retainValidOverviewSlices(
+                    state = state,
+                    recurringBills = cachedRecurringBillsSummaryIfValid(state),
+                    activityCalendarMonth = cachedCalendarMonthIfValid(state),
+                )
         }
     }
 
@@ -7355,9 +7361,16 @@ private suspend fun persistOverrideDelta(
     nextSummary: MonthlyPassbookSummary,
     nowMillis: Long,
 ) {
+    val persistableTransactions =
+        nextSummary.allTransactions.filterNot { txn ->
+            isManualCashTransaction(txn) || isImportedCsvTransactionId(txn.id)
+        }
     if (previous == null) {
+        if (persistableTransactions.isEmpty() && nextSummary.accounts.isEmpty() && nextSummary.syncedReminders.isEmpty()) {
+            return
+        }
         repo.persistDerivedLedgerOnly(
-            summary = nextSummary,
+            summary = nextSummary.copy(allTransactions = persistableTransactions),
             nowMillis = nowMillis,
             clearExistingDerived = true,
         )
@@ -7369,7 +7382,7 @@ private suspend fun persistOverrideDelta(
     val nextReminderIds = nextSummary.syncedReminders.mapTo(HashSet()) { it.reminderId }
 
     val changedTransactions =
-        nextSummary.allTransactions.filter { txn -> prevTxnsById[txn.id] != txn }
+        persistableTransactions.filter { txn -> prevTxnsById[txn.id] != txn }
     // Never overwrite persisted credit card cycle spend from an override computed over a UI window;
     // cycle spend is derived live from persisted transactions and user overrides.
     val accountsPreservingPersistedCycleSpend =
@@ -7487,10 +7500,10 @@ private suspend fun loadOverrideSourceTransactions(
     val baseTransactions =
         snapshot?.transactions?.takeIf { it.isNotEmpty() }
             ?: current.summary.allTransactions
-                .filterNot(::isManualCashTransaction)
+                .filterNot { txn -> isManualCashTransaction(txn) || isImportedCsvTransactionId(txn.id) }
                 .takeIf { it.isNotEmpty() }
             ?: withContext(ioDispatcher) { repo.getTransactionsSnapshot() }
-    if (baseTransactions.any { it.id == transactionId }) {
+    if (isImportedCsvTransactionId(transactionId) || baseTransactions.any { it.id == transactionId }) {
         return baseTransactions
     }
     val outOfWindowTxn = withContext(ioDispatcher) { repo.getTransactionById(transactionId) }
