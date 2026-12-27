@@ -26,6 +26,7 @@ internal data class SmartCardSpec(
     val eventEpochMillis: Long,
     val amountPaise: Long? = null,
     val referenceCode: String? = null,
+    val shipmentGroupingKey: String? = null,
 )
 
 internal data class ProviderMatcher<T>(
@@ -97,6 +98,7 @@ internal object SmartCardParsingSupport {
                     anchorMillis = ctx.anchorMillis,
                     zoneId = ctx.zoneId,
                 ),
+            shipmentGroupingKey = spec.shipmentGroupingKey,
         )
 
     fun extractAmountPaise(body: String): Long? {

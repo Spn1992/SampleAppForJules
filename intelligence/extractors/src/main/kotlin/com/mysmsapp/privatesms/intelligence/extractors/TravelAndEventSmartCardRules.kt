@@ -248,6 +248,7 @@ internal object TravelAndEventSmartCardRules {
 
     private fun extractPackageDelivery(ctx: ExtractionContext): ExtractedSmartCard? {
         if (DELIVERY_KEYWORDS.none { ctx.lower.contains(it) }) return null
+        if (DeliveryReminderReconciler.isDeliveredConfirmationBody(ctx.lower)) return null
         val fallbackDayStart =
             Instant
                 .ofEpochMilli(ctx.anchorMillis)
@@ -263,7 +264,8 @@ internal object TravelAndEventSmartCardRules {
         val provider =
             SmartCardParsingSupport.matchProvider(DELIVERY_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Courier" }
-        val tracking = ReferenceCodeExtractor.extractTrackingRef(ctx.body)
+        val tracking = extractDeliveryTrackingRef(ctx.body)
+        val shipmentGroupingKey = buildShipmentGroupingKey(providerName = provider, trackingRef = tracking)
         val confidence =
             if (ctx.lower.contains("out for delivery") || tracking != null) {
                 ExtractionConfidence.HIGH
@@ -276,10 +278,11 @@ internal object TravelAndEventSmartCardRules {
                 ruleId = "in_package_delivery_v1",
                 category = SmartCardCategory.PACKAGE_DELIVERY,
                 confidence = confidence,
-                title = "$provider Package Delivery",
+                title = formatPackageDeliveryTitle(provider, ctx.lower),
                 providerName = provider,
                 eventEpochMillis = eventMillis,
                 referenceCode = tracking?.let { "Track $it" },
+                shipmentGroupingKey = shipmentGroupingKey,
             ),
         )
     }
@@ -408,7 +411,7 @@ internal object TravelAndEventSmartCardRules {
             ProviderMatcher(listOf("fortis"), value = "Fortis"),
         )
 
-    private val DELIVERY_MATCHERS =
+    internal val DELIVERY_MATCHERS =
         listOf(
             ProviderMatcher(listOf("amazon"), listOf("AMAZON"), value = "Amazon"),
             ProviderMatcher(listOf("flipkart"), listOf("FLPKRT"), value = "Flipkart"),
@@ -419,6 +422,61 @@ internal object TravelAndEventSmartCardRules {
             ProviderMatcher(listOf("ekart"), value = "Ekart"),
         )
 }
+
+private val SHIPMENT_PROVIDER_NON_ALPHANUM_REGEX = Regex("[^a-z0-9]")
+private val SHIPMENT_TRACKING_NON_ALPHANUM_REGEX = Regex("[^A-Z0-9]")
+private val STANDALONE_AWB_TOKEN_REGEX = Regex("(?i)\\b(AWB-?[A-Z0-9]{5,18})\\b")
+private val GENERIC_COURIER_KEYS = setOf("courier", "delivery", "parcel", "package", "shipment", "unknown")
+
+internal fun extractDeliveryTrackingRef(body: String): String? {
+    ReferenceCodeExtractor.extractTrackingRef(body)?.let { return it }
+    val match = STANDALONE_AWB_TOKEN_REGEX.find(body)?.groupValues?.getOrNull(1) ?: return null
+    val trimmed = match.trim('-').uppercase(Locale.ROOT)
+    return trimmed.takeIf { it.length in 6..22 && it.any { ch -> ch in '0'..'9' } }
+}
+
+internal fun normalizeDeliveryProviderKey(
+    raw: String?,
+    allowGeneric: Boolean = false,
+): String? {
+    if (raw.isNullOrBlank()) return null
+    val normalized = SHIPMENT_PROVIDER_NON_ALPHANUM_REGEX.replace(raw.trim().lowercase(Locale.ROOT), "")
+    if (normalized.isEmpty()) return null
+    if (!allowGeneric && normalized in GENERIC_COURIER_KEYS) return null
+    return normalized
+}
+
+internal fun normalizeDeliveryTrackingRef(raw: String?): String? {
+    if (raw.isNullOrBlank()) return null
+    val stripped =
+        raw
+            .trim()
+            .removePrefix("Track ")
+            .removePrefix("track ")
+            .trim()
+    val normalized = SHIPMENT_TRACKING_NON_ALPHANUM_REGEX.replace(stripped.uppercase(Locale.ROOT), "")
+    return normalized.takeIf { it.length >= 6 && it.any { ch -> ch in '0'..'9' } }
+}
+
+internal fun buildShipmentGroupingKey(
+    providerName: String?,
+    trackingRef: String?,
+): String? {
+    val normalizedTracking = normalizeDeliveryTrackingRef(trackingRef) ?: return null
+    val normalizedProvider = normalizeDeliveryProviderKey(providerName, allowGeneric = true) ?: "courier"
+    return "$normalizedProvider:$normalizedTracking"
+}
+
+private fun formatPackageDeliveryTitle(
+    provider: String,
+    lower: String,
+): String =
+    when {
+        lower.contains("out for delivery") -> "$provider Package Delivery · Out for delivery"
+        lower.contains("arriving today") -> "$provider Package Delivery · Arriving today"
+        lower.contains("arriving tomorrow") -> "$provider Package Delivery · Arriving tomorrow"
+        else -> "$provider Package Delivery"
+    }
 
 private fun hasCorroboratingRailSignal(
     lower: String,

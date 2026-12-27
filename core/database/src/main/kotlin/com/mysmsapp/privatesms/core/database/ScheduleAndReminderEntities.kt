@@ -692,6 +692,22 @@ interface ReminderScheduleDao {
 
     @Query(
         """
+        SELECT r.* FROM reminders r
+        WHERE r.status = 'ACTIVE'
+          AND r.reminder_type = 'DELIVERY'
+          AND $REMINDER_NOT_SUPPRESSED_SQL
+        UNION ALL
+        SELECT r.* FROM reminders r
+        WHERE r.status = 'SUGGESTED'
+          AND r.reminder_type = 'DELIVERY'
+          AND $REMINDER_NOT_SUPPRESSED_SQL
+        ORDER BY event_epoch_millis ASC
+        """,
+    )
+    suspend fun getOpenDeliveryReminders(): List<ReminderEntity>
+
+    @Query(
+        """
         UPDATE reminders
         SET status = :status,
             matched_transaction_id = :matchedTransactionId,
