@@ -4929,6 +4929,7 @@ private fun TransactionDetailOverlay(
             savedPaise = initialPersonalShare,
             hideBalances = hideBalances,
             transaction.id,
+            currencyCode = transaction.currencyCode,
         )
     var isSplitModeActive by remember(transaction.id, initialCategorySplits) {
         mutableStateOf(initialCategorySplits.isNotEmpty())
@@ -4937,7 +4938,7 @@ private fun TransactionDetailOverlay(
         mutableIntStateOf(initialCategorySplits.size)
     }
     val splitDraftLegs =
-        remember(transaction.id, initialCategorySplits, hideBalances) {
+        remember(transaction.id, initialCategorySplits, hideBalances, transaction.currencyCode) {
             mutableStateListOf<PassbookCategorySplitDraftLeg>().apply {
                 initialCategorySplits.forEachIndexed { idx, split ->
                     add(
@@ -4948,6 +4949,7 @@ private fun TransactionDetailOverlay(
                                 PassbookPrivacyAmountState(
                                     savedPaise = split.amountPaise,
                                     hideBalances = hideBalances,
+                                    currencyCode = transaction.currencyCode,
                                 ),
                             initialNote = split.note,
                         ),
@@ -4968,6 +4970,7 @@ private fun TransactionDetailOverlay(
             hideBalances = hideBalances,
             transaction.id,
             initialBilledInrOverride,
+            currencyCode = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
         )
     val amountOverrideState =
         rememberPassbookPrivacyAmountState(
@@ -4976,6 +4979,7 @@ private fun TransactionDetailOverlay(
             transaction.id,
             transaction.amountPaise,
             transaction.parsedAmountPaise,
+            currencyCode = transaction.currencyCode,
         )
     var pendingRevertAmountOverride by remember(
         transaction.id,
@@ -4991,10 +4995,19 @@ private fun TransactionDetailOverlay(
         splitDraftLegs.forEach { leg -> leg.amountState.syncRevealState(isSheetRevealed) }
     }
     val effectiveParsedPaise = transaction.effectiveParsedAmountPaise
-    LaunchedEffect(pendingRevertAmountOverride, isEffectivelyMasked, amountOverrideState.isMasked, effectiveParsedPaise) {
+    LaunchedEffect(
+        pendingRevertAmountOverride,
+        isEffectivelyMasked,
+        amountOverrideState.isMasked,
+        effectiveParsedPaise,
+        transaction.currencyCode,
+    ) {
         if (pendingRevertAmountOverride && (!isEffectivelyMasked || !amountOverrideState.isMasked)) {
             amountOverrideState.onValueChange(
-                PassbookBudgetCalculator.formatPaiseForInput(effectiveParsedPaise),
+                PassbookBudgetCalculator.formatPaiseForInput(
+                    paise = effectiveParsedPaise,
+                    currencyCode = transaction.currencyCode,
+                ),
             )
             pendingRevertAmountOverride = false
         }
@@ -5423,6 +5436,7 @@ private fun TransactionDetailOverlay(
                                     PassbookPrivacyAmountState(
                                         savedPaise = initialLegPaise,
                                         hideBalances = hideBalances,
+                                        currencyCode = transaction.currencyCode,
                                     ).apply { syncRevealState(isSheetRevealed) }
                                 splitDraftLegs.add(
                                     PassbookCategorySplitDraftLeg(
@@ -5493,11 +5507,13 @@ private fun TransactionDetailOverlay(
                                         PassbookPrivacyAmountState(
                                             savedPaise = firstHalf,
                                             hideBalances = hideBalances,
+                                            currencyCode = transaction.currencyCode,
                                         ).apply { syncRevealState(isSheetRevealed) }
                                     val leg1State =
                                         PassbookPrivacyAmountState(
                                             savedPaise = secondHalf,
                                             hideBalances = hideBalances,
+                                            currencyCode = transaction.currencyCode,
                                         ).apply { syncRevealState(isSheetRevealed) }
                                     splitDraftLegs.add(
                                         PassbookCategorySplitDraftLeg(
@@ -5560,7 +5576,10 @@ private fun TransactionDetailOverlay(
                                 } else {
                                     pendingRevertAmountOverride = false
                                     amountOverrideState.onValueChange(
-                                        PassbookBudgetCalculator.formatPaiseForInput(effectiveParsedPaise),
+                                        PassbookBudgetCalculator.formatPaiseForInput(
+                                            paise = effectiveParsedPaise,
+                                            currencyCode = transaction.currencyCode,
+                                        ),
                                     )
                                 }
                             }
