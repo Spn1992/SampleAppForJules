@@ -59,8 +59,6 @@ object SmsDateParser {
             "NZDT" to ZoneOffset.ofHours(13),
         )
 
-    fun parseIsoDateMatch(text: String): ParsedDateMatch? = ISO_DATE_REGEX.find(text)?.let(::toIsoDateMatch)
-
     fun findIsoDateMatches(text: String): Sequence<ParsedDateMatch> = ISO_DATE_REGEX.findAll(text).mapNotNull(::toIsoDateMatch)
 
     fun parseNumericDmyMatch(text: String): ParsedDateMatch? = DMY_NUMERIC_REGEX.find(text)?.let(::toNumericDmyMatch)

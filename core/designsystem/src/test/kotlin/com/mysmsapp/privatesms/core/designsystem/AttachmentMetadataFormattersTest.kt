@@ -21,16 +21,16 @@ class AttachmentMetadataFormattersTest {
 
     @Test
     fun attachmentMediaLabelRes_mapsKnownMimeTypesAndFallbacks() {
-        assertEquals("Image", context.formatAttachmentMediaLabel("image/jpeg"))
-        assertEquals("Image", context.formatAttachmentMediaLabel("IMAGE/PNG; charset=utf-8"))
-        assertEquals("Video", context.formatAttachmentMediaLabel("video/mp4"))
-        assertEquals("Audio", context.formatAttachmentMediaLabel("audio/mpeg"))
-        assertEquals("PDF document", context.formatAttachmentMediaLabel("application/pdf"))
-        assertEquals("Contact card", context.formatAttachmentMediaLabel("text/vcard"))
-        assertEquals("Contact card", context.formatAttachmentMediaLabel("text/x-vcard; charset=utf-8"))
-        assertEquals("File", context.formatAttachmentMediaLabel("application/octet-stream"))
-        assertEquals("File", context.formatAttachmentMediaLabel(""))
-        assertEquals("File", context.formatAttachmentMediaLabel(null))
+        assertEquals("Image", context.getString(attachmentMediaLabelRes("image/jpeg")))
+        assertEquals("Image", context.getString(attachmentMediaLabelRes("IMAGE/PNG; charset=utf-8")))
+        assertEquals("Video", context.getString(attachmentMediaLabelRes("video/mp4")))
+        assertEquals("Audio", context.getString(attachmentMediaLabelRes("audio/mpeg")))
+        assertEquals("PDF document", context.getString(attachmentMediaLabelRes("application/pdf")))
+        assertEquals("Contact card", context.getString(attachmentMediaLabelRes("text/vcard")))
+        assertEquals("Contact card", context.getString(attachmentMediaLabelRes("text/x-vcard; charset=utf-8")))
+        assertEquals("File", context.getString(attachmentMediaLabelRes("application/octet-stream")))
+        assertEquals("File", context.getString(attachmentMediaLabelRes("")))
+        assertEquals("File", context.getString(attachmentMediaLabelRes(null)))
     }
 
     @Test

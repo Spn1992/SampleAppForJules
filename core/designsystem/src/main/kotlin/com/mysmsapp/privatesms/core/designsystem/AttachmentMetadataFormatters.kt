@@ -33,8 +33,6 @@ fun attachmentMediaLabelRes(mimeType: String?): Int {
     }
 }
 
-fun Context.formatAttachmentMediaLabel(mimeType: String?): String = getString(attachmentMediaLabelRes(mimeType))
-
 @Composable
 fun localizedAttachmentMediaLabel(mimeType: String?): String = stringResource(attachmentMediaLabelRes(mimeType))
 
