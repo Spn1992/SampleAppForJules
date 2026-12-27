@@ -592,27 +592,34 @@ data class ConversationMoveUiState(
             }
         }
 
-    val selectedItem: EvaluatedSmsMessage?
-        get() {
-            val targetId = selectedMessageId
-            val last = messages.lastOrNull()
-            if (targetId == null || last?.sms?.messageId == targetId) return last
-            return messages.firstOrNull { it.sms.messageId == targetId } ?: last
+    val selectedItem: EvaluatedSmsMessage? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val targetId = selectedMessageId
+        val last = messages.lastOrNull()
+        if (targetId == null || last?.sms?.messageId == targetId) {
+            last
+        } else {
+            messages.firstOrNull { it.sms.messageId == targetId } ?: last
         }
+    }
 
-    fun toDualSimSelectionState(): DualSimSelectionState =
+    private val dualSimSelectionState: DualSimSelectionState by lazy(LazyThreadSafetyMode.PUBLICATION) {
         DualSimSelectionState(
             availableSims = availableSims,
             selectedSubscriptionId = selectedSubscriptionId,
             hasReadPhoneStatePermission = hasReadPhoneStatePermission,
             showSimPermissionRationale = showSimPermissionRationale,
         )
+    }
 
-    val selectedSim: ActiveSimSlot?
-        get() = toDualSimSelectionState().selectedSim
+    fun toDualSimSelectionState(): DualSimSelectionState = dualSimSelectionState
 
-    val selectedSimChipLabel: String
-        get() = toDualSimSelectionState().selectedSimChipLabel
+    val selectedSim: ActiveSimSlot? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        dualSimSelectionState.selectedSim
+    }
+
+    val selectedSimChipLabel: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        dualSimSelectionState.selectedSimChipLabel
+    }
 }
 
 private fun formatGroupParticipantTitle(
