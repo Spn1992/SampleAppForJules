@@ -278,11 +278,14 @@ UNIT_TEST_SHARD_APP_AND_CORE_MODULES=(
   :core:logging
   :core:model
   :domain
+  :feature:blocking
+  :feature:offers
 )
 
 UNIT_TEST_SHARD_BACKUP_STANDARD_MODULES=(
   :feature:backup
   :feature:reminders
+  :core:database
 )
 
 UNIT_TEST_SHARD_BACKUP_OFFLINE_AND_SECURITY_MODULES=(
@@ -291,10 +294,8 @@ UNIT_TEST_SHARD_BACKUP_OFFLINE_AND_SECURITY_MODULES=(
   :intelligence:extractors
   :intelligence:rules
   :intelligence:scam
-  :feature:blocking
   :feature:search
   :feature:scheduler
-  :feature:offers
 )
 
 UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES=(
@@ -307,7 +308,6 @@ UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES=(
 
 UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES=(
   :core:telephony
-  :core:database
   :feature:compose
   :core:notifications
   :feature:inbox

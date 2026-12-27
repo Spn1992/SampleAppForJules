@@ -266,6 +266,19 @@ data class ThreadSearchMatchPage(
 )
 
 /**
+ * Lightweight descriptor for a failed outbound SMS (`MESSAGE_TYPE_FAILED`) or MMS
+ * (`MESSAGE_BOX_FAILED`) row belonging to a conversation thread, queried independently of the
+ * active message pagination window.
+ */
+data class FailedThreadMessageRef(
+    val stableMessageId: String,
+    val providerId: Long,
+    val providerUriString: String,
+    val timestampEpochMs: Long,
+    val isMms: Boolean,
+)
+
+/**
  * Lightweight per-thread signature (counts, max IDs, and delivery/download status hashes)
  * used to suppress no-op observer reloads without hydrating MMS parts or running SQLCipher writes.
  */
@@ -298,6 +311,31 @@ interface TelephonyThreadRepository {
         threadId: Long,
         fallbackAddress: String? = null,
     ): List<ThreadSmsRecord>
+
+    /**
+     * Loads all failed outbound SMS (`MESSAGE_TYPE_FAILED`) and MMS (`MESSAGE_BOX_FAILED`) entries
+     * across the entire thread, independent of the initial pagination window, ordered newest-first.
+     */
+    suspend fun loadFailedMessagesForThread(
+        threadId: Long,
+        fallbackAddress: String? = null,
+    ): List<FailedThreadMessageRef> =
+        loadMessagesForThread(threadId = threadId, fallbackAddress = fallbackAddress)
+            .asSequence()
+            .filter { it.outboundState == OutboundDeliveryState.FAILED }
+            .sortedWith(
+                compareByDescending<ThreadSmsRecord> { it.timestampEpochMs }
+                    .thenByDescending { it.providerId }
+                    .thenByDescending { it.isMms },
+            ).map { record ->
+                FailedThreadMessageRef(
+                    stableMessageId = record.stableMessageId,
+                    providerId = record.providerId,
+                    providerUriString = record.providerUri.toString(),
+                    timestampEpochMs = record.timestampEpochMs,
+                    isMms = record.isMms,
+                )
+            }.toList()
 
     suspend fun loadMessagesPageForThread(
         threadId: Long,
@@ -1528,6 +1566,151 @@ class AndroidTelephonyThreadRepository(
 
             rows.sortedWith(THREAD_ASC_COMPARATOR)
         }
+
+    override suspend fun loadFailedMessagesForThread(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): List<FailedThreadMessageRef> =
+        withContext(ioDispatcher) {
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return@withContext emptyList()
+            }
+            val normalizedFallback = fallbackAddress?.trim().orEmpty()
+            if (threadId <= 0L && normalizedFallback.isEmpty()) {
+                return@withContext emptyList()
+            }
+            val effectiveThreadId =
+                if (threadId > 0L) threadId else resolveThreadIdByExactQuery(normalizedFallback) ?: -1L
+            val (failedSms, failedMms) =
+                queryConcurrently(
+                    smsQuery = {
+                        queryFailedSmsRefs(
+                            effectiveThreadId = effectiveThreadId,
+                            normalizedFallback = normalizedFallback,
+                        )
+                    },
+                    mmsQuery = {
+                        queryFailedMmsRefs(
+                            effectiveThreadId = effectiveThreadId,
+                            normalizedFallback = normalizedFallback,
+                        )
+                    },
+                )
+            (failedSms + failedMms).sortedWith(FAILED_REF_DESC_COMPARATOR)
+        }
+
+    private fun queryFailedSmsRefs(
+        effectiveThreadId: Long,
+        normalizedFallback: String,
+    ): List<FailedThreadMessageRef> {
+        if (effectiveThreadId > 0L) {
+            return queryFailedSmsRows(
+                selection = "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.TYPE} = ?",
+                selectionArgs =
+                    arrayOf(
+                        effectiveThreadId.toString(),
+                        Telephony.Sms.MESSAGE_TYPE_FAILED.toString(),
+                    ),
+                threadIdFilter = effectiveThreadId,
+                normalizedAddressKeyFilter = null,
+            )
+        }
+        val targetKey = normalizeAddressForMatch(normalizedFallback)
+        if (targetKey.isEmpty()) return emptyList()
+        return queryFailedSmsRows(
+            selection = "${Telephony.Sms.TYPE} = ?",
+            selectionArgs = arrayOf(Telephony.Sms.MESSAGE_TYPE_FAILED.toString()),
+            threadIdFilter = -1L,
+            normalizedAddressKeyFilter = targetKey,
+        )
+    }
+
+    private fun queryFailedSmsRows(
+        selection: String,
+        selectionArgs: Array<String>,
+        threadIdFilter: Long,
+        normalizedAddressKeyFilter: String?,
+    ): List<FailedThreadMessageRef> {
+        val refs = ArrayList<FailedThreadMessageRef>()
+        runCatching {
+            context.contentResolver
+                .query(
+                    Telephony.Sms.CONTENT_URI,
+                    FAILED_SMS_PROJECTION,
+                    selection,
+                    selectionArgs,
+                    "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC",
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        readFailedSmsCursorRow(cursor, threadIdFilter, normalizedAddressKeyFilter)?.let { refs += it }
+                    }
+                }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }
+        return refs
+    }
+
+    private fun readFailedSmsCursorRow(
+        cursor: Cursor,
+        threadIdFilter: Long,
+        normalizedAddressKeyFilter: String?,
+    ): FailedThreadMessageRef? {
+        if (cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX) != Telephony.Sms.MESSAGE_TYPE_FAILED) {
+            return null
+        }
+        val providerId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
+        if (providerId <= 0L) return null
+        if (threadIdFilter > 0L && cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L) != threadIdFilter) return null
+        if (!normalizedAddressKeyFilter.isNullOrEmpty()) {
+            val rowAddress = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+            if (normalizeAddressForMatch(rowAddress) != normalizedAddressKeyFilter) return null
+        }
+        val timestamps = cursor.readSmsTimestamps()
+        val effectiveDate = if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
+        return FailedThreadMessageRef(
+            stableMessageId = "sms:$providerId",
+            providerId = providerId,
+            providerUriString = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, providerId).toString(),
+            timestampEpochMs = effectiveDate,
+            isMms = false,
+        )
+    }
+
+    private fun queryFailedMmsRefs(
+        effectiveThreadId: Long,
+        normalizedFallback: String,
+    ): List<FailedThreadMessageRef> {
+        val headers =
+            mmsBatcher.queryMmsHeaders(
+                threadId = effectiveThreadId,
+                descending = true,
+                failedOnly = true,
+            )
+        if (headers.isEmpty()) return emptyList()
+        val matchingHeaders =
+            if (effectiveThreadId <= 0L && normalizedFallback.isNotEmpty()) {
+                val preferRecipientById = headers.associate { it.mmsId to true }
+                val addressesById = mmsBatcher.queryMmsAddressesBatch(preferRecipientById)
+                filterMmsHeadersByFallbackAddress(
+                    headers = headers,
+                    addressesById = addressesById.mapValues { it.value.primaryAddress },
+                    normalizedFallback = normalizedFallback,
+                    normalizeAddress = ::normalizeAddressForMatch,
+                )
+            } else {
+                headers
+            }
+        return matchingHeaders.map { header ->
+            FailedThreadMessageRef(
+                stableMessageId = "mms:${header.mmsId}",
+                providerId = header.mmsId,
+                providerUriString = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, header.mmsId).toString(),
+                timestampEpochMs = header.effectiveDate,
+                isMms = true,
+            )
+        }
+    }
 
     override suspend fun markThreadAsRead(
         threadId: Long,
@@ -2912,6 +3095,21 @@ class AndroidTelephonyThreadRepository(
                 hasMoreHeaders = false,
                 scanFloorCursor = null,
             )
+
+        private val FAILED_SMS_PROJECTION =
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.THREAD_ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.DATE,
+                Telephony.Sms.DATE_SENT,
+                Telephony.Sms.TYPE,
+            )
+
+        private val FAILED_REF_DESC_COMPARATOR =
+            compareByDescending<FailedThreadMessageRef> { it.timestampEpochMs }
+                .thenByDescending { it.providerId }
+                .thenByDescending { it.isMms }
 
         private val SMS_PROJECTION =
             arrayOf(

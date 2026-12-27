@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.AndroidInstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.AndroidSystemBlockedNumbersProvider
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -33,6 +34,7 @@ import com.mysmsapp.privatesms.core.telephony.ScheduledMessageCleanupHook
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SystemBlockedNumbersProvider
 import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
@@ -87,6 +89,10 @@ abstract class TelephonyModule {
     @Binds
     @Singleton
     abstract fun bindSmsRoleController(impl: AndroidSmsRoleController): SmsRoleController
+
+    @Binds
+    @Singleton
+    abstract fun bindSystemBlockedNumbersProvider(impl: AndroidSystemBlockedNumbersProvider): SystemBlockedNumbersProvider
 
     @Binds
     @Singleton

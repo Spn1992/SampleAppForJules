@@ -556,6 +556,7 @@ fun BackupSettingsRoute(
                     onDeleteEmptyDestination = {
                         DocumentsContract.deleteDocument(appContentResolver, targetUri)
                     },
+                    includeMmsMedia = request.includeMmsMedia,
                 )
             } else {
                 viewModel.onCancelPlaintextExportAuth()
@@ -701,7 +702,7 @@ fun BackupSettingsRoute(
             showVaultPlaintextExportOption = showVaultPlaintextExportOption,
             onDismissPlaintextExportDialog = viewModel::onCancelPlaintextExportAuth,
             onUpdatePlaintextExportPreview = viewModel::onUpdatePlaintextExportPreview,
-            onConfirmPlaintextExportWithDateRange = { format, includeVaultAndTrash, dateRange ->
+            onConfirmPlaintextExportWithOptions = { format, includeVaultAndTrash, dateRange, includeMmsMedia ->
                 val effectiveIncludeVault =
                     includeVaultAndTrash && canExportRealVault && showVaultPlaintextExportOption
                 viewModel.onConfirmPlaintextExportWithPrecheck(
@@ -714,6 +715,7 @@ fun BackupSettingsRoute(
                                 format = format,
                                 includeVaultAndTrash = effectiveIncludeVault,
                                 dateRange = dateRange,
+                                includeMmsMedia = includeMmsMedia,
                             )
                         isLaunchingPlaintextExportPicker = true
                         createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
@@ -1045,6 +1047,7 @@ fun BackupSettingsScreen(
     onUpdatePlaintextExportPreview: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
     onConfirmPlaintextExport: (PlaintextExportFormat, Boolean) -> Unit = { _, _ -> },
     onConfirmPlaintextExportWithDateRange: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
+    onConfirmPlaintextExportWithOptions: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter, Boolean) -> Unit)? = null,
     onCancelPlaintextExport: () -> Unit = {},
     onClickRetention: () -> Unit = {},
     onDismissRetentionDialog: () -> Unit = {},
@@ -1786,11 +1789,14 @@ fun BackupSettingsScreen(
     if (state.showPlaintextExportDialog) {
         PlaintextExportConfirmationDialog(
             onDismiss = onDismissPlaintextExportDialog,
-            onConfirm = { format, includeVaultAndTrash, dateRange ->
-                if (onConfirmPlaintextExportWithDateRange != null) {
-                    onConfirmPlaintextExportWithDateRange(format, includeVaultAndTrash, dateRange)
-                } else {
-                    onConfirmPlaintextExport(format, includeVaultAndTrash)
+            onConfirm = { format, includeVaultAndTrash, dateRange, includeMmsMedia ->
+                when {
+                    onConfirmPlaintextExportWithOptions != null ->
+                        onConfirmPlaintextExportWithOptions(format, includeVaultAndTrash, dateRange, includeMmsMedia)
+                    onConfirmPlaintextExportWithDateRange != null ->
+                        onConfirmPlaintextExportWithDateRange(format, includeVaultAndTrash, dateRange)
+                    else ->
+                        onConfirmPlaintextExport(format, includeVaultAndTrash)
                 }
             },
             canExportRealVault = canExportRealVault,
@@ -1806,6 +1812,7 @@ private data class PendingPlaintextExportRequest(
     val format: PlaintextExportFormat,
     val includeVaultAndTrash: Boolean,
     val dateRange: ExportDateRangeFilter,
+    val includeMmsMedia: Boolean = true,
 )
 
 internal fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolean =

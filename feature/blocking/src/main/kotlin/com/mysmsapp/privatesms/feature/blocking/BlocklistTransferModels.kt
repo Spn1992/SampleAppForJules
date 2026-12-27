@@ -23,6 +23,7 @@ enum class BlocklistImportFormat {
     JSON,
     TXT,
     CSV,
+    SYSTEM_BLOCKLIST,
 }
 
 enum class BlocklistImportMode {

@@ -4,11 +4,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
@@ -176,10 +178,17 @@ class WaveN709MerchantBudgetUiTest {
             .onNodeWithTag(PassbookBudgetTestTags.BUDGET_MERCHANT_ERROR, useUnmergedTree = true)
             .assertIsDisplayed()
 
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_MERCHANT_CUSTOM_INPUT).performScrollTo().performTextInput("---")
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.BUDGET_MERCHANT_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_MERCHANT_CUSTOM_INPUT).performScrollTo().performTextClearance()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_MERCHANT_CUSTOM_INPUT).performScrollTo().performTextInput("Blue Tokai")
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON).performScrollTo().performClick()
 
-        assertEquals("MERCHANT:blue tokai", savedScopeKey)
+        assertEquals("MERCHANT:bluetokai", savedScopeKey)
         assertEquals(150_000L, savedLimitPaise)
         assertEquals(true, savedMonthOnly)
     }
@@ -231,5 +240,132 @@ class WaveN709MerchantBudgetUiTest {
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_CLEAR_CONFIRM_DIALOG).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_CLEAR_CONFIRM_BUTTON).performClick()
         assertEquals(swiggyScope, clearedScopeKey)
+    }
+
+    @Test
+    fun budgetEditorDialog_multiWordChipSelection_highlightsLoadsExistingShowsClearAndUpdatesInPlace() {
+        val store =
+            InMemoryPassbookBudgetStore(
+                initialBudgets =
+                    listOf(
+                        PassbookBudgetConfig(
+                            scopeKey = PassbookMonthlyBudgetEntity.merchantScopeKey("Swiggy Instamart"),
+                            yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                            limitPaise = 200_000L,
+                        ),
+                    ),
+            )
+
+        val initialBudgets = store.budgets.value
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetEditorDialog(
+                    initialCategory = null,
+                    monthLabel = "Apr 2026",
+                    activeYearMonth = "2026-04",
+                    existingBudgets = initialBudgets,
+                    hideBalances = false,
+                    onDismiss = {},
+                    onSave = { _, _, _ -> },
+                    onClear = { _, _ -> },
+                    knownMerchants =
+                        listOf(
+                            PassbookBudgetMerchantOption("swiggyinstamart", "Swiggy Instamart"),
+                            PassbookBudgetMerchantOption("mcdonalds", "McDonald's"),
+                        ),
+                    onSaveForScope = { scopeKey, limitPaise, monthOnly, policy, startYm ->
+                        store.setBudget(
+                            scopeKey = scopeKey,
+                            yearMonth = if (monthOnly) "2026-04" else "",
+                            limitPaise = limitPaise,
+                            rolloverPolicy = policy,
+                            rolloverStartYearMonth = startYm,
+                        )
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.scopeTypeChip(PassbookBudgetScopeType.MERCHANT)).performScrollTo().performClick()
+        val instamartChip = composeRule.onNodeWithTag(PassbookBudgetTestTags.merchantOptionChip("swiggyinstamart"))
+        instamartChip.performScrollTo().performClick()
+        instamartChip.assertIsSelected()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_CLEAR_BUTTON).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).performScrollTo().performTextInput("3500")
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON).performScrollTo().performClick()
+
+        val saved = store.budgets.value
+        assertEquals(1, saved.size)
+        assertEquals("MERCHANT:swiggyinstamart", saved.single().scopeKey)
+        assertEquals(350_000L, saved.single().limitPaise)
+    }
+
+    @Test
+    fun budgetEditorDialog_typingCustomMerchant_preservesUnsavedEditsAcrossExistingMatchAndGuardsChipSwitch() {
+        var savedScopeKey: String? = null
+        var savedLimitPaise: Long? = null
+        var savedMonthOnly: Boolean? = null
+        var savedPolicy: BudgetRolloverPolicy? = null
+        val existingBudgets =
+            listOf(
+                PassbookBudgetConfig(
+                    scopeKey = PassbookMonthlyBudgetEntity.merchantScopeKey("Swiggy"),
+                    yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                    limitPaise = 100_000L,
+                    rolloverPolicy = BudgetRolloverPolicy.NONE,
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetEditorDialog(
+                    initialCategory = null,
+                    monthLabel = "Apr 2026",
+                    activeYearMonth = "2026-04",
+                    existingBudgets = existingBudgets,
+                    hideBalances = false,
+                    onDismiss = {},
+                    onSave = { _, _, _ -> },
+                    onClear = { _, _ -> },
+                    knownMerchants =
+                        listOf(
+                            PassbookBudgetMerchantOption("swiggy", "Swiggy"),
+                            PassbookBudgetMerchantOption("mcdonalds", "McDonald's"),
+                        ),
+                    onSaveForScope = { scopeKey, limitPaise, monthOnly, policy, _ ->
+                        savedScopeKey = scopeKey
+                        savedLimitPaise = limitPaise
+                        savedMonthOnly = monthOnly
+                        savedPolicy = policy
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.scopeTypeChip(PassbookBudgetScopeType.MERCHANT)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_MONTH_ONLY_CHECKBOX).performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(
+                PassbookBudgetTestTags.rolloverPolicyChip(BudgetRolloverPolicy.SURPLUS_ONLY),
+            ).performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).performScrollTo().performTextInput("2500")
+
+        // Typing "Swiggy" crosses an existing budget match, then continues to "Swiggy Instamart"
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_MERCHANT_CUSTOM_INPUT).performScrollTo().performTextInput("Swiggy")
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_MERCHANT_CUSTOM_INPUT).performScrollTo().performTextInput(" Instamart")
+
+        // Tapping another chip still asks for discard confirmation
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.merchantOptionChip("mcdonalds")).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON).performScrollTo().performClick()
+        assertEquals("MERCHANT:swiggyinstamart", savedScopeKey)
+        assertEquals(250_000L, savedLimitPaise)
+        assertEquals(true, savedMonthOnly)
+        assertEquals(BudgetRolloverPolicy.SURPLUS_ONLY, savedPolicy)
     }
 }

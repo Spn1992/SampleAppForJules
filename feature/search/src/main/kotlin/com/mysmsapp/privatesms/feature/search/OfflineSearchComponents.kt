@@ -61,6 +61,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -534,17 +537,32 @@ internal fun OfflineSearchResultsControlRow(
             modifier = Modifier.size(16.dp),
         )
     }
-    FlowRow(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag("offline_search_results_controls"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (onSetResultGrouping != null) {
-            PrivateSmsFilterChip(
+    val sortChip: (@Composable () -> Unit)? =
+        onToggleSortOrder?.let { toggleSortOrder ->
+            {
+                PrivateSmsActionChip(
+                    onClick = toggleSortOrder,
+                    leadingIcon = sortIcon,
+                    label = { Text(sortLabel) },
+                    modifier =
+                        Modifier
+                            .semantics { contentDescription = sortDescription }
+                            .testTag("offline_search_sort_order_chip"),
+                )
+            }
+        }
+    if (onSetResultGrouping != null) {
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .testTag("offline_search_results_controls"),
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
+            trailingAccessory = sortChip,
+        ) {
+            RadioChip(
                 selected = resultGrouping == SearchResultGrouping.MESSAGES,
                 onClick = { onSetResultGrouping(SearchResultGrouping.MESSAGES) },
                 label = { Text(stringResource(R.string.offline_search_grouping_messages)) },
@@ -553,7 +571,7 @@ internal fun OfflineSearchResultsControlRow(
                         .heightIn(min = 48.dp)
                         .testTag("offline_search_grouping_messages"),
             )
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = resultGrouping == SearchResultGrouping.CONVERSATIONS,
                 onClick = { onSetResultGrouping(SearchResultGrouping.CONVERSATIONS) },
                 label = { Text(stringResource(R.string.offline_search_grouping_conversations)) },
@@ -563,20 +581,17 @@ internal fun OfflineSearchResultsControlRow(
                         .testTag("offline_search_grouping_conversations"),
             )
         }
-        if (onToggleSortOrder != null) {
-            PrivateSmsFilterChip(
-                selected = sortOrder == SearchSortOrder.OLDEST_FIRST,
-                onClick = onToggleSortOrder,
-                role = Role.Button,
-                leadingIcon = sortIcon,
-                selectedLeadingIcon = sortIcon,
-                label = { Text(sortLabel) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = sortDescription }
-                        .testTag("offline_search_sort_order_chip"),
-            )
+    } else if (sortChip != null) {
+        FlowRow(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .testTag("offline_search_results_controls"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            sortChip()
         }
     }
 }
@@ -646,7 +661,6 @@ internal fun OfflineSearchConversationGroupCard(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .clickable(role = Role.Button, onClick = onToggleExpand)
                     .testTag("offline_search_group_${group.threadId}"),
         ) {
             Column(
@@ -766,6 +780,7 @@ internal fun OfflineSearchConversationGroupCard(
                         modifier =
                             Modifier
                                 .size(48.dp)
+                                .disclosureState(isExpanded)
                                 .testTag("offline_search_group_expand_${group.threadId}"),
                     ) {
                         Icon(

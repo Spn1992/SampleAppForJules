@@ -46,6 +46,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -227,8 +228,8 @@ internal fun computeVaultPowerOfTwoSampleSize(
 ): Int {
     val safeMax = max(1, maxDimensionPx)
     var sampleSize = 1
-    while (rawWidth / (sampleSize * 2) >= safeMax &&
-        rawHeight / (sampleSize * 2) >= safeMax
+    while ((rawWidth / sampleSize > safeMax || rawHeight / sampleSize > safeMax) &&
+        sampleSize <= Int.MAX_VALUE / 2
     ) {
         sampleSize *= 2
     }
@@ -376,6 +377,7 @@ internal fun PrivateVaultPhotoLightboxDialog(
                 scale = scale,
                 offset = offset,
                 onDecodeVaultImage = onDecodeVaultImage,
+                onUserInteraction = { latestOnUserInteraction() },
                 onActivePageLoadedChanged = { activePageLoaded = it },
                 onTransform = { pan, zoom ->
                     latestOnUserInteraction()
@@ -469,6 +471,7 @@ private fun VaultPhotoLightboxPagerContent(
     scale: Float,
     offset: Offset,
     onDecodeVaultImage: suspend (EncryptedAttachmentMetadata, Int) -> DecodedVaultBitmap?,
+    onUserInteraction: () -> Unit,
     onActivePageLoadedChanged: (Boolean) -> Unit,
     onTransform: (pan: Offset, zoom: Float) -> Unit,
     onDoubleTap: () -> Unit,
@@ -491,6 +494,7 @@ private fun VaultPhotoLightboxPagerContent(
                 offset = if (isCurrentPage) offset else Offset.Zero,
                 isCurrentPage = isCurrentPage,
                 onDecodeVaultImage = onDecodeVaultImage,
+                onUserInteraction = onUserInteraction,
                 onLoadedStateChanged = { loaded ->
                     if (page == pagerState.currentPage) onActivePageLoadedChanged(loaded)
                 },
@@ -515,6 +519,7 @@ private fun VaultPhotoLightboxPagerContent(
                 offset = offset,
                 isCurrentPage = true,
                 onDecodeVaultImage = onDecodeVaultImage,
+                onUserInteraction = onUserInteraction,
                 onLoadedStateChanged = onActivePageLoadedChanged,
                 onTransform = onTransform,
                 onDoubleTap = onDoubleTap,
@@ -530,16 +535,19 @@ private fun VaultPhotoLightboxPage(
     offset: Offset,
     isCurrentPage: Boolean,
     onDecodeVaultImage: suspend (EncryptedAttachmentMetadata, Int) -> DecodedVaultBitmap?,
+    onUserInteraction: () -> Unit,
     onLoadedStateChanged: (Boolean) -> Unit,
     onTransform: (pan: Offset, zoom: Float) -> Unit,
     onDoubleTap: () -> Unit,
 ) {
     val metadata = photo.encryptedAttachment
     val cacheKey = metadata?.relativeFilePath ?: photo.displayName ?: photo.mimeType
+    var retryAttempt by remember(cacheKey) { mutableIntStateOf(0) }
     var photoState by remember(cacheKey) { mutableStateOf<VaultPhotoLoadState>(VaultPhotoLoadState.Loading) }
     val latestDecoder by rememberUpdatedState(onDecodeVaultImage)
+    val currentOnUserInteraction by rememberUpdatedState(onUserInteraction)
 
-    LaunchedEffect(cacheKey, metadata) {
+    LaunchedEffect(cacheKey, metadata, retryAttempt) {
         val previousLoaded = photoState as? VaultPhotoLoadState.Loaded
         photoState = VaultPhotoLoadState.Loading
         previousLoaded?.decoded?.release()
@@ -605,6 +613,12 @@ private fun VaultPhotoLightboxPage(
                     contentColor = Color.White,
                     secondaryContentColor = Color.White.copy(alpha = 0.85f),
                     iconTint = Color.White.copy(alpha = 0.8f),
+                    actionLabel = stringResource(R.string.vault_action_retry),
+                    onActionClick = {
+                        currentOnUserInteraction()
+                        retryAttempt++
+                    },
+                    actionTestTag = "vault_photo_lightbox_retry_btn",
                     modifier =
                         Modifier
                             .align(Alignment.Center)

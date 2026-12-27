@@ -53,6 +53,8 @@ internal fun BlocklistTransferOverflowMenu(
     onOpenReport1909History: () -> Unit = {},
     onExportBlocklist: () -> Unit,
     onImportBlocklist: () -> Unit,
+    isSystemBlocklistAvailable: Boolean = true,
+    onImportSystemBlocklist: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     var showTransferMenu by remember { mutableStateOf(false) }
@@ -108,6 +110,27 @@ internal fun BlocklistTransferOverflowMenu(
                     Modifier
                         .heightIn(min = 48.dp)
                         .testTag("blocking_import_blocklist_menu_item"),
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text =
+                            if (isSystemBlocklistAvailable) {
+                                stringResource(R.string.blocking_import_system_blocklist)
+                            } else {
+                                stringResource(R.string.blocking_import_system_blocklist_unavailable_suffix)
+                            },
+                    )
+                },
+                enabled = !transferInProgress && isSystemBlocklistAvailable,
+                onClick = {
+                    showTransferMenu = false
+                    onImportSystemBlocklist()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("blocking_import_system_blocklist_menu_item"),
             )
         }
     }
@@ -205,12 +228,15 @@ internal fun BlocklistImportPreviewOverlay(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val counts = preview.countsFor(selectedMode)
+    val isSystemImport = preview.parsed.format == BlocklistImportFormat.SYSTEM_BLOCKLIST
+    val effectiveMode = if (isSystemImport) BlocklistImportMode.MERGE else selectedMode
+    val counts = preview.countsFor(effectiveMode)
     val formatLabelRes =
         when (preview.parsed.format) {
             BlocklistImportFormat.JSON -> R.string.blocking_import_preview_format_json
             BlocklistImportFormat.TXT -> R.string.blocking_import_preview_format_txt
             BlocklistImportFormat.CSV -> R.string.blocking_import_preview_format_csv
+            BlocklistImportFormat.SYSTEM_BLOCKLIST -> R.string.blocking_import_preview_format_system
         }
     val hasValidEntries = preview.parsed.rules.isNotEmpty() || preview.parsed.trustedSenders.isNotEmpty()
     val canConfirm = !isApplying && hasValidEntries
@@ -245,7 +271,7 @@ internal fun BlocklistImportPreviewOverlay(
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.testTag("blocklist_import_preview_format"),
             )
-            ImportPreviewCountsCard(counts = counts, selectedMode = selectedMode)
+            ImportPreviewCountsCard(counts = counts, selectedMode = effectiveMode)
             if (!hasValidEntries) {
                 Text(
                     text = stringResource(R.string.blocking_import_preview_empty_notice),
@@ -254,13 +280,15 @@ internal fun BlocklistImportPreviewOverlay(
                     modifier = Modifier.testTag("blocklist_import_preview_empty_notice"),
                 )
             }
-            ImportModeSelectorSection(
-                selectedMode = selectedMode,
-                enabled = !isApplying,
-                onSelectMode = onSelectMode,
-            )
+            if (!isSystemImport) {
+                ImportModeSelectorSection(
+                    selectedMode = effectiveMode,
+                    enabled = !isApplying,
+                    onSelectMode = onSelectMode,
+                )
+            }
             ImportPreviewActionRow(
-                selectedMode = selectedMode,
+                selectedMode = effectiveMode,
                 isApplying = isApplying,
                 canConfirm = canConfirm,
                 onConfirm = onConfirm,

@@ -47,6 +47,7 @@ internal class TelephonyThreadMmsBatcher(
         descending: Boolean = false,
         pendingOnly: Boolean = false,
         excludeDrafts: Boolean = false,
+        failedOnly: Boolean = false,
     ): List<RawThreadMmsHeader> {
         val (selection, selectionArgs) =
             buildMmsHeaderSelection(
@@ -56,6 +57,7 @@ internal class TelephonyThreadMmsBatcher(
                 minTimestampEpochMs = minTimestampEpochMs,
                 pendingOnly = pendingOnly,
                 excludeDrafts = excludeDrafts,
+                failedOnly = failedOnly,
             )
         val baseSort =
             if (descending) {
@@ -84,6 +86,7 @@ internal class TelephonyThreadMmsBatcher(
                                 beforeCursor = beforeCursor,
                                 minTimestampEpochMs = minTimestampEpochMs,
                                 pendingOnly = pendingOnly,
+                                failedOnly = failedOnly,
                             ) ?: continue
                         if (excludeDrafts && header.msgBox == Telephony.Mms.MESSAGE_BOX_DRAFTS) continue
                         headers += header

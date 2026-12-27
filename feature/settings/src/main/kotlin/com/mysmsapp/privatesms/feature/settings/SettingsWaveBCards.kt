@@ -703,11 +703,21 @@ internal fun SettingsSmartSortingCard(
     ) -> Unit = { _, _, _, _, _ -> },
     onToggleKeywordRuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteKeywordRule: (String) -> Unit = {},
+    customFolderEditorState: CustomFolderEditorState? = null,
+    onOpenCreateCustomFolderDialog: (() -> Unit)? = null,
+    onOpenEditCustomFolderDialog: ((CustomFolderSummary) -> Unit)? = null,
+    onDismissCustomFolderDialog: (() -> Unit)? = null,
+    onClearCustomFolderEditorError: (() -> Unit)? = null,
     initialExpanded: Boolean = false,
     showCollapseToggle: Boolean = !initialExpanded,
     showTitle: Boolean = true,
 ) {
     var isManagerExpanded by remember(initialExpanded) { mutableStateOf(initialExpanded) }
+    val isEditorManagedExternally =
+        customFolderEditorState != null ||
+            onOpenCreateCustomFolderDialog != null ||
+            onOpenEditCustomFolderDialog != null ||
+            onDismissCustomFolderDialog != null
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var renamingFolder by remember { mutableStateOf<CustomFolderSummary?>(null) }
     var editingMoveRule by remember { mutableStateOf<SavedMoveRuleSummary?>(null) }
@@ -1042,14 +1052,26 @@ internal fun SettingsSmartSortingCard(
                             isDarkTheme = isDarkTheme,
                             onMoveUp = { onMoveCustomFolder(folder.folderId, true) },
                             onMoveDown = { onMoveCustomFolder(folder.folderId, false) },
-                            onEdit = { renamingFolder = folder },
+                            onEdit = {
+                                if (isEditorManagedExternally) {
+                                    onOpenEditCustomFolderDialog?.invoke(folder)
+                                } else {
+                                    renamingFolder = folder
+                                }
+                            },
                             onDelete = { pendingDeleteFolder = folder },
                         )
                     }
                 }
 
                 OutlinedButton(
-                    onClick = { showCreateFolderDialog = true },
+                    onClick = {
+                        if (isEditorManagedExternally) {
+                            onOpenCreateCustomFolderDialog?.invoke()
+                        } else {
+                            showCreateFolderDialog = true
+                        }
+                    },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -1081,42 +1103,73 @@ internal fun SettingsSmartSortingCard(
         }
     }
 
-    if (showCreateFolderDialog) {
-        CreateCustomFolderDialog(
-            customFolders = customFolders,
-            onCreate = { trimmed ->
-                onCreateCustomFolder(trimmed)
-                showCreateFolderDialog = false
-            },
-            onCreateWithStyle =
-                onCreateCustomFolderWithStyle?.let { handler ->
-                    { trimmed, iconKey, accentColorKey ->
-                        handler(trimmed, iconKey, accentColorKey)
-                        showCreateFolderDialog = false
-                    }
+    if (isEditorManagedExternally) {
+        when (customFolderEditorState?.mode) {
+            CustomFolderEditorMode.CREATE ->
+                CreateCustomFolderDialog(
+                    customFolders = customFolders,
+                    onCreate = onCreateCustomFolder,
+                    onCreateWithStyle = onCreateCustomFolderWithStyle,
+                    onDismiss = { onDismissCustomFolderDialog?.invoke() },
+                    isSaving = customFolderEditorState.isSaving,
+                    errorMessage = customFolderEditorState.errorMessage,
+                    onClearError = { onClearCustomFolderEditorError?.invoke() },
+                )
+            CustomFolderEditorMode.EDIT -> {
+                val targetFolder = customFolderEditorState.targetFolder
+                if (targetFolder != null) {
+                    RenameCustomFolderDialog(
+                        folder = targetFolder,
+                        customFolders = customFolders,
+                        onRename = onRenameCustomFolder,
+                        onUpdateFolder = onUpdateCustomFolder,
+                        onDismiss = { onDismissCustomFolderDialog?.invoke() },
+                        isSaving = customFolderEditorState.isSaving,
+                        errorMessage = customFolderEditorState.errorMessage,
+                        onClearError = { onClearCustomFolderEditorError?.invoke() },
+                    )
+                }
+            }
+            null -> Unit
+        }
+    } else {
+        if (showCreateFolderDialog) {
+            CreateCustomFolderDialog(
+                customFolders = customFolders,
+                onCreate = { trimmed ->
+                    onCreateCustomFolder(trimmed)
+                    showCreateFolderDialog = false
                 },
-            onDismiss = { showCreateFolderDialog = false },
-        )
-    }
+                onCreateWithStyle =
+                    onCreateCustomFolderWithStyle?.let { handler ->
+                        { trimmed, iconKey, accentColorKey ->
+                            handler(trimmed, iconKey, accentColorKey)
+                            showCreateFolderDialog = false
+                        }
+                    },
+                onDismiss = { showCreateFolderDialog = false },
+            )
+        }
 
-    val folderToRename = renamingFolder
-    if (folderToRename != null) {
-        RenameCustomFolderDialog(
-            folder = folderToRename,
-            customFolders = customFolders,
-            onRename = { oldName, newName ->
-                onRenameCustomFolder(oldName, newName)
-                renamingFolder = null
-            },
-            onUpdateFolder =
-                onUpdateCustomFolder?.let { handler ->
-                    { folderId, oldName, newName, iconKey, accentColorKey ->
-                        handler(folderId, oldName, newName, iconKey, accentColorKey)
-                        renamingFolder = null
-                    }
+        val folderToRename = renamingFolder
+        if (folderToRename != null) {
+            RenameCustomFolderDialog(
+                folder = folderToRename,
+                customFolders = customFolders,
+                onRename = { oldName, newName ->
+                    onRenameCustomFolder(oldName, newName)
+                    renamingFolder = null
                 },
-            onDismiss = { renamingFolder = null },
-        )
+                onUpdateFolder =
+                    onUpdateCustomFolder?.let { handler ->
+                        { folderId, oldName, newName, iconKey, accentColorKey ->
+                            handler(folderId, oldName, newName, iconKey, accentColorKey)
+                            renamingFolder = null
+                        }
+                    },
+                onDismiss = { renamingFolder = null },
+            )
+        }
     }
 
     val moveRuleToEdit = editingMoveRule

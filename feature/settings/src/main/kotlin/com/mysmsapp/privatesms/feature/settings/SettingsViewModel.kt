@@ -130,6 +130,7 @@ data class SettingsUiState(
     val retentionPreferences: RetentionPreferences = RetentionPreferences(),
     val savedMoveRules: List<SavedMoveRuleSummary> = emptyList(),
     val customFolders: List<CustomFolderSummary> = emptyList(),
+    val customFolderEditor: CustomFolderEditorState? = null,
     val smsDeliveryReportsEnabled: Boolean = SmsDeliveryReportPreferencesStore.DEFAULT_ENABLED,
     val wholeAppFlagSecureEnabled: Boolean = WholeAppFlagSecurePreferencesStore.DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED,
     val incognitoKeyboardEnabled: Boolean = WholeAppFlagSecurePreferencesStore.DEFAULT_INCOGNITO_KEYBOARD_ENABLED,
@@ -2809,37 +2810,101 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun onOpenCreateCustomFolderDialog() {
+        _uiState.update {
+            it.copy(
+                customFolderEditor = CustomFolderEditorState(mode = CustomFolderEditorMode.CREATE),
+            )
+        }
+    }
+
+    fun onOpenEditCustomFolderDialog(folder: CustomFolderSummary) {
+        _uiState.update {
+            it.copy(
+                customFolderEditor =
+                    CustomFolderEditorState(
+                        mode = CustomFolderEditorMode.EDIT,
+                        targetFolder = folder,
+                    ),
+            )
+        }
+    }
+
+    fun onDismissCustomFolderDialog() {
+        _uiState.update { current ->
+            if (current.customFolderEditor?.isSaving == true) {
+                current
+            } else {
+                current.copy(customFolderEditor = null)
+            }
+        }
+    }
+
+    fun onClearCustomFolderEditorError() {
+        _uiState.update { current ->
+            val editor = current.customFolderEditor ?: return@update current
+            if (editor.errorMessage == null) {
+                current
+            } else {
+                current.copy(customFolderEditor = editor.copy(errorMessage = null))
+            }
+        }
+    }
+
     fun onCreateCustomFolder(
         folderName: String,
         iconKey: String? = null,
         accentColorKey: String? = null,
     ) {
+        if (_uiState.value.customFolderEditor?.isSaving == true) return
         val trimmed = folderName.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update {
-                it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_folder_name_empty)))
+            val emptyMessage = context.getString(R.string.settings_status_folder_name_empty)
+            _uiState.update { current ->
+                current.copy(
+                    customFolderEditor =
+                        current.customFolderEditor?.copy(
+                            isSaving = false,
+                            errorMessage = emptyMessage,
+                        ),
+                    snackbarEvent = newSnackbarEvent(emptyMessage),
+                )
             }
             return
         }
         val normalized = trimmed.lowercase(Locale.ROOT)
         val normalizedIconKey = iconKey?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedAccentKey = accentColorKey?.trim()?.takeIf { it.isNotEmpty() }
+        markCustomFolderEditorSaving()
         viewModelScope.launch {
-            if (isDuplicateCustomFolderName(normalized = normalized, excludeFolderId = null)) {
-                emitDuplicateFolderSnackbar(trimmed)
-                return@launch
-            }
-            persistCreatedCustomFolder(
-                displayName = trimmed,
-                normalizedName = normalized,
-                iconKey = normalizedIconKey,
-                accentColorKey = normalizedAccentKey,
-            )
-            _uiState.update {
-                it.copy(
-                    snackbarEvent =
-                        newSnackbarEvent(context.getString(R.string.settings_status_folder_created_format, trimmed)),
+            runCatching {
+                if (isDuplicateCustomFolderName(normalized = normalized, excludeFolderId = null)) {
+                    return@runCatching false
+                }
+                persistCreatedCustomFolder(
+                    displayName = trimmed,
+                    normalizedName = normalized,
+                    iconKey = normalizedIconKey,
+                    accentColorKey = normalizedAccentKey,
                 )
+                true
+            }.onSuccess { created ->
+                if (!created) {
+                    recordDuplicateCustomFolderError(trimmed)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            customFolderEditor = null,
+                            snackbarEvent =
+                                newSnackbarEvent(
+                                    context.getString(R.string.settings_status_folder_created_format, trimmed),
+                                ),
+                        )
+                    }
+                }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                recordCustomFolderSaveFailure()
             }
         }
     }
@@ -2853,19 +2918,49 @@ class SettingsViewModel private constructor(
                 other.folderId != excludeFolderId &&
                     other.displayName.trim().lowercase(Locale.ROOT) == normalized
             }
-        val conflictingInDao = customFolderDao?.getByNormalizedName(normalized)
+        val conflictingInDao =
+            customFolderDao?.let { dao ->
+                withContext(ioDispatcher) { dao.getByNormalizedName(normalized) }
+            }
         val duplicateInDao =
             conflictingInDao != null && conflictingInDao.folderId != excludeFolderId
         return duplicateInState || duplicateInDao
     }
 
-    private fun emitDuplicateFolderSnackbar(displayName: String) {
-        _uiState.update {
-            it.copy(
-                snackbarEvent =
-                    newSnackbarEvent(
-                        context.getString(R.string.settings_status_folder_duplicate_format, displayName),
+    private fun markCustomFolderEditorSaving() {
+        _uiState.update { current ->
+            val editor = current.customFolderEditor ?: return@update current
+            current.copy(customFolderEditor = editor.copy(isSaving = true, errorMessage = null))
+        }
+    }
+
+    private fun recordDuplicateCustomFolderError(displayName: String) {
+        val duplicateMessage =
+            context.getString(R.string.settings_status_folder_duplicate_format, displayName)
+        _uiState.update { current ->
+            current.copy(
+                customFolderEditor =
+                    current.customFolderEditor?.copy(
+                        isSaving = false,
+                        errorMessage = duplicateMessage,
                     ),
+                snackbarEvent = newSnackbarEvent(duplicateMessage),
+            )
+        }
+    }
+
+    private fun recordCustomFolderSaveFailure() {
+        val failureMessage = context.getString(R.string.settings_status_folder_save_failed)
+        _uiState.update { current ->
+            val editor = current.customFolderEditor
+            current.copy(
+                customFolderEditor = editor?.copy(isSaving = false, errorMessage = failureMessage),
+                snackbarEvent =
+                    if (editor == null) {
+                        newSnackbarEvent(failureMessage)
+                    } else {
+                        current.snackbarEvent
+                    },
             )
         }
     }
@@ -2879,20 +2974,22 @@ class SettingsViewModel private constructor(
         val now = System.currentTimeMillis()
         val newId = "folder_${UUID.randomUUID().toString().take(8)}"
         if (customFolderDao != null) {
-            val nextSortOrder =
-                (customFolderDao.getAllFolders().maxOfOrNull { it.sortOrder } ?: -1) + 1
-            customFolderDao.upsertFolder(
-                CustomFolderEntity(
-                    folderId = newId,
-                    displayName = displayName,
-                    normalizedName = normalizedName,
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
-                    iconKey = iconKey,
-                    accentColorKey = accentColorKey,
-                    sortOrder = nextSortOrder,
-                ),
-            )
+            withContext(ioDispatcher) {
+                val nextSortOrder =
+                    (customFolderDao.getAllFolders().maxOfOrNull { it.sortOrder } ?: -1) + 1
+                customFolderDao.upsertFolder(
+                    CustomFolderEntity(
+                        folderId = newId,
+                        displayName = displayName,
+                        normalizedName = normalizedName,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                        iconKey = iconKey,
+                        accentColorKey = accentColorKey,
+                        sortOrder = nextSortOrder,
+                    ),
+                )
+            }
         } else {
             _uiState.update { current ->
                 val nextSortOrder = (current.customFolders.maxOfOrNull { it.sortOrder } ?: -1) + 1
@@ -3152,55 +3249,83 @@ class SettingsViewModel private constructor(
         oldName: String,
         newName: String,
     ) {
+        if (_uiState.value.customFolderEditor?.isSaving == true) return
         val trimmed = newName.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) {
+            recordEmptyEditCustomFolderError()
+            return
+        }
+        markCustomFolderEditorSaving()
         viewModelScope.launch {
             val normalizedOld = oldName.trim().lowercase(Locale.ROOT)
             val normalizedNew = trimmed.lowercase(Locale.ROOT)
-            val existing = customFolderDao?.getByNormalizedName(normalizedOld) ?: return@launch
-            val duplicateInState =
-                _uiState.value.customFolders.any { other ->
-                    other.folderId != existing.folderId &&
-                        other.displayName.trim().lowercase(Locale.ROOT) == normalizedNew
+            runCatching {
+                val dao = customFolderDao ?: return@runCatching CustomFolderRenameOutcome.NOT_FOUND
+                val existing =
+                    withContext(ioDispatcher) { dao.getByNormalizedName(normalizedOld) }
+                        ?: return@runCatching CustomFolderRenameOutcome.NOT_FOUND
+                if (isDuplicateCustomFolderName(normalized = normalizedNew, excludeFolderId = existing.folderId)) {
+                    return@runCatching CustomFolderRenameOutcome.DUPLICATE
                 }
-            val conflictingInDao = customFolderDao.getByNormalizedName(normalizedNew)
-            val duplicateInDao = conflictingInDao != null && conflictingInDao.folderId != existing.folderId
-            if (duplicateInState || duplicateInDao) {
+                withContext(ioDispatcher) {
+                    if (scopedInboxRepository != null) {
+                        scopedInboxRepository.renameCustomFolderAndRules(
+                            folder = existing,
+                            newDisplayName = trimmed,
+                        )
+                    } else {
+                        dao.upsertFolder(
+                            existing.copy(
+                                displayName = trimmed,
+                                normalizedName = normalizedNew,
+                                updatedAtEpochMillis = System.currentTimeMillis(),
+                            ),
+                        )
+                        keywordSortingRulesStore?.renameCustomFolder(
+                            oldFolderName = existing.displayName,
+                            newFolderName = trimmed,
+                        )
+                    }
+                }
+                backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+                CustomFolderRenameOutcome.RENAMED
+            }.onSuccess { outcome ->
+                handleCustomFolderRenameOutcome(outcome = outcome, trimmedName = trimmed)
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                recordCustomFolderSaveFailure()
+            }
+        }
+    }
+
+    private fun handleCustomFolderRenameOutcome(
+        outcome: CustomFolderRenameOutcome,
+        trimmedName: String,
+    ) {
+        when (outcome) {
+            CustomFolderRenameOutcome.NOT_FOUND ->
+                _uiState.update { current ->
+                    current.copy(customFolderEditor = current.customFolderEditor?.copy(isSaving = false))
+                }
+            CustomFolderRenameOutcome.DUPLICATE -> recordDuplicateCustomFolderError(trimmedName)
+            CustomFolderRenameOutcome.RENAMED ->
                 _uiState.update {
                     it.copy(
+                        customFolderEditor = null,
                         snackbarEvent =
                             newSnackbarEvent(
-                                context.getString(R.string.settings_status_folder_duplicate_format, trimmed),
+                                context.getString(R.string.settings_status_folder_renamed_format, trimmedName),
                             ),
                     )
                 }
-                return@launch
-            }
-            if (scopedInboxRepository != null) {
-                scopedInboxRepository.renameCustomFolderAndRules(
-                    folder = existing,
-                    newDisplayName = trimmed,
-                )
-            } else {
-                customFolderDao.upsertFolder(
-                    existing.copy(
-                        displayName = trimmed,
-                        normalizedName = normalizedNew,
-                        updatedAtEpochMillis = System.currentTimeMillis(),
-                    ),
-                )
-                keywordSortingRulesStore?.renameCustomFolder(
-                    oldFolderName = existing.displayName,
-                    newFolderName = trimmed,
-                )
-            }
-            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
-            _uiState.update {
-                it.copy(
-                    snackbarEvent =
-                        newSnackbarEvent(context.getString(R.string.settings_status_folder_renamed_format, trimmed)),
-                )
-            }
+        }
+    }
+
+    private fun recordEmptyEditCustomFolderError() {
+        val emptyMessage = context.getString(R.string.settings_smart_sorting_rename_empty_error)
+        _uiState.update { current ->
+            val editor = current.customFolderEditor ?: return@update current
+            current.copy(customFolderEditor = editor.copy(isSaving = false, errorMessage = emptyMessage))
         }
     }
 
@@ -3211,34 +3336,57 @@ class SettingsViewModel private constructor(
         iconKey: String?,
         accentColorKey: String?,
     ) {
+        if (_uiState.value.customFolderEditor?.isSaving == true) return
         val trimmed = newName.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) {
+            recordEmptyEditCustomFolderError()
+            return
+        }
         val normalizedIconKey = iconKey?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedAccentKey = accentColorKey?.trim()?.takeIf { it.isNotEmpty() }
+        markCustomFolderEditorSaving()
         viewModelScope.launch {
             val normalizedOld = oldName.trim().lowercase(Locale.ROOT)
             val normalizedNew = trimmed.lowercase(Locale.ROOT)
-            val existing = customFolderDao?.getByNormalizedName(normalizedOld)
-            val targetFolderId = existing?.folderId ?: folderId
-            if (isDuplicateCustomFolderName(normalized = normalizedNew, excludeFolderId = targetFolderId)) {
-                emitDuplicateFolderSnackbar(trimmed)
-                return@launch
-            }
-            persistUpdatedCustomFolder(
-                folderId = folderId,
-                existing = existing,
-                newDisplayName = trimmed,
-                normalizedNew = normalizedNew,
-                iconKey = normalizedIconKey,
-                accentColorKey = normalizedAccentKey,
-            )
-            val statusMessage =
-                if (trimmed != oldName) {
-                    context.getString(R.string.settings_status_folder_renamed_format, trimmed)
-                } else {
-                    context.getString(R.string.settings_custom_folder_updated_format, trimmed)
+            runCatching {
+                val existing =
+                    customFolderDao?.let { dao ->
+                        withContext(ioDispatcher) { dao.getByNormalizedName(normalizedOld) }
+                    }
+                val targetFolderId = existing?.folderId ?: folderId
+                if (isDuplicateCustomFolderName(normalized = normalizedNew, excludeFolderId = targetFolderId)) {
+                    return@runCatching false
                 }
-            _uiState.update { it.copy(snackbarEvent = newSnackbarEvent(statusMessage)) }
+                persistUpdatedCustomFolder(
+                    folderId = folderId,
+                    existing = existing,
+                    newDisplayName = trimmed,
+                    normalizedNew = normalizedNew,
+                    iconKey = normalizedIconKey,
+                    accentColorKey = normalizedAccentKey,
+                )
+                true
+            }.onSuccess { updated ->
+                if (!updated) {
+                    recordDuplicateCustomFolderError(trimmed)
+                } else {
+                    val statusMessage =
+                        if (trimmed != oldName) {
+                            context.getString(R.string.settings_status_folder_renamed_format, trimmed)
+                        } else {
+                            context.getString(R.string.settings_custom_folder_updated_format, trimmed)
+                        }
+                    _uiState.update {
+                        it.copy(
+                            customFolderEditor = null,
+                            snackbarEvent = newSnackbarEvent(statusMessage),
+                        )
+                    }
+                }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                recordCustomFolderSaveFailure()
+            }
         }
     }
 
@@ -3253,24 +3401,26 @@ class SettingsViewModel private constructor(
         val dao = customFolderDao
         if (dao != null && existing != null) {
             val styledExisting = existing.copy(iconKey = iconKey, accentColorKey = accentColorKey)
-            if (scopedInboxRepository != null && newDisplayName != existing.displayName) {
-                scopedInboxRepository.renameCustomFolderAndRules(
-                    folder = styledExisting,
-                    newDisplayName = newDisplayName,
-                )
-            } else {
-                dao.upsertFolder(
-                    styledExisting.copy(
-                        displayName = newDisplayName,
-                        normalizedName = normalizedNew,
-                        updatedAtEpochMillis = System.currentTimeMillis(),
-                    ),
-                )
-                if (newDisplayName != existing.displayName) {
-                    keywordSortingRulesStore?.renameCustomFolder(
-                        oldFolderName = existing.displayName,
-                        newFolderName = newDisplayName,
+            withContext(ioDispatcher) {
+                if (scopedInboxRepository != null && newDisplayName != existing.displayName) {
+                    scopedInboxRepository.renameCustomFolderAndRules(
+                        folder = styledExisting,
+                        newDisplayName = newDisplayName,
                     )
+                } else {
+                    dao.upsertFolder(
+                        styledExisting.copy(
+                            displayName = newDisplayName,
+                            normalizedName = normalizedNew,
+                            updatedAtEpochMillis = System.currentTimeMillis(),
+                        ),
+                    )
+                    if (newDisplayName != existing.displayName) {
+                        keywordSortingRulesStore?.renameCustomFolder(
+                            oldFolderName = existing.displayName,
+                            newFolderName = newDisplayName,
+                        )
+                    }
                 }
             }
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
@@ -3292,6 +3442,12 @@ class SettingsViewModel private constructor(
                     },
             )
         }
+    }
+
+    private enum class CustomFolderRenameOutcome {
+        NOT_FOUND,
+        DUPLICATE,
+        RENAMED,
     }
 
     fun onMoveCustomFolder(
