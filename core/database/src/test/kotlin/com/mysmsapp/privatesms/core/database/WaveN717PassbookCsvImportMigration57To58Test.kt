@@ -18,7 +18,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -133,7 +132,7 @@ class WaveN717PassbookCsvImportMigration57To58Test {
                 assertTrue(csvDao.getRecentBatchesSnapshot().isEmpty())
                 assertTrue(csvDao.getAllTransactionsSnapshot().isEmpty())
                 assertEquals("txn:v57:1", migratedDb.passbookDao().getTransactionById("txn:v57:1")?.id)
-                assertNull(csvDao.getTransactionById("csv_import:batch-1:2"))
+                assertTrue(csvDao.getTransactionsByBatchId("batch-1").isEmpty())
             } finally {
                 migratedDb.close()
             }

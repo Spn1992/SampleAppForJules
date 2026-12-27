@@ -112,7 +112,4 @@ interface PassbookNetWorthDao {
 
     @Upsert
     suspend fun upsertSnapshot(entity: PassbookNetWorthSnapshotEntity)
-
-    @Upsert
-    suspend fun upsertSnapshots(entities: List<PassbookNetWorthSnapshotEntity>)
 }
