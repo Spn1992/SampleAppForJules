@@ -1,5 +1,13 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -114,6 +122,58 @@ class WaveAr6BlockingAllowlistAndA11yTest {
         composeRule.onNodeWithTag("blocking_trusted_sender_item_HDFCBK").assertIsDisplayed()
         composeRule.onNodeWithTag("blocking_trusted_sender_remove_HDFCBK").performClick()
         assertEquals("HDFCBK", removedSender)
+    }
+
+    @Test
+    fun trustedSendersAllowlistCard_emptyStateExposesPoliteLiveRegion() {
+        composeRule.setContent {
+            MySmsTheme {
+                TrustedSendersAllowlistCard(
+                    trustedSenders = emptyList(),
+                    inputValue = "",
+                    inputError = null,
+                    onInputChanged = {},
+                    onAddClick = {},
+                    onRemoveClick = {},
+                )
+            }
+        }
+        composeRule
+            .onNodeWithTag("blocking_trusted_senders_empty")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun trustedSendersAllowlistCard_removingLastSenderRevealsPoliteEmptyStateLiveRegion() {
+        composeRule.setContent {
+            var trustedSenders by remember { mutableStateOf(listOf("HDFCBK")) }
+            MySmsTheme {
+                TrustedSendersAllowlistCard(
+                    trustedSenders = trustedSenders,
+                    inputValue = "",
+                    inputError = null,
+                    onInputChanged = {},
+                    onAddClick = { trustedSenders = trustedSenders + "ICICIB" },
+                    onRemoveClick = { sender -> trustedSenders = trustedSenders - sender },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("blocking_trusted_sender_item_HDFCBK").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_trusted_senders_empty").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("blocking_trusted_sender_remove_HDFCBK").performClick()
+
+        composeRule.onNodeWithTag("blocking_trusted_sender_item_HDFCBK").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("blocking_trusted_senders_empty")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule.onNodeWithTag("blocking_trusted_sender_add_button").performClick()
+
+        composeRule.onNodeWithTag("blocking_trusted_senders_empty").assertDoesNotExist()
+        composeRule.onNodeWithTag("blocking_trusted_sender_item_ICICIB").assertIsDisplayed()
     }
 
     @Test

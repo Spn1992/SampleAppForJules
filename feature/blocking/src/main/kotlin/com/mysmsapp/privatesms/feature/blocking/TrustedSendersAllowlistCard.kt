@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
@@ -125,10 +126,8 @@ internal fun TrustedSendersAllowlistCard(
                 Text(stringResource(R.string.blocking_trusted_senders_add_cta))
             }
             if (trustedSenders.isEmpty()) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.blocking_trusted_senders_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
                     modifier = Modifier.testTag("blocking_trusted_senders_empty"),
                 )
             } else {
