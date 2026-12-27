@@ -11,6 +11,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -91,6 +94,7 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
         assertEquals(listOf(smsVaultItem), matches)
     }
 
+    @Suppress("LongMethod")
     @Test
     fun privateVaultManagementScreen_inPlaceReaderSearchBulkAndLockClearing() {
         var unlocked by mutableStateOf(true)
@@ -124,12 +128,23 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
         composeRule.onNodeWithTag("private_vault_search_clear_btn").performClick()
         composeRule.waitForIdle()
 
-        // 2. Tap card opens in-place reader sheet with full decrypted body and attachment metadata
+        // 2. Tap thread card opens full-screen conversation; tapping Details opens in-place reader sheet
         composeRule.onNodeWithTag("vault_item_202").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_msg_details_btn_202").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_reader_sheet").assertIsDisplayed()
-        composeRule.onNodeWithText("Confidential NDA", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Full decrypted body for Legal Counsel", substring = true).assertIsDisplayed()
+        composeRule
+            .onNode(
+                hasText("Confidential NDA", substring = true) and
+                    hasAnyAncestor(hasTestTag("private_vault_reader_sheet")),
+            ).assertIsDisplayed()
+        composeRule
+            .onNode(
+                hasText("Full decrypted body for Legal Counsel", substring = true) and
+                    hasAnyAncestor(hasTestTag("private_vault_reader_sheet")),
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag("vault_reader_attachment_0").assertTextEquals(
             "nda_final.pdf • PDF document • ${Formatter.formatShortFileSize(ApplicationProvider.getApplicationContext(), 2048L)}",
         )
@@ -142,6 +157,10 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
         assertEquals(listOf(listOf(202L)), trashedBatches)
         composeRule.onNodeWithTag("private_vault_reader_sheet").assertDoesNotExist()
 
+        // Return from conversation screen to thread list
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+
         // 4. Multi-select via Select button -> Select All -> bulk Unvault in single batch call
         composeRule.onNodeWithTag("private_vault_select_btn").performClick()
         composeRule.onNodeWithTag("private_vault_select_all_btn").performClick()
@@ -149,14 +168,17 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
         composeRule.waitForIdle()
         assertEquals(listOf(listOf(201L, 202L)), unvaultedBatches)
 
-        // 5. Re-open reader and lock -> reader immediately dismisses and lock gate is shown
+        // 5. Re-open conversation + reader and lock -> reader & conversation immediately dismiss and lock gate is shown
         composeRule.onNodeWithTag("vault_item_201").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_msg_details_btn_201").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_reader_sheet").assertIsDisplayed()
 
         unlocked = false
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_reader_sheet").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertDoesNotExist()
         composeRule.onNodeWithTag("unlock_vault_biometric_btn").assertIsDisplayed()
         assertTrue(interactionCount > 0)
     }

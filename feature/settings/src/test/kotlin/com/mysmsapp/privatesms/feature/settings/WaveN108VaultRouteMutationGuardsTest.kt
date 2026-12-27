@@ -593,8 +593,12 @@ class WaveN108VaultRouteMutationGuardsTest {
                 .size,
         )
 
-        // Open reader sheet when archived SMS load fails -> sheet still opens with fallback preview and shows error.
+        // Open conversation thread, then open reader sheet when archived SMS load fails -> sheet still opens with fallback preview and shows error.
         composeRule.onNodeWithTag("vault_item_$vaultId").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_msg_details_btn_$vaultId").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vault_msg_details_btn_$vaultId").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("private_vault_reader_sheet").fetchSemanticsNodes().isNotEmpty() &&
                 composeRule

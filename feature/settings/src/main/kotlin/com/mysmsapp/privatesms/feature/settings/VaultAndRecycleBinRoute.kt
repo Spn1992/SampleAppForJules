@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,9 +52,13 @@ import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import com.mysmsapp.privatesms.core.security.rememberBiometricAvailability
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -102,6 +107,8 @@ fun VaultAndRecycleBinStatefulRoute(
     onOpenAppIconDisguiseClick: () -> Unit = {},
     appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     retentionPreferencesStore: RetentionPreferencesStore? = null,
+    outboundSmsCustodyHandler: OutboundSmsCustodyHandler? = null,
+    activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -374,6 +381,8 @@ fun VaultAndRecycleBinStatefulRoute(
                 retryLabel = strings.retryActionLabel,
                 onUserInteraction = authSessionManager::onVaultUserInteraction,
             ),
+        outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+        activeSimProvider = activeSimProvider,
         modifier = modifier,
     )
 
@@ -649,6 +658,8 @@ private fun VaultDestinationContent(
     onClearIntrusionHistory: () -> Unit = {},
     recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
     onSelectRecycleBinRetention: ((RecycleBinRetentionWindow) -> Unit)? = null,
+    outboundSmsCustodyHandler: OutboundSmsCustodyHandler? = null,
+    activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     modifier: Modifier = Modifier,
 ) {
     var vaultSearchQuery by remember { mutableStateOf("") }
@@ -758,6 +769,30 @@ private fun VaultDestinationContent(
         }
 
         VaultSettingsDestination.PRIVATE_VAULT -> {
+            var isDefaultSmsApp by remember(roleController) {
+                mutableStateOf(runCatching { roleController.refreshRoleState().isDefaultSmsApp }.getOrDefault(false))
+            }
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner, roleController) {
+                val observer =
+                    LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            isDefaultSmsApp =
+                                runCatching { roleController.refreshRoleState().isDefaultSmsApp }.getOrDefault(false)
+                        }
+                    }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+            val activeSims =
+                remember(activeSimProvider) {
+                    runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList())
+                }
+            val defaultSmsSubId =
+                remember(activeSimProvider) {
+                    runCatching { activeSimProvider.getDefaultSmsSubscriptionId() }
+                        .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                }
             PrivateVaultManagementScreen(
                 isUnlocked = authUi.isVaultUnlocked,
                 isDecoyMode = authUi.isDecoyUnlocked,
@@ -909,6 +944,53 @@ private fun VaultDestinationContent(
                 selectedLauncherIconPreset = selectedLauncherIconPreset,
                 onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
                 appName = appName,
+                isDefaultSmsApp = isDefaultSmsApp,
+                activeSims = activeSims,
+                defaultSmsSubId = defaultSmsSubId,
+                onObserveThreadSmsEnvelopes = { thread ->
+                    dao.observeArchivedSmsForVaultThread(
+                        threadId = thread.threadId,
+                        normalizedAddress = thread.normalizedAddress,
+                    )
+                },
+                onSendVaultReply =
+                    outboundSmsCustodyHandler?.let { handler ->
+                        { thread, body, subId ->
+                            authSessionManager.onVaultUserInteraction()
+                            if (!authSessionManager.isUnlocked.value) {
+                                OutboundSmsResult.Failed(emptyList(), "Vault locked")
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    handler.sendVaultSmsSuspend(
+                                        threadId = thread.threadId,
+                                        recipient = thread.address,
+                                        displayTitle = thread.displayTitle,
+                                        body = body,
+                                        subId = subId,
+                                        timestampEpochMs = clockMillis(),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                onRetryVaultReply =
+                    outboundSmsCustodyHandler?.let { handler ->
+                        { messageMetaId, subIdOverride ->
+                            authSessionManager.onVaultUserInteraction()
+                            if (!authSessionManager.isUnlocked.value) {
+                                OutboundSmsResult.Failed(emptyList(), "Vault locked")
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    handler.retryVaultSmsSuspend(
+                                        messageMetaId = messageMetaId,
+                                        subIdOverride = subIdOverride,
+                                        timestampEpochMs = clockMillis(),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                onShowTransientMessage = { message -> feedback.showTransientFeedback(message) },
                 snackbarHostState = feedback.snackbarHostState,
                 modifier = modifier,
             )

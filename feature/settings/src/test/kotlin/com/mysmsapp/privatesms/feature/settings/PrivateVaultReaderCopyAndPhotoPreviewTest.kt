@@ -546,8 +546,11 @@ class PrivateVaultReaderCopyAndPhotoPreviewTest {
         }
         composeRule.waitForIdle()
 
-        // Open reader sheet
+        // Open conversation thread, then open reader sheet for message 901
         composeRule.onNodeWithTag("vault_item_901").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_msg_details_btn_901").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_reader_sheet").assertIsDisplayed()
 

@@ -1,0 +1,160 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import android.provider.Telephony
+import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+
+/**
+ * Delivery and radio transmission status for a message inside a Private Vault conversation thread.
+ */
+enum class VaultMessageSendStatus {
+    INBOUND,
+    SENDING,
+    SENT,
+    DELIVERED,
+    FAILED,
+}
+
+/**
+ * Maps an encrypted [ArchivedSmsEnvelopeEntity] to its user-visible [VaultMessageSendStatus].
+ */
+fun ArchivedSmsEnvelopeEntity.toVaultSendStatus(): VaultMessageSendStatus =
+    when (smsType) {
+        Telephony.Sms.MESSAGE_TYPE_INBOX -> VaultMessageSendStatus.INBOUND
+        Telephony.Sms.MESSAGE_TYPE_FAILED -> VaultMessageSendStatus.FAILED
+        Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+        Telephony.Sms.MESSAGE_TYPE_QUEUED,
+        -> VaultMessageSendStatus.SENDING
+        Telephony.Sms.MESSAGE_TYPE_SENT ->
+            if (status == Telephony.Sms.STATUS_COMPLETE) {
+                VaultMessageSendStatus.DELIVERED
+            } else {
+                VaultMessageSendStatus.SENT
+            }
+        else -> VaultMessageSendStatus.SENT
+    }
+
+/**
+ * Conversation-level summary displayed on the Private Vault home screen.
+ */
+data class PrivateVaultThreadSummary(
+    val threadKey: String,
+    val threadId: Long,
+    val address: String,
+    val normalizedAddress: String,
+    val displayTitle: String,
+    val latestMessage: MessageMetaRecord,
+    val messages: List<MessageMetaRecord>,
+) {
+    val messageCount: Int
+        get() = messages.size
+
+    val latestTimestampMillis: Long
+        get() = latestMessage.timestampMillis
+
+    val latestPreview: String
+        get() = latestMessage.previewSummary
+
+    val messageIds: List<Long>
+        get() = messages.map { it.messageMetaId }
+}
+
+/**
+ * Hydrated chronological message item rendered inside [PrivateVaultConversationScreen].
+ */
+data class PrivateVaultConversationItem(
+    val meta: MessageMetaRecord,
+    val bodyText: String,
+    val subject: String? = null,
+    val attachments: List<VaultAttachmentMetadata> = emptyList(),
+    val isOutbound: Boolean = meta.isOutbound == true,
+    val sendStatus: VaultMessageSendStatus =
+        if (meta.isOutbound == true) VaultMessageSendStatus.SENT else VaultMessageSendStatus.INBOUND,
+    val timestampMillis: Long = meta.timestampMillis,
+    val subscriptionId: Int? = meta.subscriptionId,
+    val simSlot: Int? = meta.simSlot,
+)
+
+/**
+ * Groups flat vaulted [MessageMetaRecord] rows into conversation threads ordered by latest
+ * message timestamp descending, while preserving chronological order within each thread.
+ */
+fun groupVaultMessagesByThread(messages: List<MessageMetaRecord>): List<PrivateVaultThreadSummary> {
+    if (messages.isEmpty()) return emptyList()
+
+    val canonicalThreadIdByAddress = buildCanonicalThreadIdMap(messages)
+    val grouped = LinkedHashMap<String, MutableList<MessageMetaRecord>>()
+    for (msg in messages) {
+        val key = resolveVaultThreadKey(msg, canonicalThreadIdByAddress)
+        grouped.getOrPut(key) { ArrayList() }.add(msg)
+    }
+
+    return grouped.entries
+        .map { (key, threadMessages) -> buildPrivateVaultThreadSummary(key, threadMessages) }
+        .sortedWith(
+            compareByDescending<PrivateVaultThreadSummary> { it.latestTimestampMillis }
+                .thenByDescending { it.latestMessage.messageMetaId },
+        )
+}
+
+private fun buildCanonicalThreadIdMap(messages: List<MessageMetaRecord>): Map<String, Long> {
+    val map = HashMap<String, Long>()
+    for (msg in messages) {
+        if (msg.threadId <= 0L) continue
+        val normalized = SenderAddressNormalizer.DEFAULT.normalize(msg.address)
+        if (normalized.isNotEmpty() && !map.containsKey(normalized)) {
+            map[normalized] = msg.threadId
+        }
+    }
+    return map
+}
+
+private fun resolveVaultThreadKey(
+    msg: MessageMetaRecord,
+    canonicalThreadIdByAddress: Map<String, Long>,
+): String {
+    val normalized = SenderAddressNormalizer.DEFAULT.normalize(msg.address)
+    val effectiveThreadId =
+        when {
+            msg.threadId > 0L -> msg.threadId
+            normalized.isNotEmpty() -> canonicalThreadIdByAddress[normalized] ?: 0L
+            else -> 0L
+        }
+    return when {
+        effectiveThreadId > 0L -> "thread:$effectiveThreadId"
+        normalized.isNotEmpty() -> "addr:$normalized"
+        else -> "meta:${msg.messageMetaId}"
+    }
+}
+
+private fun buildPrivateVaultThreadSummary(
+    key: String,
+    threadMessages: List<MessageMetaRecord>,
+): PrivateVaultThreadSummary {
+    val chronological =
+        threadMessages.sortedWith(
+            compareBy<MessageMetaRecord> { it.timestampMillis }.thenBy { it.messageMetaId },
+        )
+    val latest = chronological.last()
+    val resolvedThreadId =
+        chronological.lastOrNull { it.threadId > 0L }?.threadId ?: latest.threadId
+    val resolvedAddress =
+        chronological.lastOrNull { it.address.isNotBlank() }?.address ?: latest.address
+    val normalized = SenderAddressNormalizer.DEFAULT.normalize(resolvedAddress)
+    val resolvedTitle =
+        chronological
+            .lastOrNull { it.displayTitle.isNotBlank() && it.displayTitle != it.address }
+            ?.displayTitle
+            ?: chronological.lastOrNull { it.displayTitle.isNotBlank() }?.displayTitle
+            ?: resolvedAddress
+    return PrivateVaultThreadSummary(
+        threadKey = key,
+        threadId = resolvedThreadId,
+        address = resolvedAddress,
+        normalizedAddress = normalized,
+        displayTitle = resolvedTitle,
+        latestMessage = latest,
+        messages = chronological,
+    )
+}

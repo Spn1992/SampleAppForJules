@@ -2127,7 +2127,9 @@ class VaultTrashStateMachine(
         }
         if (smsIds.isNotEmpty()) {
             for (archivedSms in dao.getArchivedSmsByIds(smsIds)) {
-                result += formatPassbookSmsId(MessageProtocol.SMS, archivedSms.originalProviderId)
+                if (archivedSms.originalProviderId > 0L) {
+                    result += formatPassbookSmsId(MessageProtocol.SMS, archivedSms.originalProviderId)
+                }
             }
         }
         if (mmsIds.isNotEmpty()) {

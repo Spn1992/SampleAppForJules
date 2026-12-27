@@ -1334,4 +1334,24 @@
     <string name="settings_enter_key_sends_subtitle">Show a Send key on the keyboard and send on hardware Enter. Use Shift+Enter for a new line.</string>
     <string name="settings_status_enter_key_sends_enabled">Enter key will now send messages.</string>
     <string name="settings_status_enter_key_sends_disabled">Enter key will now insert a new line.</string>
+
+    <!-- Private Vault grouped conversation threads & vault-only SMS reply composer -->
+    <plurals name="private_vault_thread_message_count">
+        <item quantity="one">%1$d message</item>
+        <item quantity="other">%1$d messages</item>
+    </plurals>
+    <string name="private_vault_thread_meta_format">%1$s · %2$s</string>
+    <string name="private_vault_thread_custody_notice">Encrypted Private Vault thread. Replies stay inside SQLCipher and are never written to standard Android SMS storage.</string>
+    <string name="private_vault_msg_details_cd">Message details and actions</string>
+    <string name="private_vault_msg_status_sending">Sending…</string>
+    <string name="private_vault_msg_status_sent">Sent</string>
+    <string name="private_vault_msg_status_delivered">Delivered</string>
+    <string name="private_vault_msg_status_failed">Failed to send</string>
+    <string name="private_vault_msg_retry_cta">Retry</string>
+    <string name="private_vault_msg_retrying_cta">Retrying…</string>
+    <string name="private_vault_composer_placeholder">Encrypted SMS reply…</string>
+    <string name="private_vault_composer_send_cd">Send encrypted vault SMS</string>
+    <string name="private_vault_composer_default_sms_required">Set this app as your Default SMS app to send replies from Private Vault.</string>
+    <string name="private_vault_reply_send_failed">Could not send reply. Tap Retry in this conversation to try again.</string>
+    <string name="private_vault_reply_unavailable">Sending replies is unavailable right now.</string>
 </resources>

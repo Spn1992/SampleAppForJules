@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,18 +39,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -58,7 +63,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleSearchEmptyStateCard
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -80,8 +87,13 @@ import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -362,10 +374,20 @@ fun PrivateVaultManagementScreen(
     selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
     onOpenAppIconDisguiseClick: () -> Unit = {},
     appName: String = AppBrandConfig.DEFAULT_APP_NAME,
+    isDefaultSmsApp: Boolean = true,
+    activeSims: List<ActiveSimSlot> = emptyList(),
+    defaultSmsSubId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+    onObserveThreadSmsEnvelopes: ((PrivateVaultThreadSummary) -> Flow<List<ArchivedSmsEnvelopeEntity>>)? = null,
+    onSendVaultReply: (suspend (PrivateVaultThreadSummary, String, Int) -> OutboundSmsResult)? = null,
+    onRetryVaultReply: (suspend (Long, Int?) -> OutboundSmsResult)? = null,
+    onShowTransientMessage: ((String) -> Unit)? = null,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
     val extended = LocalPrivateSmsExtendedColors.current
+    val scope = rememberCoroutineScope()
+    val replySendFailedMsg = stringResource(R.string.private_vault_reply_send_failed)
+    val replyUnavailableMsg = stringResource(R.string.private_vault_reply_unavailable)
 
     var internalSearchQuery by remember { mutableStateOf("") }
     val effectiveSearchQuery = searchQuery ?: internalSearchQuery
@@ -378,6 +400,12 @@ fun PrivateVaultManagementScreen(
     var isSelectionMode by remember { mutableStateOf(false) }
     val selectedIdsState = remember { mutableStateOf<Set<Long>>(emptySet()) }
     val selectionState = rememberSelectionStateHolder(selectedIdsState)
+    // In-memory only (never rememberSaveable) so drafts and open thread never persist across lock/process death.
+    var activeThreadKey by remember { mutableStateOf<String?>(null) }
+    var composerDraft by remember { mutableStateOf("") }
+    var selectedSimSubId by remember(defaultSmsSubId) { mutableIntStateOf(defaultSmsSubId) }
+    var isSendingReply by remember { mutableStateOf(false) }
+    var retryingMessageIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var readerTargetItem by remember { mutableStateOf<MessageMetaRecord?>(null) }
     var readerContent by remember { mutableStateOf<VaultArchivedMessageContent?>(null) }
     var isReaderLoading by remember { mutableStateOf(false) }
@@ -385,37 +413,44 @@ fun PrivateVaultManagementScreen(
     var lightboxInitialIndex by remember { mutableIntStateOf(0) }
 
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
-    val onToggleVaultItemSelection =
+    val onToggleVaultThreadSelection =
         remember(selectedIdsState) {
-            { messageMetaId: Long ->
+            { messageIds: List<Long> ->
                 latestOnUserInteraction()
                 val current = selectedIdsState.value
+                val allSelected = messageIds.isNotEmpty() && messageIds.all { it in current }
                 selectedIdsState.value =
-                    if (messageMetaId in current) {
-                        current - messageMetaId
+                    if (allSelected) {
+                        current - messageIds.toSet()
                     } else {
-                        current + messageMetaId
+                        current + messageIds
                     }
             }
         }
-    val onOpenVaultReader =
+    val onOpenVaultThread =
         remember {
-            { item: MessageMetaRecord ->
+            { thread: PrivateVaultThreadSummary ->
                 latestOnUserInteraction()
-                readerTargetItem = item
+                if (activeThreadKey != thread.threadKey) {
+                    composerDraft = ""
+                }
+                activeThreadKey = thread.threadKey
             }
         }
-    val onLongClickVaultItem =
+    val onLongClickVaultThread =
         remember(selectedIdsState) {
-            { messageMetaId: Long ->
+            { messageIds: List<Long> ->
                 latestOnUserInteraction()
                 isSelectionMode = true
-                selectedIdsState.value = selectedIdsState.value + messageMetaId
+                selectedIdsState.value = selectedIdsState.value + messageIds
             }
         }
 
-    LaunchedEffect(isUnlocked) {
-        if (!isUnlocked) {
+    val isRealUnlocked = isUnlocked && !isDecoyMode
+    val isAnyVaultViewOpen = isRealUnlocked || isDecoyMode
+
+    LaunchedEffect(isRealUnlocked) {
+        if (!isRealUnlocked) {
             if (searchQuery == null) {
                 internalSearchQuery = ""
             } else if (searchQuery.isNotEmpty()) {
@@ -423,6 +458,10 @@ fun PrivateVaultManagementScreen(
             }
             isSelectionMode = false
             selectedIdsState.value = emptySet()
+            activeThreadKey = null
+            composerDraft = ""
+            isSendingReply = false
+            retryingMessageIds = emptySet()
             readerTargetItem = null
             readerContent = null
             isReaderLoading = false
@@ -443,9 +482,9 @@ fun PrivateVaultManagementScreen(
         }
     }
 
-    LaunchedEffect(readerTargetItem?.messageMetaId, isUnlocked) {
+    LaunchedEffect(readerTargetItem?.messageMetaId, isRealUnlocked) {
         val target = readerTargetItem
-        if (!isUnlocked || target == null) {
+        if (!isRealUnlocked || target == null) {
             readerContent = null
             isReaderLoading = false
             return@LaunchedEffect
@@ -461,9 +500,25 @@ fun PrivateVaultManagementScreen(
         }
     }
 
-    val isRealUnlocked = isUnlocked && !isDecoyMode
-    val isAnyVaultViewOpen = isRealUnlocked || isDecoyMode
     val visibleVaultMessages = if (isRealUnlocked) vaultMessages else emptyList()
+    val allGroupedThreads =
+        remember(visibleVaultMessages) {
+            groupVaultMessagesByThread(visibleVaultMessages)
+        }
+    val activeThread =
+        if (isRealUnlocked && activeThreadKey != null) {
+            allGroupedThreads.firstOrNull { it.threadKey == activeThreadKey }
+        } else {
+            null
+        }
+
+    LaunchedEffect(activeThreadKey, activeThread) {
+        if (activeThreadKey != null && activeThread == null) {
+            activeThreadKey = null
+            composerDraft = ""
+        }
+    }
+
     val fallbackFilteredMessages by
         produceState(
             initialValue = visibleVaultMessages,
@@ -491,11 +546,21 @@ fun PrivateVaultManagementScreen(
             }
         }
     val filteredMessages = filteredVaultMessages ?: fallbackFilteredMessages
+    val groupedFilteredThreads =
+        remember(filteredMessages) {
+            groupVaultMessagesByThread(filteredMessages)
+        }
     val canShowSelectAction =
-        isRealUnlocked && !showPinSheet && !showDecoyPinSheet && !isLoading && visibleVaultMessages.isNotEmpty() && !isSelectionMode
+        isRealUnlocked &&
+            activeThread == null &&
+            !showPinSheet &&
+            !showDecoyPinSheet &&
+            !isLoading &&
+            visibleVaultMessages.isNotEmpty() &&
+            !isSelectionMode
 
     SearchFilterBackHandler(
-        hasActiveQuery = isRealUnlocked && effectiveSearchQuery.isNotBlank(),
+        hasActiveQuery = isRealUnlocked && activeThread == null && effectiveSearchQuery.isNotBlank(),
         hasActiveFilters = false,
         onClearQuery = {
             onUserInteraction()
@@ -503,266 +568,435 @@ fun PrivateVaultManagementScreen(
         },
         onClearFilters = {},
     )
-    BackHandler(enabled = isSelectionMode) {
+    BackHandler(enabled = isSelectionMode && activeThread == null) {
         onUserInteraction()
         isSelectionMode = false
         selectedIdsState.value = emptySet()
     }
+    BackHandler(enabled = activeThread != null) {
+        onUserInteraction()
+        activeThreadKey = null
+        composerDraft = ""
+    }
 
-    Scaffold(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .testTag("private_vault_management_screen"),
-        containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = {
-            if (snackbarHostState != null) {
-                SnackbarHost(hostState = snackbarHostState)
+    if (activeThread != null) {
+        val smsEnvelopesFlow =
+            remember(activeThread.threadKey, activeThread.threadId, activeThread.normalizedAddress, onObserveThreadSmsEnvelopes) {
+                onObserveThreadSmsEnvelopes?.invoke(activeThread) ?: flowOf(emptyList())
             }
-        },
-        topBar = {
-            VaultTopBar(
-                title = stringResource(R.string.private_vault_title),
-                onNavigateBack = onNavigateBack,
-                trailingAction =
-                    if (canShowSelectAction) {
-                        {
-                            TextButton(
-                                onClick = {
-                                    onUserInteraction()
-                                    isSelectionMode = true
-                                },
+        val smsEnvelopes by smsEnvelopesFlow.collectAsState(initial = emptyList())
+        val envelopesByMetaId =
+            remember(smsEnvelopes) {
+                smsEnvelopes.associateBy { it.messageMetaId }
+            }
+        val loadedContentById by
+            produceState<Map<Long, VaultArchivedMessageContent>>(
+                initialValue = emptyMap(),
+                activeThread.messages,
+                onLoadReaderContent,
+                isRealUnlocked,
+            ) {
+                val loader = onLoadReaderContent
+                if (!isRealUnlocked || loader == null) {
+                    value = emptyMap()
+                } else {
+                    val resolved = LinkedHashMap<Long, VaultArchivedMessageContent>(activeThread.messages.size)
+                    for (msg in activeThread.messages) {
+                        val content = runCatching { loader(msg) }.getOrNull()
+                        if (content != null) {
+                            resolved[msg.messageMetaId] = content
+                        }
+                    }
+                    value = resolved
+                }
+            }
+        val conversationItems =
+            remember(activeThread.messages, envelopesByMetaId, loadedContentById) {
+                activeThread.messages.map { meta ->
+                    val envelope = envelopesByMetaId[meta.messageMetaId]
+                    val hydrated = loadedContentById[meta.messageMetaId]
+                    val sendStatus =
+                        envelope?.toVaultSendStatus()
+                            ?: if (meta.isOutbound == true) {
+                                VaultMessageSendStatus.SENT
+                            } else {
+                                VaultMessageSendStatus.INBOUND
+                            }
+                    val isOutbound =
+                        when {
+                            envelope != null -> envelope.smsType != android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX
+                            else -> meta.isOutbound == true
+                        }
+                    PrivateVaultConversationItem(
+                        meta = meta,
+                        bodyText = envelope?.body ?: hydrated?.bodyText ?: meta.previewSummary,
+                        subject = hydrated?.subject ?: envelope?.subject?.takeIf { it.isNotBlank() },
+                        attachments = hydrated?.attachments.orEmpty(),
+                        isOutbound = isOutbound,
+                        sendStatus = sendStatus,
+                        timestampMillis = envelope?.dateMillis ?: hydrated?.timestampMillis ?: meta.timestampMillis,
+                        subscriptionId = envelope?.subId?.takeIf { it >= 0 } ?: meta.subscriptionId,
+                        simSlot = meta.simSlot,
+                    )
+                }
+            }
+
+        PrivateVaultConversationScreen(
+            thread = activeThread,
+            messages = conversationItems,
+            isLoading = false,
+            draftText = composerDraft,
+            onDraftChange = { composerDraft = it },
+            isDefaultSmsApp = isDefaultSmsApp,
+            activeSims = activeSims,
+            selectedSubId = selectedSimSubId,
+            onSelectSim = { selectedSimSubId = it },
+            isSending = isSendingReply,
+            retryingMessageIds = retryingMessageIds,
+            onSendReply = {
+                val trimmed = composerDraft.trim()
+                val canDispatch = isDefaultSmsApp && isRealUnlocked && !isSendingReply
+                if (trimmed.isNotEmpty() && canDispatch) {
+                    val sender = onSendVaultReply
+                    if (sender == null) {
+                        onShowTransientMessage?.invoke(replyUnavailableMsg)
+                    } else {
+                        isSendingReply = true
+                        val targetThread = activeThread
+                        val chosenSubId = selectedSimSubId
+                        scope.launch {
+                            try {
+                                val result = sender(targetThread, trimmed, chosenSubId)
+                                when (result) {
+                                    is OutboundSmsResult.Sent -> {
+                                        composerDraft = ""
+                                    }
+                                    is OutboundSmsResult.Failed -> {
+                                        if (result.failedUris.isNotEmpty()) {
+                                            composerDraft = ""
+                                        }
+                                        onShowTransientMessage?.invoke(replySendFailedMsg)
+                                    }
+                                }
+                            } finally {
+                                isSendingReply = false
+                            }
+                        }
+                    }
+                }
+            },
+            onRetryFailedMessage = { messageMetaId ->
+                if (messageMetaId !in retryingMessageIds && isDefaultSmsApp && isRealUnlocked) {
+                    val retrier = onRetryVaultReply
+                    if (retrier == null) {
+                        onShowTransientMessage?.invoke(replyUnavailableMsg)
+                    } else {
+                        retryingMessageIds = retryingMessageIds + messageMetaId
+                        val chosenSubId =
+                            selectedSimSubId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+                        scope.launch {
+                            try {
+                                val result = retrier(messageMetaId, chosenSubId)
+                                if (result is OutboundSmsResult.Failed) {
+                                    onShowTransientMessage?.invoke(replySendFailedMsg)
+                                }
+                            } finally {
+                                retryingMessageIds = retryingMessageIds - messageMetaId
+                            }
+                        }
+                    }
+                }
+            },
+            onOpenMessageDetails = { meta ->
+                onUserInteraction()
+                readerTargetItem = meta
+            },
+            onNavigateBack = {
+                activeThreadKey = null
+                composerDraft = ""
+            },
+            onUserInteraction = onUserInteraction,
+            onOpenPhotoPreview =
+                if (onDecodeVaultImage != null) {
+                    { photos, initialIndex ->
+                        onUserInteraction()
+                        lightboxPhotos = photos
+                        lightboxInitialIndex = initialIndex
+                    }
+                } else {
+                    null
+                },
+            snackbarHostState = snackbarHostState,
+            modifier = modifier,
+        )
+    } else {
+        Scaffold(
+            modifier =
+                modifier
+                    .fillMaxSize()
+                    .testTag("private_vault_management_screen"),
+            containerColor = MaterialTheme.colorScheme.surface,
+            snackbarHost = {
+                if (snackbarHostState != null) {
+                    SnackbarHost(hostState = snackbarHostState)
+                }
+            },
+            topBar = {
+                VaultTopBar(
+                    title = stringResource(R.string.private_vault_title),
+                    onNavigateBack = onNavigateBack,
+                    trailingAction =
+                        if (canShowSelectAction) {
+                            {
+                                TextButton(
+                                    onClick = {
+                                        onUserInteraction()
+                                        isSelectionMode = true
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("private_vault_select_btn"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.private_vault_select_cta),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                )
+            },
+        ) { innerPadding ->
+            if (!isAnyVaultViewOpen) {
+                LockedPrivateVaultContent(
+                    isPinConfigured = isPinConfigured,
+                    hasPinStorageReadError = hasPinStorageReadError,
+                    canBootstrapInitialPin = canBootstrapInitialPin,
+                    isBiometricAvailable = isBiometricAvailable,
+                    showPinSheet = showPinSheet,
+                    remainingThrottleSeconds = remainingThrottleSeconds,
+                    authFeedbackMessage = authFeedbackMessage,
+                    isVerifyingPin = isVerifyingPin,
+                    onRequestBiometricUnlock = onRequestBiometricUnlock,
+                    onOpenPinSheet = onOpenPinSheet,
+                    onClosePinSheet = onClosePinSheet,
+                    onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
+                    onSubmitPinForUnlock = onSubmitPinForUnlock,
+                    onConfigureNewPin = onConfigureNewPin,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                )
+            } else if (isRealUnlocked && showDecoyPinSheet) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    verticalArrangement = Arrangement.Bottom,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    VaultDecoyPinSheet(
+                        errorMessage = authFeedbackMessage,
+                        isBusy = isVerifyingPin,
+                        onClose = onCloseDecoyPinSheet,
+                        onConfigureDecoyPin = onConfigureDecoyPin,
+                    )
+                }
+            } else if (isRealUnlocked && showPinSheet) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    verticalArrangement = Arrangement.Bottom,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    VaultPinSheet(
+                        isPinConfigured = false,
+                        remainingThrottleSeconds = remainingThrottleSeconds,
+                        errorMessage = authFeedbackMessage,
+                        isBusy = isVerifyingPin,
+                        isBiometricAvailable = isBiometricAvailable,
+                        onClose = onClosePinSheet,
+                        onRequestBiometricUnlock = onRequestBiometricUnlock,
+                        onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
+                        onSubmitPinForUnlock = onSubmitPinForUnlock,
+                        onConfigureNewPin = onConfigureNewPin,
+                    )
+                }
+            } else if (isLoading && !isDecoyMode) {
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Loading,
+                    title = stringResource(R.string.vault_detail_loading_title),
+                    message = stringResource(R.string.vault_detail_loading_body),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .testTag("private_vault_loading_state"),
+                )
+            } else {
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (isRealUnlocked && (!isPinConfigured || hasPinStorageReadError)) {
+                        item(
+                            key = "unlocked_pin_setup_header",
+                            contentType = VaultAndBinListContentType.PIN_SETUP_HEADER,
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenPinSheet,
+                                shape = MaterialTheme.shapes.medium,
+                                border = BorderStroke(1.dp, extended.controlBorder),
                                 modifier =
                                     Modifier
+                                        .fillMaxWidth()
                                         .heightIn(min = 48.dp)
-                                        .testTag("private_vault_select_btn"),
+                                        .testTag("unlocked_setup_vault_pin_btn"),
                             ) {
                                 Text(
-                                    text = stringResource(R.string.private_vault_select_cta),
+                                    text = stringResource(R.string.vault_detail_setup_pin_cta),
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                             }
                         }
-                    } else {
-                        null
-                    },
-            )
-        },
-    ) { innerPadding ->
-        if (!isAnyVaultViewOpen) {
-            LockedPrivateVaultContent(
-                isPinConfigured = isPinConfigured,
-                hasPinStorageReadError = hasPinStorageReadError,
-                canBootstrapInitialPin = canBootstrapInitialPin,
-                isBiometricAvailable = isBiometricAvailable,
-                showPinSheet = showPinSheet,
-                remainingThrottleSeconds = remainingThrottleSeconds,
-                authFeedbackMessage = authFeedbackMessage,
-                isVerifyingPin = isVerifyingPin,
-                onRequestBiometricUnlock = onRequestBiometricUnlock,
-                onOpenPinSheet = onOpenPinSheet,
-                onClosePinSheet = onClosePinSheet,
-                onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
-                onSubmitPinForUnlock = onSubmitPinForUnlock,
-                onConfigureNewPin = onConfigureNewPin,
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-            )
-        } else if (isRealUnlocked && showDecoyPinSheet) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                verticalArrangement = Arrangement.Bottom,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                VaultDecoyPinSheet(
-                    errorMessage = authFeedbackMessage,
-                    isBusy = isVerifyingPin,
-                    onClose = onCloseDecoyPinSheet,
-                    onConfigureDecoyPin = onConfigureDecoyPin,
-                )
-            }
-        } else if (isRealUnlocked && showPinSheet) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                verticalArrangement = Arrangement.Bottom,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                VaultPinSheet(
-                    isPinConfigured = false,
-                    remainingThrottleSeconds = remainingThrottleSeconds,
-                    errorMessage = authFeedbackMessage,
-                    isBusy = isVerifyingPin,
-                    isBiometricAvailable = isBiometricAvailable,
-                    onClose = onClosePinSheet,
-                    onRequestBiometricUnlock = onRequestBiometricUnlock,
-                    onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
-                    onSubmitPinForUnlock = onSubmitPinForUnlock,
-                    onConfigureNewPin = onConfigureNewPin,
-                )
-            }
-        } else if (isLoading && !isDecoyMode) {
-            AccessibleStatePlaceholder(
-                kind = AccessibleStatePlaceholderKind.Loading,
-                title = stringResource(R.string.vault_detail_loading_title),
-                message = stringResource(R.string.vault_detail_loading_body),
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .testTag("private_vault_loading_state"),
-            )
-        } else {
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (isRealUnlocked && (!isPinConfigured || hasPinStorageReadError)) {
-                    item(
-                        key = "unlocked_pin_setup_header",
-                        contentType = VaultAndBinListContentType.PIN_SETUP_HEADER,
-                    ) {
-                        OutlinedButton(
-                            onClick = onOpenPinSheet,
-                            shape = MaterialTheme.shapes.medium,
-                            border = BorderStroke(1.dp, extended.controlBorder),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("unlocked_setup_vault_pin_btn"),
+                    }
+                    if (visibleVaultMessages.isNotEmpty() || effectiveSearchQuery.isNotEmpty()) {
+                        item(
+                            key = "private_vault_search_bar",
+                            contentType = VaultAndBinListContentType.SEARCH_BAR,
                         ) {
-                            Text(
-                                text = stringResource(R.string.vault_detail_setup_pin_cta),
-                                style = MaterialTheme.typography.labelLarge,
+                            PrivateVaultSearchBar(
+                                searchQuery = effectiveSearchQuery,
+                                onSearchQueryChange = { updated ->
+                                    onUserInteraction()
+                                    updateSearchQuery(updated)
+                                },
                             )
                         }
                     }
-                }
-                if (visibleVaultMessages.isNotEmpty() || effectiveSearchQuery.isNotEmpty()) {
-                    item(
-                        key = "private_vault_search_bar",
-                        contentType = VaultAndBinListContentType.SEARCH_BAR,
-                    ) {
-                        PrivateVaultSearchBar(
-                            searchQuery = effectiveSearchQuery,
-                            onSearchQueryChange = { updated ->
-                                onUserInteraction()
-                                updateSearchQuery(updated)
-                            },
-                        )
-                    }
-                }
-                if (isSelectionMode) {
-                    item(
-                        key = "private_vault_selection_bar",
-                        contentType = VaultAndBinListContentType.SELECTION_BAR,
-                    ) {
-                        PrivateVaultSelectionBar(
-                            selectedCount = selectedIdsState.value.size,
-                            onSelectAll = {
-                                onUserInteraction()
-                                selectedIdsState.value = filteredMessages.map { it.messageMetaId }.toSet()
-                            },
-                            onClearSelection = {
-                                onUserInteraction()
-                                selectedIdsState.value = emptySet()
-                                isSelectionMode = false
-                            },
-                            onUnvaultSelected = {
-                                val ids = selectedIdsState.value.toList()
-                                if (ids.isNotEmpty()) {
+                    if (isSelectionMode) {
+                        item(
+                            key = "private_vault_selection_bar",
+                            contentType = VaultAndBinListContentType.SELECTION_BAR,
+                        ) {
+                            PrivateVaultSelectionBar(
+                                selectedCount = selectedIdsState.value.size,
+                                onSelectAll = {
                                     onUserInteraction()
+                                    selectedIdsState.value = filteredMessages.map { it.messageMetaId }.toSet()
+                                },
+                                onClearSelection = {
+                                    onUserInteraction()
+                                    selectedIdsState.value = emptySet()
+                                    isSelectionMode = false
+                                },
+                                onUnvaultSelected = {
+                                    val ids = selectedIdsState.value.toList()
+                                    if (ids.isNotEmpty()) {
+                                        onUserInteraction()
+                                        onUnvaultMessagesToInbox(ids)
+                                        selectedIdsState.value = emptySet()
+                                        isSelectionMode = false
+                                    }
+                                },
+                                onMoveSelectedToTrash = {
+                                    val ids = selectedIdsState.value.toList()
+                                    if (ids.isNotEmpty()) {
+                                        onUserInteraction()
+                                        onMoveVaultMessagesToTrash(ids)
+                                        selectedIdsState.value = emptySet()
+                                        isSelectionMode = false
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    if (visibleVaultMessages.isEmpty()) {
+                        item(
+                            key = "vault_empty_state",
+                            contentType = VaultAndBinListContentType.EMPTY_STATE,
+                        ) {
+                            AccessibleSearchEmptyStateCard(
+                                title = stringResource(R.string.vault_detail_empty_title),
+                                message = stringResource(R.string.vault_detail_empty_body),
+                                modifier = Modifier.testTag("private_vault_empty_state"),
+                            )
+                        }
+                    } else if (filteredMessages.isEmpty()) {
+                        item(
+                            key = "private_vault_no_results",
+                            contentType = VaultAndBinListContentType.NO_RESULTS_STATE,
+                        ) {
+                            PrivateVaultNoResultsCard(
+                                onClearSearch = {
+                                    onUserInteraction()
+                                    updateSearchQuery("")
+                                },
+                            )
+                        }
+                    }
+                    items(
+                        items = groupedFilteredThreads,
+                        key = { it.threadKey },
+                        contentType = { VaultAndBinListContentType.VAULT_MESSAGE_ROW },
+                    ) { thread ->
+                        PrivateVaultThreadRowSelectionSlot(
+                            thread = thread,
+                            isSelectionMode = isSelectionMode,
+                            selectionState = selectionState,
+                            onToggleSelect = onToggleVaultThreadSelection,
+                            onOpenThread = onOpenVaultThread,
+                            onLongClick = onLongClickVaultThread,
+                            onUnvaultThreadToInbox = { ids ->
+                                if (ids.size == 1) {
+                                    onUnvaultMessageToInbox(ids.first())
+                                } else if (ids.isNotEmpty()) {
                                     onUnvaultMessagesToInbox(ids)
-                                    selectedIdsState.value = emptySet()
-                                    isSelectionMode = false
                                 }
                             },
-                            onMoveSelectedToTrash = {
-                                val ids = selectedIdsState.value.toList()
-                                if (ids.isNotEmpty()) {
-                                    onUserInteraction()
+                            onMoveThreadToTrash = { ids ->
+                                if (ids.size == 1) {
+                                    onMoveVaultMessageToTrash(ids.first())
+                                } else if (ids.isNotEmpty()) {
                                     onMoveVaultMessagesToTrash(ids)
-                                    selectedIdsState.value = emptySet()
-                                    isSelectionMode = false
                                 }
                             },
                         )
                     }
-                }
-                if (visibleVaultMessages.isEmpty()) {
-                    item(
-                        key = "vault_empty_state",
-                        contentType = VaultAndBinListContentType.EMPTY_STATE,
-                    ) {
-                        AccessibleSearchEmptyStateCard(
-                            title = stringResource(R.string.vault_detail_empty_title),
-                            message = stringResource(R.string.vault_detail_empty_body),
-                            modifier = Modifier.testTag("private_vault_empty_state"),
-                        )
-                    }
-                } else if (filteredMessages.isEmpty()) {
-                    item(
-                        key = "private_vault_no_results",
-                        contentType = VaultAndBinListContentType.NO_RESULTS_STATE,
-                    ) {
-                        PrivateVaultNoResultsCard(
-                            onClearSearch = {
-                                onUserInteraction()
-                                updateSearchQuery("")
-                            },
-                        )
-                    }
-                }
-                items(
-                    items = filteredMessages,
-                    key = { it.messageMetaId },
-                    contentType = { VaultAndBinListContentType.VAULT_MESSAGE_ROW },
-                ) { item ->
-                    PrivateVaultMessageRowSelectionSlot(
-                        item = item,
-                        isSelectionMode = isSelectionMode,
-                        selectionState = selectionState,
-                        onToggleSelect = onToggleVaultItemSelection,
-                        onOpenReader = onOpenVaultReader,
-                        onLongClick = onLongClickVaultItem,
-                        onUnvaultMessageToInbox = onUnvaultMessageToInbox,
-                        onMoveVaultMessageToTrash = onMoveVaultMessageToTrash,
-                    )
-                }
-                if (isRealUnlocked && !isSelectionMode) {
-                    item(key = "vault_stealth_and_decoy_controls") {
-                        VaultStealthAndDecoyControlsCard(
-                            hideVaultEntryPoints = hideVaultEntryPoints,
-                            isPinConfigured = isPinConfigured && !hasPinStorageReadError,
-                            isDecoyPinConfigured = isDecoyPinConfigured,
-                            onToggleHideVaultEntryPoints = onToggleHideVaultEntryPoints,
-                            onConfigureDecoyPinClick = onOpenDecoyPinSheet,
-                            onRemoveDecoyPinClick = onRemoveDecoyPin,
-                            selectedLauncherIconPreset = selectedLauncherIconPreset,
-                            onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
-                            appName = appName,
-                        )
-                    }
-                    item(key = "vault_discreet_alerts_controls") {
-                        DiscreetVaultNotificationsCard(
-                            enabled = discreetVaultNotificationsEnabled,
-                            savedCustomLabel = discreetVaultNotificationLabel,
-                            onToggleEnabled = onToggleDiscreetVaultNotifications,
-                            onSaveCustomLabel = onSaveDiscreetVaultNotificationLabel,
-                            onUserInteraction = onUserInteraction,
-                        )
+                    if (isRealUnlocked && !isSelectionMode) {
+                        item(key = "vault_stealth_and_decoy_controls") {
+                            VaultStealthAndDecoyControlsCard(
+                                hideVaultEntryPoints = hideVaultEntryPoints,
+                                isPinConfigured = isPinConfigured && !hasPinStorageReadError,
+                                isDecoyPinConfigured = isDecoyPinConfigured,
+                                onToggleHideVaultEntryPoints = onToggleHideVaultEntryPoints,
+                                onConfigureDecoyPinClick = onOpenDecoyPinSheet,
+                                onRemoveDecoyPinClick = onRemoveDecoyPin,
+                                selectedLauncherIconPreset = selectedLauncherIconPreset,
+                                onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
+                                appName = appName,
+                            )
+                        }
+                        item(key = "vault_discreet_alerts_controls") {
+                            DiscreetVaultNotificationsCard(
+                                enabled = discreetVaultNotificationsEnabled,
+                                savedCustomLabel = discreetVaultNotificationLabel,
+                                onToggleEnabled = onToggleDiscreetVaultNotifications,
+                                onSaveCustomLabel = onSaveDiscreetVaultNotificationLabel,
+                                onUserInteraction = onUserInteraction,
+                            )
+                        }
                     }
                 }
             }
@@ -770,7 +1004,7 @@ fun PrivateVaultManagementScreen(
     }
 
     val openReaderItem = readerTargetItem
-    if (isUnlocked && openReaderItem != null) {
+    if (isRealUnlocked && openReaderItem != null) {
         PrivateVaultMessageReaderSheet(
             item = openReaderItem,
             content = readerContent,
@@ -812,7 +1046,7 @@ fun PrivateVaultManagementScreen(
         )
     }
 
-    if (isUnlocked && lightboxPhotos.isNotEmpty() && onDecodeVaultImage != null) {
+    if (isRealUnlocked && lightboxPhotos.isNotEmpty() && onDecodeVaultImage != null) {
         PrivateVaultPhotoLightboxDialog(
             photos = lightboxPhotos,
             initialIndex = lightboxInitialIndex,
@@ -1494,31 +1728,45 @@ private fun OffboardingFooterActionsSlot(
     )
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 @Composable
-private fun PrivateVaultMessageRowSelectionSlot(
-    item: MessageMetaRecord,
+private fun PrivateVaultThreadRowSelectionSlot(
+    thread: PrivateVaultThreadSummary,
     isSelectionMode: Boolean,
     selectionState: SelectionStateHolder<Long>,
-    onToggleSelect: (Long) -> Unit,
-    onOpenReader: (MessageMetaRecord) -> Unit,
-    onLongClick: (Long) -> Unit,
-    onUnvaultMessageToInbox: (Long) -> Unit,
-    onMoveVaultMessageToTrash: (Long) -> Unit,
+    onToggleSelect: (List<Long>) -> Unit,
+    onOpenThread: (PrivateVaultThreadSummary) -> Unit,
+    onLongClick: (List<Long>) -> Unit,
+    onUnvaultThreadToInbox: (List<Long>) -> Unit,
+    onMoveThreadToTrash: (List<Long>) -> Unit,
 ) {
+    val context = LocalContext.current
     val extended = LocalPrivateSmsExtendedColors.current
-    val isSelected = selectionState.isSelected(item.messageMetaId)
-    val onToggle = remember(item.messageMetaId, onToggleSelect) { { onToggleSelect(item.messageMetaId) } }
-    val onPrimaryClick = remember(item, onOpenReader) { { onOpenReader(item) } }
-    val onLongPress = remember(item.messageMetaId, onLongClick) { { onLongClick(item.messageMetaId) } }
-    onPrivateVaultRowComposedForTest?.invoke(item.messageMetaId)
+    val latestItem = thread.latestMessage
+    val threadMessageIds = thread.messageIds
+    val isSelected =
+        threadMessageIds.isNotEmpty() && threadMessageIds.all { id -> selectionState.isSelected(id) }
+    val onToggle = remember(threadMessageIds, onToggleSelect) { { onToggleSelect(threadMessageIds) } }
+    val onPrimaryClick = remember(thread, onOpenThread) { { onOpenThread(thread) } }
+    val onLongPress = remember(threadMessageIds, onLongClick) { { onLongClick(threadMessageIds) } }
+    val formattedTimestamp =
+        remember(context, thread.latestTimestampMillis) {
+            formatVaultReaderTimestamp(context = context, timestampMillis = thread.latestTimestampMillis)
+        }
+    val messageCountLabel =
+        pluralStringResource(
+            R.plurals.private_vault_thread_message_count,
+            thread.messageCount,
+            thread.messageCount,
+        )
+    onPrivateVaultRowComposedForTest?.invoke(latestItem.messageMetaId)
     SelectableActionCard(
         isSelected = isSelected,
         isSelectionMode = isSelectionMode,
         onToggleSelect = onToggle,
         onPrimaryClick = onPrimaryClick,
         onLongClick = onLongPress,
-        primaryClickLabel = stringResource(R.string.vault_item_open_action, item.displayTitle),
+        primaryClickLabel = stringResource(R.string.vault_item_open_action, thread.displayTitle),
         selectionClickLabel =
             stringResource(
                 if (isSelected) {
@@ -1526,10 +1774,10 @@ private fun PrivateVaultMessageRowSelectionSlot(
                 } else {
                     R.string.vault_item_select_action
                 },
-                item.displayTitle,
+                thread.displayTitle,
             ),
         showCheckbox = isSelectionMode,
-        checkboxModifier = Modifier.testTag("vault_select_checkbox_${item.messageMetaId}"),
+        checkboxModifier = Modifier.testTag("vault_select_checkbox_${latestItem.messageMetaId}"),
         containerColor =
             if (isSelected) {
                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
@@ -1544,8 +1792,8 @@ private fun PrivateVaultMessageRowSelectionSlot(
             },
         contentPadding = PaddingValues(16.dp),
         sectionSpacing = 8.dp,
-        contentVerticalSpacing = 8.dp,
-        contentModifier = Modifier.testTag("vault_item_${item.messageMetaId}"),
+        contentVerticalSpacing = 6.dp,
+        contentModifier = Modifier.testTag("vault_item_${latestItem.messageMetaId}"),
         actions =
             if (!isSelectionMode) {
                 {
@@ -1554,20 +1802,20 @@ private fun PrivateVaultMessageRowSelectionSlot(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(
-                            onClick = { onUnvaultMessageToInbox(item.messageMetaId) },
+                            onClick = { onUnvaultThreadToInbox(threadMessageIds) },
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("unvault_btn_${item.messageMetaId}"),
+                                    .testTag("unvault_btn_${latestItem.messageMetaId}"),
                         ) {
                             Text(text = stringResource(R.string.vault_detail_unvault_cta))
                         }
                         TextButton(
-                            onClick = { onMoveVaultMessageToTrash(item.messageMetaId) },
+                            onClick = { onMoveThreadToTrash(threadMessageIds) },
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("trash_vault_btn_${item.messageMetaId}"),
+                                    .testTag("trash_vault_btn_${latestItem.messageMetaId}"),
                         ) {
                             Text(
                                 text = stringResource(R.string.vault_detail_trash_cta),
@@ -1580,19 +1828,42 @@ private fun PrivateVaultMessageRowSelectionSlot(
                 null
             },
     ) {
-        Text(
-            text = item.displayTitle,
-            style = MaterialTheme.typography.headlineSmall,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = thread.displayTitle,
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = messageCountLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("vault_thread_count_${latestItem.messageMetaId}"),
+            )
+        }
         Text(
             text =
                 stringResource(
-                    R.string.vault_item_subtitle_format,
-                    item.protocol.name,
-                    item.previewSummary,
+                    R.string.private_vault_thread_meta_format,
+                    latestItem.protocol.name,
+                    formattedTimestamp,
                 ),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = thread.latestPreview,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
