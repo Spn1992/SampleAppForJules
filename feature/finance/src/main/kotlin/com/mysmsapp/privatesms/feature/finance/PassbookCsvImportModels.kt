@@ -119,9 +119,6 @@ data class CsvImportDryRunPreview(
     val candidates: List<CsvParsedRowCandidate>,
     val errors: List<CsvRowValidationError>,
 ) {
-    val validNonDuplicateCount: Int
-        get() = candidates.count { !it.isProbableDuplicate }
-
     val probableDuplicateCount: Int
         get() = candidates.count { it.isProbableDuplicate }
 

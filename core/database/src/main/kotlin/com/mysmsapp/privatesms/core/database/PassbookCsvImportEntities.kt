@@ -168,9 +168,6 @@ interface PassbookCsvImportDao {
     )
     suspend fun getRecentBatchesSnapshot(limit: Int = DEFAULT_RECENT_BATCH_LIMIT): List<ImportedStatementBatchEntity>
 
-    @Query("SELECT * FROM imported_statement_batches WHERE batch_id = :batchId LIMIT 1")
-    suspend fun getBatchById(batchId: String): ImportedStatementBatchEntity?
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBatch(batch: ImportedStatementBatchEntity)
 
@@ -218,22 +215,8 @@ interface PassbookCsvImportDao {
     @Query("SELECT * FROM imported_financial_transactions ORDER BY occurred_at_epoch_millis DESC, id DESC")
     suspend fun getAllTransactionsSnapshot(): List<ImportedFinancialTransactionEntity>
 
-    @Query(
-        "SELECT * FROM imported_financial_transactions " +
-            "WHERE occurred_at_epoch_millis >= :startInclusiveMillis " +
-            "AND occurred_at_epoch_millis < :endExclusiveMillis " +
-            "ORDER BY occurred_at_epoch_millis DESC, id DESC",
-    )
-    suspend fun getTransactionsInWindowSnapshot(
-        startInclusiveMillis: Long,
-        endExclusiveMillis: Long,
-    ): List<ImportedFinancialTransactionEntity>
-
     @Query("SELECT * FROM imported_financial_transactions WHERE batch_id = :batchId ORDER BY row_number ASC")
     suspend fun getTransactionsByBatchId(batchId: String): List<ImportedFinancialTransactionEntity>
-
-    @Query("SELECT * FROM imported_financial_transactions WHERE id = :transactionId LIMIT 1")
-    suspend fun getTransactionById(transactionId: String): ImportedFinancialTransactionEntity?
 
     @Query(
         "SELECT MIN(occurred_at_epoch_millis) AS minTimestampMillis, " +
