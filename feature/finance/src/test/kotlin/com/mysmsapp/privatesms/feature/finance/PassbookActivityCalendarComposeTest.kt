@@ -261,7 +261,7 @@ class PassbookActivityCalendarComposeTest {
 
     @Test
     fun activityHeaderExposesModeToggleAndDaySelectionFiltersTransactionsAndShowsBills() {
-        assertEquals(3, PassbookTab.entries.size)
+        assertEquals(4, PassbookTab.entries.size)
         var openedReminderId: String? = null
         var selectedTxnId: String? = null
 

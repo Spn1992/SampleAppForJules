@@ -381,6 +381,15 @@ class WaveN295PassbookLockAndTabGatingTest {
         assertEquals(0, activityState.derivedCache.cashflowTrendSummaryComputeCount.get())
         assertEquals(0, activityState.derivedCache.recurringBillsSummaryComputeCount.get())
 
+        // 5. TRACKERS precompute: 0 slices
+        val trackersState = syntheticState.copy(selectedTab = PassbookTab.TRACKERS, derivedCache = PassbookDerivedCache())
+        trackersState.derivedCache.precomputeAnalytics(trackersState)
+        assertEquals(0, trackersState.derivedCache.categoryTotalsComputeCount.get())
+        assertEquals(0, trackersState.derivedCache.topMerchantSpendsComputeCount.get())
+        assertEquals(0, trackersState.derivedCache.spendTrendComparisonComputeCount.get())
+        assertEquals(0, trackersState.derivedCache.cashflowTrendSummaryComputeCount.get())
+        assertEquals(0, trackersState.derivedCache.recurringBillsSummaryComputeCount.get())
+
         println(
             "WaveN295 3000-txn precompute counts: " +
                 "locked=0/5, overview=4/5 (recurring=0), budgets_and_bills=1/5 (recurring=1), activity=0/5",
