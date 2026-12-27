@@ -148,51 +148,40 @@ class AwayModeLifecycleReconciler private constructor(
         val settings = store.loadSettings()
         val zoneId = zoneIdProvider()
 
-        return when {
-            settings.isEnabled && settings.isExpiredAt(nowEpochMillis) -> {
-                store.deactivateAwayMode(nowEpochMillis)
-                expirationScheduler.cancelExpiration()
-                val reconciled = settings.copy(isEnabled = false, expiresAtEpochMillis = null)
-                syncNotification(reconciled, nowEpochMillis, zoneId)
-                reconciled
-            }
-
-            !settings.isEnabled && settings.isExpiredAt(nowEpochMillis) -> {
-                store.setExpiresAtEpochMillis(null, nowEpochMillis)
-                expirationScheduler.cancelExpiration()
-                val reconciled = settings.copy(expiresAtEpochMillis = null)
-                syncNotification(reconciled, nowEpochMillis, zoneId)
-                reconciled
-            }
-
-            settings.isEnabled -> {
-                statusNotifier.showOrUpdate(settings, nowEpochMillis)
-                val futureExpiry = settings.expiresAtEpochMillis
-                if (futureExpiry != null) {
-                    expirationScheduler.scheduleExpiration(futureExpiry, nowEpochMillis)
-                } else {
-                    expirationScheduler.cancelExpiration()
+        val reconciled =
+            when {
+                settings.isEnabled && settings.isExpiredAt(nowEpochMillis) -> {
+                    store.deactivateAwayMode(nowEpochMillis)
+                    settings.copy(isEnabled = false, expiresAtEpochMillis = null)
                 }
-                settings
-            }
 
-            else -> {
-                expirationScheduler.cancelExpiration()
-                syncNotification(settings, nowEpochMillis, zoneId)
-                settings
+                !settings.isEnabled && settings.isExpiredAt(nowEpochMillis) -> {
+                    store.setExpiresAtEpochMillis(null, nowEpochMillis)
+                    settings.copy(expiresAtEpochMillis = null)
+                }
+
+                else -> settings
             }
-        }
+        syncStatusAndExpiration(reconciled, nowEpochMillis, zoneId)
+        return reconciled
     }
 
-    private fun syncNotification(
+    private fun syncStatusAndExpiration(
         settings: AwayModeSettings,
         nowEpochMillis: Long,
         zoneId: ZoneId,
     ) {
-        if (settings.resolveActiveActivation(nowEpochMillis, zoneId) != null) {
+        val activation = settings.resolveActiveActivation(nowEpochMillis, zoneId)
+        if (activation != null) {
             statusNotifier.showOrUpdate(settings, nowEpochMillis)
         } else {
             statusNotifier.cancel()
+        }
+        val futureExpiry = activation?.nextExpirationEpochMillis?.takeIf { it > nowEpochMillis }
+        if (futureExpiry != null) {
+            expirationScheduler.scheduleExpiration(futureExpiry, nowEpochMillis)
+        } else {
+            expirationScheduler.cancelExpiration()
         }
     }
 }
