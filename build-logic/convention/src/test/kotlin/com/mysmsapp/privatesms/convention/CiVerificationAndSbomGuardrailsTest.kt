@@ -159,6 +159,159 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
+    fun `workflows disable checkout credential persistence and refresh workflow splits write privileges`() {
+        val workflowsDir = File(repoRoot, ".github/workflows")
+        val workflowFiles =
+            workflowsDir
+                .listFiles { file -> file.isFile && (file.extension == "yml" || file.extension == "yaml") }
+                ?.sortedBy { it.name }
+                .orEmpty()
+        assertTrue(workflowFiles.isNotEmpty(), "Expected workflow YAML files under .github/workflows")
+
+        val checkoutRegex = Regex("""(?m)^\s*(?:-\s+)?uses:\s*actions/checkout@[0-9a-f]{40}\b""")
+        val persistFalseRegex = Regex("""(?m)^\s+persist-credentials:\s*false\s*(?:#.*)?$""")
+        var totalCheckouts = 0
+        workflowFiles.forEach { workflowFile ->
+            val yaml = workflowFile.readText()
+            extractWorkflowJobNames(yaml).forEach { jobName ->
+                val jobBlock = extractWorkflowJobBlock(yaml, jobName)
+                extractWorkflowStepBlocks(jobBlock).forEachIndexed { idx, stepBlock ->
+                    if (checkoutRegex.containsMatchIn(stepBlock)) {
+                        totalCheckouts++
+                        assertTrue(
+                            persistFalseRegex.containsMatchIn(stepBlock),
+                            "${workflowFile.name} job '$jobName' step #${idx + 1} must set persist-credentials: false on actions/checkout",
+                        )
+                    }
+                }
+            }
+        }
+        assertTrue(totalCheckouts >= 16, "Expected at least 16 hardened actions/checkout steps, found $totalCheckouts")
+
+        val refreshWorkflow = File(workflowsDir, "refresh-gradle-verification.yml").readText()
+        assertEquals(
+            listOf("refresh-verification-metadata", "commit-verification-metadata"),
+            extractWorkflowJobNames(refreshWorkflow),
+            "refresh-gradle-verification.yml must keep refresh-verification-metadata first followed by commit-verification-metadata",
+        )
+
+        val refreshJob = extractWorkflowJobBlock(refreshWorkflow, "refresh-verification-metadata")
+        val commitJob = extractWorkflowJobBlock(refreshWorkflow, "commit-verification-metadata")
+        assertRefreshMetadataReadOnlyJob(refreshJob)
+        assertCommitMetadataWriteJob(commitJob)
+    }
+
+    private fun assertRefreshMetadataReadOnlyJob(refreshJob: String) {
+        val permissionsBlock =
+            refreshJob
+                .substringAfter("    permissions:\n", missingDelimiterValue = "")
+                .substringBefore("    outputs:")
+        assertTrue(
+            permissionsBlock.contains("      contents: read") && permissionsBlock.contains("      pull-requests: read"),
+            "refresh-verification-metadata must declare contents: read and pull-requests: read",
+        )
+        assertFalse(
+            permissionsBlock.contains("contents: write"),
+            "refresh-verification-metadata must not grant contents: write",
+        )
+        assertTrue(
+            refreshJob.contains(".head.sha") && refreshJob.contains("head_sha="),
+            "validate-pr must export head_sha from .head.sha",
+        )
+        assertTrue(
+            refreshJob.contains("ref: \${{ steps.validate-pr.outputs.head_sha }}"),
+            "refresh-verification-metadata must check out validated head_sha",
+        )
+        assertFalse(
+            Regex("""(?m)^\s+ref:\s*\$\{\{\s*steps\.validate-pr\.outputs\.head_ref\s*\}\}""").containsMatchIn(refreshJob),
+            "refresh-verification-metadata must not check out mutable head_ref",
+        )
+        assertTrue(
+            refreshJob.contains("sha256sum gradle/verification-metadata.xml") &&
+                refreshJob.contains("metadata_changed=") &&
+                refreshJob.contains("metadata_sha256="),
+            "refresh-verification-metadata must record metadata_changed and SHA-256 digest outputs",
+        )
+        assertTrue(
+            Regex("""uses:\s*actions/upload-artifact@[0-9a-f]{40}\b""").containsMatchIn(refreshJob) &&
+                refreshJob.contains("retention-days: 1"),
+            "refresh-verification-metadata must upload verification-metadata.xml with SHA-pinned actions/upload-artifact and short retention",
+        )
+        assertFalse(
+            refreshJob.contains("git push"),
+            "refresh-verification-metadata must not run git push",
+        )
+    }
+
+    private fun assertCommitMetadataWriteJob(commitJob: String) {
+        assertTrue(
+            commitJob.contains("needs: [refresh-verification-metadata]"),
+            "commit-verification-metadata must depend on refresh-verification-metadata",
+        )
+        assertTrue(
+            commitJob.contains("if: needs.refresh-verification-metadata.outputs.metadata_changed == 'true'"),
+            "commit-verification-metadata must run only when metadata_changed == 'true'",
+        )
+        assertTrue(
+            commitJob.contains("    timeout-minutes: 10"),
+            "commit-verification-metadata must declare timeout-minutes: 10",
+        )
+        val permissionsBlock =
+            commitJob
+                .substringAfter("    permissions:\n", missingDelimiterValue = "")
+                .substringBefore("    steps:")
+        assertTrue(
+            permissionsBlock.contains("      contents: write") && permissionsBlock.contains("      pull-requests: read"),
+            "commit-verification-metadata must declare contents: write and pull-requests: read",
+        )
+        assertTrue(
+            commitJob.contains("ref: \${{ needs.refresh-verification-metadata.outputs.head_sha }}"),
+            "commit-verification-metadata must check out upstream head_sha",
+        )
+        assertTrue(
+            Regex("""uses:\s*actions/download-artifact@[0-9a-f]{40}\b""").containsMatchIn(commitJob),
+            "commit-verification-metadata must download artifact with SHA-pinned actions/download-artifact",
+        )
+        assertTrue(
+            commitJob.contains("sha256sum ") &&
+                commitJob.contains("EXPECTED_SHA256: \${{ needs.refresh-verification-metadata.outputs.metadata_sha256 }}"),
+            "commit-verification-metadata must verify artifact SHA-256 against upstream metadata_sha256 output",
+        )
+        assertTrue(
+            commitJob.contains("git diff --name-only") &&
+                commitJob.contains("gradle/verification-metadata.xml"),
+            "commit-verification-metadata must confirm only gradle/verification-metadata.xml changed",
+        )
+        assertFalse(
+            commitJob.contains("./gradlew") ||
+                commitJob.contains("refresh_verification_metadata.sh") ||
+                commitJob.contains("setup-android-gradle"),
+            "commit-verification-metadata must not run Gradle commands",
+        )
+        assertTrue(
+            commitJob.contains("GIT_CONFIG_COUNT=1") &&
+                commitJob.contains("http.https://github.com/.extraheader") &&
+                commitJob.contains("--force-with-lease=\"refs/heads/\${HEAD_REF}:\${HEAD_SHA}\""),
+            "commit-verification-metadata must authenticate git push via step-scoped env and compare-and-swap against HEAD_SHA",
+        )
+    }
+
+    private fun extractWorkflowStepBlocks(jobBlock: String): List<String> {
+        val lines = jobBlock.lines()
+        val stepsStart = lines.indexOfFirst { it.trimEnd() == "    steps:" }
+        if (stepsStart < 0) return emptyList()
+        val blocks = mutableListOf<MutableList<String>>()
+        for (line in lines.drop(stepsStart + 1)) {
+            if (line.startsWith("      - ")) {
+                blocks.add(mutableListOf(line))
+            } else if (blocks.isNotEmpty()) {
+                blocks.last().add(line)
+            }
+        }
+        return blocks.map { it.joinToString("\n") }
+    }
+
+    @Test
     fun `root build dynamically resolves aapt2 and KSP2 runtime artifacts for verification audit`() {
         val rootGradle = File(repoRoot, "build.gradle.kts").readText()
         listOf(
