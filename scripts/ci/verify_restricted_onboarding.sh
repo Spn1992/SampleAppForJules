@@ -34,6 +34,7 @@ SELF_TEST=false
 ADB_WAIT_TIMEOUT_SECONDS="${ADB_WAIT_TIMEOUT_SECONDS:-180}"
 INSTRUMENT_TIMEOUT_SECONDS="${INSTRUMENT_TIMEOUT_SECONDS:-300}"
 LOGCAT_TIMEOUT_SECONDS="${LOGCAT_TIMEOUT_SECONDS:-15}"
+DIALOG_CLEANUP_TIMEOUT_SECONDS="${DIALOG_CLEANUP_TIMEOUT_SECONDS:-15}"
 FLOW_DIAGNOSTICS_CAPTURED=false
 
 usage() {
@@ -233,6 +234,12 @@ EOF
   grep -Fq "installMode sideload_restricted" "$offline_log"
   grep -Fq "packageSourceFlagSupported true" "$offline_log"
   grep -Fq "com.mysmsapp.privatesms.offline.debug.test/androidx.test.runner.AndroidJUnitRunner" "$offline_log"
+  local offline_close_dialogs_count
+  offline_close_dialogs_count="$(grep -Fc "shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS" "$offline_log")"
+  if [[ "$offline_close_dialogs_count" -lt 2 ]]; then
+    echo "Expected CLOSE_SYSTEM_DIALOGS broadcast before both flows, got ${offline_close_dialogs_count}" >&2
+    return 1
+  fi
 
   # 2. Verify explicit --flavor standard resolves com.mysmsapp.privatesms.debug
   local standard_log="${tmp_dir}/adb_standard.log"
@@ -486,7 +493,36 @@ EOF
   fi
   grep -Fq "INSTRUMENT_FAILED_WITH_OFFLINE_LOGCAT" "${bad_logcat_diag_dir}/default_adb-instrument.log"
 
-  echo "Self-test passed: verified offlineDebug & standardDebug flavor resolution (including auto-fallback), plain 'adb install', API 35+ 'adb install --package-source 4', API 33-34 appops fallback, adb timeout guardrails, partial output capture, and diagnostics/logcat collection."
+  # 10. Verify failing CLOSE_SYSTEM_DIALOGS cleanup runs and never masks instrumentation exit code
+  local bad_cleanup_log="${tmp_dir}/adb_bad_cleanup.log"
+  cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "${bad_cleanup_log}"
+if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
+  echo "35"
+elif [[ "\$*" == "shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS" ]]; then
+  echo "SecurityException: Permission Denial: broadcasting CLOSE_SYSTEM_DIALOGS" >&2
+  exit 88
+elif [[ "\$*" == *"am instrument"* ]]; then
+  echo "INSTRUMENT_FAILED_AFTER_CLEANUP_ERROR"
+  exit 23
+fi
+exit 0
+EOF
+  chmod +x "${tmp_dir}/bin/adb"
+
+  local bad_cleanup_status=0
+  PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" \
+    --flavor offline --mode sideload \
+    --app-apk "$fake_offline_app" --test-apk "$fake_offline_test" \
+    >/dev/null 2>&1 || bad_cleanup_status=$?
+  if [[ "$bad_cleanup_status" -ne 23 ]]; then
+    echo "Expected original exit code 23 when CLOSE_SYSTEM_DIALOGS fails, got ${bad_cleanup_status}" >&2
+    return 1
+  fi
+  grep -Fq "shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS" "$bad_cleanup_log"
+
+  echo "Self-test passed: verified offlineDebug & standardDebug flavor resolution (including auto-fallback), plain 'adb install', API 35+ 'adb install --package-source 4', API 33-34 appops fallback, pre-launch system dialog cleanup, adb timeout guardrails, partial output capture, and diagnostics/logcat collection."
 }
 
 if [[ "$SELF_TEST" == "true" ]]; then
@@ -544,6 +580,11 @@ clear_logcat() {
   run_with_timeout "$LOGCAT_TIMEOUT_SECONDS" "adb logcat -c" adb logcat -c >/dev/null 2>&1 || true
 }
 
+dismiss_system_dialogs() {
+  run_with_timeout "$DIALOG_CLEANUP_TIMEOUT_SECONDS" "adb shell am broadcast CLOSE_SYSTEM_DIALOGS" \
+    adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
+}
+
 dump_logcat() {
   local mode_label="$1"
   if [[ -z "$DIAGNOSTICS_DIR" ]]; then
@@ -575,6 +616,7 @@ run_default_adb_flow() {
 
   adb install -r "$APP_APK"
   adb install -r "$TEST_APK"
+  dismiss_system_dialogs
 
   local output=""
   local status=0
@@ -628,6 +670,7 @@ run_sideload_restricted_flow() {
     adb install -r "$APP_APK"
   fi
   adb install -r "$TEST_APK"
+  dismiss_system_dialogs
 
   local output=""
   local status=0
