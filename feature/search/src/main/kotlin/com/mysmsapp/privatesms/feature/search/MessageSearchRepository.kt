@@ -761,8 +761,7 @@ class MessageSearchRepository private constructor(
                 maxScannedPages = effectiveMaxScannedPages,
             )
         } else {
-            executeUnboundedThreadSearch(
-                threadId = threadId,
+            executeUnboundedSearch(
                 ftsMatchExpression = ftsMatchExpression,
                 filters = normalizedFilters,
                 minTimestampMillis = minTimestampMillis,
@@ -772,6 +771,7 @@ class MessageSearchRepository private constructor(
                 pageSize = effectivePageSize,
                 cursorTimestampMillis = cursorTimestampMillis,
                 cursorMessageMetaId = effectiveCursorMetaId,
+                threadId = threadId,
             )
         }
     }
@@ -820,17 +820,18 @@ class MessageSearchRepository private constructor(
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = defaultCursorId(filters.sortOrder),
         cursorThreadId: Long = defaultCursorId(filters.sortOrder),
+        threadId: Long? = null,
     ): SearchQueryResults {
         val preloadedStarredIds =
             if (filters.starredOnly) starredMessageDao?.getStarredMessageIds()?.toHashSet().orEmpty() else emptySet()
         if (filters.starredOnly && preloadedStarredIds.isEmpty()) return SearchQueryResults(emptyList())
 
         val rawEntities = fetchUnboundedRawEntities(ftsMatchExpression, filters, preloadedStarredIds)
-        val isGrouped = filters.resultGrouping == SearchResultGrouping.CONVERSATIONS
+        val isGrouped = threadId == null && filters.resultGrouping == SearchResultGrouping.CONVERSATIONS
         val baseResults =
             rawEntities
                 .asSequence()
-                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED && (threadId == null || it.threadId == threadId) }
                 .filter {
                     isGrouped ||
                         matchesSearchCursor(
@@ -879,67 +880,6 @@ class MessageSearchRepository private constructor(
         } else {
             buildPagedResults(matchedSequence.take(pageSize + 1).toList(), categoriesByMetaId, pageSize)
         }
-    }
-
-    private suspend fun executeUnboundedThreadSearch(
-        threadId: Long,
-        ftsMatchExpression: String?,
-        filters: SearchFilterCriteria,
-        minTimestampMillis: Long?,
-        maxTimestampMillis: Long?,
-        slotBySubId: Map<Int, Int>,
-        draftThreadIndex: DraftThreadIndex,
-        pageSize: Int,
-        cursorTimestampMillis: Long?,
-        cursorMessageMetaId: Long,
-    ): SearchQueryResults {
-        val preloadedStarredIds =
-            if (filters.starredOnly) starredMessageDao?.getStarredMessageIds()?.toHashSet().orEmpty() else emptySet()
-        if (filters.starredOnly && preloadedStarredIds.isEmpty()) return SearchQueryResults(emptyList())
-
-        val rawEntities = fetchUnboundedRawEntities(ftsMatchExpression, filters, preloadedStarredIds)
-        val baseResults =
-            rawEntities
-                .asSequence()
-                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED && it.threadId == threadId }
-                .filter {
-                    matchesSearchCursor(
-                        timestampMillis = it.timestampMillis,
-                        tieBreakerId = it.messageMetaId,
-                        cursorTimestampMillis = cursorTimestampMillis,
-                        cursorTieBreakerId = cursorMessageMetaId,
-                        sortOrder = filters.sortOrder,
-                    )
-                }.map { it.toDomainModel() }
-                .toList()
-        if (baseResults.isEmpty()) return SearchQueryResults(emptyList())
-
-        val categoriesByMetaId = loadCategoriesByMetaId(baseResults)
-        val customFoldersByMetaId = loadCustomFoldersByMetaIdIfNeeded(baseResults, filters.customFolderName)
-        val fullBodiesByMetaId = loadFullBodiesIfNeeded(baseResults, filters)
-        val savedStatusByAddress =
-            resolveSavedContactStatusIfNeeded(baseResults.map { it.address }.distinct(), filters.senderTypeFilter)
-        val matched =
-            baseResults
-                .asSequence()
-                .filter { record ->
-                    matchesAllFilters(
-                        record = record,
-                        candidateBody = fullBodiesByMetaId[record.messageMetaId] ?: record.previewSummary,
-                        filters = filters,
-                        minTimestampMillis = minTimestampMillis,
-                        maxTimestampMillis = maxTimestampMillis,
-                        categoriesByMetaId = categoriesByMetaId,
-                        customFoldersByMetaId = customFoldersByMetaId,
-                        slotBySubId = slotBySubId,
-                        starredMessageIds = preloadedStarredIds,
-                        savedStatusByAddress = savedStatusByAddress,
-                        draftThreadIndex = draftThreadIndex,
-                    )
-                }.map { record -> enrichResolvedSimSlot(record, slotBySubId) }
-                .take(pageSize + 1)
-                .toList()
-        return buildPagedResults(matched, categoriesByMetaId, pageSize)
     }
 
     private suspend fun fetchUnboundedRawEntities(
@@ -2589,7 +2529,6 @@ class MessageSearchRepository private constructor(
         }
     }
 
-    @Suppress("CyclomaticComplexMethod")
     private suspend fun executeBoundedCustomFolderSearch(
         boundedDao: BoundedMessageQueryDao,
         customFolderName: String,
@@ -2604,64 +2543,20 @@ class MessageSearchRepository private constructor(
         cursorThreadId: Long = defaultCursorId(filters.sortOrder),
     ): SearchQueryResults {
         val canonicalIds = loadAuditCanonicalIdsForCustomFolder(boundedDao, customFolderName)
-        if (canonicalIds.isEmpty()) return SearchQueryResults(emptyList())
-        val (smsIds, mmsIds) = parseCanonicalStarredIds(canonicalIds)
-        if (smsIds.isEmpty() && mmsIds.isEmpty()) return SearchQueryResults(emptyList())
-
-        val isGrouped = filters.resultGrouping == SearchResultGrouping.CONVERSATIONS
-        val rows =
-            fetchBoundedStarredRows(boundedDao, smsIds, mmsIds, requiresFullBody(filters), filters.sortOrder)
-                .filter {
-                    isGrouped ||
-                        matchesSearchCursor(
-                            timestampMillis = it.meta.timestampMillis,
-                            tieBreakerId = it.meta.messageMetaId,
-                            cursorTimestampMillis = cursorTimestampMillis,
-                            cursorTieBreakerId = cursorMessageMetaId,
-                            sortOrder = filters.sortOrder,
-                        )
-                }
-        if (rows.isEmpty()) return SearchQueryResults(emptyList())
-
-        val domainRecords = rows.map { it.meta.toDomainModel() }
-        val categoriesByMetaId = loadCategoriesByMetaId(domainRecords)
-        val customFoldersByMetaId = domainRecords.associate { it.messageMetaId to customFolderName }
-        val savedStatusByAddress =
-            resolveSavedContactStatusIfNeeded(domainRecords.map { it.address }.distinct(), filters.senderTypeFilter)
-
-        val matchedRecords = ArrayList<MessageMetaRecord>(if (isGrouped) rows.size else minOf(rows.size, pageSize + 1))
-        for (index in rows.indices) {
-            val record = domainRecords[index]
-            val candidateBody = rows[index].searchableBody ?: record.previewSummary
-            val matched =
-                matchesAllFilters(
-                    record = record,
-                    candidateBody = candidateBody,
-                    filters = filters,
-                    minTimestampMillis = minTimestampMillis,
-                    maxTimestampMillis = maxTimestampMillis,
-                    categoriesByMetaId = categoriesByMetaId,
-                    customFoldersByMetaId = customFoldersByMetaId,
-                    slotBySubId = slotBySubId,
-                    savedStatusByAddress = savedStatusByAddress,
-                    draftThreadIndex = draftThreadIndex,
-                )
-            if (!matched) continue
-            matchedRecords += enrichResolvedSimSlot(record, slotBySubId)
-            if (!isGrouped && matchedRecords.size > pageSize) break
-        }
-        return if (isGrouped) {
-            buildGroupedResultsFromMatchedRecords(
-                matchedRecords = matchedRecords,
-                categoriesByMetaId = categoriesByMetaId,
-                sortOrder = filters.sortOrder,
-                pageSize = pageSize,
-                cursorTimestampMillis = cursorTimestampMillis,
-                cursorThreadId = cursorThreadId,
-            )
-        } else {
-            buildPagedResults(matchedRecords, categoriesByMetaId, pageSize)
-        }
+        return executeBoundedCanonicalIdSearch(
+            canonicalIds = canonicalIds,
+            boundedDao = boundedDao,
+            filters = filters,
+            minTimestampMillis = minTimestampMillis,
+            maxTimestampMillis = maxTimestampMillis,
+            slotBySubId = slotBySubId,
+            draftThreadIndex = draftThreadIndex,
+            pageSize = pageSize,
+            cursorTimestampMillis = cursorTimestampMillis,
+            cursorMessageMetaId = cursorMessageMetaId,
+            cursorThreadId = cursorThreadId,
+            fixedCustomFolderName = customFolderName,
+        )
     }
 
     private suspend fun loadAuditCanonicalIdsForCustomFolder(
@@ -2687,7 +2582,6 @@ class MessageSearchRepository private constructor(
         return canonicalIds
     }
 
-    @Suppress("LongMethod", "CyclomaticComplexMethod")
     private suspend fun executeBoundedStarredSearch(
         boundedDao: BoundedMessageQueryDao,
         filters: SearchFilterCriteria,
@@ -2702,7 +2596,40 @@ class MessageSearchRepository private constructor(
     ): SearchQueryResults {
         val starredCanonicalIds = starredMessageDao?.getStarredMessageIds() ?: boundedDao.getStarredCanonicalMessageIds()
         if (starredCanonicalIds.isEmpty()) return SearchQueryResults(emptyList())
-        val (smsIds, mmsIds) = parseCanonicalStarredIds(starredCanonicalIds)
+        return executeBoundedCanonicalIdSearch(
+            canonicalIds = starredCanonicalIds,
+            boundedDao = boundedDao,
+            filters = filters,
+            minTimestampMillis = minTimestampMillis,
+            maxTimestampMillis = maxTimestampMillis,
+            slotBySubId = slotBySubId,
+            draftThreadIndex = draftThreadIndex,
+            pageSize = pageSize,
+            cursorTimestampMillis = cursorTimestampMillis,
+            cursorMessageMetaId = cursorMessageMetaId,
+            cursorThreadId = cursorThreadId,
+            starredMessageIds = starredCanonicalIds.toHashSet(),
+        )
+    }
+
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
+    private suspend fun executeBoundedCanonicalIdSearch(
+        canonicalIds: List<String>,
+        boundedDao: BoundedMessageQueryDao,
+        filters: SearchFilterCriteria,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
+        slotBySubId: Map<Int, Int>,
+        draftThreadIndex: DraftThreadIndex,
+        pageSize: Int,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = defaultCursorId(filters.sortOrder),
+        cursorThreadId: Long = defaultCursorId(filters.sortOrder),
+        fixedCustomFolderName: String? = null,
+        starredMessageIds: Set<String> = emptySet(),
+    ): SearchQueryResults {
+        if (canonicalIds.isEmpty()) return SearchQueryResults(emptyList())
+        val (smsIds, mmsIds) = parseCanonicalStarredIds(canonicalIds)
         if (smsIds.isEmpty() && mmsIds.isEmpty()) return SearchQueryResults(emptyList())
 
         val isGrouped = filters.resultGrouping == SearchResultGrouping.CONVERSATIONS
@@ -2720,10 +2647,14 @@ class MessageSearchRepository private constructor(
                 }
         if (rows.isEmpty()) return SearchQueryResults(emptyList())
 
-        val starredIdSet = starredCanonicalIds.toHashSet()
         val domainRecords = rows.map { it.meta.toDomainModel() }
         val categoriesByMetaId = loadCategoriesByMetaId(domainRecords)
-        val customFoldersByMetaId = loadCustomFoldersByMetaIdIfNeeded(domainRecords, filters.customFolderName)
+        val customFoldersByMetaId =
+            if (fixedCustomFolderName != null) {
+                domainRecords.associate { it.messageMetaId to fixedCustomFolderName }
+            } else {
+                loadCustomFoldersByMetaIdIfNeeded(domainRecords, filters.customFolderName)
+            }
         val savedStatusByAddress =
             resolveSavedContactStatusIfNeeded(domainRecords.map { it.address }.distinct(), filters.senderTypeFilter)
 
@@ -2741,7 +2672,7 @@ class MessageSearchRepository private constructor(
                     categoriesByMetaId = categoriesByMetaId,
                     customFoldersByMetaId = customFoldersByMetaId,
                     slotBySubId = slotBySubId,
-                    starredMessageIds = starredIdSet,
+                    starredMessageIds = starredMessageIds,
                     savedStatusByAddress = savedStatusByAddress,
                     draftThreadIndex = draftThreadIndex,
                 )
