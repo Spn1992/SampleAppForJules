@@ -1062,7 +1062,7 @@ private fun OffersFilterRow(
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     PrivateSmsSingleSelectChipGroup(
-        layout = SingleSelectChipLayout.HorizontalScroll,
+        layout = SingleSelectChipLayout.FlowWrap,
         modifier = modifier,
     ) {
         OfferFilterTab.entries.forEach { tab ->

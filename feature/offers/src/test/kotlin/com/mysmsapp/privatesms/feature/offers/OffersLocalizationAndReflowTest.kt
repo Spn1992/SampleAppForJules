@@ -13,11 +13,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
@@ -50,6 +53,7 @@ class OffersLocalizationAndReflowTest {
     val composeRule = createComposeRule()
 
     @Test
+    @Config(qualifiers = "w320dp-h960dp-xhdpi")
     fun expiringTonightBanner_stacksCleanlyAt200PercentFontScaleOn320dpWidth() {
         val featured =
             OfferCardItem(
@@ -71,35 +75,16 @@ class OffersLocalizationAndReflowTest {
                 receivedAtEpochMillis = 1_769_990_000_000L,
             )
 
-        composeRule.setContent {
-            val baseDensity = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
-                MySmsTheme {
-                    Box(modifier = Modifier.width(320.dp)) {
-                        OffersScreen(
-                            state =
-                                OffersUiState(
-                                    isLoading = false,
-                                    expiringTonightFeatured = featured,
-                                    visibleOffers = listOf(featured),
-                                ),
-                            onBackClick = {},
-                            onQueryChange = {},
-                            onSelectFilter = {},
-                            onCopyCode = {},
-                            onSelectOffer = {},
-                            onMarkAsUsed = {},
-                            onMarkAsActive = {},
-                            onDismissOffer = {},
-                            onOpenSourceSms = { _, _ -> },
-                        )
-                    }
-                }
-            }
-        }
+        renderOffersAt200PercentOn320dp(
+            OffersUiState(
+                isLoading = false,
+                expiringTonightFeatured = featured,
+                visibleOffers = listOf(featured),
+            ),
+        )
 
         composeRule.onNodeWithTag("offers_expiring_tonight_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("SWIGGY150").assertIsDisplayed()
+        composeRule.onAllNodesWithText("SWIGGY150").onFirst().assertIsDisplayed()
     }
 
     @Test
@@ -374,6 +359,47 @@ class OffersLocalizationAndReflowTest {
                 "bannerCode" to featured.couponCode!!,
             ),
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h960dp-xhdpi")
+    fun offersFilterRows_wrapWithoutHorizontalScrollAxisRangeAt200PercentFontScaleOn320dpWidth() {
+        renderOffersAt200PercentOn320dp(
+            OffersUiState(
+                isLoading = false,
+                expiredCount = 2,
+                availableBrands =
+                    listOf(
+                        OfferBrandOption(normalizedKey = "swiggy", displayName = "Swiggy"),
+                        OfferBrandOption(normalizedKey = "zomato", displayName = "Zomato"),
+                    ),
+                availableCategories = OfferCategory.entries.toList(),
+            ),
+        )
+
+        composeRule
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+            .assertCountEquals(0)
+
+        val screenRight =
+            composeRule
+                .onNodeWithTag(OffersTestTags.SCREEN)
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+                .right
+        listOf(
+            OffersTestTags.FILTER_ALL_ACTIVE,
+            OffersTestTags.FILTER_EXPIRING_SOON,
+            OffersTestTags.FILTER_SAVED,
+            OffersTestTags.FILTER_USED,
+            OffersTestTags.FILTER_EXPIRED,
+            OffersTestTags.BRAND_FILTER_CHIP,
+            OffersTestTags.categoryFilterChip(OfferCategory.FOOD_AND_DINING),
+            OffersTestTags.categoryFilterChip(OfferCategory.TRAVEL),
+        ).forEach { tag ->
+            val bounds = composeRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("Expected chip '$tag' not to clip past 320dp right edge", bounds.right <= screenRight)
+        }
     }
 
     private fun renderOffersAt200PercentOn320dp(state: OffersUiState) {
