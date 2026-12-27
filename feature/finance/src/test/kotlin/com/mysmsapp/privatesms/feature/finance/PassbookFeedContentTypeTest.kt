@@ -3,8 +3,11 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PassbookFeedContentTypeTest {
@@ -165,4 +168,63 @@ class PassbookFeedContentTypeTest {
             scope.slots,
         )
     }
+
+    @Test
+    fun passbookCarouselContentType_mapsAllAccountKindsExhaustively() {
+        assertEquals(
+            PassbookCarouselContentType.BANK_ACCOUNT,
+            passbookCarouselContentType(AccountKind.BANK_ACCOUNT),
+        )
+        assertEquals(
+            PassbookCarouselContentType.CREDIT_CARD,
+            passbookCarouselContentType(AccountKind.CREDIT_CARD),
+        )
+        assertEquals(
+            PassbookCarouselContentType.CREDIT_CARD,
+            passbookCarouselContentType(AccountKind.RUPAY_CREDIT_CARD),
+        )
+        assertNull(passbookCarouselContentType(AccountKind.WALLET))
+    }
+
+    @Test
+    fun passbookAccountCarouselItems_emitsNonNullLayoutMatchedContentTypes() {
+        val accounts =
+            listOf(
+                testAccount(accountId = "bank_1", accountKind = AccountKind.BANK_ACCOUNT, last4 = "1111"),
+                testAccount(accountId = "cc_1", accountKind = AccountKind.CREDIT_CARD, last4 = "2222"),
+                testAccount(accountId = "rupay_1", accountKind = AccountKind.RUPAY_CREDIT_CARD, last4 = "3333"),
+                testAccount(accountId = "wallet_1", accountKind = AccountKind.WALLET, last4 = "4444"),
+            )
+        val partitioned = partitionPassbookAccounts(accounts)
+        val scope = RecordingLazyListScope()
+
+        scope.passbookAccountCarouselItems(carouselAccounts = partitioned.carouselAccounts) { _, _ -> }
+
+        scope.slots.forEach { assertNotNull("Null contentType for ${it.key}", it.contentType) }
+        assertEquals(
+            listOf(
+                RecordedSlot("bank_1", PassbookCarouselContentType.BANK_ACCOUNT),
+                RecordedSlot("cc_1", PassbookCarouselContentType.CREDIT_CARD),
+                RecordedSlot("rupay_1", PassbookCarouselContentType.CREDIT_CARD),
+            ),
+            scope.slots,
+        )
+    }
+
+    private fun testAccount(
+        accountId: String,
+        accountKind: AccountKind,
+        last4: String,
+    ): FinancialAccountRef =
+        FinancialAccountRef(
+            accountId = accountId,
+            institution = "TestBank",
+            displayName = "Test $accountId",
+            accountKind = accountKind,
+            last4 = last4,
+            reportedBalancePaise = 100_000L,
+            availableCreditLimitPaise = 500_000L,
+            lastSmsTimestampMillis = 1_700_000_000_000L,
+            lastSmsId = "sms_$accountId",
+        )
 }
