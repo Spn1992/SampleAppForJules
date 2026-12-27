@@ -371,6 +371,7 @@ class LiveConversationViewModel(
     private var threadSearchJob: Job? = null
     private var searchJumpJob: Job? = null
     private var batchRetryJob: Job? = null
+    private val inFlightRetryUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var inboundHistoryCheckJob: Job? = null
 
     private data class PendingDelayedReplyPayload(
@@ -5758,16 +5759,34 @@ class LiveConversationViewModel(
         retryFailedMessageInternal(providerUriString = providerUriString, subIdOverride = subIdOverride)
     }
 
+    private data class ClaimedBatchRetryTarget(
+        val entry: FailedSendMessageEntryUiModel,
+        val retryKey: String?,
+    )
+
+    private fun claimBatchRetryTargets(rawTargets: List<FailedSendMessageEntryUiModel>): List<ClaimedBatchRetryTarget> =
+        buildList {
+            for (entry in rawTargets) {
+                val retryKey = runCatching { entry.providerUri.toUri().toString() }.getOrNull()
+                if (retryKey == null || inFlightRetryUris.add(retryKey)) {
+                    add(ClaimedBatchRetryTarget(entry = entry, retryKey = retryKey))
+                }
+            }
+        }
+
     fun retryAllFailedMessages() {
         if (batchRetryJob?.isActive == true || _uiState.value.failedSendSummary.isRetrying) return
-        val targets =
+        val rawTargets =
             _uiState.value.failedSendSummary.failedMessages
                 .asReversed()
-        if (targets.isEmpty()) return
+        if (rawTargets.isEmpty()) return
         if (!isDefaultSmsRoleCurrentlyHeld()) {
             reportDefaultRoleRequiredForBatchRetry()
             return
         }
+
+        val claimedTargets = claimBatchRetryTargets(rawTargets)
+        if (claimedTargets.isEmpty()) return
 
         val expectedGeneration = bindGeneration.get()
         val recipient = boundSenderAddress?.trim().orEmpty()
@@ -5777,21 +5796,29 @@ class LiveConversationViewModel(
                 it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0
             }
 
-        updateBatchRetryProgress(attempted = 0, total = targets.size, clearStatus = true)
-        batchRetryJob =
-            viewModelScope.launch {
-                executeBatchRetryLoop(
-                    targets = targets,
-                    expectedGeneration = expectedGeneration,
-                    recipient = recipient,
-                    targetThreadId = targetThreadId,
-                    subIdOverride = subIdOverride,
-                )
+        updateBatchRetryProgress(attempted = 0, total = claimedTargets.size, clearStatus = true)
+        var launched = false
+        try {
+            batchRetryJob =
+                viewModelScope.launch {
+                    executeBatchRetryLoop(
+                        targets = claimedTargets,
+                        expectedGeneration = expectedGeneration,
+                        recipient = recipient,
+                        targetThreadId = targetThreadId,
+                        subIdOverride = subIdOverride,
+                    )
+                }
+            launched = true
+        } finally {
+            if (!launched) {
+                claimedTargets.forEach { it.retryKey?.let(inFlightRetryUris::remove) }
             }
+        }
     }
 
     private suspend fun executeBatchRetryLoop(
-        targets: List<FailedSendMessageEntryUiModel>,
+        targets: List<ClaimedBatchRetryTarget>,
         expectedGeneration: Long,
         recipient: String,
         targetThreadId: Long,
@@ -5802,14 +5829,19 @@ class LiveConversationViewModel(
         var lastFailureMessage: String? = null
         var stoppedForMissingRole = false
         try {
-            for ((index, entry) in targets.withIndex()) {
+            for ((index, target) in targets.withIndex()) {
                 if (bindGeneration.get() != expectedGeneration) return
                 if (!isDefaultSmsRoleCurrentlyHeld()) {
                     stoppedForMissingRole = true
                     break
                 }
                 updateBatchRetryProgress(attempted = index + 1, total = targets.size, clearStatus = false)
-                val failureMessage = retrySingleFailedEntrySuspend(entry, subIdOverride)
+                val failureMessage =
+                    try {
+                        retrySingleFailedEntrySuspend(target.entry, subIdOverride)
+                    } finally {
+                        target.retryKey?.let(inFlightRetryUris::remove)
+                    }
                 if (failureMessage == null) {
                     succeededCount += 1
                 } else {
@@ -5818,6 +5850,7 @@ class LiveConversationViewModel(
                 }
             }
         } finally {
+            targets.forEach { it.retryKey?.let(inFlightRetryUris::remove) }
             finalizeBatchRetry(
                 expectedGeneration = expectedGeneration,
                 recipient = recipient,
@@ -6004,25 +6037,60 @@ class LiveConversationViewModel(
         )
     }
 
+    private fun launchTrackedSingleRetry(
+        retryKey: String,
+        onBeforeLaunch: () -> Unit,
+        block: suspend () -> Unit,
+    ) {
+        if (!inFlightRetryUris.add(retryKey)) return
+        var launched = false
+        try {
+            onBeforeLaunch()
+            viewModelScope.launch {
+                try {
+                    block()
+                } finally {
+                    inFlightRetryUris.remove(retryKey)
+                }
+            }
+            launched = true
+        } finally {
+            if (!launched) {
+                inFlightRetryUris.remove(retryKey)
+            }
+        }
+    }
+
     private fun retryFailedMessageInternal(
         providerUriString: String,
         subIdOverride: Int?,
     ) {
         val uri = runCatching { providerUriString.toUri() }.getOrNull() ?: return
+        val retryKey = uri.toString()
         val recipient = boundSenderAddress?.trim().orEmpty()
         val mmsId = parseMmsIdFromProviderUri(uri)
 
         if (mmsId != null && mmsId > 0L) {
             retryFailedOutboundMmsMessage(
                 mmsId = mmsId,
+                retryKey = retryKey,
                 subIdOverride = subIdOverride,
                 recipient = recipient,
             )
             return
         }
 
-        _uiState.update { it.copy(mmsStatusMessage = null) }
-        viewModelScope.launch {
+        launchTrackedSingleRetry(
+            retryKey = retryKey,
+            onBeforeLaunch = {
+                updateSmsOutboundRetryStatus(
+                    retryKey = retryKey,
+                    status = OutboundMessageStatus.SENDING,
+                    failureDetails = null,
+                    statusMessage = null,
+                )
+            },
+        ) {
             val result =
                 runCatching {
                     withContext(ioDispatcher) {
@@ -6042,7 +6110,12 @@ class LiveConversationViewModel(
                 val failureMessage =
                     resolveSmsFailureDetailsMessage(result.failureDetails)
                         ?: result.reason
-                _uiState.update { it.copy(mmsStatusMessage = failureMessage) }
+                updateSmsOutboundRetryStatus(
+                    retryKey = retryKey,
+                    status = OutboundMessageStatus.FAILED,
+                    failureDetails = result.failureDetails,
+                    statusMessage = failureMessage,
+                )
             }
             if (recipient.isNotEmpty()) {
                 refreshThreadFromTelephony(recipient, boundThreadId)
@@ -6051,11 +6124,63 @@ class LiveConversationViewModel(
         }
     }
 
+    private fun updateSmsOutboundRetryStatus(
+        retryKey: String,
+        status: OutboundMessageStatus,
+        failureDetails: SmsSendFailureDetails?,
+        statusMessage: String?,
+    ) {
+        _uiState.update { current ->
+            val updatedOutbound = current.outboundMetaByMessageId.toMutableMap()
+            var changed = false
+            for ((msgId, existing) in updatedOutbound) {
+                if (existing.providerUri == retryKey) {
+                    updatedOutbound[msgId] =
+                        existing.copy(
+                            status = status,
+                            smsFailureDetails =
+                                if (status == OutboundMessageStatus.FAILED) {
+                                    failureDetails ?: existing.smsFailureDetails
+                                } else {
+                                    null
+                                },
+                        )
+                    changed = true
+                }
+            }
+            current.copy(
+                outboundMetaByMessageId = if (changed) updatedOutbound else current.outboundMetaByMessageId,
+                mmsStatusMessage = statusMessage,
+            )
+        }
+    }
+
+    private fun markOutboundMmsRetrySending(mmsId: Long) {
+        val messageKey = "mms:$mmsId"
+        _uiState.update { current ->
+            val updatedOutbound = current.outboundMetaByMessageId.toMutableMap()
+            updatedOutbound[messageKey]?.let { existing ->
+                updatedOutbound[messageKey] = existing.copy(status = OutboundMessageStatus.SENDING)
+            }
+            val updatedMms = current.mmsMetaByMessageId.toMutableMap()
+            updatedMms[messageKey]?.let { existing ->
+                updatedMms[messageKey] = existing.copy(errorState = null)
+            }
+            current.copy(
+                outboundMetaByMessageId = updatedOutbound,
+                mmsMetaByMessageId = updatedMms,
+                mmsStatusMessage = null,
+            )
+        }
+    }
+
     private fun retryFailedOutboundMmsMessage(
         mmsId: Long,
+        retryKey: String,
         subIdOverride: Int?,
         recipient: String,
     ) {
+        if (retryKey in inFlightRetryUris) return
         val roleHeld = smsRoleController?.isSmsRoleHeld() ?: true
         if (!roleHeld) {
             _uiState.update { it.copy(isSmsRoleHeld = false) }
@@ -6076,24 +6201,10 @@ class LiveConversationViewModel(
             return
         }
 
-        val messageKey = "mms:$mmsId"
-        _uiState.update { current ->
-            val updatedOutbound = current.outboundMetaByMessageId.toMutableMap()
-            updatedOutbound[messageKey]?.let { existing ->
-                updatedOutbound[messageKey] = existing.copy(status = OutboundMessageStatus.SENDING)
-            }
-            val updatedMms = current.mmsMetaByMessageId.toMutableMap()
-            updatedMms[messageKey]?.let { existing ->
-                updatedMms[messageKey] = existing.copy(errorState = null)
-            }
-            current.copy(
-                outboundMetaByMessageId = updatedOutbound,
-                mmsMetaByMessageId = updatedMms,
-                mmsStatusMessage = null,
-            )
-        }
-
-        viewModelScope.launch {
+        launchTrackedSingleRetry(
+            retryKey = retryKey,
+            onBeforeLaunch = { markOutboundMmsRetrySending(mmsId) },
+        ) {
             val result =
                 withContext(ioDispatcher) {
                     coordinator.retryFailedOutboundMmsSuspend(

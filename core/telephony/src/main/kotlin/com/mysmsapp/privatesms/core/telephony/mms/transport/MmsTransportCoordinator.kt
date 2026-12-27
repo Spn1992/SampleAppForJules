@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
@@ -1548,11 +1549,8 @@ private fun prepareOutboundRetry(
     logger: AppLogger,
 ): OutboundRetryPreparation {
     val persisted =
-        persistenceAdapter.readPersistedMessage(mmsId)
-            ?: return OutboundRetryPreparation.Rejected(
-                subscriptionId = subscriptionIdOverride ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
-                error = MmsErrorMapper.retrySourceUnavailable("Failed MMS message could not be found to retry."),
-            )
+        loadFailedMmsForRetry(mmsId, subscriptionIdOverride, persistenceAdapter)
+            .let { (record, rejected) -> record ?: return rejected!! }
     val requestedSubId = resolveRetrySubscriptionId(subscriptionIdOverride, persisted.subscriptionId)
     val subIdResolution = OutboundSimResolver.resolve(requestedSubId, activeSimProvider)
     if (subIdResolution !is OutboundSimResolution.Active) {
@@ -1605,6 +1603,28 @@ private fun prepareOutboundRetry(
         )
     }
     return OutboundRetryPreparation.Ready(effectiveSubId, txId, encodedBytes, sendReq.parts.size)
+}
+
+private fun loadFailedMmsForRetry(
+    mmsId: Long,
+    subscriptionIdOverride: Int?,
+    persistenceAdapter: MmsProviderPersistenceAdapter,
+): Pair<com.mysmsapp.privatesms.core.telephony.mms.persistence.PersistedMmsRecord?, OutboundRetryPreparation.Rejected?> {
+    val persisted =
+        persistenceAdapter.readPersistedMessage(mmsId)
+            ?: return null to
+                OutboundRetryPreparation.Rejected(
+                    subscriptionId = subscriptionIdOverride ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
+                    error = MmsErrorMapper.retrySourceUnavailable("Failed MMS message could not be found to retry."),
+                )
+    if (persisted.messageBox != Telephony.Mms.MESSAGE_BOX_FAILED) {
+        return null to
+            OutboundRetryPreparation.Rejected(
+                subscriptionId = resolveRetrySubscriptionId(subscriptionIdOverride, persisted.subscriptionId),
+                error = MmsErrorMapper.retrySourceUnavailable("MMS message is not in a failed state for retry."),
+            )
+    }
+    return persisted to null
 }
 
 private fun buildTransferCallbackPendingIntent(

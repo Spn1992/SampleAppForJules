@@ -398,7 +398,14 @@ class AndroidMmsProviderPersistenceAdapter
                     putMmsDate(now)
                     putMmsDateSent(now)
                 }
-            return resolver.update(rowUri, updates, null, null) > 0
+            val updated =
+                resolver.update(
+                    rowUri,
+                    updates,
+                    "${Telephony.Mms.MESSAGE_BOX} = ?",
+                    arrayOf(Telephony.Mms.MESSAGE_BOX_FAILED.toString()),
+                )
+            return updated > 0
         }
 
         override fun persistNotificationInd(

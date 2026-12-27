@@ -1869,13 +1869,18 @@ class OutboundSmsCustodyHandler(
         val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
 
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+        val claimedRows =
+            providerStore.resetRowToOutbox(
+                smsUri = smsUri,
+                subId = effectiveSubId,
+                timestampEpochMs = timestampEpochMs,
+                requestDeliveryReport = requestDeliveryReport,
+                requireFailedType = true,
+            )
+        if (claimedRows <= 0) {
+            return OutboundSmsResult.Failed(listOf(smsUri), "Failed message is no longer eligible for retry")
+        }
         clearTrackers(smsUri.toString())
-        providerStore.resetRowToOutbox(
-            smsUri = smsUri,
-            subId = effectiveSubId,
-            timestampEpochMs = timestampEpochMs,
-            requestDeliveryReport = requestDeliveryReport,
-        )
 
         val attempt =
             runCatchingNonCancellation {
