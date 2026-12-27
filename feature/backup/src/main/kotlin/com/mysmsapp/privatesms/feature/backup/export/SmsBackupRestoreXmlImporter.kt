@@ -45,10 +45,7 @@ data class XmlImportReport(
     val attachmentsRestored: Int = 0,
     val missingAttachments: Int = 0,
     val warnings: List<String> = emptyList(),
-) {
-    val totalImported: Int
-        get() = importedSms + importedMms
-}
+)
 
 /**
  * Streaming pull-based (`XmlPullParser`) importer for *SMS Backup & Restore* `.xml` files.

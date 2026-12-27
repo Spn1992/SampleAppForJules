@@ -105,9 +105,6 @@ internal data class SettingsSearchVisibility(
     val hasAnyMatch: Boolean
         get() = matchedItemKeys.isNotEmpty()
 
-    val showAutoReply: Boolean
-        get() = isMatched(SettingsItemKeys.MSG_DRILLDOWN_AUTO_REPLY)
-
     fun isMatched(itemKey: String): Boolean = itemKey in matchedItemKeys
 }
 
