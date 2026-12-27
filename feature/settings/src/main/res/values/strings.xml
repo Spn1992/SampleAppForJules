@@ -1367,13 +1367,17 @@
     </plurals>
     <string name="private_vault_thread_meta_format">%1$s · %2$s</string>
     <string name="private_vault_thread_custody_notice">Encrypted Private Vault thread. Replies stay inside SQLCipher and are never written to standard Android SMS storage.</string>
+    <string name="private_vault_msg_sender_you">You</string>
     <string name="private_vault_msg_details_cd">Message details and actions</string>
+    <string name="private_vault_msg_details_cd_format">Message details and actions for %1$s, %2$s</string>
     <string name="private_vault_msg_status_sending">Sending…</string>
     <string name="private_vault_msg_status_sent">Sent</string>
     <string name="private_vault_msg_status_delivered">Delivered</string>
     <string name="private_vault_msg_status_failed">Failed to send</string>
     <string name="private_vault_msg_retry_cta">Retry</string>
+    <string name="private_vault_msg_retry_cd_format">Retry sending message from %1$s, %2$s</string>
     <string name="private_vault_msg_retrying_cta">Retrying…</string>
+    <string name="private_vault_msg_retrying_cd_format">Retrying… message from %1$s, %2$s</string>
     <string name="private_vault_composer_placeholder">Encrypted SMS reply…</string>
     <string name="private_vault_composer_send_cd">Send encrypted vault SMS</string>
     <string name="private_vault_composer_default_sms_required">Set this app as your Default SMS app to send replies from Private Vault.</string>
