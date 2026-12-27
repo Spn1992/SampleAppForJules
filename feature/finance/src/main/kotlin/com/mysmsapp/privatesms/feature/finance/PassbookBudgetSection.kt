@@ -2,6 +2,7 @@
 
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -625,7 +626,137 @@ internal fun PassbookBudgetAlertBannerItem(
     }
 }
 
+private data class PassbookBudgetCardRow(
+    val progress: PassbookBudgetProgress,
+    val label: String,
+    val rowTestTag: String,
+    val rolloverTestTag: String,
+    val onClick: () -> Unit,
+)
+
 @Suppress("LongMethod", "LongParameterList")
+@Composable
+private fun PassbookBudgetProgressCard(
+    title: String,
+    cardTestTag: String,
+    scopeNoteTestTag: String,
+    @StringRes scopeNoteResId: Int,
+    rows: List<PassbookBudgetCardRow>,
+    hideBalances: Boolean,
+    selectedAccountDisplayName: String?,
+    modifier: Modifier = Modifier,
+) {
+    val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(cardTestTag),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (activeAccountLabel != null) {
+                PassbookBudgetScopeNote(
+                    text = stringResource(scopeNoteResId, activeAccountLabel),
+                    modifier = Modifier.testTag(scopeNoteTestTag),
+                )
+            }
+            rows.forEach { row ->
+                val progress = row.progress
+                val spentDisplay = passbookMaskedAmountDisplay(progress.spentPaise, hideBalances)
+                val limitDisplay = passbookMaskedAmountDisplay(progress.limitPaise, hideBalances)
+                val statusLabel =
+                    budgetProgressStatusLabel(
+                        progress = progress,
+                        spentVisualText = spentDisplay.visualText,
+                        limitVisualText = limitDisplay.visualText,
+                        hideBalances = hideBalances,
+                    )
+                val rowCd =
+                    budgetProgressContentDescription(
+                        scopeTitle = row.label,
+                        progress = progress,
+                        spentSpokenText = spentDisplay.spokenText,
+                        limitSpokenText = limitDisplay.spokenText,
+                        hideBalances = hideBalances,
+                        selectedAccountDisplayName = activeAccountLabel,
+                    )
+                val indicatorColor = budgetProgressIndicatorColor(progress.alertLevel)
+                val statusColor = budgetProgressStatusColor(progress.alertLevel, hideBalances)
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(
+                                role = Role.Button,
+                                onClick = row.onClick,
+                            ).padding(vertical = 4.dp)
+                            .testTag(row.rowTestTag)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = rowCd
+                            },
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = row.label,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = passbookMaskedPercentLabel(progress.utilizationPercent, hideBalances),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = indicatorColor),
+                        )
+                    }
+                    PassbookPrivacyGatedProgressBar(
+                        hideBalances = hideBalances,
+                        contentDescription = rowCd,
+                        progress = { progress.utilizationRatio.coerceIn(0f, 1f) },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(6.dp),
+                        color = indicatorColor,
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor,
+                    )
+                    if (progress.rolloverPolicy.isEnabled || progress.carriedOverPaise != 0L) {
+                        PassbookBudgetRolloverBreakdownLine(
+                            baseLimitPaise = progress.baseLimitPaise,
+                            carriedOverPaise = progress.carriedOverPaise,
+                            effectiveLimitPaise = progress.effectiveLimitPaise,
+                            hideBalances = hideBalances,
+                            modifier = Modifier.testTag(row.rolloverTestTag),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
 @Composable
 internal fun PassbookCategoryBudgetsCard(
     categoryProgresses: List<PassbookBudgetProgress>,
@@ -635,134 +766,46 @@ internal fun PassbookCategoryBudgetsCard(
     onEditCategoryBudgetKey: ((PassbookCategoryKey) -> Unit)? = null,
     selectedAccountDisplayName: String? = null,
 ) {
-    val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.passbook_budget_categories_title),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (activeAccountLabel != null) {
-                PassbookBudgetScopeNote(
-                    text = stringResource(R.string.passbook_budget_category_account_scope_note, activeAccountLabel),
-                    modifier = Modifier.testTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_SCOPE_NOTE),
-                )
-            }
-            categoryProgresses.forEach { progress ->
-                val categoryKey = progress.categoryKey ?: progress.category?.let(PassbookCategoryKey::of) ?: return@forEach
-                val builtIn = progress.category
-                val spentDisplay = passbookMaskedAmountDisplay(progress.spentPaise, hideBalances)
-                val limitDisplay = passbookMaskedAmountDisplay(progress.limitPaise, hideBalances)
-                val statusLabel =
-                    budgetProgressStatusLabel(
-                        progress = progress,
-                        spentVisualText = spentDisplay.visualText,
-                        limitVisualText = limitDisplay.visualText,
-                        hideBalances = hideBalances,
-                    )
-                val categoryLabel =
-                    builtIn?.let { stringResource(it.labelResId) }
-                        ?: progress.categoryLabel
-                        ?: return@forEach
-                val rowTag =
-                    if (builtIn != null) {
-                        PassbookBudgetTestTags.categoryRow(builtIn)
-                    } else {
-                        PassbookBudgetTestTags.categoryRowByKey(categoryKey)
-                    }
-                val rowCd =
-                    budgetProgressContentDescription(
-                        scopeTitle = categoryLabel,
-                        progress = progress,
-                        spentSpokenText = spentDisplay.spokenText,
-                        limitSpokenText = limitDisplay.spokenText,
-                        hideBalances = hideBalances,
-                        selectedAccountDisplayName = activeAccountLabel,
-                    )
-                val indicatorColor = budgetProgressIndicatorColor(progress.alertLevel)
-                val statusColor = budgetProgressStatusColor(progress.alertLevel, hideBalances)
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable(
-                                role = Role.Button,
-                                onClick = {
-                                    if (onEditCategoryBudgetKey != null) {
-                                        onEditCategoryBudgetKey(categoryKey)
-                                    } else if (builtIn != null) {
-                                        onEditCategoryBudget(builtIn)
-                                    }
-                                },
-                            ).padding(vertical = 4.dp)
-                            .testTag(rowTag)
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = rowCd
-                            },
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = categoryLabel,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = passbookMaskedPercentLabel(progress.utilizationPercent, hideBalances),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = indicatorColor),
-                        )
-                    }
-                    PassbookPrivacyGatedProgressBar(
-                        hideBalances = hideBalances,
-                        contentDescription = rowCd,
-                        progress = { progress.utilizationRatio.coerceIn(0f, 1f) },
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .height(6.dp),
-                        color = indicatorColor,
-                    )
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColor,
-                    )
-                    if (progress.rolloverPolicy.isEnabled || progress.carriedOverPaise != 0L) {
-                        PassbookBudgetRolloverBreakdownLine(
-                            baseLimitPaise = progress.baseLimitPaise,
-                            carriedOverPaise = progress.carriedOverPaise,
-                            effectiveLimitPaise = progress.effectiveLimitPaise,
-                            hideBalances = hideBalances,
-                            modifier = Modifier.testTag(PassbookBudgetTestTags.categoryRolloverBreakdown(progress.scopeKey)),
-                        )
-                    }
+    val rows =
+        categoryProgresses.mapNotNull { progress ->
+            val categoryKey = progress.categoryKey ?: progress.category?.let(PassbookCategoryKey::of) ?: return@mapNotNull null
+            val builtIn = progress.category
+            val categoryLabel =
+                builtIn?.let { stringResource(it.labelResId) }
+                    ?: progress.categoryLabel
+                    ?: return@mapNotNull null
+            val rowTag =
+                if (builtIn != null) {
+                    PassbookBudgetTestTags.categoryRow(builtIn)
+                } else {
+                    PassbookBudgetTestTags.categoryRowByKey(categoryKey)
                 }
-            }
+            PassbookBudgetCardRow(
+                progress = progress,
+                label = categoryLabel,
+                rowTestTag = rowTag,
+                rolloverTestTag = PassbookBudgetTestTags.categoryRolloverBreakdown(progress.scopeKey),
+                onClick = {
+                    if (onEditCategoryBudgetKey != null) {
+                        onEditCategoryBudgetKey(categoryKey)
+                    } else if (builtIn != null) {
+                        onEditCategoryBudget(builtIn)
+                    }
+                },
+            )
         }
-    }
+    PassbookBudgetProgressCard(
+        title = stringResource(R.string.passbook_budget_categories_title),
+        cardTestTag = PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD,
+        scopeNoteTestTag = PassbookBudgetTestTags.CATEGORY_BUDGETS_SCOPE_NOTE,
+        scopeNoteResId = R.string.passbook_budget_category_account_scope_note,
+        rows = rows,
+        hideBalances = hideBalances,
+        selectedAccountDisplayName = selectedAccountDisplayName,
+        modifier = modifier,
+    )
 }
 
-@Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun PassbookMerchantBudgetsCard(
     merchantProgresses: List<PassbookBudgetProgress>,
@@ -771,117 +814,30 @@ internal fun PassbookMerchantBudgetsCard(
     modifier: Modifier = Modifier,
     selectedAccountDisplayName: String? = null,
 ) {
-    val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(PassbookBudgetTestTags.MERCHANT_BUDGETS_CARD),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.passbook_budget_merchants_title),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
+    val rows =
+        merchantProgresses.mapNotNull { progress ->
+            val merchantKey = progress.merchantKey ?: return@mapNotNull null
+            val merchantLabel =
+                progress.merchantLabel?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: PassbookBudgetCalculator.formatFallbackMerchantDisplayName(merchantKey)
+            PassbookBudgetCardRow(
+                progress = progress,
+                label = merchantLabel,
+                rowTestTag = PassbookBudgetTestTags.merchantRow(merchantKey),
+                rolloverTestTag = PassbookBudgetTestTags.merchantRolloverBreakdown(progress.scopeKey),
+                onClick = { onEditMerchantBudget(merchantKey, merchantLabel) },
             )
-            if (activeAccountLabel != null) {
-                PassbookBudgetScopeNote(
-                    text = stringResource(R.string.passbook_budget_merchant_account_scope_note, activeAccountLabel),
-                    modifier = Modifier.testTag(PassbookBudgetTestTags.MERCHANT_BUDGETS_SCOPE_NOTE),
-                )
-            }
-            merchantProgresses.forEach { progress ->
-                val merchantKey = progress.merchantKey ?: return@forEach
-                val merchantLabel =
-                    progress.merchantLabel?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: PassbookBudgetCalculator.formatFallbackMerchantDisplayName(merchantKey)
-                val spentDisplay = passbookMaskedAmountDisplay(progress.spentPaise, hideBalances)
-                val limitDisplay = passbookMaskedAmountDisplay(progress.limitPaise, hideBalances)
-                val statusLabel =
-                    budgetProgressStatusLabel(
-                        progress = progress,
-                        spentVisualText = spentDisplay.visualText,
-                        limitVisualText = limitDisplay.visualText,
-                        hideBalances = hideBalances,
-                    )
-                val rowCd =
-                    budgetProgressContentDescription(
-                        scopeTitle = merchantLabel,
-                        progress = progress,
-                        spentSpokenText = spentDisplay.spokenText,
-                        limitSpokenText = limitDisplay.spokenText,
-                        hideBalances = hideBalances,
-                        selectedAccountDisplayName = activeAccountLabel,
-                    )
-                val indicatorColor = budgetProgressIndicatorColor(progress.alertLevel)
-                val statusColor = budgetProgressStatusColor(progress.alertLevel, hideBalances)
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable(
-                                role = Role.Button,
-                                onClick = { onEditMerchantBudget(merchantKey, merchantLabel) },
-                            ).padding(vertical = 4.dp)
-                            .testTag(PassbookBudgetTestTags.merchantRow(merchantKey))
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = rowCd
-                            },
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = merchantLabel,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = passbookMaskedPercentLabel(progress.utilizationPercent, hideBalances),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = indicatorColor),
-                        )
-                    }
-                    PassbookPrivacyGatedProgressBar(
-                        hideBalances = hideBalances,
-                        contentDescription = rowCd,
-                        progress = { progress.utilizationRatio.coerceIn(0f, 1f) },
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .height(6.dp),
-                        color = indicatorColor,
-                    )
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColor,
-                    )
-                    if (progress.rolloverPolicy.isEnabled || progress.carriedOverPaise != 0L) {
-                        PassbookBudgetRolloverBreakdownLine(
-                            baseLimitPaise = progress.baseLimitPaise,
-                            carriedOverPaise = progress.carriedOverPaise,
-                            effectiveLimitPaise = progress.effectiveLimitPaise,
-                            hideBalances = hideBalances,
-                            modifier = Modifier.testTag(PassbookBudgetTestTags.merchantRolloverBreakdown(progress.scopeKey)),
-                        )
-                    }
-                }
-            }
         }
-    }
+    PassbookBudgetProgressCard(
+        title = stringResource(R.string.passbook_budget_merchants_title),
+        cardTestTag = PassbookBudgetTestTags.MERCHANT_BUDGETS_CARD,
+        scopeNoteTestTag = PassbookBudgetTestTags.MERCHANT_BUDGETS_SCOPE_NOTE,
+        scopeNoteResId = R.string.passbook_budget_merchant_account_scope_note,
+        rows = rows,
+        hideBalances = hideBalances,
+        selectedAccountDisplayName = selectedAccountDisplayName,
+        modifier = modifier,
+    )
 }
 
 private sealed interface BudgetEditorPendingDiscardAction {
