@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -55,6 +56,7 @@ import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -176,103 +178,102 @@ class WaveN189OffersAlertsSyncAndScopedClearTest {
 
     @Test
     @Suppress("LongMethod")
-    fun reminderSyncFailures_surfaceRetryableErrorBanner_andRetryReRunsFailedSync() =
-        runBlocking {
-            val activeFuture =
-                sampleEntity(
-                    id = "offer-retry-sync",
-                    merchant = "Swiggy",
-                    coupon = "SWIGGY150",
-                    expiryEpochMillis = anchorNowMillis + 48L * 3_600_000L,
-                    status = ExtractedOfferStatus.ACTIVE,
-                )
-            seedOffers(listOf(activeFuture))
+    fun reminderSyncFailures_surfaceRetryableErrorBanner_andRetryReRunsFailedSync() {
+        val activeFuture =
+            sampleEntity(
+                id = "offer-retry-sync",
+                merchant = "Swiggy",
+                coupon = "SWIGGY150",
+                expiryEpochMillis = anchorNowMillis + 48L * 3_600_000L,
+                status = ExtractedOfferStatus.ACTIVE,
+            )
+        runBlocking { seedOffers(listOf(activeFuture)) }
 
-            val bookmarkStore = InMemoryOfferBookmarkStore(initialIds = setOf(activeFuture.offerId))
-            val shouldFailCancel = AtomicBoolean(true)
-            val shouldFailSchedule = AtomicBoolean(true)
-            val cancelled = CopyOnWriteArrayList<String>()
-            val scheduled = CopyOnWriteArrayList<OfferExpiryReminderRequest>()
-            val viewModel =
-                createViewModel(
-                    bookmarkStore = bookmarkStore,
-                    onSchedule = { request ->
+        val bookmarkStore = InMemoryOfferBookmarkStore(initialIds = setOf(activeFuture.offerId))
+        val shouldFailCancel = AtomicBoolean(true)
+        val shouldFailSchedule = AtomicBoolean(true)
+        val cancelled = CopyOnWriteArrayList<String>()
+        val scheduled = CopyOnWriteArrayList<OfferExpiryReminderRequest>()
+        val viewModel =
+            createViewModel(
+                bookmarkStore = bookmarkStore,
+                onSchedule = { request ->
+                    if (shouldFailSchedule.get()) {
+                        throw IllegalStateException("Simulated schedule error")
+                    }
+                    scheduled.add(request)
+                },
+                onCancel = { reminderId ->
+                    if (shouldFailCancel.get()) {
+                        throw IllegalStateException("Simulated cancel error")
+                    }
+                    cancelled.add(reminderId)
+                },
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                OffersRoute(
+                    onBackClick = {},
+                    onOpenSourceSms = { _, _ -> },
+                    viewModel = viewModel,
+                    onScheduleExpiryReminder = { request ->
                         if (shouldFailSchedule.get()) {
                             throw IllegalStateException("Simulated schedule error")
                         }
                         scheduled.add(request)
                     },
-                    onCancel = { reminderId ->
+                    onCancelExpiryReminder = { reminderId ->
                         if (shouldFailCancel.get()) {
                             throw IllegalStateException("Simulated cancel error")
                         }
                         cancelled.add(reminderId)
                     },
                 )
-
-            composeRule.setContent {
-                MySmsTheme {
-                    OffersRoute(
-                        onBackClick = {},
-                        onOpenSourceSms = { _, _ -> },
-                        viewModel = viewModel,
-                        onScheduleExpiryReminder = { request ->
-                            if (shouldFailSchedule.get()) {
-                                throw IllegalStateException("Simulated schedule error")
-                            }
-                            scheduled.add(request)
-                        },
-                        onCancelExpiryReminder = { reminderId ->
-                            if (shouldFailCancel.get()) {
-                                throw IllegalStateException("Simulated cancel error")
-                            }
-                            cancelled.add(reminderId)
-                        },
-                    )
-                }
             }
-
-            composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.isLoading }
-
-            // Pausing alerts while canceller fails surfaces retryable error banner
-            composeRule.onNodeWithTag(OffersTestTags.AUTO_REMIND_TOGGLE).performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                viewModel.uiState.value.errorMessageRes == R.string.offers_error_reminder_sync &&
-                    viewModel.uiState.value.canRetryError
-            }
-            composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertIsDisplayed()
-            composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).assertIsDisplayed()
-
-            // Fix canceller and tap Retry -> cancels reminder and clears error banner
-            shouldFailCancel.set(false)
-            composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                viewModel.uiState.value.errorMessage == null && cancelled.size == 1
-            }
-            assertEquals(
-                OfferShareAndReminderHelper.deterministicReminderUuid(activeFuture.offerId),
-                cancelled[0],
-            )
-
-            // Enabling alerts while scheduler fails surfaces retryable error banner
-            composeRule.onNodeWithTag(OffersTestTags.AUTO_REMIND_TOGGLE).performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                viewModel.uiState.value.errorMessageRes == R.string.offers_error_reminder_sync &&
-                    viewModel.uiState.value.canRetryError
-            }
-            composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertIsDisplayed()
-
-            // Fix scheduler and tap Retry -> schedules reminder and clears error banner
-            shouldFailSchedule.set(false)
-            composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                viewModel.uiState.value.errorMessage == null && scheduled.size == 1
-            }
-            assertEquals(
-                OfferShareAndReminderHelper.deterministicReminderUuid(activeFuture.offerId),
-                scheduled[0].reminderId,
-            )
         }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.isLoading }
+
+        // Pausing alerts while canceller fails surfaces retryable error banner
+        composeRule.onNodeWithTag(OffersTestTags.AUTO_REMIND_TOGGLE).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.errorMessageRes == R.string.offers_error_reminder_sync &&
+                viewModel.uiState.value.canRetryError
+        }
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).assertIsDisplayed()
+
+        // Fix canceller and tap Retry -> cancels reminder and clears error banner
+        shouldFailCancel.set(false)
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.errorMessage == null && cancelled.size == 1
+        }
+        assertEquals(
+            OfferShareAndReminderHelper.deterministicReminderUuid(activeFuture.offerId),
+            cancelled[0],
+        )
+
+        // Enabling alerts while scheduler fails surfaces retryable error banner
+        composeRule.onNodeWithTag(OffersTestTags.AUTO_REMIND_TOGGLE).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.errorMessageRes == R.string.offers_error_reminder_sync &&
+                viewModel.uiState.value.canRetryError
+        }
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertIsDisplayed()
+
+        // Fix scheduler and tap Retry -> schedules reminder and clears error banner
+        shouldFailSchedule.set(false)
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.errorMessage == null && scheduled.size == 1
+        }
+        assertEquals(
+            OfferShareAndReminderHelper.deterministicReminderUuid(activeFuture.offerId),
+            scheduled[0].reminderId,
+        )
+    }
 
     @Test
     fun alertsTopBarToggle_displaysVisibleLabelWithSwitchSemantics_andReflowsAt200PercentFontScale() {
@@ -308,148 +309,161 @@ class WaveN189OffersAlertsSyncAndScopedClearTest {
     }
 
     @Test
-    fun enablingAutoAlertsOnApi33Plus_requestsNotificationPermission_showsNoticeOnDeny_andEnablesOnGrant() =
-        runBlocking {
-            val app = ApplicationProvider.getApplicationContext<Application>()
-            shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    @Suppress("LongMethod")
+    fun enablingAutoAlertsOnApi33Plus_requestsNotificationPermission_showsNoticeOnDeny_andEnablesOnGrant() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
-            val permissionRequests = AtomicInteger(0)
-            var pendingPermissionCallback: ((Boolean) -> Unit)? = null
-            val toggledValues = CopyOnWriteArrayList<Boolean>()
+        val permissionRequests = AtomicInteger(0)
+        val pendingPermissionCallback = AtomicReference<((Boolean) -> Unit)?>(null)
+        val toggledValues = CopyOnWriteArrayList<Boolean>()
 
-            composeRule.setContent {
-                MySmsTheme {
-                    OffersScreen(
-                        state =
-                            OffersUiState(
-                                isLoading = false,
-                                autoRemindBookmarkedOffers = false,
-                            ),
-                        onBackClick = {},
-                        onQueryChange = {},
-                        onSelectFilter = {},
-                        onSelectOffer = {},
-                        onCopyCode = {},
-                        onMarkAsUsed = {},
-                        onMarkAsActive = {},
-                        onDismissOffer = {},
-                        onOpenSourceSms = { _, _ -> },
-                        onToggleAutoRemindBookmarkedOffers = { toggledValues.add(it) },
-                        onRequestNotificationPermission = { callback ->
-                            permissionRequests.incrementAndGet()
-                            pendingPermissionCallback = callback
-                        },
-                    )
-                }
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            autoRemindBookmarkedOffers = false,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onOpenSourceSms = { _, _ -> },
+                    onToggleAutoRemindBookmarkedOffers = { toggledValues.add(it) },
+                    onRequestNotificationPermission = { callback ->
+                        pendingPermissionCallback.set(callback)
+                        permissionRequests.incrementAndGet()
+                    },
+                )
             }
-
-            // Tap Alerts toggle while OFF and permission missing -> requests permission, does not enable yet
-            composeRule.onNodeWithTag(OffersTestTags.AUTO_REMIND_TOGGLE).performClick()
-            composeRule.waitForIdle()
-            assertEquals(1, permissionRequests.get())
-            assertTrue("Must not enable auto-alerts before permission is granted", toggledValues.isEmpty())
-
-            // Deny permission -> stays OFF and shows actionable Settings notice
-            composeRule.runOnUiThread { pendingPermissionCallback?.invoke(false) }
-            composeRule.waitForIdle()
-            assertTrue("Must remain disabled when permission is denied", toggledValues.isEmpty())
-            composeRule.onNodeWithText("Settings").assertIsDisplayed()
-
-            // Tap again and grant permission -> enables auto-alerts
-            composeRule.onNodeWithTag(OffersTestTags.AUTO_REMIND_TOGGLE).performClick()
-            composeRule.waitForIdle()
-            assertEquals(2, permissionRequests.get())
-            composeRule.runOnUiThread { pendingPermissionCallback?.invoke(true) }
-            composeRule.waitForIdle()
-            assertEquals(listOf(true), toggledValues.toList())
         }
+
+        // Tap Alerts toggle while OFF and permission missing -> requests permission, does not enable yet
+        composeRule.onNodeWithTag(OffersTestTags.AUTO_REMIND_TOGGLE).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            permissionRequests.get() == 1 && pendingPermissionCallback.get() != null
+        }
+        assertEquals(1, permissionRequests.get())
+        assertTrue("Must not enable auto-alerts before permission is granted", toggledValues.isEmpty())
+
+        // Deny permission -> stays OFF and shows actionable Settings notice
+        composeRule.runOnUiThread { pendingPermissionCallback.getAndSet(null)?.invoke(false) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Settings").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue("Must remain disabled when permission is denied", toggledValues.isEmpty())
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+
+        // Tap again and grant permission -> enables auto-alerts
+        composeRule.onNodeWithTag(OffersTestTags.AUTO_REMIND_TOGGLE).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            permissionRequests.get() == 2 && pendingPermissionCallback.get() != null
+        }
+        assertEquals(2, permissionRequests.get())
+        composeRule.runOnUiThread { pendingPermissionCallback.getAndSet(null)?.invoke(true) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            toggledValues.toList() == listOf(true)
+        }
+        assertEquals(listOf(true), toggledValues.toList())
+    }
 
     @Test
     @Suppress("LongMethod")
-    fun clearExpiredWithActiveFilter_confirmsExactVisibleCount_dismissesOnlyVisible_andRestoresOnUndo() =
+    fun clearExpiredWithActiveFilter_confirmsExactVisibleCount_dismissesOnlyVisible_andRestoresOnUndo() {
+        val zomatoExpired =
+            sampleEntity(
+                id = "exp-zomato",
+                merchant = "Zomato",
+                coupon = "ZOM50",
+                expiryEpochMillis = anchorNowMillis - 10_000L,
+                status = ExtractedOfferStatus.ACTIVE,
+            )
+        val flipkartExpired =
+            sampleEntity(
+                id = "exp-flipkart",
+                merchant = "Flipkart",
+                coupon = "FLIP20",
+                expiryEpochMillis = anchorNowMillis - 20_000L,
+                status = ExtractedOfferStatus.ACTIVE,
+            )
+        val swiggyExpired =
+            sampleEntity(
+                id = "exp-swiggy",
+                merchant = "Swiggy",
+                coupon = "SWIG10",
+                expiryEpochMillis = anchorNowMillis - 30_000L,
+                status = ExtractedOfferStatus.ACTIVE,
+            )
+        runBlocking { seedOffers(listOf(zomatoExpired, flipkartExpired, swiggyExpired)) }
+
+        val viewModel = createViewModel()
+        composeRule.setContent {
+            MySmsTheme {
+                OffersRoute(
+                    onBackClick = {},
+                    onOpenSourceSms = { _, _ -> },
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            !viewModel.uiState.value.isLoading && viewModel.uiState.value.expiredCount == 3
+        }
+
+        // Switch to Expired tab and filter to "Zomato" (1 visible of 3 total expired)
+        composeRule.onNodeWithTag(OffersTestTags.FILTER_EXPIRED).performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.selectedFilter == OfferFilterTab.EXPIRED
+        }
+        composeRule.onNodeWithTag(OffersTestTags.SEARCH_INPUT).performTextInput("Zomato")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.visibleOffers.size == 1
+        }
+
+        // Tap Clear expired -> opens DestructiveActionConfirmDialog stating exact count (1) and active filter scope
+        composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_BUTTON).assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Clear 1 matching expired offer? Active filters limit this action so hidden expired offers stay untouched.",
+            ).assertIsDisplayed()
+
+        // Cancel dismisses dialog cleanly without dismissing any offer
+        composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_CONFIRM_DIALOG).assertDoesNotExist()
+        assertEquals(3, viewModel.uiState.value.expiredCount)
+
+        // Re-open and confirm -> dismisses ONLY Zomato, leaving Flipkart & Swiggy intact
+        composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_BUTTON).performClick()
+        composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_CONFIRM_BUTTON).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { viewModel.uiState.value.expiredCount == 2 }
+
+        val dao = database.extractedOfferDao()
         runBlocking {
-            val zomatoExpired =
-                sampleEntity(
-                    id = "exp-zomato",
-                    merchant = "Zomato",
-                    coupon = "ZOM50",
-                    expiryEpochMillis = anchorNowMillis - 10_000L,
-                    status = ExtractedOfferStatus.ACTIVE,
-                )
-            val flipkartExpired =
-                sampleEntity(
-                    id = "exp-flipkart",
-                    merchant = "Flipkart",
-                    coupon = "FLIP20",
-                    expiryEpochMillis = anchorNowMillis - 20_000L,
-                    status = ExtractedOfferStatus.ACTIVE,
-                )
-            val swiggyExpired =
-                sampleEntity(
-                    id = "exp-swiggy",
-                    merchant = "Swiggy",
-                    coupon = "SWIG10",
-                    expiryEpochMillis = anchorNowMillis - 30_000L,
-                    status = ExtractedOfferStatus.ACTIVE,
-                )
-            seedOffers(listOf(zomatoExpired, flipkartExpired, swiggyExpired))
-
-            val viewModel = createViewModel()
-            composeRule.setContent {
-                MySmsTheme {
-                    OffersRoute(
-                        onBackClick = {},
-                        onOpenSourceSms = { _, _ -> },
-                        viewModel = viewModel,
-                    )
-                }
-            }
-
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                !viewModel.uiState.value.isLoading && viewModel.uiState.value.expiredCount == 3
-            }
-
-            // Switch to Expired tab and filter to "Zomato" (1 visible of 3 total expired)
-            composeRule.onNodeWithTag(OffersTestTags.FILTER_EXPIRED).performScrollTo().performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                viewModel.uiState.value.selectedFilter == OfferFilterTab.EXPIRED
-            }
-            composeRule.onNodeWithTag(OffersTestTags.SEARCH_INPUT).performTextInput("Zomato")
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                viewModel.uiState.value.visibleOffers.size == 1
-            }
-
-            // Tap Clear expired -> opens DestructiveActionConfirmDialog stating exact count (1) and active filter scope
-            composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_BUTTON).assertIsDisplayed().performClick()
-            composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_CONFIRM_DIALOG).assertIsDisplayed()
-            composeRule
-                .onNodeWithText(
-                    "Clear 1 matching expired offer? Active filters limit this action so hidden expired offers stay untouched.",
-                ).assertIsDisplayed()
-
-            // Cancel dismisses dialog cleanly without dismissing any offer
-            composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_DISMISS_BUTTON).performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_CONFIRM_DIALOG).assertDoesNotExist()
-            assertEquals(3, viewModel.uiState.value.expiredCount)
-
-            // Re-open and confirm -> dismisses ONLY Zomato, leaving Flipkart & Swiggy intact
-            composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_BUTTON).performClick()
-            composeRule.onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_CONFIRM_BUTTON).performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) { viewModel.uiState.value.expiredCount == 2 }
-
-            val dao = database.extractedOfferDao()
             assertEquals(ExtractedOfferStatus.DISMISSED, dao.getById(zomatoExpired.offerId)?.status)
             assertEquals(ExtractedOfferStatus.ACTIVE, dao.getById(flipkartExpired.offerId)?.status)
             assertEquals(ExtractedOfferStatus.ACTIVE, dao.getById(swiggyExpired.offerId)?.status)
-            composeRule.onNodeWithText("Cleared 1 expired offer").assertIsDisplayed()
-
-            // Tap Undo -> restores Zomato expired offer
-            composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) { viewModel.uiState.value.expiredCount == 3 }
-            assertEquals(ExtractedOfferStatus.ACTIVE, dao.getById(zomatoExpired.offerId)?.status)
-            assertFalse(viewModel.uiState.value.hasLoadError)
         }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Cleared 1 expired offer").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithText("Undo").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Cleared 1 expired offer").assertIsDisplayed()
+
+        // Tap Undo -> restores Zomato expired offer
+        composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { viewModel.uiState.value.expiredCount == 3 }
+        assertEquals(ExtractedOfferStatus.ACTIVE, runBlocking { dao.getById(zomatoExpired.offerId)?.status })
+        assertFalse(viewModel.uiState.value.hasLoadError)
+    }
 
     private fun createViewModel(
         bookmarkStore: OfferBookmarkStore = InMemoryOfferBookmarkStore(),
