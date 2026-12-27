@@ -489,12 +489,27 @@ private fun PrivateVaultConversationBubble(
                 }
 
                 if (isFailed) {
+                    val failureReasonText =
+                        remember(context, item.failureDetails) {
+                            resolveVaultSmsFailureDetailsMessage(context, item.failureDetails)
+                        }
+                    if (!failureReasonText.isNullOrBlank()) {
+                        Text(
+                            text = failureReasonText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = bubbleContentColor,
+                            modifier =
+                                Modifier
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag("vault_msg_failure_reason_${item.meta.messageMetaId}"),
+                        )
+                    }
                     TextButton(
                         onClick = onRetryFailedMessage,
                         enabled = isDefaultSmsApp && !isRetrying,
                         modifier =
                             Modifier
-                                .heightIn(min = 48.dp)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .testTag("vault_retry_btn_${item.meta.messageMetaId}"),
                     ) {
                         Icon(

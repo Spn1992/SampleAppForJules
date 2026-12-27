@@ -1,9 +1,11 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.Context
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 
 /**
  * Delivery and radio transmission status for a message inside a Private Vault conversation thread.
@@ -74,7 +76,29 @@ data class PrivateVaultConversationItem(
     val timestampMillis: Long = meta.timestampMillis,
     val subscriptionId: Int? = meta.subscriptionId,
     val simSlot: Int? = meta.simSlot,
+    val failureDetails: SmsSendFailureDetails? = null,
 )
+
+internal fun resolveVaultSmsFailureDetailsMessage(
+    context: Context,
+    details: SmsSendFailureDetails?,
+): String? {
+    val failure = details ?: return null
+    if (failure.messageResId == 0) return null
+    return runCatching { failure.resolveMessage(context) }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
+}
+
+internal fun resolveVaultSmsFailureMessage(
+    context: Context,
+    details: SmsSendFailureDetails?,
+    fallbackReason: String?,
+    defaultMessage: String,
+): String =
+    resolveVaultSmsFailureDetailsMessage(context, details)
+        ?: fallbackReason?.trim()?.takeIf { it.isNotBlank() }
+        ?: defaultMessage
 
 /**
  * Groups flat vaulted [MessageMetaRecord] rows into conversation threads ordered by latest
