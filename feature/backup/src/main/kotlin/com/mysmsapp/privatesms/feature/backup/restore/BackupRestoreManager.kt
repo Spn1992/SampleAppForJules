@@ -697,9 +697,15 @@ interface SmsRestoreStore {
 
     suspend fun restorePassbookSavingsGoalContributionsBatch(contributions: List<PassbookSavingsGoalContributionBackupRecord>): Int = 0
 
-    suspend fun restorePassbookIouEntriesBatch(entries: List<PassbookIouEntryBackupRecord>): Int = 0
+    suspend fun restorePassbookIouEntriesBatch(
+        entries: List<PassbookIouEntryBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
 
-    suspend fun restorePassbookIouSettlementLinksBatch(links: List<PassbookIouSettlementLinkBackupRecord>): Int = 0
+    suspend fun restorePassbookIouSettlementLinksBatch(
+        links: List<PassbookIouSettlementLinkBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
 
     suspend fun restorePassbookManualAccountsBatch(accounts: List<PassbookManualAccountBackupRecord>): Int = 0
 
@@ -3049,7 +3055,7 @@ private suspend fun flushPassbookOverrideBuffers(
             store.restorePassbookRecurringCommitmentsBatch(chunk)
         }
     flushPassbookSavingsGoalBuffers(store, acc)
-    flushPassbookIouBuffers(store, acc)
+    flushPassbookIouBuffers(store, acc, session)
     flushPassbookNetWorthBuffers(store, acc)
     flushPassbookCsvImportBuffers(store, acc)
     acc.passbookSmartRemindersRestored +=
@@ -3084,14 +3090,15 @@ private suspend fun flushPassbookSavingsGoalBuffers(
 private suspend fun flushPassbookIouBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
+    session: SmsRestoreSession,
 ) {
     acc.passbookIouEntriesRestored +=
         flushChunkedOrgBuffer(acc.passbookIouEntryBuffer) { chunk ->
-            store.restorePassbookIouEntriesBatch(chunk)
+            store.restorePassbookIouEntriesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
     acc.passbookIouSettlementLinksRestored +=
         flushChunkedOrgBuffer(acc.passbookIouSettlementLinkBuffer) { chunk ->
-            store.restorePassbookIouSettlementLinksBatch(chunk)
+            store.restorePassbookIouSettlementLinksBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
 }
 

@@ -691,6 +691,8 @@ data class PassbookIouEntryBackupRecord(
     val settlementStatus: String = "OPEN",
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    val sourceMessageFingerprint: String? = null,
+    val protocol: String? = null,
 )
 
 @Serializable
@@ -703,6 +705,8 @@ data class PassbookIouSettlementLinkBackupRecord(
     val settledAtEpochMillis: Long,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    val sourceMessageFingerprint: String? = null,
+    val protocol: String? = null,
 )
 
 @Serializable
