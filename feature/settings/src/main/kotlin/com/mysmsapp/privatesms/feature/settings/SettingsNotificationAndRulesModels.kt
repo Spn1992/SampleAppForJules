@@ -77,6 +77,24 @@ data class CustomFolderSummary(
 )
 
 /**
+ * Editing mode for the ViewModel-owned custom folder editor dialog.
+ */
+enum class CustomFolderEditorMode {
+    CREATE,
+    EDIT,
+}
+
+/**
+ * ViewModel-owned UI state for the create/edit custom folder dialog lifecycle.
+ */
+data class CustomFolderEditorState(
+    val mode: CustomFolderEditorMode,
+    val targetFolder: CustomFolderSummary? = null,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+/**
  * Reads live notification channel importance from Android's [NotificationManager] without
  * throwing on Robolectric or headless test environments.
  */

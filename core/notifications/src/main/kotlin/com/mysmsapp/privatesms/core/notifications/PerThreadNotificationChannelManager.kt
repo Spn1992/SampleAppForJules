@@ -19,6 +19,8 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.Locale
 import javax.inject.Inject
@@ -108,7 +110,6 @@ class PerThreadNotificationChannelManager
             const val CHANNEL_PREFIX: String = "thread_custom_"
             const val CHAT_SNOOZE_METADATA_PREFIX: String = "chat_snooze:"
             const val CHAT_NOTIF_MODE_METADATA_PREFIX: String = "chat_notif_mode:"
-            private const val HASH_HEX_LENGTH: Int = 16
             private const val VIBRATION_CHANNEL_TOKEN_PREFIX: String = "_vib_"
             private const val ALERT_CHANNEL_SUFFIX_SILENT: String = "_silent"
             private const val ALERT_CHANNEL_SUFFIX_MUTED: String = "_muted"
@@ -132,7 +133,7 @@ class PerThreadNotificationChannelManager
                     -> null
                 }
 
-            private fun vibrationChannelSuffix(pattern: ConversationVibrationPattern): String =
+            internal fun vibrationChannelSuffix(pattern: ConversationVibrationPattern): String =
                 when (pattern) {
                     ConversationVibrationPattern.DEFAULT -> ""
                     ConversationVibrationPattern.SHORT -> "${VIBRATION_CHANNEL_TOKEN_PREFIX}short"
@@ -140,7 +141,7 @@ class PerThreadNotificationChannelManager
                     ConversationVibrationPattern.OFF -> "${VIBRATION_CHANNEL_TOKEN_PREFIX}off"
                 }
 
-            private fun alertLevelChannelSuffix(alertLevel: ConversationAlertLevel): String =
+            internal fun alertLevelChannelSuffix(alertLevel: ConversationAlertLevel): String =
                 when (alertLevel) {
                     ConversationAlertLevel.SILENT -> ALERT_CHANNEL_SUFFIX_SILENT
                     ConversationAlertLevel.MUTED -> ALERT_CHANNEL_SUFFIX_MUTED
@@ -154,17 +155,7 @@ class PerThreadNotificationChannelManager
                 vibrationPattern: ConversationVibrationPattern = ConversationVibrationPattern.DEFAULT,
                 alertLevel: ConversationAlertLevel = ConversationAlertLevel.DEFAULT,
             ): String {
-                val normalized = threadKey.trim().lowercase(Locale.ROOT)
-                val digest =
-                    MessageDigest
-                        .getInstance("SHA-256")
-                        .digest(normalized.toByteArray(Charsets.UTF_8))
-                val hex =
-                    buildString(HASH_HEX_LENGTH) {
-                        for (i in 0 until HASH_HEX_LENGTH / 2) {
-                            append(String.format(Locale.ROOT, "%02x", digest[i].toInt() and 0xFF))
-                        }
-                    }
+                val baseId = baseChannelIdForThreadKey(threadKey)
                 val alertSuffix = alertLevelChannelSuffix(alertLevel)
                 val effectiveSuffix =
                     if (alertSuffix.isNotEmpty()) {
@@ -172,7 +163,7 @@ class PerThreadNotificationChannelManager
                     } else {
                         vibrationChannelSuffix(vibrationPattern)
                     }
-                return "$CHANNEL_PREFIX$hex$effectiveSuffix"
+                return if (effectiveSuffix.isEmpty()) baseId else "$baseId$effectiveSuffix"
             }
 
             /**
@@ -630,9 +621,16 @@ class PerThreadNotificationChannelManager
                 includeSilentOrMuted: Boolean = false,
             ): String? {
                 val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+                val cachedChannels = PerThreadChannelIdCache.getOrHydrate(manager) ?: return null
+                if (cachedChannels.isEmpty()) return null
                 val keys = candidateThreadKeys(threadId = threadId, sender = sender)
                 for (key in keys) {
-                    val found = PerThreadChannelRotationSupport.findExistingChannelIdForThreadKey(manager, key, includeSilentOrMuted)
+                    val found =
+                        PerThreadChannelRotationSupport.findExistingChannelIdForThreadKey(
+                            cachedChannels = cachedChannels,
+                            threadKey = key,
+                            includeSilentOrMuted = includeSilentOrMuted,
+                        )
                     if (found != null) {
                         return found
                     }
@@ -707,6 +705,7 @@ class PerThreadNotificationChannelManager
                         previousChannel = previousChannel,
                     )
                 manager.createNotificationChannel(channel)
+                PerThreadChannelIdCache.onChannelCreated(manager, channel)
                 if (previousChannelId != null && previousChannelId != channelId) {
                     deleteChannelById(context = context, channelId = previousChannelId)
                 }
@@ -719,7 +718,9 @@ class PerThreadNotificationChannelManager
             ) {
                 if (!isPerThreadChannelId(channelId)) return
                 val manager = context.getSystemService(NotificationManager::class.java) ?: return
-                runCatching { manager.deleteNotificationChannel(channelId) }
+                if (runCatching { manager.deleteNotificationChannel(channelId) }.isSuccess) {
+                    PerThreadChannelIdCache.onChannelDeleted(manager, channelId)
+                }
             }
 
             /**
@@ -735,23 +736,32 @@ class PerThreadNotificationChannelManager
                 val manager = context.getSystemService(NotificationManager::class.java) ?: return false
                 val existing = runCatching { manager.getNotificationChannel(channelId) }.getOrNull() ?: return false
                 if (PerThreadChannelRotationSupport.hasUserSystemChannelCustomization(existing)) return false
-                return runCatching { manager.deleteNotificationChannel(channelId) }.isSuccess
+                val deleted = runCatching { manager.deleteNotificationChannel(channelId) }.isSuccess
+                if (deleted) {
+                    PerThreadChannelIdCache.onChannelDeleted(manager, channelId)
+                }
+                return deleted
             }
 
             fun deleteAllPerThreadChannels(context: Context): Int {
                 val manager = context.getSystemService(NotificationManager::class.java) ?: return 0
-                val channelsToDelete =
+                val channelsResult =
                     runCatching {
                         manager.notificationChannels
                             .orEmpty()
-                            .map { it.id }
-                            .filter { isPerThreadChannelId(it) }
-                    }.getOrDefault(emptyList())
+                            .mapNotNull { channel -> channel?.id?.takeIf(::isPerThreadChannelId) }
+                    }
+                val channelsToDelete = channelsResult.getOrDefault(emptyList())
                 var deleted = 0
                 for (channelId in channelsToDelete) {
                     if (runCatching { manager.deleteNotificationChannel(channelId) }.isSuccess) {
                         deleted += 1
                     }
+                }
+                if (channelsResult.isSuccess && deleted == channelsToDelete.size) {
+                    PerThreadChannelIdCache.resetToEmpty(manager)
+                } else {
+                    PerThreadChannelIdCache.invalidate(manager)
                 }
                 return deleted
             }
@@ -887,32 +897,46 @@ private suspend fun deleteExpiredSnoozeKeys(
     }
 }
 
+private const val CHANNEL_HASH_HEX_LENGTH: Int = 16
+private const val CHANNEL_HEX_DIGITS: String = "0123456789abcdef"
+
+private fun baseChannelIdForThreadKey(threadKey: String): String {
+    val normalized = threadKey.trim().lowercase(Locale.ROOT)
+    val digest =
+        MessageDigest
+            .getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+    val prefix = PerThreadNotificationChannelManager.CHANNEL_PREFIX
+    val chars = CharArray(prefix.length + CHANNEL_HASH_HEX_LENGTH)
+    prefix.toCharArray(chars, destinationOffset = 0)
+    var outIndex = prefix.length
+    for (i in 0 until CHANNEL_HASH_HEX_LENGTH / 2) {
+        val value = digest[i].toInt() and 0xFF
+        chars[outIndex++] = CHANNEL_HEX_DIGITS[value ushr 4]
+        chars[outIndex++] = CHANNEL_HEX_DIGITS[value and 0x0F]
+    }
+    return String(chars)
+}
+
 private object PerThreadChannelRotationSupport {
     fun findExistingChannelIdForThreadKey(
-        manager: NotificationManager,
+        cachedChannels: Map<String, Boolean>,
         threadKey: String,
         includeSilentOrMuted: Boolean,
     ): String? {
+        val baseId = baseChannelIdForThreadKey(threadKey)
         for (pattern in ConversationVibrationPattern.entries) {
-            val candidateId =
-                PerThreadNotificationChannelManager.channelIdForThreadKey(
-                    threadKey = threadKey,
-                    vibrationPattern = pattern,
-                    alertLevel = ConversationAlertLevel.DEFAULT,
-                )
-            val existing = runCatching { manager.getNotificationChannel(candidateId) }.getOrNull()
-            if (existing != null && (includeSilentOrMuted || PerThreadNotificationChannelManager.isAudibleChannel(existing))) {
+            val suffix = PerThreadNotificationChannelManager.vibrationChannelSuffix(pattern)
+            val candidateId = if (suffix.isEmpty()) baseId else "$baseId$suffix"
+            val isAudible = cachedChannels[candidateId]
+            if (isAudible != null && (includeSilentOrMuted || isAudible)) {
                 return candidateId
             }
         }
         if (includeSilentOrMuted) {
             for (level in listOf(ConversationAlertLevel.SILENT, ConversationAlertLevel.MUTED)) {
-                val candidateId =
-                    PerThreadNotificationChannelManager.channelIdForThreadKey(
-                        threadKey = threadKey,
-                        alertLevel = level,
-                    )
-                if (runCatching { manager.getNotificationChannel(candidateId) }.getOrNull() != null) {
+                val candidateId = "$baseId${PerThreadNotificationChannelManager.alertLevelChannelSuffix(level)}"
+                if (candidateId in cachedChannels) {
                     return candidateId
                 }
             }
@@ -933,8 +957,13 @@ private object PerThreadChannelRotationSupport {
     ): String? {
         val explicitPreviousId =
             preference.customChannelId?.takeIf { PerThreadNotificationChannelManager.isPerThreadChannelId(it) }
-        return explicitPreviousId
-            ?: manager?.let { findExistingChannelIdForThreadKey(it, preference.threadKey, includeSilentOrMuted = false) }
+        if (explicitPreviousId != null) return explicitPreviousId
+        val cachedChannels = manager?.let(PerThreadChannelIdCache::getOrHydrate) ?: return null
+        return findExistingChannelIdForThreadKey(
+            cachedChannels = cachedChannels,
+            threadKey = preference.threadKey,
+            includeSilentOrMuted = false,
+        )
     }
 
     fun resolveTargetPerThreadChannelId(
@@ -1069,6 +1098,111 @@ private object PerThreadChannelRotationSupport {
         }
         if (preference.bypassDnd) {
             channel.setBypassDnd(true)
+        }
+    }
+}
+
+private object PerThreadChannelIdCache {
+    private class WeakIdentityKey(
+        referent: NotificationManager,
+        queue: ReferenceQueue<NotificationManager>? = null,
+    ) : WeakReference<NotificationManager>(referent, queue) {
+        private val identityHash: Int = System.identityHashCode(referent)
+
+        override fun hashCode(): Int = identityHash
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is WeakIdentityKey) return false
+            val mine = get()
+            return mine != null && mine === other.get()
+        }
+    }
+
+    private val lock = Any()
+    private val referenceQueue = ReferenceQueue<NotificationManager>()
+    private val cache = HashMap<WeakIdentityKey, Map<String, Boolean>>()
+
+    fun getOrHydrate(manager: NotificationManager): Map<String, Boolean>? =
+        synchronized(lock) {
+            expungeStaleEntries()
+            val lookupKey = WeakIdentityKey(manager)
+            cache[lookupKey]?.let { return it }
+            val hydrated =
+                runCatching {
+                    manager.notificationChannels
+                        .orEmpty()
+                        .mapNotNull { channel ->
+                            val id = channel?.id?.takeIf(PerThreadNotificationChannelManager::isPerThreadChannelId)
+                            if (id != null) {
+                                id to PerThreadNotificationChannelManager.isAudibleChannel(channel)
+                            } else {
+                                null
+                            }
+                        }.toMap()
+                }.getOrElse { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    return null
+                }
+            cache[WeakIdentityKey(manager, referenceQueue)] = hydrated
+            hydrated
+        }
+
+    fun onChannelCreated(
+        manager: NotificationManager,
+        channel: NotificationChannel,
+    ) {
+        val channelId = channel.id
+        if (!PerThreadNotificationChannelManager.isPerThreadChannelId(channelId)) return
+        val isAudible = PerThreadNotificationChannelManager.isAudibleChannel(channel)
+        synchronized(lock) {
+            expungeStaleEntries()
+            val lookupKey = WeakIdentityKey(manager)
+            val existing = cache[lookupKey] ?: return
+            if (existing[channelId] != isAudible) {
+                cache[lookupKey] = existing + (channelId to isAudible)
+            }
+        }
+    }
+
+    fun onChannelDeleted(
+        manager: NotificationManager,
+        channelId: String,
+    ) {
+        synchronized(lock) {
+            expungeStaleEntries()
+            val lookupKey = WeakIdentityKey(manager)
+            val existing = cache[lookupKey] ?: return
+            if (channelId in existing) {
+                cache[lookupKey] = existing - channelId
+            }
+        }
+    }
+
+    fun resetToEmpty(manager: NotificationManager) {
+        synchronized(lock) {
+            expungeStaleEntries()
+            val lookupKey = WeakIdentityKey(manager)
+            if (cache.containsKey(lookupKey)) {
+                cache[lookupKey] = emptyMap()
+            } else {
+                cache[WeakIdentityKey(manager, referenceQueue)] = emptyMap()
+            }
+        }
+    }
+
+    fun invalidate(manager: NotificationManager) {
+        synchronized(lock) {
+            expungeStaleEntries()
+            cache.remove(WeakIdentityKey(manager))
+        }
+    }
+
+    private fun expungeStaleEntries() {
+        var stale = referenceQueue.poll()
+        while (stale != null) {
+            cache.remove(stale)
+            stale = referenceQueue.poll()
         }
     }
 }

@@ -54,7 +54,7 @@ class InMemoryPassbookBudgetStore(
     initialBudgets: List<PassbookBudgetConfig> = emptyList(),
     initialBudgetAlertNotificationsEnabled: Boolean = true,
 ) : PassbookBudgetStore {
-    private val _budgets = MutableStateFlow(initialBudgets)
+    private val _budgets = MutableStateFlow(initialBudgets.canonicalizeBudgetConfigs())
     override val budgets: StateFlow<List<PassbookBudgetConfig>> = _budgets.asStateFlow()
 
     private val _budgetAlertNotificationsEnabled = MutableStateFlow(initialBudgetAlertNotificationsEnabled)
@@ -68,6 +68,7 @@ class InMemoryPassbookBudgetStore(
         rolloverStartYearMonth: String?,
     ) {
         if (!isValidBudgetScopeKey(scopeKey) || limitPaise <= 0L) return
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
         val normalizedRolloverStart =
             if (rolloverPolicy.isEnabled) {
                 rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
@@ -75,10 +76,14 @@ class InMemoryPassbookBudgetStore(
                 null
             }
         _budgets.update { current ->
-            val filtered = current.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
+            val filtered =
+                current.filterNot {
+                    PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey &&
+                        it.yearMonth == yearMonth
+                }
             filtered +
                 PassbookBudgetConfig(
-                    scopeKey = scopeKey,
+                    scopeKey = canonicalScopeKey,
                     yearMonth = yearMonth,
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
@@ -93,15 +98,20 @@ class InMemoryPassbookBudgetStore(
         scopeKey: String,
         yearMonth: String,
     ) {
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
         _budgets.update { current ->
-            current.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
+            current.filterNot {
+                PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey &&
+                    it.yearMonth == yearMonth
+            }
         }
     }
 
     override fun clearBudgetsForScope(scopeKey: String) {
         if (scopeKey.isBlank()) return
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
         _budgets.update { current ->
-            current.filterNot { it.scopeKey == scopeKey }
+            current.filterNot { PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey }
         }
     }
 
@@ -111,13 +121,17 @@ class InMemoryPassbookBudgetStore(
         level: BudgetAlertLevel,
         dismissedYearMonth: String?,
     ) {
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
         val normalizedDismissedYearMonth =
             dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() }
                 ?: yearMonth.trim().takeIf { it.isNotEmpty() }
         _budgets.update { current ->
             current.map { cfg ->
-                if (cfg.scopeKey == scopeKey && cfg.yearMonth == yearMonth) {
+                if (PassbookMonthlyBudgetEntity.canonicalizeScopeKey(cfg.scopeKey) == canonicalScopeKey &&
+                    cfg.yearMonth == yearMonth
+                ) {
                     cfg.copy(
+                        scopeKey = canonicalScopeKey,
                         dismissedAlertLevel = level,
                         dismissedYearMonth = normalizedDismissedYearMonth,
                     )
@@ -162,7 +176,7 @@ class RoomPassbookBudgetStore(
         coordinator.observeStream(
             flow = dao.observeAll(),
             fetchSnapshot = { dao.getAllSnapshot() },
-            map = { entities -> entities.toBudgetConfigs() },
+            map = { entities -> entities.toCanonicalBudgetConfigs() },
             applyLocked = { mapped -> _budgets.value = mapped },
         )
         if (appMetadataDao != null) {
@@ -187,6 +201,7 @@ class RoomPassbookBudgetStore(
         rolloverStartYearMonth: String?,
     ) {
         if (!isValidBudgetScopeKey(scopeKey) || limitPaise <= 0L) return
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
         val normalizedRolloverStart =
             if (rolloverPolicy.isEnabled) {
                 rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
@@ -194,11 +209,15 @@ class RoomPassbookBudgetStore(
                 null
             }
         coordinator.withLock {
-            val filtered = _budgets.value.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
+            val filtered =
+                _budgets.value.filterNot {
+                    PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey &&
+                        it.yearMonth == yearMonth
+                }
             _budgets.value =
                 filtered +
                 PassbookBudgetConfig(
-                    scopeKey = scopeKey,
+                    scopeKey = canonicalScopeKey,
                     yearMonth = yearMonth,
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
@@ -209,7 +228,7 @@ class RoomPassbookBudgetStore(
             val now = clockMillis()
             val entity =
                 PassbookMonthlyBudgetEntity(
-                    scopeKey = scopeKey,
+                    scopeKey = canonicalScopeKey,
                     yearMonth = yearMonth,
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
@@ -220,6 +239,11 @@ class RoomPassbookBudgetStore(
                 )
             coordinator.enqueuePersistLocked {
                 dao.upsert(entity)
+                deleteSupersededLegacyMerchantRows(
+                    dao = dao,
+                    canonicalScopeKey = canonicalScopeKey,
+                    yearMonth = yearMonth,
+                )
             }
         }
     }
@@ -228,20 +252,39 @@ class RoomPassbookBudgetStore(
         scopeKey: String,
         yearMonth: String,
     ) {
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
         coordinator.withLock {
-            _budgets.value = _budgets.value.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
+            _budgets.value =
+                _budgets.value.filterNot {
+                    PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey &&
+                        it.yearMonth == yearMonth
+                }
             coordinator.enqueuePersistLocked {
-                dao.deleteBudget(scopeKey = scopeKey, yearMonth = yearMonth)
+                dao.deleteBudget(scopeKey = canonicalScopeKey, yearMonth = yearMonth)
+                deleteSupersededLegacyMerchantRows(
+                    dao = dao,
+                    canonicalScopeKey = canonicalScopeKey,
+                    yearMonth = yearMonth,
+                )
             }
         }
     }
 
     override fun clearBudgetsForScope(scopeKey: String) {
         if (scopeKey.isBlank()) return
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
         coordinator.withLock {
-            _budgets.value = _budgets.value.filterNot { it.scopeKey == scopeKey }
+            _budgets.value =
+                _budgets.value.filterNot {
+                    PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey
+                }
             coordinator.enqueuePersistLocked {
-                dao.deleteBudgetsForScope(scopeKey = scopeKey)
+                dao.deleteBudgetsForScope(scopeKey = canonicalScopeKey)
+                deleteSupersededLegacyMerchantRows(
+                    dao = dao,
+                    canonicalScopeKey = canonicalScopeKey,
+                    yearMonth = null,
+                )
             }
         }
     }
@@ -252,14 +295,18 @@ class RoomPassbookBudgetStore(
         level: BudgetAlertLevel,
         dismissedYearMonth: String?,
     ) {
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
         val normalizedDismissedYearMonth =
             dismissedYearMonth?.trim()?.takeIf { it.isNotEmpty() }
                 ?: yearMonth.trim().takeIf { it.isNotEmpty() }
         coordinator.withLock {
             _budgets.value =
                 _budgets.value.map { cfg ->
-                    if (cfg.scopeKey == scopeKey && cfg.yearMonth == yearMonth) {
+                    if (PassbookMonthlyBudgetEntity.canonicalizeScopeKey(cfg.scopeKey) == canonicalScopeKey &&
+                        cfg.yearMonth == yearMonth
+                    ) {
                         cfg.copy(
+                            scopeKey = canonicalScopeKey,
                             dismissedAlertLevel = level,
                             dismissedYearMonth = normalizedDismissedYearMonth,
                         )
@@ -269,12 +316,13 @@ class RoomPassbookBudgetStore(
                 }
             val now = clockMillis()
             coordinator.enqueuePersistLocked {
-                dao.updateDismissedAlertLevel(
-                    scopeKey = scopeKey,
+                persistDismissedAlert(
+                    dao = dao,
+                    canonicalScopeKey = canonicalScopeKey,
                     yearMonth = yearMonth,
-                    dismissedAlertLevel = level.name,
-                    updatedAtEpochMillis = now,
+                    level = level,
                     dismissedYearMonth = normalizedDismissedYearMonth,
+                    updatedAtEpochMillis = now,
                 )
             }
         }
@@ -304,11 +352,26 @@ private fun isValidBudgetScopeKey(scopeKey: String): Boolean {
     return true
 }
 
-private fun List<PassbookMonthlyBudgetEntity>.toBudgetConfigs(): List<PassbookBudgetConfig> =
-    map { entity ->
+internal fun List<PassbookMonthlyBudgetEntity>.toCanonicalBudgetConfigs(): List<PassbookBudgetConfig> {
+    val winnersByKey = LinkedHashMap<Pair<String, String>, PassbookMonthlyBudgetEntity>()
+    for (entity in this) {
+        if (entity.scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX) &&
+            PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(entity.scopeKey) == null
+        ) {
+            continue
+        }
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(entity.scopeKey)
+        val key = canonicalScopeKey to entity.yearMonth
+        val existing = winnersByKey[key]
+        if (existing == null || isNewerBudgetEntity(candidate = entity, current = existing, canonicalScopeKey = canonicalScopeKey)) {
+            winnersByKey[key] = entity
+        }
+    }
+    return winnersByKey.entries.map { (key, entity) ->
+        val (canonicalScopeKey, _) = key
         val policy = BudgetRolloverPolicy.fromPersistedNameOrDefault(entity.rolloverPolicy)
         PassbookBudgetConfig(
-            scopeKey = entity.scopeKey,
+            scopeKey = canonicalScopeKey,
             yearMonth = entity.yearMonth,
             limitPaise = entity.limitPaise,
             dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
@@ -322,6 +385,110 @@ private fun List<PassbookMonthlyBudgetEntity>.toBudgetConfigs(): List<PassbookBu
                 },
         )
     }
+}
+
+private fun List<PassbookBudgetConfig>.canonicalizeBudgetConfigs(): List<PassbookBudgetConfig> {
+    val deduped = LinkedHashMap<Pair<String, String>, PassbookBudgetConfig>()
+    for (config in this) {
+        if (!isValidBudgetScopeKey(config.scopeKey)) continue
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(config.scopeKey)
+        val canonicalConfig =
+            if (canonicalScopeKey == config.scopeKey) config else config.copy(scopeKey = canonicalScopeKey)
+        deduped[canonicalScopeKey to config.yearMonth] = canonicalConfig
+    }
+    return deduped.values.toList()
+}
+
+private fun isNewerBudgetEntity(
+    candidate: PassbookMonthlyBudgetEntity,
+    current: PassbookMonthlyBudgetEntity,
+    canonicalScopeKey: String,
+): Boolean =
+    when {
+        candidate.updatedAtEpochMillis != current.updatedAtEpochMillis ->
+            candidate.updatedAtEpochMillis > current.updatedAtEpochMillis
+        candidate.scopeKey == canonicalScopeKey && current.scopeKey != canonicalScopeKey -> true
+        else -> false
+    }
+
+private suspend fun deleteSupersededLegacyMerchantRows(
+    dao: PassbookMonthlyBudgetDao,
+    canonicalScopeKey: String,
+    yearMonth: String?,
+) {
+    if (!canonicalScopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX)) return
+    val matchingLegacyRows =
+        dao.getAllSnapshot().filter { row ->
+            row.scopeKey != canonicalScopeKey &&
+                PassbookMonthlyBudgetEntity.canonicalizeScopeKey(row.scopeKey) == canonicalScopeKey &&
+                (yearMonth == null || row.yearMonth == yearMonth)
+        }
+    if (yearMonth == null) {
+        matchingLegacyRows.map { it.scopeKey }.distinct().forEach { legacyScopeKey ->
+            dao.deleteBudgetsForScope(scopeKey = legacyScopeKey)
+        }
+    } else {
+        matchingLegacyRows.forEach { legacyRow ->
+            dao.deleteBudget(scopeKey = legacyRow.scopeKey, yearMonth = yearMonth)
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+private suspend fun persistDismissedAlert(
+    dao: PassbookMonthlyBudgetDao,
+    canonicalScopeKey: String,
+    yearMonth: String,
+    level: BudgetAlertLevel,
+    dismissedYearMonth: String?,
+    updatedAtEpochMillis: Long,
+) {
+    if (!canonicalScopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX)) {
+        dao.updateDismissedAlertLevel(
+            scopeKey = canonicalScopeKey,
+            yearMonth = yearMonth,
+            dismissedAlertLevel = level.name,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+            dismissedYearMonth = dismissedYearMonth,
+        )
+        return
+    }
+    val matchingRows =
+        dao.getAllSnapshot().filter { row ->
+            row.yearMonth == yearMonth &&
+                PassbookMonthlyBudgetEntity.canonicalizeScopeKey(row.scopeKey) == canonicalScopeKey
+        }
+    var winner: PassbookMonthlyBudgetEntity? = null
+    for (row in matchingRows) {
+        val currentWinner = winner
+        if (currentWinner == null || isNewerBudgetEntity(row, currentWinner, canonicalScopeKey)) {
+            winner = row
+        }
+    }
+    if (winner == null) {
+        dao.updateDismissedAlertLevel(
+            scopeKey = canonicalScopeKey,
+            yearMonth = yearMonth,
+            dismissedAlertLevel = level.name,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+            dismissedYearMonth = dismissedYearMonth,
+        )
+        return
+    }
+    dao.upsert(
+        winner.copy(
+            scopeKey = canonicalScopeKey,
+            dismissedAlertLevel = level.name,
+            dismissedYearMonth = dismissedYearMonth,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+        ),
+    )
+    matchingRows
+        .filter { it.scopeKey != canonicalScopeKey }
+        .forEach { legacyRow ->
+            dao.deleteBudget(scopeKey = legacyRow.scopeKey, yearMonth = yearMonth)
+        }
+}
 
 internal object PassbookBudgetStoreRegistry :
     PassbookStoreRegistry<PassbookBudgetStore>(

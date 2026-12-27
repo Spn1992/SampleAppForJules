@@ -136,6 +136,28 @@ class WaveN709MerchantBudgetAlertEvaluatorTest {
             assertEquals(1, shadowOf(notificationManager).allNotifications.size)
         }
 
+    @Test
+    fun `legacy spaced multi-word merchant budget matches extracted spend and posts warning alert`() =
+        runTest {
+            database.passbookMonthlyBudgetDao().upsert(
+                PassbookMonthlyBudgetEntity(
+                    scopeKey = "MERCHANT:swiggy instamart",
+                    yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                    limitPaise = 100_000L,
+                    updatedAtEpochMillis = currentTimeMillis,
+                ),
+            )
+
+            ingestSwiggyDebit("sms:im1", "500.00", "Swiggy Instamart", "722222222201")
+            assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+
+            currentTimeMillis += 60_000L
+            ingestSwiggyDebit("sms:im2", "350.00", "Swiggy Instamart", "722222222202")
+            val warningNotifs = shadowOf(notificationManager).allNotifications
+            assertEquals(1, warningNotifs.size)
+            assertEquals(NotificationChannelRouter.CHANNEL_BUDGET_ALERTS, warningNotifs.single().channelId)
+        }
+
     private suspend fun ingestSwiggyDebit(
         smsId: String,
         amountRupees: String,

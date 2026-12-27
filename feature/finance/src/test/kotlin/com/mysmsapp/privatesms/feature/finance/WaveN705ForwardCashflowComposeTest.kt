@@ -299,6 +299,89 @@ class WaveN705ForwardCashflowComposeTest {
         composeRule.onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_SUMMARY_STRIP).assertDoesNotExist()
     }
 
+    private fun sampleOverdueForecastSummary(): PassbookForwardCashflowSummary {
+        val decPoint =
+            PassbookForecastMonthPoint(
+                yearMonth = YearMonth.of(2026, 12),
+                monthLabel = "Dec 2026",
+                projectedBillsPaise = 500_000L,
+                projectedIncomePaise = 0L,
+                netCashflowPaise = -500_000L,
+                endingLiquidBalancePaise = -500_000L,
+                billCount = 1,
+            )
+        val horizon30 =
+            PassbookHorizonForecast(
+                horizon = PassbookForecastHorizon.DAYS_30,
+                includeRecurringIncome = false,
+                startingLiquidBalancePaise = 1_000_000L,
+                totalProjectedBillsPaise = 1_500_000L,
+                totalProjectedIncomePaise = 0L,
+                netCashflowPaise = -1_500_000L,
+                endingLiquidBalancePaise = -500_000L,
+                billCount = 2,
+                overdueBillsPaise = 1_000_000L,
+                overdueBillCount = 1,
+                monthlyPoints = listOf(decPoint),
+            )
+        return PassbookForwardCashflowSummary(
+            startingLiquidBalancePaise = 1_000_000L,
+            billsOnlyByHorizon = mapOf(PassbookForecastHorizon.DAYS_30 to horizon30),
+            withIncomeByHorizon = mapOf(PassbookForecastHorizon.DAYS_30 to horizon30),
+        )
+    }
+
+    @Test
+    fun `CashflowForecastContent renders dedicated overdue row above monthly rows without past-month bars`() {
+        var hideBalances by mutableStateOf(false)
+        val forecast = sampleOverdueForecastSummary()
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCashflowTrendCard(
+                    trend = PassbookCashflowTrendSummary(),
+                    forecast = forecast,
+                    hideBalances = hideBalances,
+                    initialMode = PassbookCashflowDisplayMode.FORECAST,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val overdueNode =
+            composeRule
+                .onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_OVERDUE_ROW)
+                .assertIsDisplayed()
+        val decNode =
+            composeRule
+                .onNodeWithTag(PassbookAnalyticsTestTags.cashflowForecastMonthRow("2026-12"))
+                .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.cashflowForecastMonthRow("2026-11"))
+            .assertDoesNotExist()
+        assertTrue(
+            "Expected overdue row to appear above current-month row",
+            overdueNode.fetchSemanticsNode().boundsInRoot.bottom <= decNode.fetchSemanticsNode().boundsInRoot.top + 1f,
+        )
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_SHORTFALL_INDICATOR)
+            .assertIsDisplayed()
+            .assertTextContains("Overdue and upcoming bills exceed liquid cash", substring = true)
+
+        hideBalances = true
+        composeRule.waitForIdle()
+        val maskedOverdueCd =
+            composeRule
+                .onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_OVERDUE_ROW)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(" ")
+                .orEmpty()
+        assertTrue("Expected masked TalkBack description to mention Amount hidden", maskedOverdueCd.contains("Amount hidden"))
+        assertTrue("Expected zero bullet characters in TalkBack description", !maskedOverdueCd.contains('•'))
+    }
+
     private fun sampleTrendSummary(): PassbookCashflowTrendSummary =
         PassbookCashflowTrendSummary(
             points =

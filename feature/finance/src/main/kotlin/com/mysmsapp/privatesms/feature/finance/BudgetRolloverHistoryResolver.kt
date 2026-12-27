@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import java.time.YearMonth
 import java.time.ZoneId
@@ -77,7 +78,7 @@ object BudgetRolloverHistoryResolver {
         val recurringByScope =
             budgets
                 .filter { it.yearMonth.isBlank() && it.limitPaise > 0L }
-                .associateBy { it.scopeKey }
+                .associateBy { PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) }
 
         val candidateConfigs =
             if (activeYearMonth != null) {
@@ -108,9 +109,10 @@ object BudgetRolloverHistoryResolver {
         config: PassbookBudgetConfig,
         recurringByScope: Map<String, PassbookBudgetConfig>,
     ): YearMonth? {
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(config.scopeKey)
         val rawStart =
             config.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
-                ?: recurringByScope[config.scopeKey]?.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
+                ?: recurringByScope[canonicalScopeKey]?.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
         return parseYearMonthOrNull(rawStart)
     }
 
@@ -309,10 +311,13 @@ object BudgetRolloverHistoryResolver {
         val monthSpecific = LinkedHashMap<String, PassbookBudgetConfig>()
         for (budget in budgets) {
             if (budget.limitPaise <= 0L) continue
+            val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(budget.scopeKey)
+            val canonicalBudget =
+                if (canonicalScopeKey == budget.scopeKey) budget else budget.copy(scopeKey = canonicalScopeKey)
             if (budget.yearMonth.isBlank()) {
-                recurring[budget.scopeKey] = budget
+                recurring[canonicalScopeKey] = canonicalBudget
             } else if (activeYearMonth.isNotBlank() && budget.yearMonth == activeYearMonth) {
-                monthSpecific[budget.scopeKey] = budget
+                monthSpecific[canonicalScopeKey] = canonicalBudget
             }
         }
         val merged = LinkedHashMap<String, PassbookBudgetConfig>(recurring)

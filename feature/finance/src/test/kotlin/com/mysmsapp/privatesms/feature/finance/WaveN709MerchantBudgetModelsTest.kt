@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -59,9 +60,9 @@ class WaveN709MerchantBudgetModelsTest {
             )
 
         assertEquals(55_000L, aggregation.totalsByKeyPaise["swiggy"])
-        assertEquals(30_000L, aggregation.totalsByKeyPaise["uber eats"])
+        assertEquals(30_000L, aggregation.totalsByKeyPaise["ubereats"])
         assertEquals("Swiggy", aggregation.displayNamesByKey["swiggy"])
-        assertEquals("Uber Eats", aggregation.displayNamesByKey["uber eats"])
+        assertEquals("Uber Eats", aggregation.displayNamesByKey["ubereats"])
         topMerchants.forEach { item ->
             assertEquals(item.amountPaise, aggregation.totalsByKeyPaise[item.merchantKey])
         }
@@ -122,8 +123,8 @@ class WaveN709MerchantBudgetModelsTest {
         assertEquals(5_000L, first.overspentPaise)
 
         val second = summary.merchantProgresses[1]
-        assertEquals("blue tokai", second.merchantKey)
-        assertEquals("Blue Tokai", second.merchantLabel)
+        assertEquals("bluetokai", second.merchantKey)
+        assertEquals("Bluetokai", second.merchantLabel)
         assertEquals(0L, second.spentPaise)
         assertEquals(BudgetAlertLevel.NORMAL, second.alertLevel)
 
@@ -196,6 +197,7 @@ class WaveN709MerchantBudgetModelsTest {
         runTest {
             val store = InMemoryPassbookBudgetStore()
             store.setBudget("MERCHANT:   ", "", 50_000L)
+            store.setBudget("MERCHANT:---", "", 50_000L)
             assertTrue(store.budgets.value.isEmpty())
 
             val validScope = PassbookMonthlyBudgetEntity.merchantScopeKey("Swiggy")
@@ -312,6 +314,164 @@ class WaveN709MerchantBudgetModelsTest {
             assertFalse(viewModel.uiState.value.budgetSummary.hasAnyBudget)
         }
 
+    @Test
+    fun calculator_multiWordPunctuatedAndAliasedMerchants_matchSpendRolloverAndFallbackTitle() {
+        val txns =
+            listOf(
+                debitTxn("t1", merchant = "Swiggy Instamart", amountPaise = 90_000L, epochMillis = aprilDay(4)),
+                debitTxn("t2", merchant = "McDonald's", amountPaise = 45_000L, epochMillis = aprilDay(6)),
+                debitTxn("t3", merchant = "BESCOM Electricity", amountPaise = 120_000L, epochMillis = aprilDay(9)),
+            )
+        val agg = PassbookAnalyticsCalculator.computeMerchantSpendAggregation(txns, periodBounds = null, selectedAccountId = null)
+        val configs =
+            listOf(
+                PassbookBudgetConfig(
+                    scopeKey = "MERCHANT:swiggy instamart",
+                    yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                    limitPaise = 100_000L,
+                    rolloverPolicy = BudgetRolloverPolicy.SURPLUS_ONLY,
+                    rolloverStartYearMonth = "2026-03",
+                ),
+                PassbookBudgetConfig(PassbookMonthlyBudgetEntity.merchantScopeKey("McDonald's"), "", 50_000L),
+                PassbookBudgetConfig(PassbookMonthlyBudgetEntity.merchantScopeKey("BESCOM Electricity"), "", 100_000L),
+                PassbookBudgetConfig(PassbookMonthlyBudgetEntity.merchantScopeKey("Namma Metro"), "", 80_000L),
+            )
+        val historical =
+            mapOf("2026-03" to PassbookMonthlySpendSnapshot(merchantTotalsByKeyPaise = mapOf("swiggyinstamart" to 70_000L)))
+        val summary =
+            PassbookBudgetCalculator.computeSummaryByCategoryKey(
+                activeYearMonth = "2026-04",
+                netSpendPaise = 255_000L,
+                categoryTotalsByKeyPaise = emptyMap(),
+                budgets = configs,
+                historicalSpendByYearMonth = historical,
+                merchantTotalsByKeyPaise = agg.totalsByKeyPaise,
+                merchantDisplayNamesByKey = agg.displayNamesByKey,
+            )
+
+        val byKey = summary.merchantProgresses.associateBy { it.merchantKey }
+        assertEquals(90_000L, byKey.getValue("swiggyinstamart").spentPaise)
+        assertEquals(30_000L, byKey.getValue("swiggyinstamart").carriedOverPaise)
+        assertEquals(45_000L, byKey.getValue("mcdonalds").spentPaise)
+        assertEquals(BudgetAlertLevel.WARNING_80, byKey.getValue("mcdonalds").alertLevel)
+        assertEquals(120_000L, byKey.getValue("bescom").spentPaise)
+        assertEquals(BudgetAlertLevel.EXCEEDED_100, byKey.getValue("bescom").alertLevel)
+        assertEquals("Namma Metro", byKey.getValue("nammametro").merchantLabel)
+        assertEquals("BESCOM Electricity", PassbookBudgetCalculator.formatFallbackMerchantDisplayName("bescom"))
+    }
+
+    @Test
+    fun roomBudgetStore_deduplicatesLegacyMerchantRowsCleansUpOnWriteClearAndPersistsDismissal() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val db = PrivateSmsDatabase.buildInMemoryForTest(ApplicationProvider.getApplicationContext<Context>())
+            try {
+                val dao = db.passbookMonthlyBudgetDao()
+                dao.upsert(legacyEntity("MERCHANT:swiggy instamart", 250_000L, 2_000L))
+                dao.upsert(legacyEntity("MERCHANT:swiggyinstamart", 100_000L, 1_000L))
+
+                val store = RoomPassbookBudgetStore(dao = dao, ioDispatcher = dispatcher, clockMillis = { 5_000L })
+                store.awaitPendingWrites()
+                assertEquals(
+                    "MERCHANT:swiggyinstamart",
+                    store.budgets.value
+                        .single()
+                        .scopeKey,
+                )
+                assertEquals(
+                    250_000L,
+                    store.budgets.value
+                        .single()
+                        .limitPaise,
+                )
+
+                store.dismissAlert("MERCHANT:swiggyinstamart", "", BudgetAlertLevel.WARNING_80, "2026-04")
+                store.awaitPendingWrites()
+                val afterDismiss = dao.getAllSnapshot().single()
+                assertEquals("MERCHANT:swiggyinstamart", afterDismiss.scopeKey)
+                assertEquals("WARNING_80", afterDismiss.dismissedAlertLevel)
+                assertEquals("2026-04", afterDismiss.dismissedYearMonth)
+
+                dao.upsert(legacyEntity("MERCHANT:swiggy instamart", 150_000L, 6_000L))
+                store.setBudget("MERCHANT:Swiggy Instamart", "", 300_000L)
+                store.awaitPendingWrites()
+                val afterWrite = dao.getAllSnapshot().single()
+                assertEquals("MERCHANT:swiggyinstamart", afterWrite.scopeKey)
+                assertEquals(300_000L, afterWrite.limitPaise)
+
+                dao.upsert(legacyEntity("MERCHANT:swiggy instamart", 150_000L, 7_000L))
+                store.clearBudget("MERCHANT:swiggyinstamart", "")
+                store.awaitPendingWrites()
+                assertTrue(dao.getAllSnapshot().isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    private fun legacyEntity(
+        scopeKey: String,
+        limitPaise: Long,
+        updatedAtEpochMillis: Long,
+    ): PassbookMonthlyBudgetEntity =
+        PassbookMonthlyBudgetEntity(
+            scopeKey = scopeKey,
+            yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+            limitPaise = limitPaise,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+        )
+
+    @Test
+    fun alertEvaluationSupport_deduplicatesLegacyRowsAndMatchesAliasedMerchantSpend() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val marchStart =
+                    LocalDate
+                        .of(2026, 3, 10)
+                        .atStartOfDay(zone)
+                        .toInstant()
+                        .toEpochMilli()
+                val txn = debitTxn("m-bescom", merchant = "BESCOM Electricity", amountPaise = 85_000L, epochMillis = marchStart)
+                db.passbookMonthlyBudgetDao().upsert(
+                    PassbookMonthlyBudgetEntity(
+                        scopeKey = "MERCHANT:bescom electricity",
+                        yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                        limitPaise = 100_000L,
+                        updatedAtEpochMillis = 2_000L,
+                    ),
+                )
+                db.passbookMonthlyBudgetDao().upsert(
+                    PassbookMonthlyBudgetEntity(
+                        scopeKey = "MERCHANT:bescom",
+                        yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                        limitPaise = 500_000L,
+                        updatedAtEpochMillis = 1_000L,
+                    ),
+                )
+
+                val summary =
+                    PassbookBudgetAlertEvaluationSupport.evaluateCurrentMonthSummary(
+                        yearMonth = YearMonth.of(2026, 3),
+                        monthTransactions = listOf(txn),
+                        daos =
+                            PassbookBudgetEvaluationDaos(
+                                budgetDao = db.passbookMonthlyBudgetDao(),
+                                categoryOverrideDao = db.passbookCategoryOverrideDao(),
+                                appMetadataDao = db.appMetadataDao(),
+                            ),
+                        zoneId = zone,
+                    )
+
+                val alert = summary.activeAlerts.single()
+                assertEquals("MERCHANT:bescom", alert.scopeKey)
+                assertEquals("bescom", alert.merchantKey)
+                assertEquals(BudgetAlertLevel.WARNING_80, alert.alertLevel)
+            } finally {
+                db.close()
+            }
+        }
+
     private fun aprilDay(day: Int): Long =
         LocalDate
             .of(2026, 4, day)
@@ -343,7 +503,7 @@ class WaveN709MerchantBudgetModelsTest {
             umnOrMandateRef = null,
             rrn = null,
             merchantRaw = merchant,
-            merchantNormalized = PassbookMonthlyBudgetEntity.normalizeMerchantKey(merchant),
+            merchantNormalized = MerchantNormalizer.normalize(merchant),
             merchantDisplayName = merchant.trim().replace(Regex("\\s+"), " "),
             amountPaise = amountPaise,
             direction = TransactionDirection.DEBIT,

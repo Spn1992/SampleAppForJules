@@ -39,6 +39,7 @@ data class PassbookForecastBillItem(
     val amountPaise: Long,
     val accountId: String,
     val accountLast4: String,
+    val isOverdue: Boolean = false,
 )
 
 /**
@@ -70,17 +71,22 @@ data class PassbookHorizonForecast(
     val netCashflowPaise: Long = totalProjectedIncomePaise - totalProjectedBillsPaise,
     val endingLiquidBalancePaise: Long? = startingLiquidBalancePaise?.let { it + netCashflowPaise },
     val billCount: Int = 0,
+    val overdueBillsPaise: Long = 0L,
+    val overdueBillCount: Int = 0,
     val monthlyPoints: List<PassbookForecastMonthPoint> = emptyList(),
     val bills: List<PassbookForecastBillItem> = emptyList(),
 ) {
     val hasShortfall: Boolean
         get() = endingLiquidBalancePaise != null && endingLiquidBalancePaise < 0L
 
+    val hasOverdueBills: Boolean
+        get() = overdueBillsPaise > 0L
+
     val maxMonthlyFlowPaise: Long
         get() = monthlyPoints.maxOfOrNull { maxOf(it.projectedIncomePaise, it.projectedBillsPaise) } ?: 0L
 
     val isEmpty: Boolean
-        get() = billCount == 0 && totalProjectedIncomePaise == 0L
+        get() = billCount == 0 && overdueBillCount == 0 && overdueBillsPaise == 0L && totalProjectedIncomePaise == 0L
 
     companion object {
         fun empty(
@@ -124,6 +130,12 @@ data class PassbookForwardCashflowSummary(
 
     val upcoming30dObligationCount: Int
         get() = billsOnly30d.billCount
+
+    val overdueBillsPaise: Long
+        get() = billsOnly30d.overdueBillsPaise
+
+    val overdueBillCount: Int
+        get() = billsOnly30d.overdueBillCount
 
     val safeToSpend30dPaise: Long?
         get() = billsOnly30d.endingLiquidBalancePaise
@@ -283,6 +295,7 @@ object PassbookForwardCashflowCalculator {
         val mandateKeysByDate =
             appendOpenMandateBills(
                 input = input,
+                today = today,
                 windowEnd = windowEnd,
                 target = bills,
             )
@@ -296,6 +309,7 @@ object PassbookForwardCashflowCalculator {
         )
         appendCardDueBills(
             input = input,
+            today = today,
             windowEnd = windowEnd,
             target = bills,
         )
@@ -310,6 +324,7 @@ object PassbookForwardCashflowCalculator {
 
     private fun appendOpenMandateBills(
         input: PassbookForwardCashflowInput,
+        today: LocalDate,
         windowEnd: LocalDate,
         target: MutableList<PassbookForecastBillItem>,
     ): Map<LocalDate, List<String>> {
@@ -335,6 +350,7 @@ object PassbookForwardCashflowCalculator {
                         amountPaise = mandate.amountPaise,
                         accountId = mandate.accountId,
                         accountLast4 = mandate.last4,
+                        isOverdue = dueDate.isBefore(today),
                     ),
                 )
             }
@@ -415,6 +431,7 @@ object PassbookForwardCashflowCalculator {
 
     private fun appendCardDueBills(
         input: PassbookForwardCashflowInput,
+        today: LocalDate,
         windowEnd: LocalDate,
         target: MutableList<PassbookForecastBillItem>,
     ) {
@@ -435,6 +452,7 @@ object PassbookForwardCashflowCalculator {
                         amountPaise = cardDue.totalDuePaise ?: 0L,
                         accountId = cardDue.accountId,
                         accountLast4 = cardDue.maskedLast4,
+                        isOverdue = dueDate.isBefore(today),
                     ),
                 )
             }
@@ -482,16 +500,15 @@ object PassbookForwardCashflowCalculator {
         today: LocalDate,
         zoneId: ZoneId,
     ): PassbookHorizonForecast {
-        val currentMonth = YearMonth.from(today)
-        val billsByMonth =
-            bills.groupBy { bill ->
-                if (bill.dueDate.isBefore(today)) currentMonth else YearMonth.from(bill.dueDate)
-            }
+        val (overdueBills, upcomingBills) = bills.partition { it.isOverdue || it.dueDate.isBefore(today) }
+        val overdueBillsPaise = overdueBills.sumOf { it.amountPaise }
+        val overdueBillCount = overdueBills.size
+        val billsByMonth = upcomingBills.groupBy { YearMonth.from(it.dueDate) }
         val incomeMonths = resolveForecastIncomeMonths(horizon, includeRecurringIncome, incomeBaseline, today)
         val allMonths = (billsByMonth.keys + incomeMonths).sorted()
 
-        var runningBalance = startingLiquidBalancePaise
-        var totalBills = 0L
+        var runningBalance = startingLiquidBalancePaise?.let { it - overdueBillsPaise }
+        var totalBills = overdueBillsPaise
         var totalIncome = 0L
         val monthlyPoints =
             allMonths.map { ym ->
@@ -522,6 +539,8 @@ object PassbookForwardCashflowCalculator {
             netCashflowPaise = netCashflow,
             endingLiquidBalancePaise = startingLiquidBalancePaise?.let { it + netCashflow },
             billCount = bills.size,
+            overdueBillsPaise = overdueBillsPaise,
+            overdueBillCount = overdueBillCount,
             monthlyPoints = monthlyPoints,
             bills = bills,
         )

@@ -8,11 +8,11 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
 import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
 import kotlinx.coroutines.flow.Flow
-import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 
 private const val PASSBOOK_CATEGORY_OVERRIDE_CHUNK_SIZE: Int = 500
@@ -145,15 +145,17 @@ data class PassbookMonthlyBudgetEntity(
         const val ROLLOVER_POLICY_NONE: String = "NONE"
         const val ROLLOVER_POLICY_SURPLUS_ONLY: String = "SURPLUS_ONLY"
         const val ROLLOVER_POLICY_SURPLUS_AND_DEFICIT: String = "SURPLUS_AND_DEFICIT"
-        private val MERCHANT_WHITESPACE_REGEX = Regex("\\s+")
 
         fun categoryScopeKey(categoryName: String): String = "$CATEGORY_SCOPE_PREFIX${categoryName.trim()}"
 
-        fun normalizeMerchantKey(rawMerchant: String): String =
-            rawMerchant
-                .trim()
-                .replace(MERCHANT_WHITESPACE_REGEX, " ")
-                .lowercase(Locale.ROOT)
+        fun normalizeMerchantKey(rawMerchant: String): String {
+            val trimmed = rawMerchant.trim()
+            if (trimmed.isEmpty()) return ""
+            val beforeVpaDomain = trimmed.substringBefore("@")
+            val hasAsciiAlnum = beforeVpaDomain.any { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+            if (!hasAsciiAlnum) return ""
+            return MerchantNormalizer.normalize(trimmed)
+        }
 
         fun merchantScopeKey(merchantKey: String): String = "$MERCHANT_SCOPE_PREFIX${normalizeMerchantKey(merchantKey)}"
 
@@ -161,6 +163,14 @@ data class PassbookMonthlyBudgetEntity(
             if (!scopeKey.startsWith(MERCHANT_SCOPE_PREFIX)) return null
             return normalizeMerchantKey(scopeKey.removePrefix(MERCHANT_SCOPE_PREFIX))
                 .takeIf { it.isNotEmpty() }
+        }
+
+        fun canonicalizeScopeKey(scopeKey: String): String {
+            if (scopeKey.startsWith(MERCHANT_SCOPE_PREFIX)) {
+                val merchantKey = merchantKeyFromScopeOrNull(scopeKey) ?: return scopeKey
+                return merchantScopeKey(merchantKey)
+            }
+            return scopeKey
         }
     }
 }
