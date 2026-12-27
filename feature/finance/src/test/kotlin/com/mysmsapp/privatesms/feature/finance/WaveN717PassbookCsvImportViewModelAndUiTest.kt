@@ -1006,6 +1006,200 @@ class WaveN717PassbookCsvImportViewModelAndUiTest {
         assertEquals(1, dismissCount)
     }
 
+    @Test
+    fun viewModel_updateCsvColumnMapping_reusesCachedDuplicateIndexAndCancelsStaleJobs() =
+        runTest(testDispatcher) {
+            val delegateStore = InMemoryPassbookCsvImportStore()
+            var snapshotQueryCount = 0
+            val countingStore =
+                object : PassbookCsvImportStore by delegateStore {
+                    override suspend fun getAllTransactionsSnapshot(): List<ImportedCsvTransactionRecord> {
+                        snapshotQueryCount++
+                        return delegateStore.getAllTransactionsSnapshot()
+                    }
+                }
+            val vm =
+                PassbookViewModel(
+                    defaultDispatcher = testDispatcher,
+                    ioDispatcher = testDispatcher,
+                    csvImportStore = countingStore,
+                )
+            advanceUntilIdle()
+
+            val csvPayload =
+                "Date,Description,Amount,Cr/Dr\n" +
+                    "03/07/2026,Whole Foods,84.50,DR\n" +
+                    "03/25/2026,Payroll,2500.00,CR\n"
+            vm.openCsvImportSheet()
+            vm.loadCsvForImport("us_statement.csv") {
+                ByteArrayInputStream(csvPayload.toByteArray(StandardCharsets.UTF_8))
+            }
+            advanceUntilIdle()
+
+            assertEquals(1, snapshotQueryCount)
+            assertTrue(vm.cachedCsvDuplicateIndex != null)
+            val initialMapping =
+                vm.uiState.value.csvImportState.preview!!
+                    .mapping
+
+            // 5 rapid mapping updates should never re-query transaction snapshots and should update mapping optimistically.
+            val m1 = initialMapping.copy(dateOrder = CsvDateOrder.DMY, invertSign = true)
+            val m2 = initialMapping.copy(dateOrder = CsvDateOrder.MDY, invertSign = false)
+            vm.updateCsvColumnMapping(m1)
+            assertEquals(
+                m1,
+                vm.uiState.value.csvImportState.preview
+                    ?.mapping,
+            )
+            vm.updateCsvColumnMapping(initialMapping.copy(invertSign = true))
+            vm.updateCsvColumnMapping(initialMapping.copy(directionColumnIndex = null))
+            vm.updateCsvColumnMapping(initialMapping.copy(dateOrder = CsvDateOrder.DMY))
+            vm.updateCsvColumnMapping(m2)
+            // Optimistic mapping is visible immediately before the coroutine completes.
+            assertEquals(
+                m2,
+                vm.uiState.value.csvImportState.preview
+                    ?.mapping,
+            )
+
+            advanceUntilIdle()
+
+            assertEquals(1, snapshotQueryCount)
+            val finalPreview = vm.uiState.value.csvImportState.preview!!
+            assertEquals(m2, finalPreview.mapping)
+            assertEquals(TransactionDirection.DEBIT, finalPreview.candidates[0].direction)
+            assertEquals(TransactionDirection.CREDIT, finalPreview.candidates[1].direction)
+
+            // Dismissing the sheet clears cached records and cached duplicate index.
+            vm.dismissCsvImportSheet()
+            assertTrue(vm.cachedCsvImportRecords.isEmpty())
+            assertNull(vm.cachedCsvDuplicateIndex)
+
+            // Reload and verify Finance Lock also clears cached duplicate index.
+            vm.openCsvImportSheet()
+            vm.loadCsvForImport("us_statement.csv") {
+                ByteArrayInputStream(csvPayload.toByteArray(StandardCharsets.UTF_8))
+            }
+            advanceUntilIdle()
+            assertTrue(vm.cachedCsvDuplicateIndex != null)
+            vm.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+            advanceUntilIdle()
+            assertNull(vm.cachedCsvDuplicateIndex)
+        }
+
+    @Test
+    fun viewModel_loadCsvForImport_surfacesFileTooLargeOnColumnLimitExceeded() =
+        runTest(testDispatcher) {
+            val vm =
+                PassbookViewModel(
+                    defaultDispatcher = testDispatcher,
+                    ioDispatcher = testDispatcher,
+                    csvImportStore = InMemoryPassbookCsvImportStore(),
+                )
+            advanceUntilIdle()
+
+            val wideCsv = "Date,Merchant,Amount" + ",".repeat(200) + "\n"
+            vm.openCsvImportSheet()
+            vm.loadCsvForImport("too_wide.csv") {
+                ByteArrayInputStream(wideCsv.toByteArray(StandardCharsets.UTF_8))
+            }
+            advanceUntilIdle()
+
+            val importState = vm.uiState.value.csvImportState
+            assertFalse(importState.isBusy)
+            assertEquals(CsvImportFeedback.FileTooLarge, importState.feedback)
+            assertTrue(vm.cachedCsvImportRecords.isEmpty())
+            assertNull(vm.cachedCsvDuplicateIndex)
+        }
+
+    @Test
+    fun composeUi_columnMappingStep_supportsDateOrderDirectionCurrencyAccountKindAndResetsInvertSign() {
+        val headers = listOf("Date", "Description", "Amount", "Cr/Dr", "Currency", "Account Type")
+        var currentMapping by mutableStateOf(
+            CsvColumnMapping(
+                dateColumnIndex = 0,
+                dateOrder = CsvDateOrder.AUTO,
+                merchantColumnIndex = 1,
+                amountMode = CsvAmountMode.SINGLE_SIGNED,
+                amountColumnIndex = 2,
+                invertSign = true,
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState =
+                        CsvImportUiState(
+                            isSheetVisible = true,
+                            step = CsvImportWizardStep.COLUMN_MAPPING,
+                            preview =
+                                CsvImportDryRunPreview(
+                                    fileName = "custom_statement.csv",
+                                    detectedPreset = CsvImportSourcePreset.CUSTOM_CSV,
+                                    headers = headers,
+                                    sampleRows =
+                                        listOf(
+                                            listOf("03/07/2026", "Coffee", "5.00", "DR", "USD", "Credit Card"),
+                                        ),
+                                    mapping = currentMapping,
+                                    totalDataRows = 1,
+                                    candidates = emptyList(),
+                                    errors = emptyList(),
+                                ),
+                        ),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onPickCsvFile = {},
+                    onDownloadTemplate = {},
+                    onUpdateMapping = { currentMapping = it },
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = {},
+                )
+            }
+        }
+
+        // Select MM/DD/YYYY date order.
+        composeRule
+            .onNodeWithTag(PassbookCsvImportTestTags.dateOrderChip(CsvDateOrder.MDY))
+            .performScrollTo()
+            .performClick()
+        assertEquals(CsvDateOrder.MDY, currentMapping.dateOrder)
+
+        // Select Direction, Currency, and Account type columns.
+        composeRule
+            .onNodeWithTag(PassbookCsvImportTestTags.columnPickerChip("direction", 3))
+            .performScrollTo()
+            .performClick()
+        assertEquals(3, currentMapping.directionColumnIndex)
+
+        composeRule
+            .onNodeWithTag(PassbookCsvImportTestTags.columnPickerChip("currency", 4))
+            .performScrollTo()
+            .performClick()
+        assertEquals(4, currentMapping.currencyColumnIndex)
+
+        composeRule
+            .onNodeWithTag(PassbookCsvImportTestTags.columnPickerChip("account_kind", 5))
+            .performScrollTo()
+            .performClick()
+        assertEquals(5, currentMapping.accountKindColumnIndex)
+
+        // Switching to Separate Debit & Credit resets invertSign to false.
+        assertTrue(currentMapping.invertSign)
+        composeRule
+            .onNodeWithText("Separate Debit & Credit")
+            .performScrollTo()
+            .performClick()
+        assertEquals(CsvAmountMode.SEPARATE_DEBIT_CREDIT, currentMapping.amountMode)
+        assertFalse(currentMapping.invertSign)
+    }
+
     private fun samplePreviewForUiTests(): CsvImportDryRunPreview {
         val occurredAt =
             LocalDate

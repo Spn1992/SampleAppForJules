@@ -1027,6 +1027,10 @@
     <string name="passbook_csv_import_mapping_subtitle">File: %1$s (%2$s)</string>
     <string name="passbook_csv_import_mapping_sample_title">Sample rows</string>
     <string name="passbook_csv_import_mapping_date_label">Date column (required)</string>
+    <string name="passbook_csv_import_mapping_date_order_label">Date format order</string>
+    <string name="passbook_csv_import_date_order_auto">Auto</string>
+    <string name="passbook_csv_import_date_order_dmy">DD/MM/YYYY</string>
+    <string name="passbook_csv_import_date_order_mdy">MM/DD/YYYY</string>
     <string name="passbook_csv_import_mapping_merchant_label">Merchant / Description column (required)</string>
     <string name="passbook_csv_import_mapping_amount_mode_label">Amount format</string>
     <string name="passbook_csv_import_mapping_amount_mode_single">Single signed amount</string>
@@ -1035,6 +1039,9 @@
     <string name="passbook_csv_import_mapping_debit_label">Debit / Withdrawal column</string>
     <string name="passbook_csv_import_mapping_credit_label">Credit / Deposit column</string>
     <string name="passbook_csv_import_mapping_invert_sign">Invert amount signs (treat positive as debit)</string>
+    <string name="passbook_csv_import_mapping_direction_label">Direction / Cr-Dr (optional)</string>
+    <string name="passbook_csv_import_mapping_currency_label">Currency (optional)</string>
+    <string name="passbook_csv_import_mapping_account_kind_label">Account type (optional)</string>
     <string name="passbook_csv_import_mapping_institution_label">Bank / Institution (optional)</string>
     <string name="passbook_csv_import_mapping_account_last4_label">Account / Last 4 (optional)</string>
     <string name="passbook_csv_import_mapping_category_label">Category (optional)</string>
@@ -1077,6 +1084,7 @@
     <string name="passbook_csv_import_feedback_error_report_failed">Could not save error report CSV.</string>
     <string name="passbook_csv_import_feedback_batch_undone">Undid import batch and removed %1$d transactions.</string>
     <string name="passbook_csv_import_feedback_read_failed">Could not read the selected CSV file.</string>
+    <string name="passbook_csv_import_feedback_file_too_large">The selected CSV file exceeds the maximum supported size or column limit.</string>
     <string name="passbook_csv_import_feedback_empty_file">The selected CSV file has no data rows.</string>
     <string name="passbook_csv_import_feedback_commit_failed">Could not save imported transactions. Please try again.</string>
 
