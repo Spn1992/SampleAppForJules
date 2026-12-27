@@ -486,7 +486,7 @@ class BlockingRepository internal constructor(
         }
         fallbackSyncSystemBlocklistEnabled.value = enabled
         if (!enabled) {
-            clearLastSystemSyncIssue()
+            lastSystemSyncIssue.value = null
         }
     }
 
@@ -495,10 +495,6 @@ class BlockingRepository internal constructor(
     fun systemBlocklistUnavailableReason(): SystemBlocklistUnavailableReason? = systemBlockedNumbersProvider.unavailableReason()
 
     fun observeLastSystemSyncIssue(): StateFlow<SystemSyncIssueEvent?> = lastSystemSyncIssue.asStateFlow()
-
-    fun clearLastSystemSyncIssue() {
-        lastSystemSyncIssue.value = null
-    }
 
     private fun recordSystemSyncIssue(reason: SystemBlocklistUnavailableReason) {
         lastSystemSyncIssue.value =
@@ -513,7 +509,7 @@ class BlockingRepository internal constructor(
             if (result is SystemBlocklistReadResult.Unavailable) {
                 recordSystemSyncIssue(result.reason)
             } else {
-                clearLastSystemSyncIssue()
+                lastSystemSyncIssue.value = null
             }
         }
 
@@ -572,7 +568,7 @@ class BlockingRepository internal constructor(
             }
         }
         if (pushFailedCount == 0) {
-            clearLastSystemSyncIssue()
+            lastSystemSyncIssue.value = null
         }
         return SystemBlocklistReconcileResult.Success(
             importedCount = newCandidates.size,
@@ -1451,7 +1447,7 @@ class BlockingRepository internal constructor(
         if (failureReason != null) {
             recordSystemSyncIssue(failureReason)
         } else if (attemptedAnyWrite) {
-            clearLastSystemSyncIssue()
+            lastSystemSyncIssue.value = null
         }
     }
 

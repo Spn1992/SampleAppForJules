@@ -339,13 +339,6 @@ data class BlockingUiState(
         return (item.reason as? QuarantineReason.BlockedRule)?.ruleKind == BlockingRuleKind.SENDER
     }
 
-    val report1909History: List<Trai1909ReportItem>
-        get() = (report1909HistoryState as? Report1909HistoryContentState.Populated)?.reports.orEmpty()
-
-    val filteredReport1909History: List<Trai1909ReportItem> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        filterTrai1909Reports(report1909History, report1909HistoryFilterQuery)
-    }
-
     val effectiveFilterKind: BlockingRuleKind?
         get() = selectedRuleKindFilter ?: selectedFilter?.let(BlockingRuleKind::fromBlockRuleType)
 

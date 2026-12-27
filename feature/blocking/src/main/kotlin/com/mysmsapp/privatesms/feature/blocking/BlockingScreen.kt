@@ -878,7 +878,7 @@ private fun BlockingOverlays(
     }
 }
 
-private fun filterReport1909HistoryState(
+internal fun filterReport1909HistoryState(
     historyState: Report1909HistoryContentState,
     query: String,
 ): List<Trai1909ReportItem> {
