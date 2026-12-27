@@ -30,8 +30,11 @@ import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.SystemBlockedNumberEntry
 import com.mysmsapp.privatesms.core.telephony.SystemBlockedNumbersProvider
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistMirrorOutcome
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistReadResult
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistUnavailableReason
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistWriteResult
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
@@ -210,6 +213,12 @@ class BlockingRepository internal constructor(
     private val trai1909ReportDao: Trai1909ReportDao? = null,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val systemBlockedNumbersProvider: SystemBlockedNumbersProvider = UnavailableSystemBlockedNumbersProvider,
+    private val systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator =
+        SystemBlocklistSyncCoordinator(
+            systemBlockedNumbersProvider = systemBlockedNumbersProvider,
+            appMetadataDao = appMetadataDao,
+            blockRuleDao = blockRuleDao,
+        ),
 ) {
     private val resolvedClassificationAuditDao: ClassificationAuditDao?
         get() = classificationAuditDao ?: database?.classificationAuditDao()
@@ -251,6 +260,7 @@ class BlockingRepository internal constructor(
         database: PrivateSmsDatabase,
         activeSimProvider: ActiveSimProvider,
         systemBlockedNumbersProvider: SystemBlockedNumbersProvider,
+        systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator,
     ) : this(
         blockRuleDao = blockRuleDao,
         passbookDao = passbookDao,
@@ -271,6 +281,7 @@ class BlockingRepository internal constructor(
         database = database,
         activeSimProvider = activeSimProvider,
         systemBlockedNumbersProvider = systemBlockedNumbersProvider,
+        systemBlocklistSyncCoordinator = systemBlocklistSyncCoordinator,
     )
 
     fun resolveSubscriptionIdForSimSlot(simSlot: Int): Int {
@@ -457,42 +468,32 @@ class BlockingRepository internal constructor(
     }
 
     fun observeSystemBlocklistSyncEnabled(): Flow<Boolean> =
-        appMetadataDao
-            ?.observeByKey(KEY_SYNC_SYSTEM_BLOCKLIST)
-            ?.map { entity -> entity?.metadataValue.equals("true", ignoreCase = true) }
-            ?.distinctUntilChanged()
-            ?: fallbackSyncSystemBlocklistEnabled.asStateFlow()
+        systemBlocklistSyncCoordinator.observeSyncEnabled(
+            fallback = fallbackSyncSystemBlocklistEnabled.asStateFlow(),
+        )
 
-    suspend fun isSystemBlocklistSyncEnabled(): Boolean {
-        val dao = appMetadataDao
-        return if (dao != null) {
-            dao.getByKey(KEY_SYNC_SYSTEM_BLOCKLIST)?.metadataValue.equals("true", ignoreCase = true)
-        } else {
-            fallbackSyncSystemBlocklistEnabled.value
-        }
-    }
+    suspend fun isSystemBlocklistSyncEnabled(): Boolean =
+        systemBlocklistSyncCoordinator.isSyncEnabled(
+            fallbackValue = fallbackSyncSystemBlocklistEnabled.value,
+        )
 
     suspend fun setSystemBlocklistSyncEnabled(
         enabled: Boolean,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
-        val dao = appMetadataDao
-        if (dao != null) {
-            dao.upsertValue(
-                key = KEY_SYNC_SYSTEM_BLOCKLIST,
-                value = enabled.toString(),
-                nowMillis = nowEpochMillis,
-            )
-        }
+        systemBlocklistSyncCoordinator.setSyncEnabled(
+            enabled = enabled,
+            nowEpochMillis = nowEpochMillis,
+        )
         fallbackSyncSystemBlocklistEnabled.value = enabled
         if (!enabled) {
             lastSystemSyncIssue.value = null
         }
     }
 
-    fun isSystemBlocklistAvailable(): Boolean = systemBlockedNumbersProvider.isAvailable()
+    fun isSystemBlocklistAvailable(): Boolean = systemBlocklistSyncCoordinator.isAvailable()
 
-    fun systemBlocklistUnavailableReason(): SystemBlocklistUnavailableReason? = systemBlockedNumbersProvider.unavailableReason()
+    fun systemBlocklistUnavailableReason(): SystemBlocklistUnavailableReason? = systemBlocklistSyncCoordinator.unavailableReason()
 
     fun observeLastSystemSyncIssue(): StateFlow<SystemSyncIssueEvent?> = lastSystemSyncIssue.asStateFlow()
 
@@ -505,7 +506,7 @@ class BlockingRepository internal constructor(
     }
 
     suspend fun querySystemBlockedNumbers(): SystemBlocklistReadResult =
-        systemBlockedNumbersProvider.queryBlockedNumbers().also { result ->
+        systemBlocklistSyncCoordinator.queryBlockedNumbers().also { result ->
             if (result is SystemBlocklistReadResult.Unavailable) {
                 recordSystemSyncIssue(result.reason)
             } else {
@@ -514,61 +515,72 @@ class BlockingRepository internal constructor(
         }
 
     suspend fun countImportableSystemBlockedNumbers(): Pair<Boolean, Int> {
-        val readResult = systemBlockedNumbersProvider.queryBlockedNumbers()
+        val readResult = systemBlocklistSyncCoordinator.queryBlockedNumbers()
         if (readResult !is SystemBlocklistReadResult.Success) {
             return false to 0
         }
+        val trustedSenders = getTrustedSenders()
+        val compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
+        val trustedDedupKeys = buildTrustedSenderDedupKeys(trustedSenders)
+        val nonTrustedEntries =
+            readResult.entries.filterNot { entry ->
+                isSystemEntryTrusted(entry, compiledTrustedSenders, trustedDedupKeys)
+            }
         val existingDedupKeys = loadExistingSenderDedupKeys()
         val (newCandidates, _, _) =
             SystemBlocklistSyncHelper.filterNewImportCandidates(
-                entries = readResult.entries,
+                entries = nonTrustedEntries,
                 existingSenderDedupKeys = existingDedupKeys,
             )
         return true to newCandidates.size
     }
 
     suspend fun reconcileSystemBlockedNumbers(nowEpochMillis: Long = System.currentTimeMillis()): SystemBlocklistReconcileResult {
-        val readResult = systemBlockedNumbersProvider.queryBlockedNumbers()
+        val readResult = systemBlocklistSyncCoordinator.queryBlockedNumbers()
         if (readResult is SystemBlocklistReadResult.Unavailable) {
             return SystemBlocklistReconcileResult.Unavailable(readResult.reason)
         }
         val entries = (readResult as SystemBlocklistReadResult.Success).entries
+        val trustedSenders = getTrustedSenders()
+        val compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
+        val trustedDedupKeys = buildTrustedSenderDedupKeys(trustedSenders)
+        val (trustedEntries, nonTrustedEntries) =
+            entries.partition { entry ->
+                isSystemEntryTrusted(entry, compiledTrustedSenders, trustedDedupKeys)
+            }
         val existingSenders = blockRuleDao.getRulesByType(BlockingRuleKind.SENDER.storageType)
         val existingDedupKeys = buildSenderDedupKeys(existingSenders)
         val (newCandidates, duplicateCount, skippedInvalidCount) =
             SystemBlocklistSyncHelper.filterNewImportCandidates(
-                entries = entries,
+                entries = nonTrustedEntries,
                 existingSenderDedupKeys = existingDedupKeys,
             )
         if (newCandidates.isNotEmpty()) {
             persistPulledSystemBlockRules(newCandidates, nowEpochMillis)
             latestPreviewSnapshot = null
         }
+        val trustedUnblockOutcome =
+            unblockLingeringTrustedSystemEntries(trustedEntries)
         val localEnabledNumericPatterns =
             existingSenders
-                .filter { it.isEnabled && it.isNumericSenderRule() }
-                .map { it.pattern }
+                .filter { rule ->
+                    rule.isEnabled &&
+                        rule.isNumericSenderRule() &&
+                        !isRuleTrusted(rule, compiledTrustedSenders, trustedDedupKeys)
+                }.map { it.pattern }
         val numbersToPush =
             SystemBlocklistSyncHelper.filterMissingLocalNumbersToPush(
                 enabledLocalNumericPatterns = localEnabledNumericPatterns,
-                systemEntries = entries,
+                systemEntries = nonTrustedEntries,
             )
-        var pushedCount = 0
-        var pushFailedCount = 0
-        var pushFailureReason: SystemBlocklistUnavailableReason? = null
-        for (number in numbersToPush) {
-            when (val writeResult = systemBlockedNumbersProvider.blockNumber(number)) {
-                SystemBlocklistWriteResult.Applied -> pushedCount++
-                is SystemBlocklistWriteResult.Unavailable -> {
-                    pushFailedCount++
-                    if (pushFailureReason == null) {
-                        pushFailureReason = writeResult.reason
-                    }
-                }
-            }
-        }
+        val (pushedCount, pushFailedCount, pushFailureReason) = pushMissingLocalNumericRules(numbersToPush)
         if (pushFailedCount == 0) {
-            lastSystemSyncIssue.value = null
+            val trustedFailure = trustedUnblockOutcome.firstFailureReason
+            if (trustedFailure != null) {
+                recordSystemSyncIssue(trustedFailure)
+            } else {
+                lastSystemSyncIssue.value = null
+            }
         }
         return SystemBlocklistReconcileResult.Success(
             importedCount = newCandidates.size,
@@ -579,6 +591,41 @@ class BlockingRepository internal constructor(
             pushFailureReason = pushFailureReason,
         )
     }
+
+    private suspend fun pushMissingLocalNumericRules(numbersToPush: List<String>): Triple<Int, Int, SystemBlocklistUnavailableReason?> {
+        var pushedCount = 0
+        var pushFailedCount = 0
+        var pushFailureReason: SystemBlocklistUnavailableReason? = null
+        for (number in numbersToPush) {
+            when (val writeResult = systemBlocklistSyncCoordinator.blockNumberDirect(number)) {
+                SystemBlocklistWriteResult.Applied -> pushedCount++
+                is SystemBlocklistWriteResult.Unavailable -> {
+                    pushFailedCount++
+                    if (pushFailureReason == null) {
+                        pushFailureReason = writeResult.reason
+                    }
+                }
+            }
+        }
+        return Triple(pushedCount, pushFailedCount, pushFailureReason)
+    }
+
+    private suspend fun unblockLingeringTrustedSystemEntries(
+        trustedEntries: List<SystemBlockedNumberEntry>,
+    ): SystemBlocklistMirrorOutcome =
+        if (trustedEntries.isEmpty()) {
+            SystemBlocklistMirrorOutcome(
+                attemptedAnyWrite = false,
+                firstFailureReason = null,
+            )
+        } else {
+            val numbersToUnblock =
+                trustedEntries.mapNotNull(SystemBlocklistSyncHelper::selectPreferredNumericNumber)
+            systemBlocklistSyncCoordinator.mirrorChangesIfEnabled(
+                numbersToUnblock = numbersToUnblock,
+                syncEnabledOverride = true,
+            )
+        }
 
     private suspend fun persistPulledSystemBlockRules(
         newCandidates: List<ImportedBlockRuleCandidate>,
@@ -1352,22 +1399,54 @@ class BlockingRepository internal constructor(
             .getRulesByType(BlockingRuleKind.SENDER.storageType)
             .filter { it.isEnabled && it.isNumericSenderRule() }
 
-    private fun buildSenderDedupKeys(rules: List<BlockRuleEntity>): Set<String> =
-        buildSet(rules.size * 2) {
-            for (rule in rules) {
-                addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.pattern))
-                addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.normalizedPattern))
+    private fun buildSenderDedupKeys(rules: List<BlockRuleEntity>): Set<String> = SystemBlocklistSyncCoordinator.buildSenderDedupKeys(rules)
+
+    private fun buildTrustedSenderDedupKeys(trustedSenders: List<String>): Set<String> =
+        buildSet(trustedSenders.size * 2) {
+            for (sender in trustedSenders) {
+                addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(sender))
             }
         }
+
+    private fun isSystemEntryTrusted(
+        entry: SystemBlockedNumberEntry,
+        compiledTrustedSenders: CompiledTrustedSenders,
+        trustedDedupKeys: Set<String>,
+    ): Boolean {
+        if (compiledTrustedSenders.isEmpty && trustedDedupKeys.isEmpty()) return false
+        if (compiledTrustedSenders.isTrusted(entry.originalNumber)) return true
+        val e164 = entry.e164Number
+        if (e164 != null && compiledTrustedSenders.isTrusted(e164)) return true
+        return SystemBlocklistSyncHelper.extractEntryDedupKeys(entry).any { it in trustedDedupKeys }
+    }
+
+    private fun isRuleTrusted(
+        rule: BlockRuleEntity,
+        compiledTrustedSenders: CompiledTrustedSenders,
+        trustedDedupKeys: Set<String>,
+    ): Boolean {
+        if (compiledTrustedSenders.isEmpty && trustedDedupKeys.isEmpty()) return false
+        if (compiledTrustedSenders.isTrusted(rule.pattern) || compiledTrustedSenders.isTrusted(rule.normalizedPattern)) {
+            return true
+        }
+        val keys =
+            SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.pattern) +
+                SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.normalizedPattern)
+        return keys.any { it in trustedDedupKeys }
+    }
 
     private suspend fun mirrorBlocklistImportToSystemIfEnabled(previousEnabledNumericSenders: List<BlockRuleEntity>) {
         if (!isSystemBlocklistSyncEnabled()) return
         val currentEnabledNumericSenders = loadEnabledNumericSenderRules()
+        val trustedSenders = getTrustedSenders()
+        val compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
+        val trustedDedupKeys = buildTrustedSenderDedupKeys(trustedSenders)
         val previousKeys = buildSenderDedupKeys(previousEnabledNumericSenders)
         val currentKeys = buildSenderDedupKeys(currentEnabledNumericSenders)
         val numbersToBlock =
             currentEnabledNumericSenders
                 .filter { rule ->
+                    if (isRuleTrusted(rule, compiledTrustedSenders, trustedDedupKeys)) return@filter false
                     val keys =
                         SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.pattern) +
                             SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.normalizedPattern)
@@ -1420,81 +1499,21 @@ class BlockingRepository internal constructor(
         numbersToBlock: List<String> = emptyList(),
         numbersToUnblock: List<String> = emptyList(),
     ) {
-        if (numbersToBlock.isEmpty() && numbersToUnblock.isEmpty()) return
-        if (!isSystemBlocklistSyncEnabled()) return
-
-        val enabledNumericSenderKeys =
-            if (numbersToUnblock.isNotEmpty()) {
-                buildSenderDedupKeys(loadEnabledNumericSenderRules())
-            } else {
-                emptySet()
-            }
-        var attemptedAnyWrite = false
-        var failureReason: SystemBlocklistUnavailableReason? = null
-
-        val unblockOutcome =
-            mirrorSystemUnblockBatch(
+        val outcome =
+            systemBlocklistSyncCoordinator.mirrorChangesIfEnabled(
+                numbersToBlock = numbersToBlock,
                 numbersToUnblock = numbersToUnblock,
-                enabledNumericSenderKeys = enabledNumericSenderKeys,
+                syncEnabledOverride = isSystemBlocklistSyncEnabled(),
             )
-        attemptedAnyWrite = attemptedAnyWrite || unblockOutcome.first
-        failureReason = failureReason ?: unblockOutcome.second
-
-        val blockOutcome = mirrorSystemBlockBatch(numbersToBlock = numbersToBlock)
-        attemptedAnyWrite = attemptedAnyWrite || blockOutcome.first
-        failureReason = failureReason ?: blockOutcome.second
-
+        val failureReason = outcome.firstFailureReason
         if (failureReason != null) {
             recordSystemSyncIssue(failureReason)
-        } else if (attemptedAnyWrite) {
+        } else if (outcome.attemptedAnyWrite) {
             lastSystemSyncIssue.value = null
         }
     }
 
-    private suspend fun mirrorSystemUnblockBatch(
-        numbersToUnblock: List<String>,
-        enabledNumericSenderKeys: Set<String>,
-    ): Pair<Boolean, SystemBlocklistUnavailableReason?> {
-        var attempted = false
-        var firstFailure: SystemBlocklistUnavailableReason? = null
-        val seenKeys = HashSet<String>()
-        for (rawNumber in numbersToUnblock) {
-            val targetKeys = SystemBlocklistSyncHelper.extractSenderDedupKeys(rawNumber)
-            if (targetKeys.isNotEmpty()) {
-                if (targetKeys.any { it in enabledNumericSenderKeys || it in seenKeys }) continue
-                seenKeys.addAll(targetKeys)
-            }
-            attempted = true
-            val result = systemBlockedNumbersProvider.unblockNumber(rawNumber)
-            if (result is SystemBlocklistWriteResult.Unavailable && firstFailure == null) {
-                firstFailure = result.reason
-            }
-        }
-        return attempted to firstFailure
-    }
-
-    private suspend fun mirrorSystemBlockBatch(numbersToBlock: List<String>): Pair<Boolean, SystemBlocklistUnavailableReason?> {
-        var attempted = false
-        var firstFailure: SystemBlocklistUnavailableReason? = null
-        val seenKeys = HashSet<String>()
-        for (rawNumber in numbersToBlock) {
-            val targetKeys = SystemBlocklistSyncHelper.extractSenderDedupKeys(rawNumber)
-            if (targetKeys.isNotEmpty()) {
-                if (targetKeys.any { it in seenKeys }) continue
-                seenKeys.addAll(targetKeys)
-            }
-            attempted = true
-            val result = systemBlockedNumbersProvider.blockNumber(rawNumber)
-            if (result is SystemBlocklistWriteResult.Unavailable && firstFailure == null) {
-                firstFailure = result.reason
-            }
-        }
-        return attempted to firstFailure
-    }
-
-    private fun BlockRuleEntity.isNumericSenderRule(): Boolean =
-        ruleType == BlockingRuleKind.SENDER.storageType &&
-            SystemBlocklistSyncHelper.isNumericSyncableSender(pattern)
+    private fun BlockRuleEntity.isNumericSenderRule(): Boolean = SystemBlocklistSyncCoordinator.isNumericSenderRule(this)
 
     internal fun invalidateDraftPreviewSnapshot() {
         latestPreviewSnapshot = null
@@ -1556,7 +1575,7 @@ class BlockingRepository internal constructor(
 
     companion object {
         const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
-        const val KEY_SYNC_SYSTEM_BLOCKLIST = "blocking_sync_system_blocklist"
+        const val KEY_SYNC_SYSTEM_BLOCKLIST = SystemBlocklistSyncCoordinator.KEY_SYNC_SYSTEM_BLOCKLIST
         const val MIN_KEYWORD_RULE_LENGTH = 2
     }
 }

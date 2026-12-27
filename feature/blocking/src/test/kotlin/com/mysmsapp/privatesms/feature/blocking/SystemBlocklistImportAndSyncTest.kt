@@ -607,6 +607,108 @@ class SystemBlocklistImportAndSyncTest {
             )
         }
 
+    @Test
+    fun reconcileSystemBlockedNumbers_skipsTrustedSendersAndUnblocksLingeringTrustedEntries() =
+        runTest {
+            systemProvider.mirrorWritesIntoEntries = true
+            repository.setSystemBlocklistSyncEnabled(true)
+            repository.addTrustedSender("+919820144120", nowEpochMillis = 1_000L)
+            systemProvider.entries.addAll(
+                listOf(
+                    SystemBlockedNumberEntry(originalNumber = "98201 44120", e164Number = "+919820144120"),
+                    SystemBlockedNumberEntry(originalNumber = "+15558889999", e164Number = "+15558889999"),
+                ),
+            )
+
+            assertEquals(true to 1, repository.countImportableSystemBlockedNumbers())
+
+            val result = repository.reconcileSystemBlockedNumbers(nowEpochMillis = 2_000L)
+            assertTrue(result is SystemBlocklistReconcileResult.Success)
+            val success = result as SystemBlocklistReconcileResult.Success
+            assertEquals(1, success.importedCount)
+            assertEquals(listOf("+919820144120"), systemProvider.unblockedNumbers)
+            assertTrue(repository.getAllRulesSnapshot().none { it.pattern.contains("9820144120") })
+            assertTrue(repository.getAllRulesSnapshot().any { it.pattern == "+15558889999" })
+            assertTrue(systemProvider.entries.none { it.e164Number == "+919820144120" })
+        }
+
+    @Test
+    fun applyBlocklistImport_mergeModeSkipsPushingTrustedSenders() =
+        runTest {
+            repository.setSystemBlocklistSyncEnabled(true)
+            repository.addTrustedSender("+15550008888", nowEpochMillis = 1_000L)
+            systemProvider.blockedNumbers.clear()
+            systemProvider.unblockedNumbers.clear()
+
+            val mergeImport =
+                ParsedBlocklistImport(
+                    format = BlocklistImportFormat.JSON,
+                    rules =
+                        listOf(
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.SENDER,
+                                displayPattern = "+15550008888",
+                                normalizedPattern = "+15550008888",
+                                isEnabled = true,
+                            ),
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.SENDER,
+                                displayPattern = "+15550009999",
+                                normalizedPattern = "+15550009999",
+                                isEnabled = true,
+                            ),
+                        ),
+                    trustedSenders = emptyList(),
+                    inFileDuplicateCount = 0,
+                    skippedInvalidCount = 0,
+                )
+            repository.applyBlocklistImport(mergeImport, BlocklistImportMode.MERGE, nowEpochMillis = 2_000L)
+            assertEquals(listOf("+15550009999"), systemProvider.blockedNumbers)
+        }
+
+    @Test
+    fun applyBlocklistImport_replaceModeSkipsPushingTrustedSenders() =
+        runTest {
+            repository.setSystemBlocklistSyncEnabled(true)
+            repository.addRule(BlockingRuleKind.SENDER, "+15550008888", nowEpochMillis = 1_000L)
+            repository.addRule(BlockingRuleKind.SENDER, "+15550009999", nowEpochMillis = 1_500L)
+            systemProvider.blockedNumbers.clear()
+            systemProvider.unblockedNumbers.clear()
+
+            val replaceImport =
+                ParsedBlocklistImport(
+                    format = BlocklistImportFormat.JSON,
+                    rules =
+                        listOf(
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.SENDER,
+                                displayPattern = "+15550007777",
+                                normalizedPattern = "+15550007777",
+                                isEnabled = true,
+                            ),
+                            ImportedBlockRuleCandidate(
+                                kind = BlockingRuleKind.SENDER,
+                                displayPattern = "+15550006666",
+                                normalizedPattern = "+15550006666",
+                                isEnabled = true,
+                            ),
+                        ),
+                    trustedSenders =
+                        listOf(
+                            ImportedTrustedSenderCandidate(
+                                displayAddress = "+15550007777",
+                                normalizedAddress = "+15550007777",
+                                comparisonKey = TrustedSenderMatcher.normalizeComparisonKey("+15550007777"),
+                            ),
+                        ),
+                    inFileDuplicateCount = 0,
+                    skippedInvalidCount = 0,
+                )
+            repository.applyBlocklistImport(replaceImport, BlocklistImportMode.REPLACE, nowEpochMillis = 3_000L)
+            assertEquals(listOf("+15550006666"), systemProvider.blockedNumbers)
+            assertEquals(setOf("+15550008888", "+15550009999"), systemProvider.unblockedNumbers.toSet())
+        }
+
     private class FakeSystemBlockedNumbersProvider : SystemBlockedNumbersProvider {
         var unavailableReason: SystemBlocklistUnavailableReason? = null
         var mirrorWritesIntoEntries: Boolean = false

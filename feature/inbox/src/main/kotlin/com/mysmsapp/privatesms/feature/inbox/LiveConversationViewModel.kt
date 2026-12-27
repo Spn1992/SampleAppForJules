@@ -92,6 +92,7 @@ import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWaterma
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
 import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
@@ -257,6 +258,7 @@ class LiveConversationViewModel(
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
     private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
+    private val systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -295,6 +297,7 @@ class LiveConversationViewModel(
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
         deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
         customQuickRepliesStore: CustomQuickRepliesStore,
+        systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -332,6 +335,7 @@ class LiveConversationViewModel(
         systemCapabilityCoordinator = systemCapabilityCoordinator,
         deletionCleanupCoordinator = deletionCleanupCoordinator,
         customQuickRepliesStore = customQuickRepliesStore,
+        systemBlocklistSyncCoordinator = systemBlocklistSyncCoordinator,
     )
 
     private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
@@ -7445,6 +7449,11 @@ class LiveConversationViewModel(
             normalizedBlockPattern = normalizedBlockPattern,
             normalizedTrustedAddress = normalizedTrustedAddress,
         )
+        if (sender.isNotBlank()) {
+            runCatching {
+                systemBlocklistSyncCoordinator?.mirrorUnblockIfEnabled(sender)
+            }.onFailure { if (it is CancellationException) throw it }
+        }
         if (rescuedMessages.isNotEmpty()) {
             scopedInboxRepository.persistNotSpamMessageRescues(
                 rescuedMessages = rescuedMessages,
