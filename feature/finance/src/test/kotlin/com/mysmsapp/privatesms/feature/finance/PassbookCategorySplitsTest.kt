@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
@@ -430,6 +431,7 @@ class PassbookCategorySplitsTest {
         assertEquals(34_500L, savedSplits[1].amountPaise)
 
         // Activity row displays multi-category split indicator badge
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(debitTxn.id)
         composeRule
             .onNodeWithTag("txn_category_split_badge_${debitTxn.id}", useUnmergedTree = true)
             .assertIsDisplayed()
@@ -439,6 +441,7 @@ class PassbookCategorySplitsTest {
         // Filter by first split category -> badge shows category + allocated amount
         composeRule.runOnIdle { vm.toggleCategoryKeyFilter(savedSplits[0].categoryKey) }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(debitTxn.id)
         composeRule
             .onNodeWithTag("txn_category_split_badge_${debitTxn.id}", useUnmergedTree = true)
             .assertIsDisplayed()
@@ -511,6 +514,7 @@ class PassbookCategorySplitsTest {
         composeRule.waitForIdle()
 
         // Filtered Activity row badge must mask ₹500 both visually and in TalkBack contentDescription
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(debitTxn.id)
         val badgeTextNode =
             composeRule
                 .onNodeWithTag("txn_category_split_badge_${debitTxn.id}", useUnmergedTree = true)
