@@ -21,6 +21,8 @@ import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.StagedDraftAttachmentToken
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import io.mockk.spyk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -129,6 +131,66 @@ class ComposeEncryptedDraftAttachmentTest {
 
             vm.onRemoveAttachment(tokenB)
             assertNull(draftStore.inspectStagedToken(tokenB))
+        }
+
+    @Test
+    fun `restore uses lightweight readability probes without calling readStagedAttachmentInput or readAttachmentInput`() =
+        runBlocking {
+            val spiedStore = spyk(draftStore)
+            val staged = spiedStore.stageAttachmentInput(MmsAttachmentInput("video/mp4", byteArrayOf(1, 2, 3, 4), "clip.mp4"))!!
+            val externalUri = "content://media/external/audio/media/704"
+            val expiredUri = "content://media/external/audio/media/705"
+            var externalReadCalls = 0
+            val loader =
+                object : MmsAttachmentUriLoader {
+                    override fun inspectUri(uri: Uri): DraftMmsAttachment =
+                        DraftMmsAttachment(uri.toString(), "audio/mp4", "note.m4a", 512L)
+
+                    override fun isAttachmentReadable(uri: Uri): Boolean = uri.toString() == externalUri
+
+                    override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? {
+                        externalReadCalls += 1
+                        return null
+                    }
+                }
+            val storage =
+                ComposeDraftStorage(
+                    appMetadataDao = db.appMetadataDao(),
+                    telephonyThreadRepository = null,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftMmsAttachmentStore = spiedStore,
+                    mmsAttachmentUriLoader = loader,
+                )
+
+            db.appMetadataDao().upsertValue(
+                key = ComposeDraftStorage.KEY_ATTACHMENTS,
+                value =
+                    ComposeDraftStorage.encodeAttachments(
+                        listOf(
+                            staged,
+                            DraftMmsAttachment(externalUri, "audio/mp4", "note.m4a", 512L),
+                            DraftMmsAttachment(expiredUri, "audio/mp4", "expired.m4a", 512L),
+                        ),
+                    ),
+                nowMillis = 1_000L,
+            )
+
+            val restored = storage.restore()
+            assertNotNull(restored)
+            assertEquals(listOf(staged.uri, externalUri), restored!!.attachments.map { it.uri })
+            assertEquals(0, externalReadCalls)
+            verify(exactly = 0) { spiedStore.readStagedAttachmentInput(any()) }
+
+            // When all restored attachments are unreadable, stale metadata key is deleted without full reads
+            db.appMetadataDao().upsertValue(
+                key = ComposeDraftStorage.KEY_ATTACHMENTS,
+                value = ComposeDraftStorage.encodeAttachments(listOf(DraftMmsAttachment(expiredUri, "audio/mp4", "expired.m4a", 512L))),
+                nowMillis = 2_000L,
+            )
+            assertNull(storage.restore())
+            assertNull(db.appMetadataDao().getByKey(ComposeDraftStorage.KEY_ATTACHMENTS))
+            assertEquals(0, externalReadCalls)
+            verify(exactly = 0) { spiedStore.readStagedAttachmentInput(any()) }
         }
 
     private fun createComposeViewModel(loader: MmsAttachmentUriLoader): ComposeViewModel =

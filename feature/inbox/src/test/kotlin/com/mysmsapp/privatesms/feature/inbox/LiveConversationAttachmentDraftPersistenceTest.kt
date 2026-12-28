@@ -31,6 +31,8 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordina
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import io.mockk.mockk
+import io.mockk.spyk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -322,6 +324,55 @@ class LiveConversationAttachmentDraftPersistenceTest {
             vm.onOpenScheduleSheet(nowEpochMillis = 1_700_000_000_000L)
             vm.onConfirmScheduleReply(nowEpochMillis = 1_700_000_000_000L)
             assertNull(draftStore.inspectStagedToken(tokenScheduled))
+            draftStore.clearAllStagedAttachments()
+            Unit
+        }
+
+    @Test
+    fun `restore uses lightweight readability probes with zero full-payload reads`() =
+        runBlocking {
+            val draftStore = spyk(DraftMmsAttachmentStore.createForTest(context.filesDir))
+            val stagedVideo = draftStore.stageAttachmentInput(MmsAttachmentInput("video/mp4", byteArrayOf(1, 2, 3), "clip.mp4"))!!
+            val externalUri = "content://media/external/audio/media/950"
+            val expiredUri = "content://media/external/audio/media/951"
+            val key = LiveConversationViewModel.replyAttachmentsDraftMetadataKey(950L, "+919820144950")!!
+            db.appMetadataDao().upsertValue(
+                key = key,
+                value =
+                    MmsDraftAttachmentCodec.encodeAttachments(
+                        listOf(
+                            stagedVideo,
+                            DraftMmsAttachment(externalUri, "audio/mp4", "voice.m4a", 1_024L),
+                            DraftMmsAttachment(expiredUri, "audio/mp4", "gone.m4a", 1_024L),
+                        ),
+                    ),
+                nowMillis = 1_000L,
+            )
+
+            var readCalls = 0
+            val loader =
+                object : MmsAttachmentUriLoader {
+                    override fun inspectUri(uri: Uri): DraftMmsAttachment =
+                        DraftMmsAttachment(uri.toString(), "audio/mp4", "voice.m4a", 1_024L)
+
+                    override fun isAttachmentReadable(uri: Uri): Boolean = uri.toString() == externalUri
+
+                    override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? {
+                        readCalls += 1
+                        return null
+                    }
+                }
+
+            val vm = createViewModel(attachmentLoader = loader, draftMmsAttachmentStore = draftStore)
+            vm.bindConversation(senderAddress = "+919820144950", threadId = 950L)
+
+            assertEquals(
+                listOf(stagedVideo.uri, externalUri),
+                vm.uiState.value.pendingAttachments
+                    .map { it.uri },
+            )
+            assertEquals(0, readCalls)
+            verify(exactly = 0) { draftStore.readStagedAttachmentInput(any()) }
             draftStore.clearAllStagedAttachments()
             Unit
         }
