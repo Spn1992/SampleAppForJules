@@ -5582,6 +5582,88 @@ class PassbookViewModel(
         return deleted
     }
 
+    @Suppress("LongParameterList")
+    fun saveTransactionBillSplit(
+        transactionId: String,
+        transactionAmountPaise: Long,
+        splitMode: PassbookSplitMode,
+        currencyCode: String,
+        participants: List<PassbookSplitBatchParticipant>,
+        note: String? = null,
+        dueDateEpochMillis: Long? = null,
+        allowDeleteSettledIouIds: Set<String> = emptySet(),
+    ): PassbookSplitBatchSaveResult {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) {
+            return PassbookSplitBatchSaveResult.Invalid
+        }
+        val result =
+            iouStore.saveSplitBatch(
+                sourceTransactionId = transactionId,
+                splitMode = splitMode,
+                currencyCode = currencyCode,
+                participants = participants,
+                note = note,
+                dueDateEpochMillis = dueDateEpochMillis,
+                allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+            )
+        if (result is PassbookSplitBatchSaveResult.Saved) {
+            syncIouState()
+            val selfSharePaise =
+                PassbookBillSplitCalculator.computeSelfSharePaise(
+                    totalAmountPaise = transactionAmountPaise,
+                    counterpartyEntries = result.entries,
+                )
+            val existingAnnotation = localMetadataStore.annotations.value[transactionId]
+            val excludedFromSpend = selfSharePaise <= 0L
+            val nextPersonalSharePaise =
+                if (excludedFromSpend || selfSharePaise >= transactionAmountPaise) {
+                    null
+                } else {
+                    selfSharePaise
+                }
+            setTransactionAnnotation(
+                transactionId = transactionId,
+                note = existingAnnotation?.note.orEmpty(),
+                tags = existingAnnotation?.tags.orEmpty(),
+                excludedFromSpend = excludedFromSpend,
+                personalSharePaise = nextPersonalSharePaise,
+                categorySplits = existingAnnotation?.categorySplits.orEmpty(),
+                billedInrOverridePaise = existingAnnotation?.billedInrOverridePaise,
+            )
+        }
+        return result
+    }
+
+    fun clearTransactionBillSplit(
+        transactionId: String,
+        allowDeleteSettledIouIds: Set<String> = emptySet(),
+    ): PassbookSplitBatchSaveResult {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) {
+            return PassbookSplitBatchSaveResult.Invalid
+        }
+        val result =
+            iouStore.clearSplitBatch(
+                sourceTransactionId = transactionId,
+                allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+            )
+        if (result is PassbookSplitBatchSaveResult.Cleared) {
+            syncIouState()
+            val existingAnnotation = localMetadataStore.annotations.value[transactionId]
+            if (existingAnnotation != null && (existingAnnotation.personalSharePaise != null || existingAnnotation.excludedFromSpend)) {
+                setTransactionAnnotation(
+                    transactionId = transactionId,
+                    note = existingAnnotation.note,
+                    tags = existingAnnotation.tags,
+                    excludedFromSpend = false,
+                    personalSharePaise = null,
+                    categorySplits = existingAnnotation.categorySplits,
+                    billedInrOverridePaise = existingAnnotation.billedInrOverridePaise,
+                )
+            }
+        }
+        return result
+    }
+
     private fun syncIouState() {
         val latestEntries = iouStore.entries.value
         val latestLinks = iouStore.settlementLinks.value

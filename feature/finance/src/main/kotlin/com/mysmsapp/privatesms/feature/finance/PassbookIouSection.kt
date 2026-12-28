@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
@@ -60,6 +61,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -540,9 +542,11 @@ internal fun PassbookIouCounterpartySheet(
     onEditEntry: (PassbookIouEntry) -> Unit,
     onOpenSettlement: (PassbookIouEntrySummary) -> Unit,
 ) {
+    FlagSecureScreenEffect(enabled = true)
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = PassbookIouTestTags.COUNTERPARTY_SHEET,
+        securePolicy = SecureFlagPolicy.SecureOn,
         scrollable = false,
     ) {
         Column(
@@ -771,10 +775,12 @@ internal fun PassbookIouEditorDialog(
     val errorCounterparty = stringResource(R.string.passbook_iou_editor_error_counterparty)
     val errorAmount = stringResource(R.string.passbook_iou_editor_error_amount)
 
+    FlagSecureScreenEffect(enabled = true)
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
         testTag = PassbookIouTestTags.EDITOR_DIALOG,
         containerColor = MaterialTheme.colorScheme.surface,
+        securePolicy = SecureFlagPolicy.SecureOn,
         scrollable = false,
     ) {
         Column(
@@ -1060,10 +1066,12 @@ internal fun PassbookIouSettlementSheet(
             currencyCode = entry.currencyCode,
         )
 
+    FlagSecureScreenEffect(enabled = true)
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
         testTag = PassbookIouTestTags.SETTLEMENT_SHEET,
         containerColor = MaterialTheme.colorScheme.surface,
+        securePolicy = SecureFlagPolicy.SecureOn,
         scrollable = false,
     ) {
         Column(
@@ -1451,13 +1459,20 @@ internal fun PassbookIouSettlementSheet(
     }
 }
 
+@Suppress("LongMethod")
 @Composable
 internal fun PassbookTransactionIouSection(
-    linkedIouSummary: PassbookIouEntrySummary?,
+    linkedIouSummaries: List<PassbookIouEntrySummary>,
     isEffectivelyMasked: Boolean,
-    onMarkOrEditIou: () -> Unit,
+    onMarkOrEditIou: (() -> Unit)?,
+    onSplitBill: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val isMultiPersonSplit =
+        linkedIouSummaries.size > 1 ||
+            linkedIouSummaries.any { it.entry.splitGroupId != null }
+    val singleSummary = linkedIouSummaries.singleOrNull()?.takeIf { !isMultiPersonSplit }
+
     Surface(
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1473,80 +1488,151 @@ internal fun PassbookTransactionIouSection(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (linkedIouSummary != null) {
-                val entry = linkedIouSummary.entry
-                val amountDisplay =
-                    passbookMaskedAmountDisplay(
-                        paise = linkedIouSummary.principalPaise,
-                        hideBalances = isEffectivelyMasked,
-                        currencyCode = entry.currencyCode,
+            if (singleSummary != null) {
+                PassbookTransactionSingleIouSummary(
+                    summary = singleSummary,
+                    isEffectivelyMasked = isEffectivelyMasked,
+                )
+            } else if (isMultiPersonSplit && linkedIouSummaries.isNotEmpty()) {
+                val modeText = splitModeLabel(linkedIouSummaries.firstNotNullOfOrNull { it.entry.splitMode })
+                val peopleWord =
+                    stringResource(
+                        if (linkedIouSummaries.size == 1) {
+                            R.string.passbook_detail_split_person_singular
+                        } else {
+                            R.string.passbook_detail_split_person_plural
+                        },
                     )
-                val statusLabel =
-                    if (linkedIouSummary.effectiveStatus == PassbookIouStatus.SETTLED) {
-                        stringResource(R.string.passbook_iou_status_settled)
-                    } else {
-                        stringResource(R.string.passbook_iou_status_open)
-                    }
-                val summaryVisual =
-                    if (entry.direction == PassbookIouDirection.LENT) {
-                        stringResource(
-                            R.string.passbook_detail_iou_linked_summary_lent,
-                            amountDisplay.visualText,
-                            entry.counterpartyName,
-                            statusLabel,
-                        )
-                    } else {
-                        stringResource(
-                            R.string.passbook_detail_iou_linked_summary_borrowed,
-                            amountDisplay.visualText,
-                            entry.counterpartyName,
-                            statusLabel,
-                        )
-                    }
-                val summarySpoken =
-                    if (entry.direction == PassbookIouDirection.LENT) {
-                        stringResource(
-                            R.string.passbook_detail_iou_linked_summary_lent,
-                            amountDisplay.spokenText,
-                            entry.counterpartyName,
-                            statusLabel,
-                        )
-                    } else {
-                        stringResource(
-                            R.string.passbook_detail_iou_linked_summary_borrowed,
-                            amountDisplay.spokenText,
-                            entry.counterpartyName,
-                            statusLabel,
-                        )
-                    }
-                PassbookMaskedText(
-                    visualText = summaryVisual,
-                    spokenText = summarySpoken,
-                    isMasked = isEffectivelyMasked,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.testTag(PassbookIouTestTags.DETAIL_IOU_SUMMARY),
-                )
-            }
-            PrivateSmsOutlinedButton(
-                onClick = onMarkOrEditIou,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookIouTestTags.DETAIL_MARK_IOU_BUTTON),
-            ) {
-                Text(
-                    text =
-                        stringResource(
-                            if (linkedIouSummary == null) {
-                                R.string.passbook_detail_iou_mark_cta
+                Column(
+                    modifier = Modifier.fillMaxWidth().testTag(PassbookSplitBillTestTags.DETAIL_SPLIT_SUMMARY),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.passbook_detail_split_summary_header,
+                                linkedIouSummaries.size,
+                                peopleWord,
+                                modeText,
+                            ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    linkedIouSummaries.forEach { summary ->
+                        val entry = summary.entry
+                        val amountDisplay =
+                            passbookMaskedAmountDisplay(
+                                paise = summary.principalPaise,
+                                hideBalances = isEffectivelyMasked,
+                                currencyCode = entry.currencyCode,
+                            )
+                        val statusLabel =
+                            if (summary.effectiveStatus == PassbookIouStatus.SETTLED) {
+                                stringResource(R.string.passbook_iou_status_settled)
                             } else {
-                                R.string.passbook_detail_iou_edit_cta
-                            },
-                        ),
-                )
+                                stringResource(R.string.passbook_iou_status_open)
+                            }
+                        PassbookMaskedText(
+                            visualText =
+                                stringResource(
+                                    R.string.passbook_detail_split_participant_row,
+                                    entry.counterpartyName,
+                                    amountDisplay.visualText,
+                                    statusLabel,
+                                ),
+                            spokenText =
+                                stringResource(
+                                    R.string.passbook_detail_split_participant_row,
+                                    entry.counterpartyName,
+                                    amountDisplay.spokenText,
+                                    statusLabel,
+                                ),
+                            isMasked = isEffectivelyMasked,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (onSplitBill != null) {
+                PrivateSmsOutlinedButton(
+                    onClick = onSplitBill,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookSplitBillTestTags.DETAIL_SPLIT_BILL_BUTTON),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (isMultiPersonSplit) {
+                                    R.string.passbook_detail_split_bill_edit_cta
+                                } else {
+                                    R.string.passbook_detail_split_bill_cta
+                                },
+                            ),
+                    )
+                }
+            }
+            if (onMarkOrEditIou != null && !isMultiPersonSplit) {
+                PrivateSmsOutlinedButton(
+                    onClick = onMarkOrEditIou,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookIouTestTags.DETAIL_MARK_IOU_BUTTON),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (singleSummary == null) {
+                                    R.string.passbook_detail_iou_mark_cta
+                                } else {
+                                    R.string.passbook_detail_iou_edit_cta
+                                },
+                            ),
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun PassbookTransactionSingleIouSummary(
+    summary: PassbookIouEntrySummary,
+    isEffectivelyMasked: Boolean,
+) {
+    val entry = summary.entry
+    val amountDisplay =
+        passbookMaskedAmountDisplay(
+            paise = summary.principalPaise,
+            hideBalances = isEffectivelyMasked,
+            currencyCode = entry.currencyCode,
+        )
+    val statusLabel =
+        if (summary.effectiveStatus == PassbookIouStatus.SETTLED) {
+            stringResource(R.string.passbook_iou_status_settled)
+        } else {
+            stringResource(R.string.passbook_iou_status_open)
+        }
+    val summaryRes =
+        if (entry.direction == PassbookIouDirection.LENT) {
+            R.string.passbook_detail_iou_linked_summary_lent
+        } else {
+            R.string.passbook_detail_iou_linked_summary_borrowed
+        }
+    val summaryVisual = stringResource(summaryRes, amountDisplay.visualText, entry.counterpartyName, statusLabel)
+    val summarySpoken = stringResource(summaryRes, amountDisplay.spokenText, entry.counterpartyName, statusLabel)
+    PassbookMaskedText(
+        visualText = summaryVisual,
+        spokenText = summarySpoken,
+        isMasked = isEffectivelyMasked,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.testTag(PassbookIouTestTags.DETAIL_IOU_SUMMARY),
+    )
 }

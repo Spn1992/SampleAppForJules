@@ -3425,8 +3425,21 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             settlementStatus = status,
             createdAtEpochMillis = record.createdAtEpochMillis,
             updatedAtEpochMillis = record.updatedAtEpochMillis,
+            splitGroupId = sanitizeSplitGroupId(record.splitGroupId),
+            splitMode = sanitizeSplitMode(record.splitMode),
         )
     }
+
+    private fun sanitizeSplitGroupId(raw: String?): String? = raw?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_SPLIT_GROUP_ID_LENGTH)
+
+    private fun sanitizeSplitMode(raw: String?): String? =
+        when (raw?.trim()?.uppercase(java.util.Locale.ROOT)) {
+            "EQUAL" -> "EQUAL"
+            "EXACT" -> "EXACT"
+            "PERCENTAGE" -> "PERCENTAGE"
+            "SHARES" -> "SHARES"
+            else -> null
+        }
 
     override suspend fun restorePassbookIouSettlementLinksBatch(
         links: List<PassbookIouSettlementLinkBackupRecord>,
@@ -5031,3 +5044,5 @@ private object ManualRecurringRestoreReconciler {
             else -> null
         }
 }
+
+private const val MAX_SPLIT_GROUP_ID_LENGTH = 128

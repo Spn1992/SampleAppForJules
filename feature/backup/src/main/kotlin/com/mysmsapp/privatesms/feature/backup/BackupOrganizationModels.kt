@@ -751,6 +751,8 @@ data class PassbookIouEntryBackupRecord(
     val updatedAtEpochMillis: Long,
     val sourceMessageFingerprint: String? = null,
     val protocol: String? = null,
+    val splitGroupId: String? = null,
+    val splitMode: String? = null,
 )
 
 @Serializable

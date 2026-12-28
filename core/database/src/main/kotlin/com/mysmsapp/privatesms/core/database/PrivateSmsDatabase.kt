@@ -3489,6 +3489,41 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v62 -> v63: Non-destructive idempotent additive migration adding nullable `split_group_id`
+     * and `split_mode` (`TEXT`) columns plus `index_passbook_iou_entries_split_group_id` to
+     * `passbook_iou_entries` so a single source transaction can link to multi-person split batches
+     * while preserving all existing single-counterparty IOU rows and settlement links intact.
+     */
+    val MIGRATION_62_63: Migration =
+        object : Migration(62, 63) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`passbook_iou_entries`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("split_group_id" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `passbook_iou_entries` ADD COLUMN `split_group_id` TEXT",
+                    )
+                }
+                if ("split_mode" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `passbook_iou_entries` ADD COLUMN `split_mode` TEXT",
+                    )
+                }
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_iou_entries_split_group_id` " +
+                        "ON `passbook_iou_entries` (`split_group_id`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3552,6 +3587,7 @@ object DatabaseMigrations {
             MIGRATION_59_60,
             MIGRATION_60_61,
             MIGRATION_61_62,
+            MIGRATION_62_63,
         )
 }
 
@@ -3607,7 +3643,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 62,
+    version = 63,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

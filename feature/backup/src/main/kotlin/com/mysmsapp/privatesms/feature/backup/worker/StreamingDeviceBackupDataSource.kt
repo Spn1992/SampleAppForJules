@@ -1097,6 +1097,8 @@ internal class StreamingDeviceBackupDataSource(
                         settlementStatus = entity.settlementStatus,
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        splitGroupId = entity.splitGroupId,
+                        splitMode = entity.splitMode,
                     ),
                 )
             }
