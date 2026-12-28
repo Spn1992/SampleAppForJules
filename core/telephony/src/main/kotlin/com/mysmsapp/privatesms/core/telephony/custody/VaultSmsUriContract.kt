@@ -57,8 +57,6 @@ object VaultMmsUriContract {
             .build()
     }
 
-    fun isVaultMmsUri(uri: Uri?): Boolean = parseMessageMetaId(uri) != null
-
     fun parseMessageMetaId(uri: Uri?): Long? {
         if (uri == null) return null
         if (!SCHEME.equals(uri.scheme, ignoreCase = true)) return null

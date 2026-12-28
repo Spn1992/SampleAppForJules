@@ -60,8 +60,6 @@ class SystemBlocklistSyncCoordinator private constructor(
 
     suspend fun queryBlockedNumbers(): SystemBlocklistReadResult = systemBlockedNumbersProvider.queryBlockedNumbers()
 
-    suspend fun blockNumberDirect(number: String): SystemBlocklistWriteResult = systemBlockedNumbersProvider.blockNumber(number)
-
     suspend fun blockNumbersDirect(
         numbers: List<String>,
         existingSnapshot: List<SystemBlockedNumberEntry>? = null,

@@ -17,7 +17,6 @@ import javax.inject.Singleton
 data class TelephonyDataErasureReport(
     val clearedPreferenceStores: Int,
     val deletedStagedAndExportedFiles: Int,
-    val canceledDirectBootTriggers: Int,
 )
 
 /**
@@ -45,12 +44,10 @@ class TelephonyDataErasureCleaner
             val deletedScheduledAttachmentFiles = wipeScheduledMmsAttachments(context)
             val deletedDraftAttachmentFiles = wipeDraftMmsAttachments(context)
             val deletedFiles = deletedStagedFiles + deletedScheduledAttachmentFiles + deletedDraftAttachmentFiles
-            val canceledTriggers =
-                runCatching { directBootScheduleCoordinator.get().clearAllScheduledTriggersAndAlarms() }.getOrDefault(0)
+            runCatching { directBootScheduleCoordinator.get().clearAllScheduledTriggersAndAlarms() }
             return TelephonyDataErasureReport(
                 clearedPreferenceStores = clearedPrefs,
                 deletedStagedAndExportedFiles = deletedFiles,
-                canceledDirectBootTriggers = canceledTriggers,
             )
         }
 
@@ -77,7 +74,6 @@ class TelephonyDataErasureCleaner
                 return TelephonyDataErasureReport(
                     clearedPreferenceStores = clearedPrefs,
                     deletedStagedAndExportedFiles = deletedFiles,
-                    canceledDirectBootTriggers = 0,
                 )
             }
 

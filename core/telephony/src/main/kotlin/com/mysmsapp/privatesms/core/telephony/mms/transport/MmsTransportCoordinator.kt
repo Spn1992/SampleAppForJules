@@ -130,7 +130,6 @@ sealed interface InboundWapPushOutcome {
     ) : InboundWapPushOutcome
 
     data class DeliveryReportApplied(
-        val updatedRowCount: Int,
         val status: MmsDeliveryStatus,
     ) : InboundWapPushOutcome
 
@@ -778,7 +777,6 @@ class DefaultMmsTransportCoordinator(
                             ),
                         )
                         InboundWapPushOutcome.DeliveryReportApplied(
-                            updatedRowCount = updated,
                             status = pdu.status,
                         )
                     }

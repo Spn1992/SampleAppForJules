@@ -19,7 +19,6 @@ data class MmsCarrierConfig(
     val maxImageHeight: Int = DEFAULT_MAX_IMAGE_HEIGHT,
     val recipientLimit: Int = DEFAULT_RECIPIENT_LIMIT,
     val groupMmsEnabled: Boolean = true,
-    val supportContentDisposition: Boolean = true,
     val deliveryReportsEnabled: Boolean = false,
     val readReportsEnabled: Boolean = false,
     val smsToMmsTextThreshold: Int = DISABLED_SMS_TO_MMS_THRESHOLD,
@@ -76,11 +75,6 @@ data class MmsCarrierConfig(
                         DEFAULT_RECIPIENT_LIMIT
                     },
                 groupMmsEnabled = bundle.getBoolean(SmsManager.MMS_CONFIG_GROUP_MMS_ENABLED, true),
-                supportContentDisposition =
-                    bundle.getBoolean(
-                        SmsManager.MMS_CONFIG_SUPPORT_MMS_CONTENT_DISPOSITION,
-                        true,
-                    ),
                 deliveryReportsEnabled =
                     bundle.getBoolean(
                         SmsManager.MMS_CONFIG_MMS_DELIVERY_REPORT_ENABLED,
