@@ -4352,8 +4352,7 @@ class PassbookViewModel(
                 activeCycleTransactions = persisted.activeCycleTransactions,
                 activeCycleReferenceTimeEpochMillis = activeCycleReferenceTimeMillis,
             )
-        val forecastSettledActivity =
-            resolveForecastSettledActivity(persisted, activeCycleReferenceTimeMillis)
+        val forecastSettledActivity = resolveForecastSettledActivity(persisted)
         return BaseLedgerState(
             generation = 0L,
             summary = summary,
@@ -4370,17 +4369,12 @@ class PassbookViewModel(
         )
     }
 
-    private fun resolveForecastSettledActivity(
-        persisted: PersistedLedgerSnapshot,
-        activeCycleReferenceTimeMillis: Long,
-    ): List<FinancialTransaction>? =
+    private fun resolveForecastSettledActivity(persisted: PersistedLedgerSnapshot): List<FinancialTransaction>? =
         persisted.forecastTransactions?.let { forecastTxns ->
-            engine
-                .buildSummaryFromPersistedRows(
-                    transactions = forecastTxns,
-                    userOverrides = persisted.overrides,
-                    referenceTimeEpochMillis = activeCycleReferenceTimeMillis,
-                ).settledActivity
+            engine.buildSettledActivityFromPersistedRows(
+                transactions = forecastTxns,
+                userOverrides = persisted.overrides,
+            )
         }
 
     private suspend fun loadExcludedIncomeSmsIds(
