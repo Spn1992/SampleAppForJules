@@ -95,9 +95,6 @@ interface PassbookCategoryOverrideDao {
 
     @Query("DELETE FROM passbook_category_overrides WHERE category_name = :categoryName")
     suspend fun deleteByCategoryName(categoryName: String)
-
-    @Query("DELETE FROM passbook_category_overrides")
-    suspend fun clearAll()
 }
 
 /**
@@ -224,9 +221,6 @@ interface PassbookMonthlyBudgetDao {
         updatedAtEpochMillis: Long,
         dismissedYearMonth: String? = null,
     )
-
-    @Query("DELETE FROM passbook_monthly_budgets")
-    suspend fun clearAll()
 
     suspend fun getByScopeKeysAndYearMonths(
         scopeKeys: List<String>,

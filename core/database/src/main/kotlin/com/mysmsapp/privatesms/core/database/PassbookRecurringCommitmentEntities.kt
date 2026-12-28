@@ -61,9 +61,6 @@ interface PassbookRecurringCommitmentDao {
 
     @Query("DELETE FROM passbook_recurring_commitments WHERE merchant_key = :merchantKey")
     suspend fun deleteByMerchantKey(merchantKey: String)
-
-    @Query("DELETE FROM passbook_recurring_commitments")
-    suspend fun clearAll()
 }
 
 @Dao

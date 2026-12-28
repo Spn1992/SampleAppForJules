@@ -365,7 +365,7 @@ class WaveN257PassbookStoreHardeningTest {
             assertEquals(listOf("txn-t1"), remaining.map { it.transactionId })
 
             // Verify erasure clears in-memory state cleanly
-            overrideDao.clearAll()
+            database.clearAllTables()
             DatabaseDataErasureNotifier.notifyAllAppDataErased()
             assertTrue(store.keyOverrides.value.isEmpty())
             assertTrue(store.overrides.value.isEmpty())
@@ -592,7 +592,7 @@ private class ControlledFakeMonthlyBudgetDao(
         emissions.emit(snapshot)
     }
 
-    override suspend fun clearAll() {
+    suspend fun clearAll() {
         synchronized(lock) {
             rows.clear()
         }
@@ -714,7 +714,7 @@ private class ControlledFakeCategoryOverrideDao(
         emissions.emit(snapshot)
     }
 
-    override suspend fun clearAll() {
+    suspend fun clearAll() {
         synchronized(lock) {
             rows.clear()
         }

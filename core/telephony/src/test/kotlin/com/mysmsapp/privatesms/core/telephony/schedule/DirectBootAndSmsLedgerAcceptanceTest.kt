@@ -183,7 +183,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             assertTrue(
                 database
                     .scheduledMessageLedgerDao()
-                    .getMessageWithParts(smsScheduleUuid)!!
+                    .getWithParts(smsScheduleUuid)!!
                     .message.exactAlarmGranted,
             )
             assertTrue(
@@ -215,7 +215,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             assertFalse(
                 database
                     .scheduledMessageLedgerDao()
-                    .getMessageWithParts(smsScheduleUuid)!!
+                    .getWithParts(smsScheduleUuid)!!
                     .message.exactAlarmGranted,
             )
 
@@ -411,7 +411,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
 
             // Queued scheduled SMS was hydrated and dispatched to radio upon unlock
             assertEquals(1, smsRadioTransport.totalTransmissions)
-            val dispatchedSms = database.scheduledMessageLedgerDao().getMessageWithParts(smsScheduleUuid)!!
+            val dispatchedSms = database.scheduledMessageLedgerDao().getWithParts(smsScheduleUuid)!!
             assertEquals(ScheduledMessageState.SENDING.name, dispatchedSms.message.state)
         }
 
@@ -443,7 +443,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             )
             initialDispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = dispatchTime)
 
-            val midFlight = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val midFlight = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             assertEquals(ScheduledMessageState.SENDING.name, midFlight.message.state)
             assertEquals(3, midFlight.orderedParts.size)
             midFlight.orderedParts.forEachIndexed { index, part ->
@@ -477,7 +477,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                 ScheduledMessageState.SENDING.name,
                 database
                     .scheduledMessageLedgerDao()
-                    .getMessageWithParts(scheduleUuid)!!
+                    .getWithParts(scheduleUuid)!!
                     .message.state,
             )
 
@@ -510,7 +510,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                 shadowOf(Looper.getMainLooper()).idle()
             }
 
-            val completed = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val completed = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             assertEquals(ScheduledMessageState.SENT.name, completed.message.state)
             assertNotEquals(ScheduledMessageState.NEEDS_ATTENTION.name, completed.message.state)
             completed.orderedParts.forEach { part ->
@@ -570,7 +570,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                 nowEpochMillis = now + 1_500L,
             )
 
-            val afterPartialFailure = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val afterPartialFailure = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, afterPartialFailure.message.state)
             assertEquals(ScheduledMessagePartState.SENT.name, afterPartialFailure.orderedParts[0].state)
             assertEquals(ScheduledMessagePartState.SENT.name, afterPartialFailure.orderedParts[1].state)
@@ -608,7 +608,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                 resultCode = Activity.RESULT_OK,
                 nowEpochMillis = now + 31_000L,
             )
-            val finalBundle = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val finalBundle = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             assertEquals(ScheduledMessageState.SENT.name, finalBundle.message.state)
             assertTrue(finalBundle.orderedParts.all { it.state == ScheduledMessagePartState.SENT.name })
         }
@@ -825,7 +825,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                     nowEpochMillis = now,
                 )
                 assertTrue(radioDispatcher.dispatchDueMessage(uuid, nowEpochMillis = now))
-                val inFlight = database.scheduledMessageLedgerDao().getMessageWithParts(uuid)!!
+                val inFlight = database.scheduledMessageLedgerDao().getWithParts(uuid)!!
                 assertEquals(ScheduledMessageState.SENDING.name, inFlight.message.state)
                 val outboxUri = Uri.parse(requireNotNull(inFlight.message.providerMessageUri))
                 val outboxId = ContentUris.parseId(outboxUri)
@@ -839,7 +839,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             notificationManager.cancelAll()
             coordinator.reconcileAll(ReconcileReason.BOOT_COMPLETED, nowEpochMillis = now + 5_000L)
 
-            val bootRecovered = database.scheduledMessageLedgerDao().getMessageWithParts(bootUuid)!!
+            val bootRecovered = database.scheduledMessageLedgerDao().getWithParts(bootUuid)!!
             assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, bootRecovered.message.state)
             assertEquals(
                 Telephony.Sms.MESSAGE_TYPE_FAILED,
@@ -856,7 +856,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             notificationManager.cancelAll()
             coordinator.reconcileAll(ReconcileReason.USER_UNLOCKED, nowEpochMillis = now + 10_000L)
 
-            val unlockRecovered = database.scheduledMessageLedgerDao().getMessageWithParts(unlockUuid)!!
+            val unlockRecovered = database.scheduledMessageLedgerDao().getWithParts(unlockUuid)!!
             assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, unlockRecovered.message.state)
             assertEquals(
                 Telephony.Sms.MESSAGE_TYPE_FAILED,
@@ -876,7 +876,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                 nowEpochMillis = now + DirectBootScheduleCoordinator.RADIO_CALLBACK_GRACE_WINDOW_MILLIS + 1_000L,
             )
 
-            val staleRecovered = database.scheduledMessageLedgerDao().getMessageWithParts(staleUuid)!!
+            val staleRecovered = database.scheduledMessageLedgerDao().getWithParts(staleUuid)!!
             assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, staleRecovered.message.state)
             assertEquals(
                 Telephony.Sms.MESSAGE_TYPE_FAILED,
@@ -939,7 +939,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
 
             assertFalse(radioDispatcher.dispatchDueMessage(dispatchUuid, nowEpochMillis = now))
             assertEquals(0, smsRadioTransport.totalTransmissions)
-            val failedDispatch = database.scheduledMessageLedgerDao().getMessageWithParts(dispatchUuid)!!
+            val failedDispatch = database.scheduledMessageLedgerDao().getWithParts(dispatchUuid)!!
             assertEquals(ScheduledMessageState.FAILED.name, failedDispatch.message.state)
             assertEquals(ScheduledSmsRadioDispatcher.FAILURE_REASON_INACTIVE_SIM, failedDispatch.orderedParts.single().failureReason)
             assertTrue(shadowOf(notificationManager).allNotifications.isNotEmpty())
@@ -950,7 +950,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             smsRadioTransport.clearRecordedCalls()
             assertEquals(0, radioDispatcher.retryFailedParts(dispatchUuid, nowEpochMillis = now + 5_000L))
             assertEquals(0, smsRadioTransport.totalTransmissions)
-            val failedRetry = database.scheduledMessageLedgerDao().getMessageWithParts(dispatchUuid)!!
+            val failedRetry = database.scheduledMessageLedgerDao().getWithParts(dispatchUuid)!!
             assertEquals(ScheduledMessageState.FAILED.name, failedRetry.message.state)
             assertEquals(ScheduledSmsRadioDispatcher.FAILURE_REASON_INACTIVE_SIM, failedRetry.orderedParts.single().failureReason)
             assertTrue(shadowOf(notificationManager).allNotifications.isNotEmpty())
@@ -997,7 +997,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             assertTrue(radioDispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
             assertEquals(1, smsRadioTransport.singlePartCalls.size)
             assertEquals(10, smsRadioTransport.singlePartCalls.single().subId)
-            val dispatched = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val dispatched = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             val outboxId = ContentUris.parseId(Uri.parse(dispatched.message.providerMessageUri!!))
             assertEquals(10, smsProvider.smsRows[outboxId]?.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID))
 
@@ -1055,7 +1055,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
 
             assertFalse(radioDispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
             assertEquals(0, smsRadioTransport.totalTransmissions)
-            val failed = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val failed = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             assertEquals(ScheduledMessageState.FAILED.name, failed.message.state)
             assertEquals(ScheduledSmsRadioDispatcher.FAILURE_REASON_INACTIVE_SIM, failed.orderedParts.single().failureReason)
         }
@@ -1097,7 +1097,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                         }.awaitAll()
 
                 assertTrue(results.contains(ScheduledMessageState.SENT))
-                val finalBundle = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+                val finalBundle = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
                 assertEquals(ScheduledMessageState.SENT.name, finalBundle.message.state)
                 assertTrue(finalBundle.orderedParts.all { it.state == ScheduledMessagePartState.SENT.name })
                 assertEquals(
@@ -1145,7 +1145,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                 )
             assertEquals(ScheduledMessageState.NEEDS_ATTENTION, stateAfterLateError)
 
-            val afterLateError = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val afterLateError = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             val part0 = afterLateError.orderedParts[0]
             assertEquals(ScheduledMessagePartState.SENT.name, part0.state)
             assertEquals(Activity.RESULT_OK, part0.radioResultCode)
@@ -1187,7 +1187,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                     }
                 cancelDeferred.await()
                 callbackDeferred.await()
-                assertEquals(null, database.scheduledMessageLedgerDao().getMessageWithParts(cancelUuid))
+                assertEquals(null, database.scheduledMessageLedgerDao().getWithParts(cancelUuid))
             } finally {
                 multiThreadDispatcher.close()
                 executor.shutdownNow()
@@ -1233,7 +1233,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                     }
                 assertEquals(1, retryCall.await())
                 lateErrorCall.await()
-                val afterRace = database.scheduledMessageLedgerDao().getMessageWithParts(retryUuid)!!
+                val afterRace = database.scheduledMessageLedgerDao().getWithParts(retryUuid)!!
                 assertEquals(ScheduledMessagePartState.SENT.name, afterRace.orderedParts[0].state)
                 assertEquals(1, smsRadioTransport.singlePartCalls.size)
             } finally {
@@ -1299,7 +1299,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             expectedSegments.indices.forEach { partIndex ->
                 dispatcher.onSegmentRadioResult(scheduleUuid, partIndex, Activity.RESULT_OK, now + 31_000L + partIndex)
             }
-            val finalBundle = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val finalBundle = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             assertEquals(ScheduledMessageState.SENT.name, finalBundle.message.state)
             assertTrue(finalBundle.orderedParts.all { it.state == ScheduledMessagePartState.SENT.name })
         }
@@ -1328,7 +1328,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             )
 
             coordinator.reconcileAll(ReconcileReason.BACKUP_RESTORED, nowEpochMillis = now)
-            val held = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val held = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, held.message.state)
             assertTrue(held.orderedParts.all { it.state == ScheduledMessagePartState.FAILED.name })
 
@@ -1385,7 +1385,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             assertEquals(0, retriedCount)
             assertEquals(0, smsRadioTransport.multipartCalls.size)
             assertEquals(0, smsRadioTransport.singlePartCalls.size)
-            val rolledBack = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val rolledBack = database.scheduledMessageLedgerDao().getWithParts(scheduleUuid)!!
             assertEquals(ScheduledMessageState.FAILED.name, rolledBack.message.state)
             rolledBack.orderedParts.forEach { part ->
                 assertEquals(ScheduledMessagePartState.FAILED.name, part.state)
