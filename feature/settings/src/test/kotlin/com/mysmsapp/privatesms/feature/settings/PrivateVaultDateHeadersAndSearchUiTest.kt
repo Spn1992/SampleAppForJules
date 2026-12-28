@@ -15,18 +15,24 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
@@ -116,16 +122,20 @@ class PrivateVaultDateHeadersAndSearchUiTest {
         )
 
     private fun assertActiveMatchState(tag: String) {
-        composeRule.onNodeWithTag(tag).assert(
-            SemanticsMatcher("active match state") { node ->
-                node.config.getOrNull(SemanticsProperties.StateDescription) == "Current search match"
-            },
-        )
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(tag)) and
+                    SemanticsMatcher("active match state on merged message content") { node ->
+                        node.config.getOrNull(SemanticsProperties.StateDescription) == "Current search match" &&
+                            !node.config.getOrNull(SemanticsProperties.Text).isNullOrEmpty()
+                    },
+            ).assertIsDisplayed()
     }
 
     private fun setVaultConversationContent(
         messages: List<PrivateVaultConversationItem>,
         onUserInteraction: () -> Unit = {},
+        onOpenMessageDetails: (MessageMetaRecord) -> Unit = {},
         searchDebounceMs: Long = VAULT_SEARCH_DEBOUNCE_MS,
         searchDispatcher: CoroutineDispatcher = Dispatchers.Default,
     ) {
@@ -144,7 +154,7 @@ class PrivateVaultDateHeadersAndSearchUiTest {
                     retryingMessageIds = emptySet(),
                     onSendReply = {},
                     onRetryFailedMessage = {},
-                    onOpenMessageDetails = {},
+                    onOpenMessageDetails = onOpenMessageDetails,
                     onNavigateBack = {},
                     onUserInteraction = onUserInteraction,
                     searchDebounceMs = searchDebounceMs,
@@ -636,5 +646,86 @@ class PrivateVaultDateHeadersAndSearchUiTest {
         }
         awaitDebouncedSearchCounter("1 / 1")
         assertActiveMatchState("vault_thread_msg_1")
+    }
+
+    @Test
+    fun accessibility_headingsFocusImeActionLiveCounterAndMergedBubbleState() {
+        val today = LocalDate.now(ZoneId.systemDefault())
+        val yesterday = today.minusDays(1)
+        var openedDetailsId: Long? = null
+        val messages =
+            listOf(
+                itemAt(1L, epochAt(yesterday, 10), "Yesterday secret 111"),
+                itemAt(2L, epochAt(today, 9), "Today secret 222", subject = "Vault Subject"),
+                itemAt(3L, epochAt(today, 14), "Latest secret 333", isOutbound = true),
+            )
+        setVaultConversationContent(messages = messages, onOpenMessageDetails = { openedDetailsId = it.messageMetaId })
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("vault_thread_date_header_$yesterday")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithTag("vault_thread_date_header_$today")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
+        composeRule.waitForIdle()
+        val input = composeRule.onNodeWithTag("vault_thread_search_input").assertIsDisplayed().assertIsFocused()
+
+        input.performTextInput("secret")
+        awaitDebouncedSearchCounter("3 / 3")
+        val counter = composeRule.onNodeWithTag("vault_thread_search_counter")
+        counter
+            .assertContentDescriptionEquals("Match 3 of 3")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        input.performImeAction()
+        composeRule.waitForIdle()
+        counter.assertTextEquals("1 / 3").assertContentDescriptionEquals("Match 1 of 3")
+
+        input.performImeAction()
+        composeRule.waitForIdle()
+        counter.assertTextEquals("2 / 3").assertContentDescriptionEquals("Match 2 of 3")
+        assertMergedActiveMatchWithTexts("vault_thread_msg_2", "Vault Subject", "Today secret 222")
+
+        composeRule
+            .onNodeWithTag("vault_msg_details_btn_2")
+            .assertIsDisplayed()
+            .assert(hasClickAction())
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(2L, openedDetailsId)
+
+        input.performTextClearance()
+        input.performTextInput("nomatchxyz")
+        awaitDebouncedSearchCounter("0 / 0")
+        counter
+            .assertContentDescriptionEquals("No matches")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        input.performImeAction()
+        composeRule.waitForIdle()
+        counter.assertTextEquals("0 / 0").assertContentDescriptionEquals("No matches")
+    }
+
+    private fun assertMergedActiveMatchWithTexts(
+        tag: String,
+        vararg expectedSnippets: String,
+    ) {
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(tag)) and
+                    SemanticsMatcher("merged active match message content") { node ->
+                        val texts =
+                            node.config
+                                .getOrNull(SemanticsProperties.Text)
+                                ?.map { it.text }
+                                .orEmpty()
+                        node.config.getOrNull(SemanticsProperties.StateDescription) == "Current search match" &&
+                            expectedSnippets.all { snippet -> texts.any { it.contains(snippet) } }
+                    },
+            ).assertIsDisplayed()
     }
 }
