@@ -220,7 +220,7 @@ internal object JsonMessageBackupPreviewScanner {
         accumulator: RestoreConversationSummaryAccumulator,
         counters: ScanCounters,
     ) {
-        val timestampMs = state.rawDate?.let(::normalizeJsonMmsTimestamp) ?: return
+        val timestampMs = state.rawDate?.let(::normalizeBackupMmsTimestamp) ?: return
         if (timestampMs <= 0L || (state.addresses.isEmpty() && !state.hasAnyPart)) return
         val msgBox = state.messageBox?.takeIf { it > 0 } ?: Telephony.Mms.MESSAGE_BOX_INBOX
         accumulator.recordMessage(
