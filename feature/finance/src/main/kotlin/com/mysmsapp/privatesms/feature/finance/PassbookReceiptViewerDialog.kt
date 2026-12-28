@@ -7,26 +7,29 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,9 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -51,16 +57,32 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.LightboxZoomControl
+import com.mysmsapp.privatesms.core.designsystem.component.PHOTO_LIGHTBOX_ZOOM_STEP
+import com.mysmsapp.privatesms.core.designsystem.component.PhotoLightboxIconButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.applyPhotoLightboxZoomScale
+import com.mysmsapp.privatesms.core.designsystem.component.formatPhotoLightboxZoomPercentage
+import com.mysmsapp.privatesms.core.designsystem.component.handleLightboxZoomShortcutKeyEvent
+import com.mysmsapp.privatesms.core.designsystem.component.rememberLightboxZoomFocusController
+import com.mysmsapp.privatesms.core.designsystem.component.stepPhotoLightboxZoomScale
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import kotlinx.coroutines.CoroutineDispatcher
@@ -112,6 +134,9 @@ internal fun PassbookReceiptViewerDialog(
         }
 
         val context = LocalContext.current
+        val closeButtonFocusRequester = remember { FocusRequester() }
+        val headerMaxLines = adaptiveMaxLines()
+        val headerOverflow = adaptiveTextOverflow()
         var isLoading by remember(attachment.attachmentId) { mutableStateOf(true) }
         var decryptedBytes by remember(attachment.attachmentId) { mutableStateOf<ByteArray?>(null) }
         var loadError by remember(attachment.attachmentId) { mutableStateOf(false) }
@@ -151,6 +176,7 @@ internal fun PassbookReceiptViewerDialog(
                         modifier =
                             Modifier
                                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .focusRequester(closeButtonFocusRequester)
                                 .testTag(PassbookReceiptTestTags.VIEWER_CLOSE_BUTTON),
                     ) {
                         Icon(
@@ -164,8 +190,9 @@ internal fun PassbookReceiptViewerDialog(
                             text = attachment.displayName,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = headerMaxLines,
+                            overflow = headerOverflow,
+                            modifier = Modifier.semantics { heading() },
                         )
                         Text(
                             text =
@@ -175,8 +202,8 @@ internal fun PassbookReceiptViewerDialog(
                                 ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = headerMaxLines,
+                            overflow = headerOverflow,
                         )
                     }
                     IconButton(
@@ -205,14 +232,19 @@ internal fun PassbookReceiptViewerDialog(
                     when {
                         isLoading ->
                             AccessibleProgressIndicator(
-                                contentDescription = attachment.displayName,
+                                contentDescription =
+                                    stringResource(
+                                        R.string.passbook_receipt_viewer_decrypting_cd,
+                                        attachment.displayName,
+                                    ),
                                 variant = AccessibleProgressIndicatorVariant.Circular,
                             )
                         loadError || decryptedBytes == null -> {
-                            Text(
+                            AccessibleInlineStatusText(
                                 text = stringResource(R.string.passbook_receipt_viewer_error),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
+                                tone = AccessibleInlineStatusTone.Error,
+                                liveRegionMode = LiveRegionMode.Assertive,
                                 modifier = Modifier.padding(24.dp),
                             )
                         }
@@ -227,6 +259,7 @@ internal fun PassbookReceiptViewerDialog(
                             OfflineImageReceiptViewer(
                                 imageBytes = decryptedBytes!!,
                                 displayName = attachment.displayName,
+                                closeButtonFocusRequester = closeButtonFocusRequester,
                             )
                         }
                     }
@@ -268,17 +301,51 @@ internal fun clampReceiptPanOffset(
     )
 }
 
+@Suppress("LongMethod")
 @Composable
 internal fun OfflineImageReceiptViewer(
     imageBytes: ByteArray,
     displayName: String,
     onTransformChanged: ((scale: Float, offset: Offset) -> Unit)? = null,
+    closeButtonFocusRequester: FocusRequester = remember { FocusRequester() },
 ) {
     var bitmap by remember(imageBytes) { mutableStateOf<Bitmap?>(null) }
     var decodeFailed by remember(imageBytes) { mutableStateOf(false) }
     var scale by remember(imageBytes) { mutableFloatStateOf(MIN_RECEIPT_ZOOM_SCALE) }
     var offset by remember(imageBytes) { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val applyZoomScale: (Float) -> Unit = { targetScale ->
+        val (clampedScale, clampedOffset) =
+            applyPhotoLightboxZoomScale(
+                nextScale = targetScale,
+                currentOffset = offset,
+                viewportSize = containerSize,
+                maxZoomScale = MAX_RECEIPT_ZOOM_SCALE,
+            )
+        scale = clampedScale
+        offset = clampedOffset
+        onTransformChanged?.invoke(clampedScale, clampedOffset)
+    }
+    val zoomIn: () -> Unit = {
+        applyZoomScale(
+            stepPhotoLightboxZoomScale(
+                currentScale = scale,
+                delta = PHOTO_LIGHTBOX_ZOOM_STEP,
+                maxZoomScale = MAX_RECEIPT_ZOOM_SCALE,
+            ),
+        )
+    }
+    val zoomOut: () -> Unit = {
+        applyZoomScale(
+            stepPhotoLightboxZoomScale(
+                currentScale = scale,
+                delta = -PHOTO_LIGHTBOX_ZOOM_STEP,
+                maxZoomScale = MAX_RECEIPT_ZOOM_SCALE,
+            ),
+        )
+    }
+    val resetZoom: () -> Unit = { applyZoomScale(MIN_RECEIPT_ZOOM_SCALE) }
 
     LaunchedEffect(imageBytes) {
         val decoded =
@@ -300,68 +367,190 @@ internal fun OfflineImageReceiptViewer(
 
     when {
         decodeFailed -> {
-            Text(
+            AccessibleInlineStatusText(
                 text = stringResource(R.string.passbook_receipt_viewer_error),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
+                tone = AccessibleInlineStatusTone.Error,
+                liveRegionMode = LiveRegionMode.Assertive,
                 modifier = Modifier.padding(24.dp),
             )
         }
         bitmap != null -> {
             val imageBitmap = remember(bitmap) { bitmap!!.asImageBitmap() }
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = displayName,
-                contentScale = ContentScale.Fit,
+            val containerFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(bitmap) {
+                runCatching { containerFocusRequester.requestFocus() }.let {}
+            }
+            Box(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .onSizeChanged { newSize ->
-                            containerSize = newSize
-                            val clamped = clampReceiptPanOffset(offset, scale, newSize)
-                            if (clamped != offset) {
-                                offset = clamped
-                                onTransformChanged?.invoke(scale, clamped)
-                            }
-                        }.pointerInput(imageBytes) {
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    scale = MIN_RECEIPT_ZOOM_SCALE
-                                    offset = Offset.Zero
-                                    onTransformChanged?.invoke(scale, offset)
-                                },
+                        .onKeyEvent { event ->
+                            handleLightboxZoomShortcutKeyEvent(
+                                event = event,
+                                isLoaded = true,
+                                onZoomIn = zoomIn,
+                                onZoomOut = zoomOut,
+                                onResetZoom = resetZoom,
                             )
-                        }.pointerInput(imageBytes) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val newScale =
-                                    (scale * zoom).coerceIn(MIN_RECEIPT_ZOOM_SCALE, MAX_RECEIPT_ZOOM_SCALE)
-                                val newOffset =
-                                    if (newScale <= MIN_RECEIPT_ZOOM_SCALE) {
-                                        Offset.Zero
-                                    } else {
-                                        clampReceiptPanOffset(
-                                            offset = offset + pan,
-                                            scale = newScale,
-                                            containerSize = containerSize,
-                                        )
-                                    }
-                                scale = newScale
-                                offset = newOffset
-                                onTransformChanged?.invoke(newScale, newOffset)
-                            }
-                        }.graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offset.x
-                            translationY = offset.y
-                        }.testTag(PassbookReceiptTestTags.VIEWER_IMAGE),
-            )
+                        }.focusRequester(containerFocusRequester)
+                        .focusable(),
+            ) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = displayName,
+                    contentScale = ContentScale.Fit,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .onSizeChanged { newSize ->
+                                containerSize = newSize
+                                val clamped = clampReceiptPanOffset(offset, scale, newSize)
+                                if (clamped != offset) {
+                                    offset = clamped
+                                    onTransformChanged?.invoke(scale, clamped)
+                                }
+                            }.pointerInput(imageBytes) {
+                                detectTapGestures(
+                                    onDoubleTap = { resetZoom() },
+                                )
+                            }.pointerInput(imageBytes) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val newScale =
+                                        (scale * zoom).coerceIn(MIN_RECEIPT_ZOOM_SCALE, MAX_RECEIPT_ZOOM_SCALE)
+                                    val newOffset =
+                                        if (newScale <= MIN_RECEIPT_ZOOM_SCALE) {
+                                            Offset.Zero
+                                        } else {
+                                            clampReceiptPanOffset(
+                                                offset = offset + pan,
+                                                scale = newScale,
+                                                containerSize = containerSize,
+                                            )
+                                        }
+                                    scale = newScale
+                                    offset = newOffset
+                                    onTransformChanged?.invoke(newScale, newOffset)
+                                }
+                            }.graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            }.testTag(PassbookReceiptTestTags.VIEWER_IMAGE),
+                )
+
+                ReceiptImageZoomControls(
+                    scale = scale,
+                    onZoomOut = zoomOut,
+                    onResetZoom = resetZoom,
+                    onZoomIn = zoomIn,
+                    closeButtonFocusRequester = closeButtonFocusRequester,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
         else ->
             AccessibleProgressIndicator(
-                contentDescription = displayName,
+                contentDescription =
+                    stringResource(
+                        R.string.passbook_receipt_viewer_image_loading_cd,
+                        displayName,
+                    ),
                 variant = AccessibleProgressIndicatorVariant.Circular,
             )
+    }
+}
+
+@Composable
+private fun ReceiptImageZoomControls(
+    scale: Float,
+    onZoomOut: () -> Unit,
+    onResetZoom: () -> Unit,
+    onZoomIn: () -> Unit,
+    closeButtonFocusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
+    val isZoomed = scale > MIN_RECEIPT_ZOOM_SCALE
+    val canZoomIn = scale < MAX_RECEIPT_ZOOM_SCALE
+    val zoomFocusController =
+        rememberLightboxZoomFocusController(
+            isZoomed = isZoomed,
+            canZoomIn = canZoomIn,
+            closeButtonFocusRequester = closeButtonFocusRequester,
+        )
+
+    Surface(
+        color = mediaOverlay.container,
+        shape = MaterialTheme.shapes.extraLarge,
+        modifier =
+            modifier
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .testTag(PassbookReceiptTestTags.VIEWER_ZOOM_CONTROLS),
+    ) {
+        FlowRow(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            PhotoLightboxIconButton(
+                onClick = onZoomOut,
+                enabled = isZoomed,
+                testTag = PassbookReceiptTestTags.VIEWER_ZOOM_OUT,
+                focusColor = mediaOverlay.content,
+                onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.ZoomOut, it) },
+                modifier = Modifier.focusRequester(zoomFocusController.zoomOutFocusRequester),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ZoomOut,
+                    contentDescription = stringResource(R.string.passbook_receipt_viewer_zoom_out_cd),
+                    tint = if (isZoomed) mediaOverlay.content else mediaOverlay.content.copy(alpha = 0.38f),
+                )
+            }
+
+            AccessibleInlineStatusText(
+                text = formatPhotoLightboxZoomPercentage(scale),
+                style = MaterialTheme.typography.labelLarge,
+                color = mediaOverlay.content,
+                liveRegionMode = LiveRegionMode.Polite,
+                modifier =
+                    Modifier
+                        .padding(horizontal = 4.dp)
+                        .testTag(PassbookReceiptTestTags.VIEWER_ZOOM_LEVEL),
+            )
+
+            PhotoLightboxIconButton(
+                onClick = onResetZoom,
+                enabled = isZoomed,
+                testTag = PassbookReceiptTestTags.VIEWER_ZOOM_RESET,
+                focusColor = mediaOverlay.content,
+                onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.ResetZoom, it) },
+                modifier = Modifier.focusRequester(zoomFocusController.resetZoomFocusRequester),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CenterFocusStrong,
+                    contentDescription = stringResource(R.string.passbook_receipt_viewer_zoom_reset_cd),
+                    tint = if (isZoomed) mediaOverlay.content else mediaOverlay.content.copy(alpha = 0.38f),
+                )
+            }
+
+            PhotoLightboxIconButton(
+                onClick = onZoomIn,
+                enabled = canZoomIn,
+                testTag = PassbookReceiptTestTags.VIEWER_ZOOM_IN,
+                focusColor = mediaOverlay.content,
+                onFocusedChanged = { zoomFocusController.onFocusChanged(LightboxZoomControl.ZoomIn, it) },
+                modifier = Modifier.focusRequester(zoomFocusController.zoomInFocusRequester),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ZoomIn,
+                    contentDescription = stringResource(R.string.passbook_receipt_viewer_zoom_in_cd),
+                    tint = if (canZoomIn) mediaOverlay.content else mediaOverlay.content.copy(alpha = 0.38f),
+                )
+            }
+        }
     }
 }
 
@@ -412,10 +601,11 @@ internal fun OfflinePdfReceiptViewer(
     }
 
     if (renderError) {
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.passbook_receipt_viewer_pdf_error),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
+            tone = AccessibleInlineStatusTone.Error,
+            liveRegionMode = LiveRegionMode.Assertive,
             modifier = Modifier.padding(24.dp),
         )
         return
@@ -459,26 +649,30 @@ internal fun OfflinePdfReceiptViewer(
         }
 
         if (pageCount > 1) {
-            Row(
+            val buttonMaxLines = adaptiveMaxLines()
+            val buttonOverflow = adaptiveTextOverflow()
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedButton(
+                PrivateSmsOutlinedButton(
                     onClick = { if (pageIndex > 0) pageIndex-- },
                     enabled = pageIndex > 0,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookReceiptTestTags.VIEWER_PDF_PREV),
+                    modifier = Modifier.testTag(PassbookReceiptTestTags.VIEWER_PDF_PREV),
                 ) {
-                    Text(stringResource(R.string.passbook_receipt_viewer_prev_page))
+                    Text(
+                        text = stringResource(R.string.passbook_receipt_viewer_prev_page),
+                        maxLines = buttonMaxLines,
+                        overflow = buttonOverflow,
+                    )
                 }
 
-                Text(
+                AccessibleInlineStatusText(
                     text =
                         stringResource(
                             R.string.passbook_receipt_viewer_page_indicator,
@@ -486,17 +680,21 @@ internal fun OfflinePdfReceiptViewer(
                             pageCount,
                         ),
                     style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    liveRegionMode = LiveRegionMode.Polite,
+                    modifier = Modifier.testTag(PassbookReceiptTestTags.VIEWER_PDF_PAGE_INDICATOR),
                 )
 
-                OutlinedButton(
+                PrivateSmsOutlinedButton(
                     onClick = { if (pageIndex < pageCount - 1) pageIndex++ },
                     enabled = pageIndex < pageCount - 1,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookReceiptTestTags.VIEWER_PDF_NEXT),
+                    modifier = Modifier.testTag(PassbookReceiptTestTags.VIEWER_PDF_NEXT),
                 ) {
-                    Text(stringResource(R.string.passbook_receipt_viewer_next_page))
+                    Text(
+                        text = stringResource(R.string.passbook_receipt_viewer_next_page),
+                        maxLines = buttonMaxLines,
+                        overflow = buttonOverflow,
+                    )
                 }
             }
         }

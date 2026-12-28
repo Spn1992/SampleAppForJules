@@ -260,6 +260,7 @@
     <string name="passbook_detail_note_label">Personal Note (optional)</string>
     <string name="passbook_detail_note_placeholder">Add a note for search or receipts…</string>
     <string name="passbook_receipt_section_title">Encrypted Receipts (%1$d/%2$d)</string>
+    <string name="passbook_receipt_attaching_cd">Encrypting and saving receipt</string>
     <string name="passbook_receipt_vault_subtitle">Stored offline in an AES-GCM encrypted app-private vault.</string>
     <string name="passbook_receipt_add_photo">Add photo</string>
     <string name="passbook_receipt_add_pdf">Add PDF</string>
@@ -283,6 +284,11 @@
     <string name="passbook_receipt_error_save_failed">Could not encrypt and save the selected receipt.</string>
     <string name="passbook_receipt_viewer_close_cd">Close receipt viewer</string>
     <string name="passbook_receipt_viewer_meta">Offline encrypted vault • %1$s</string>
+    <string name="passbook_receipt_viewer_decrypting_cd">Decrypting receipt %1$s</string>
+    <string name="passbook_receipt_viewer_image_loading_cd">Decoding receipt image %1$s</string>
+    <string name="passbook_receipt_viewer_zoom_in_cd">Zoom in</string>
+    <string name="passbook_receipt_viewer_zoom_out_cd">Zoom out</string>
+    <string name="passbook_receipt_viewer_zoom_reset_cd">Reset zoom</string>
     <string name="passbook_receipt_viewer_error">Could not decrypt or display this receipt.</string>
     <string name="passbook_receipt_viewer_pdf_error">Could not render this PDF document offline.</string>
     <string name="passbook_receipt_viewer_pdf_loading_cd">Loading PDF receipt</string>
