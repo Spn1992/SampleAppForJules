@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +42,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -162,6 +164,37 @@ class WaveI1SheetsA11yTest {
     }
 
     @Test
+    fun scheduleSendBottomSheet_handleBackPressFalseDoesNotInterceptBackPress() {
+        var cancelled = false
+        var fallbackHandled = false
+        composeRule.setContent {
+            MySmsTheme {
+                BackHandler(enabled = true) {
+                    fallbackHandled = true
+                }
+                ScheduleSendBottomSheet(
+                    selectedPreset = ScheduleSendPreset.LATER_TODAY,
+                    customScheduledEpochMillis = null,
+                    simAndPartSummary = "SIM 1 · 1 SMS part",
+                    canScheduleExactAlarms = true,
+                    onSelectPreset = {},
+                    onAdjustCustomSchedule = { _, _ -> },
+                    onConfirmClick = {},
+                    onCancelClick = { cancelled = true },
+                    handleBackPress = false,
+                )
+            }
+        }
+
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertFalse("Disabled back handler must not invoke onCancelClick", cancelled)
+        assertTrue("Back press must fall through when handleBackPress is false", fallbackHandled)
+    }
+
+    @Test
     fun sharedVaultPinSheet_isScrollableAndHandlesBackPress() {
         var closed = false
         composeRule.setContent {
@@ -195,6 +228,38 @@ class WaveI1SheetsA11yTest {
         }
         composeRule.waitForIdle()
         assertTrue("Back press must close SharedVaultPinSheet", closed)
+    }
+
+    @Test
+    fun sharedVaultPinSheet_handleBackPressFalseDoesNotInterceptBackPress() {
+        var closed = false
+        var fallbackHandled = false
+        composeRule.setContent {
+            MySmsTheme {
+                BackHandler(enabled = true) {
+                    fallbackHandled = true
+                }
+                SharedVaultPinSheet(
+                    isPinConfigured = true,
+                    remainingThrottleSeconds = 0L,
+                    errorMessage = null,
+                    isBusy = false,
+                    onClose = { closed = true },
+                    onRequestBiometricUnlock = {},
+                    onRequestDeviceLockRecovery = {},
+                    onSubmitPinForUnlock = {},
+                    onConfigureNewPin = {},
+                    handleBackPress = false,
+                )
+            }
+        }
+
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertFalse("Disabled back handler must not close SharedVaultPinSheet", closed)
+        assertTrue("Back press must fall through when handleBackPress is false", fallbackHandled)
     }
 
     @Test
