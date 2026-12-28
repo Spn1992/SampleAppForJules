@@ -54,7 +54,6 @@ class WaveN488FinanceLiveRegionSemanticsTest {
             PassbookActivityCalendarMonth(
                 displayedYearMonth = YearMonth.of(2026, 12),
                 navigableYearMonths = listOf(YearMonth.of(2026, 11), YearMonth.of(2026, 12)),
-                activePeriodDateRange = null,
                 isMultiMonthScope = false,
                 leadingEmptyCellCount = 1,
                 days = emptyList(),

@@ -62,6 +62,7 @@ import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -176,8 +177,9 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
             // Verify delete removes both Room row and encrypted file without orphans
             assertTrue(repository.deleteAttachment(pdfAtt.attachmentId))
             assertFalse(pdfDiskFile.exists())
-            assertTrue(repository.getForTransactionSnapshot("manual_cash_9042").isEmpty())
-            assertEquals(1, repository.getForTransactionSnapshot("SMS-9041").size)
+            val grouped = repository.observeAllGroupedByTransaction().first()
+            assertTrue(grouped["manual_cash_9042"].isNullOrEmpty())
+            assertEquals(1, grouped["SMS-9041"]?.size)
         }
 
     @Test
@@ -228,7 +230,8 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
             assertEquals(2, repository.deleteAttachmentsForTransaction("cash_n962_1"))
             assertFalse(cashFile1.exists())
             assertFalse(cashFile2.exists())
-            assertTrue(repository.getForTransactionSnapshot("cash_n962_1").isEmpty())
+            val groupedAfterDelete = repository.observeAllGroupedByTransaction().first()
+            assertTrue(groupedAfterDelete["cash_n962_1"].isNullOrEmpty())
 
             // Re-running on an already empty or blank transaction ID is idempotent
             assertEquals(0, repository.deleteAttachmentsForTransaction("cash_n962_1"))
@@ -236,7 +239,7 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
 
             // Unrelated SMS receipt remains intact
             assertTrue(keepSmsFile.isFile)
-            assertEquals(1, repository.getForTransactionSnapshot("SMS-9620").size)
+            assertEquals(1, groupedAfterDelete["SMS-9620"]?.size)
         }
 
     @Test
@@ -295,11 +298,12 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
             assertEquals(2, batchDeleted)
             assertFalse(csvFile1.exists())
             assertFalse(csvFile2.exists())
-            assertTrue(repository.getForTransactionSnapshot("csv_import:batchA:1").isEmpty())
-            assertTrue(repository.getForTransactionSnapshot("csv_import:batchA:2").isEmpty())
+            val groupedAfterBatch = repository.observeAllGroupedByTransaction().first()
+            assertTrue(groupedAfterBatch["csv_import:batchA:1"].isNullOrEmpty())
+            assertTrue(groupedAfterBatch["csv_import:batchA:2"].isNullOrEmpty())
             assertEquals(0, repository.deleteAttachmentsForTransactions(emptyList()))
             assertTrue(keepSmsFile.isFile)
-            assertEquals(1, repository.getForTransactionSnapshot("SMS-9621").size)
+            assertEquals(1, groupedAfterBatch["SMS-9621"]?.size)
         }
 
     @Test
@@ -352,15 +356,16 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
             assertEquals(2, deletedCount)
             assertFalse(firstFile.exists())
             assertFalse(secondFile.exists())
-            assertTrue(repository.getForTransactionSnapshot(batchIds.first()).isEmpty())
-            assertTrue(repository.getForTransactionSnapshot(batchIds.last()).isEmpty())
+            val groupedAfterChunked = repository.observeAllGroupedByTransaction().first()
+            assertTrue(groupedAfterChunked[batchIds.first()].isNullOrEmpty())
+            assertTrue(groupedAfterChunked[batchIds.last()].isNullOrEmpty())
 
             // Re-running on already cleaned chunked list is idempotent
             assertEquals(0, repository.deleteAttachmentsForTransactions(batchIds))
 
             // Unrelated receipt remains intact
             assertTrue(keepFile.isFile)
-            assertEquals(1, repository.getForTransactionSnapshot("SMS-9870-KEEP").size)
+            assertEquals(1, groupedAfterChunked["SMS-9870-KEEP"]?.size)
         }
 
     @Test

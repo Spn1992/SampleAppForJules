@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -155,12 +156,13 @@ class WaveN962PassbookReceiptCascadeCleanupTest {
             assertFalse(metadataStore.manualCashExpenses.value.any { it.id == expenseToDelete.id })
             assertFalse(deleteFile1.exists())
             assertFalse(deleteFile2.exists())
-            assertTrue(receiptRepository.getForTransactionSnapshot(expenseToDelete.id).isEmpty())
+            val grouped = receiptRepository.observeAllGroupedByTransaction().first()
+            assertTrue(grouped[expenseToDelete.id].isNullOrEmpty())
 
             // Unrelated cash expense and its receipt remain untouched
             assertTrue(metadataStore.manualCashExpenses.value.any { it.id == expenseToKeep.id })
             assertTrue(keepFile.isFile)
-            assertEquals(1, receiptRepository.getForTransactionSnapshot(expenseToKeep.id).size)
+            assertEquals(1, grouped[expenseToKeep.id]?.size)
         }
 
     @Test
@@ -311,12 +313,13 @@ class WaveN962PassbookReceiptCascadeCleanupTest {
             assertFalse(file0A.exists())
             assertFalse(file0B.exists())
             assertFalse(file1.exists())
+            val grouped = receiptRepository.observeAllGroupedByTransaction().first()
             for (txn in importedTxns) {
-                assertTrue(receiptRepository.getForTransactionSnapshot(txn.id).isEmpty())
+                assertTrue(grouped[txn.id].isNullOrEmpty())
             }
 
             // Unrelated SMS receipt remains intact
             assertTrue(unrelatedFile.isFile)
-            assertEquals(1, receiptRepository.getForTransactionSnapshot("txn_sms:9621").size)
+            assertEquals(1, grouped["txn_sms:9621"]?.size)
         }
 }

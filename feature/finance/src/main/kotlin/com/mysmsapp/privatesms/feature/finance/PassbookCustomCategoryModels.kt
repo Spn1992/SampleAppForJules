@@ -160,10 +160,7 @@ data class PassbookMerchantRuleMatchPreview(
     val totalMatchedCount: Int = 0,
     val conflictingOverrideCount: Int = 0,
     val conflictingTransactionIds: Set<String> = emptySet(),
-) {
-    val alreadyMatchingCount: Int
-        get() = (totalMatchedCount - conflictingOverrideCount).coerceAtLeast(0)
-}
+)
 
 private val WHITESPACE_REGEX = Regex("\\s+")
 

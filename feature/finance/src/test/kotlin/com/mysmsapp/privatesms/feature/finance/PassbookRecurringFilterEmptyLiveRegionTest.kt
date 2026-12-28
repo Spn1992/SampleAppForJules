@@ -90,13 +90,11 @@ class PassbookRecurringFilterEmptyLiveRegionTest {
                         kind = PassbookCommitmentKind.SUBSCRIPTION,
                         items = listOf(subscriptionItem),
                         activeMonthlyPaise = subscriptionItem.monthlyEquivalentPaise,
-                        activeAnnualizedPaise = subscriptionItem.annualizedPaise,
                     ),
                     PassbookRecurringCommitmentGroup(
                         kind = PassbookCommitmentKind.EMI,
                         items = listOf(phantomEmiItem),
                         activeMonthlyPaise = phantomEmiItem.monthlyEquivalentPaise,
-                        activeAnnualizedPaise = phantomEmiItem.annualizedPaise,
                     ),
                 ),
         )

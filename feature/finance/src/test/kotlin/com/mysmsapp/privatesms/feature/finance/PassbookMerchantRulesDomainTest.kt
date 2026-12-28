@@ -16,7 +16,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -99,28 +98,41 @@ class PassbookMerchantRulesDomainTest {
     }
 
     @Test
-    fun matchesMerchantRule_matchesNormalizedAndDisplayNames() {
+    fun merchantRuleMatchPreview_matchesNormalizedAndDisplayNames() {
         val txn = sampleTxn(id = "t1", merchantNormalized = "upi-12345", merchantDisplay = "Blue Tokai Roasters")
-        assertTrue(
-            PassbookExpenseCategorizer.matchesMerchantRule(
-                txn = txn,
-                pattern = "Blue Tokai",
-                matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
-            ),
+        val targetCategory = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        assertEquals(
+            1,
+            PassbookExpenseCategorizer
+                .computeMerchantRuleMatchPreview(
+                    transactions = listOf(txn),
+                    categoryKeyOverrides = emptyMap(),
+                    pattern = "Blue Tokai",
+                    matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                    targetCategoryKey = targetCategory,
+                ).totalMatchedCount,
         )
-        assertTrue(
-            PassbookExpenseCategorizer.matchesMerchantRule(
-                txn = txn,
-                pattern = "  UPI-12345  ",
-                matchMode = PassbookMerchantRuleMatchMode.EXACT,
-            ),
+        assertEquals(
+            1,
+            PassbookExpenseCategorizer
+                .computeMerchantRuleMatchPreview(
+                    transactions = listOf(txn),
+                    categoryKeyOverrides = emptyMap(),
+                    pattern = "  UPI-12345  ",
+                    matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                    targetCategoryKey = targetCategory,
+                ).totalMatchedCount,
         )
-        assertFalse(
-            PassbookExpenseCategorizer.matchesMerchantRule(
-                txn = txn,
-                pattern = "tokai",
-                matchMode = PassbookMerchantRuleMatchMode.EXACT,
-            ),
+        assertEquals(
+            0,
+            PassbookExpenseCategorizer
+                .computeMerchantRuleMatchPreview(
+                    transactions = listOf(txn),
+                    categoryKeyOverrides = emptyMap(),
+                    pattern = "tokai",
+                    matchMode = PassbookMerchantRuleMatchMode.EXACT,
+                    targetCategoryKey = targetCategory,
+                ).totalMatchedCount,
         )
     }
 
@@ -354,8 +366,6 @@ class PassbookMerchantRulesDomainTest {
         val uberTxn = sampleTxn(id = "t-uber", merchantNormalized = "ubertrip", merchantDisplay = "Uber Trip")
         val dmartTxn = sampleTxn(id = "t-dmart", merchantNormalized = "dmart", merchantDisplay = "DMart")
 
-        assertTrue(PassbookExpenseCategorizer.matchesMerchantRule(uberTxn, "Uber Trip", PassbookMerchantRuleMatchMode.EXACT))
-        assertTrue(PassbookExpenseCategorizer.matchesMerchantRule(dmartTxn, "D-Mart", PassbookMerchantRuleMatchMode.EXACT))
         assertEquals(
             travelKey,
             PassbookExpenseCategorizer.categorizeKey(txn = uberTxn, merchantRules = store.merchantRules.value),
@@ -396,8 +406,24 @@ class PassbookMerchantRulesDomainTest {
         val dmartTxn = sampleTxn(id = "t-dmart", merchantNormalized = "dmart", merchantDisplay = "DMart Store")
         val punctuatedTxn = sampleTxn(id = "t-punct", merchantNormalized = "abstore", merchantDisplay = "A---B Store")
 
-        assertTrue(PassbookExpenseCategorizer.matchesMerchantRule(dmartTxn, "d-mart", PassbookMerchantRuleMatchMode.CONTAINS))
-        assertFalse(PassbookExpenseCategorizer.matchesMerchantRule(punctuatedTxn, "---", PassbookMerchantRuleMatchMode.CONTAINS))
+        assertEquals(
+            travelKey,
+            PassbookExpenseCategorizer.categorizeKey(
+                txn = dmartTxn,
+                merchantPatternRules = store.merchantPatternRules.value,
+            ),
+        )
+        assertEquals(
+            0,
+            PassbookExpenseCategorizer
+                .computeMerchantRuleMatchPreview(
+                    transactions = listOf(punctuatedTxn),
+                    categoryKeyOverrides = emptyMap(),
+                    pattern = "---",
+                    matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                    targetCategoryKey = travelKey,
+                ).totalMatchedCount,
+        )
         assertEquals(
             0,
             PassbookExpenseCategorizer

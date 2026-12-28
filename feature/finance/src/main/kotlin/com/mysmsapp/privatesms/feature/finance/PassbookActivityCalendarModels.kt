@@ -66,7 +66,6 @@ data class PassbookCalendarDayAggregate(
 data class PassbookActivityCalendarMonth(
     val displayedYearMonth: YearMonth,
     val navigableYearMonths: List<YearMonth>,
-    val activePeriodDateRange: Pair<LocalDate, LocalDate>?,
     val isMultiMonthScope: Boolean,
     val leadingEmptyCellCount: Int,
     val days: List<PassbookCalendarDayAggregate>,
@@ -504,7 +503,6 @@ object PassbookActivityCalendarCalculator {
         return PassbookActivityCalendarMonth(
             displayedYearMonth = displayedYearMonth,
             navigableYearMonths = navigableMonths,
-            activePeriodDateRange = activeDateRange,
             isMultiMonthScope = periodScope !is PassbookPeriodScope.Month,
             leadingEmptyCellCount = leadingEmptyCellCount,
             days = days,
