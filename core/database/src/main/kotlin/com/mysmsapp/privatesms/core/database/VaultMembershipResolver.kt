@@ -129,12 +129,19 @@ class VaultMembershipResolver private constructor(
         val validThreadId = threadId?.takeIf { it > 0L }
         val candidateKeys = buildVaultedAddressCandidateKeys(address)
         if (validThreadId == null && candidateKeys.isEmpty()) return false
-        if (
-            vaultTrashDao.isThreadOrNormalizedAddressesVaulted(
-                threadId = validThreadId,
-                normalizedAddressKeys = candidateKeys,
-            )
-        ) {
+        val isRuleVaulted =
+            if (candidateKeys.size <= 1) {
+                vaultTrashDao.isThreadOrNormalizedAddressVaulted(
+                    threadId = validThreadId,
+                    normalizedAddressKey = candidateKeys.singleOrNull(),
+                )
+            } else {
+                vaultTrashDao.isThreadOrNormalizedAddressesVaulted(
+                    threadId = validThreadId,
+                    normalizedAddressKeys = candidateKeys,
+                )
+            }
+        if (isRuleVaulted) {
             return true
         }
         val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(address)
