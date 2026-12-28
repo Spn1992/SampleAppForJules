@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.PromoOptOutStore
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -1128,6 +1129,17 @@ class AndroidSmsNotificationDispatcher private constructor(
         return preference to alertLevel
     }
 
+    private suspend fun isPromoOptOutSuppressedSuspend(
+        resolvedCategory: SmsCategory?,
+        stores: NotificationRoutingStores?,
+        rawSender: String?,
+    ): Boolean =
+        resolvedCategory == SmsCategory.PROMOTIONS &&
+            PromoOptOutStore.isSenderOptedOut(
+                appMetadataDao = stores?.appMetadataDaoOrNull(),
+                senderAddress = rawSender,
+            )
+
     private suspend fun resolveIncomingDispatchContextSuspend(
         request: IncomingNotificationDispatchRequest,
     ): ResolvedIncomingDispatchContext? {
@@ -1135,6 +1147,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val stores = resolveRoutingStores()
         if (!passesIncomingDispatchGatesSuspend(request = request, stores = stores)) return null
         val routing = resolveSafetyAndRoutingSuspend(request = request, stores = stores)
+        if (isPromoOptOutSuppressedSuspend(routing.resolvedCategory, stores, request.rawSender)) return null
         val (conversationPreference, resolvedAlertLevel) =
             resolveConversationPreferenceSuspend(request = request, stores = stores)
         if (resolvedAlertLevel == ConversationAlertLevel.MUTED) return null

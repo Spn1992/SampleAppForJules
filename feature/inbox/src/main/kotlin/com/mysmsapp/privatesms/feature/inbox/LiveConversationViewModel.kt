@@ -41,6 +41,7 @@ import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PinnedMessageDao
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
+import com.mysmsapp.privatesms.core.database.PromoOptOutStore
 import com.mysmsapp.privatesms.core.database.ReminderDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
@@ -68,6 +69,9 @@ import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
+import com.mysmsapp.privatesms.core.model.PromoOptOutMode
+import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -379,6 +383,8 @@ class LiveConversationViewModel(
     private var batchRetryJob: Job? = null
     private val inFlightRetryUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var inboundHistoryCheckJob: Job? = null
+    private var promoOptOutObserveJob: Job? = null
+    private val promoOptOutStore: PromoOptOutStore? = appMetadataDao?.let(::PromoOptOutStore)
 
     private data class PendingDelayedReplyPayload(
         val recipient: String,
@@ -568,6 +574,9 @@ class LiveConversationViewModel(
             onMarkThreadAsUnread = { markBoundThreadAsUnread() },
             onViewFailedMessage = { jumpToNextFailedMessage() },
             onRetryAllFailedMessages = { retryAllFailedMessages() },
+            onConfirmSendPromoStop = { confirmSendPromoStop() },
+            onConfirmLocalPromoMute = { confirmLocalPromoMute() },
+            onUndoPromoOptOut = { undoPromoOptOut() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -1121,6 +1130,7 @@ class LiveConversationViewModel(
         searchJumpJob?.cancel()
         batchRetryJob?.cancel()
         inboundHistoryCheckJob?.cancel()
+        promoOptOutObserveJob?.cancel()
         flushPendingDelayedSendOnExit()
     }
 
@@ -1233,6 +1243,7 @@ class LiveConversationViewModel(
             isDateJumpLoadCapped = false,
             highlightJumpNonce = 0,
             failedSendSummary = FailedSendSummaryUiState(),
+            promoOptOutRecord = null,
         )
 
     private suspend fun runInitialThreadBind(
@@ -1260,6 +1271,7 @@ class LiveConversationViewModel(
 
         launchPostBindRestorers(resolvedThreadId, normalized, generation)
         observePendingScheduledMessages(resolvedThreadId, normalized, generation)
+        observePromoOptOutState(normalized, generation)
 
         val preLoadSignature =
             loadAndApplyInitialThreadBindIo(
@@ -5494,6 +5506,179 @@ class LiveConversationViewModel(
             boundThreadId = resolvedTid
             refreshThreadFromTelephony(recipient, resolvedTid)
             _uiState.update { it.copy(isSendingReply = false) }
+        }
+    }
+
+    private fun observePromoOptOutState(
+        senderAddress: String,
+        generation: Long,
+    ) {
+        promoOptOutObserveJob?.cancel()
+        val store = promoOptOutStore ?: return
+        if (senderAddress.isBlank()) return
+        promoOptOutObserveJob =
+            viewModelScope.launch {
+                store.observeOptOut(senderAddress).collect { record ->
+                    if (bindGeneration.get() != generation) return@collect
+                    _uiState.update { it.copy(promoOptOutRecord = record) }
+                }
+            }
+    }
+
+    fun confirmSendPromoStop() {
+        val snapshot = _uiState.value
+        val recipient = (boundSenderAddress ?: snapshot.threadHeader.rawSender).trim()
+        if (recipient.isEmpty() || snapshot.isGroupMmsThread || snapshot.isVaultOwnedThread) return
+        val capability = PromoOptOutClassifier.classifySenderReplyCapability(recipient)
+        if (!capability.canSendStopReply || !snapshot.isSmsRoleHeld) {
+            confirmLocalPromoMute()
+            return
+        }
+        val subId =
+            snapshot.selectedSubscriptionId
+                .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                ?: activeSimProvider.getDefaultSmsSubscriptionId()
+        _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null) }
+        viewModelScope.launch {
+            val sendResult = sendPromoStopSmsSuspend(recipient = recipient, subId = subId)
+            applyPromoStopSendResultSuspend(recipient = recipient, sendResult = sendResult)
+            val resolvedTid = resolveBoundOrLookupThreadId(recipient)
+            boundThreadId = resolvedTid
+            refreshThreadFromTelephony(recipient, resolvedTid)
+            _uiState.update { it.copy(isSendingReply = false) }
+        }
+    }
+
+    private suspend fun sendPromoStopSmsSuspend(
+        recipient: String,
+        subId: Int,
+    ): OutboundSmsResult =
+        runCatching {
+            withContext(ioDispatcher) {
+                outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
+                    recipients = listOf(recipient),
+                    body = PromoOptOutClassifier.STOP_SMS_TEXT,
+                    subId = subId,
+                )
+            }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            OutboundSmsResult.Failed(
+                failedUris = emptyList(),
+                reason = if (error is SecurityException) "permission" else "",
+            )
+        }
+
+    private suspend fun applyPromoStopSendResultSuspend(
+        recipient: String,
+        sendResult: OutboundSmsResult,
+    ) {
+        when (sendResult) {
+            is OutboundSmsResult.Sent -> {
+                val nowMillis = System.currentTimeMillis()
+                val persisted =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            promoOptOutStore?.recordOptOut(
+                                senderAddress = recipient,
+                                mode = PromoOptOutMode.STOP_SMS_SENT,
+                                nowMillis = nowMillis,
+                            )
+                        }
+                    }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        null
+                    }
+                        ?: PromoOptOutRecord(
+                            normalizedSenderKey = PromoOptOutClassifier.normalizeSenderKey(recipient),
+                            rawSender = recipient,
+                            mode = PromoOptOutMode.STOP_SMS_SENT,
+                            optedOutAtEpochMillis = nowMillis,
+                        )
+                _uiState.update {
+                    it.copy(
+                        promoOptOutRecord = persisted,
+                        mmsStatusMessage = null,
+                        actionFeedbackMessage =
+                            resolveText(
+                                R.string.inbox_feedback_promo_stop_sent,
+                                "STOP sent and promotional alerts muted locally.",
+                            ),
+                    )
+                }
+            }
+            is OutboundSmsResult.Failed -> {
+                val feedbackMessage =
+                    resolveSmsFailureDetailsMessage(sendResult.failureDetails)
+                        ?: mapOutboundSmsFailureMessage(
+                            rawReason = sendResult.reason,
+                            resolveText = { resId, fallback -> resolveText(resId, fallback) },
+                        )
+                _uiState.update { it.copy(mmsStatusMessage = feedbackMessage) }
+            }
+        }
+    }
+
+    fun confirmLocalPromoMute() {
+        val snapshot = _uiState.value
+        val recipient = (boundSenderAddress ?: snapshot.threadHeader.rawSender).trim()
+        if (recipient.isEmpty() || snapshot.isGroupMmsThread || snapshot.isVaultOwnedThread) return
+        viewModelScope.launch {
+            val nowMillis = System.currentTimeMillis()
+            val persisted =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        promoOptOutStore?.recordOptOut(
+                            senderAddress = recipient,
+                            mode = PromoOptOutMode.LOCAL_PROMO_MUTE,
+                            nowMillis = nowMillis,
+                        )
+                    }
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    null
+                }
+                    ?: PromoOptOutRecord(
+                        normalizedSenderKey = PromoOptOutClassifier.normalizeSenderKey(recipient),
+                        rawSender = recipient,
+                        mode = PromoOptOutMode.LOCAL_PROMO_MUTE,
+                        optedOutAtEpochMillis = nowMillis,
+                    )
+            _uiState.update {
+                it.copy(
+                    promoOptOutRecord = persisted,
+                    actionFeedbackMessage =
+                        resolveText(
+                            R.string.inbox_feedback_promo_muted_locally,
+                            "Promotional alerts from this sender muted locally.",
+                        ),
+                )
+            }
+        }
+    }
+
+    fun undoPromoOptOut() {
+        val snapshot = _uiState.value
+        val recipient = (boundSenderAddress ?: snapshot.threadHeader.rawSender).trim()
+        if (recipient.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    promoOptOutStore?.clearOptOut(recipient)
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+            _uiState.update {
+                it.copy(
+                    promoOptOutRecord = null,
+                    actionFeedbackMessage =
+                        resolveText(
+                            R.string.inbox_feedback_promo_opt_out_undone,
+                            "Promotional opt-out removed.",
+                        ),
+                )
+            }
         }
     }
 

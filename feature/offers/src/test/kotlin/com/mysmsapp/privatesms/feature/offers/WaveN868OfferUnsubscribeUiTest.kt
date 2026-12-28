@@ -1,0 +1,342 @@
+package com.mysmsapp.privatesms.feature.offers
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
+import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.PromoOptOutStore
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.designsystem.component.PromoUnsubscribeDialogTestTags
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
+import com.mysmsapp.privatesms.core.model.PromoOptOutMode
+import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class WaveN868OfferUnsubscribeUiTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var promoOptOutStore: PromoOptOutStore
+    private val nowMillis = 1_766_000_000_000L
+
+    @Before
+    @Suppress("LongMethod")
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        promoOptOutStore = PromoOptOutStore(database.appMetadataDao())
+        runBlocking {
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "sms:10",
+                        senderAddress = "VM-SWIGGY-P",
+                        previewBody = "Flat Rs.150 OFF on Swiggy orders. Use SWIGGY150.",
+                        timestampEpochMillis = nowMillis - 3_600_000L,
+                        simSlot = 0,
+                        category = "PROMOTIONS",
+                        createdAt = nowMillis,
+                        updatedAt = nowMillis,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:11",
+                        senderAddress = "56161",
+                        previewBody = "Flat 25% OFF today! Use DEAL25. Reply STOP to unsubscribe.",
+                        timestampEpochMillis = nowMillis - 1_800_000L,
+                        simSlot = 0,
+                        category = "PROMOTIONS",
+                        createdAt = nowMillis,
+                        updatedAt = nowMillis,
+                    ),
+                ),
+            )
+            database.extractedOfferDao().upsertAll(
+                listOf(
+                    ExtractedOfferEntity(
+                        offerId = "offer-swiggy",
+                        sourceSmsId = "sms:10",
+                        senderAddress = "VM-SWIGGY-P",
+                        merchantNormalized = "swiggy",
+                        merchantDisplayName = "Swiggy",
+                        couponCode = "SWIGGY150",
+                        discountSummary = "Flat Rs.150 OFF",
+                        expiryEpochMillis = nowMillis + 86_400_000L,
+                        confidence = 0.99f,
+                        status = ExtractedOfferStatus.ACTIVE,
+                        sourceBodyPreview = "Flat Rs.150 OFF on Swiggy orders. Use SWIGGY150.",
+                        receivedAtEpochMillis = nowMillis - 3_600_000L,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                    ExtractedOfferEntity(
+                        offerId = "offer-shortcode",
+                        sourceSmsId = "sms:11",
+                        senderAddress = "56161",
+                        merchantNormalized = "deals",
+                        merchantDisplayName = "Deals Club",
+                        couponCode = "DEAL25",
+                        discountSummary = "Flat 25% OFF",
+                        expiryEpochMillis = nowMillis + 86_400_000L,
+                        confidence = 0.99f,
+                        status = ExtractedOfferStatus.ACTIVE,
+                        sourceBodyPreview = "Flat 25% OFF today! Use DEAL25. Reply STOP to unsubscribe.",
+                        receivedAtEpochMillis = nowMillis - 1_800_000L,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private fun sampleOfferCard(
+        offerId: String,
+        senderAddress: String,
+        merchantDisplayName: String,
+    ): OfferCardItem =
+        OfferCardItem(
+            offerId = offerId,
+            sourceSmsId = "sms:10",
+            senderAddress = senderAddress,
+            merchantNormalized = merchantDisplayName.uppercase(),
+            merchantDisplayName = merchantDisplayName,
+            merchantInitial = merchantDisplayName.first().uppercaseChar().toString(),
+            couponCode = "SAVE150",
+            discountSummary = "Flat Rs.150 OFF",
+            expiryEpochMillis = nowMillis + 86_400_000L,
+            expiryLabel = "1 day left",
+            isExpiringTonight = false,
+            isExpiringSoon = false,
+            isUsed = false,
+            sourceBodyPreview = "Flat Rs.150 OFF. Reply STOP to unsubscribe.",
+            receivedAtEpochMillis = nowMillis - 3_600_000L,
+            category = OfferCategory.OTHER,
+        )
+
+    @Test
+    @Suppress("LongMethod")
+    fun offerDetailSheet_oneWayAlphanumericSender_mutesLocallyWithoutSendingSms_andSupportsUndo() {
+        val offer = sampleOfferCard("offer-swiggy", "VM-SWIGGY-P", "Swiggy")
+        var stopSmsSent = 0
+        var optedOutMap by mutableStateOf<Map<String, PromoOptOutRecord>>(emptyMap())
+
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            visibleOffers = listOf(offer),
+                            activeCount = 1,
+                            selectedOffer = offer,
+                            optedOutSendersByKey = optedOutMap,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectBrand = {},
+                    onSelectCategory = {},
+                    onClearFilters = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onOpenSourceSms = { _, _ -> },
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onToggleBookmark = {},
+                    isSmsRoleHeld = true,
+                    activeSimLabel = "SIM 1 · Airtel",
+                    onSendStopSms = {
+                        stopSmsSent += 1
+                        true
+                    },
+                    onRecordPromoOptOut = { sender, mode ->
+                        val key = PromoOptOutClassifier.normalizeSenderKey(sender)
+                        optedOutMap =
+                            optedOutMap +
+                            (
+                                key to
+                                    PromoOptOutRecord(
+                                        normalizedSenderKey = key,
+                                        rawSender = sender,
+                                        mode = mode,
+                                        optedOutAtEpochMillis = nowMillis,
+                                    )
+                            )
+                    },
+                    onUndoPromoOptOut = { sender ->
+                        optedOutMap = optedOutMap - PromoOptOutClassifier.normalizeSenderKey(sender)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap Unsubscribe on OfferDetailSecondaryActionsRow
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // One-way TRAI -P sender must not offer Send STOP; must offer local promo mute
+        composeRule.onNodeWithTag(PromoUnsubscribeDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onAllNodesWithTag(PromoUnsubscribeDialogTestTags.CONFIRM_SEND_STOP_BUTTON).assertCountEquals(0)
+        composeRule
+            .onNodeWithTag(PromoUnsubscribeDialogTestTags.CONFIRM_LOCAL_MUTE_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, stopSmsSent)
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BADGE).assertIsDisplayed()
+
+        // Undo clears opt-out state
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPT_OUT_UNDO_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertCountEquals(0)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun offerDetailSheet_replyCapableSender_confirmsStopSms_andPersistsViaOffersViewModelWithoutDeletingOffers() {
+        val offer = sampleOfferCard("offer-shortcode", "56161", "Deals Club")
+        val dispatchedStopTargets = mutableListOf<String>()
+        var optedOutMap by mutableStateOf<Map<String, PromoOptOutRecord>>(emptyMap())
+
+        val viewModel =
+            OffersViewModel(
+                extractedOfferDao = database.extractedOfferDao(),
+                clockMillis = { nowMillis },
+                promoOptOutStore = promoOptOutStore,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            visibleOffers = listOf(offer),
+                            activeCount = 1,
+                            selectedOffer = offer,
+                            optedOutSendersByKey = optedOutMap,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectBrand = {},
+                    onSelectCategory = {},
+                    onClearFilters = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onOpenSourceSms = { _, _ -> },
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onToggleBookmark = {},
+                    isSmsRoleHeld = true,
+                    activeSimLabel = "SIM 1 · Airtel",
+                    onSendStopSms = { target ->
+                        dispatchedStopTargets.add(target)
+                        true
+                    },
+                    onRecordPromoOptOut = { sender, mode ->
+                        viewModel.recordPromoOptOut(sender, mode)
+                        val key = PromoOptOutClassifier.normalizeSenderKey(sender)
+                        optedOutMap =
+                            optedOutMap +
+                            (
+                                key to
+                                    PromoOptOutRecord(
+                                        normalizedSenderKey = key,
+                                        rawSender = sender,
+                                        mode = mode,
+                                        optedOutAtEpochMillis = nowMillis,
+                                    )
+                            )
+                    },
+                    onUndoPromoOptOut = { sender ->
+                        viewModel.undoPromoOptOut(sender)
+                        optedOutMap = optedOutMap - PromoOptOutClassifier.normalizeSenderKey(sender)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap Unsubscribe -> confirmation dialog shows STOP text & SIM slot; zero SMS sent before confirmation
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, dispatchedStopTargets.size)
+
+        composeRule
+            .onNodeWithTag(PromoUnsubscribeDialogTestTags.STOP_PREVIEW)
+            .assertIsDisplayed()
+            .assertTextContains(PromoOptOutClassifier.STOP_SMS_TEXT, substring = true)
+        composeRule
+            .onNodeWithTag(PromoUnsubscribeDialogTestTags.SIM_SLOT_ROW)
+            .assertIsDisplayed()
+            .assertTextContains("SIM 1", substring = true)
+
+        composeRule.onNodeWithTag(PromoUnsubscribeDialogTestTags.CONFIRM_SEND_STOP_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("56161"), dispatchedStopTargets)
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BADGE).assertIsDisplayed()
+
+        runBlocking {
+            var persisted = promoOptOutStore.getOptOut("56161")
+            var attempts = 0
+            while (persisted == null && attempts < 20) {
+                delay(25)
+                persisted = promoOptOutStore.getOptOut("56161")
+                attempts += 1
+            }
+            assertNotNull(persisted)
+            assertEquals(PromoOptOutMode.STOP_SMS_SENT, persisted!!.mode)
+            // Zero offers or SMS deleted
+            assertEquals(2, database.extractedOfferDao().getAllOffersSnapshot().size)
+
+            // Undo clears persisted opt-out
+            viewModel.undoPromoOptOut("56161")
+            attempts = 0
+            while (promoOptOutStore.getOptOut("56161") != null && attempts < 20) {
+                delay(25)
+                attempts += 1
+            }
+            assertNull(promoOptOutStore.getOptOut("56161"))
+        }
+    }
+}
