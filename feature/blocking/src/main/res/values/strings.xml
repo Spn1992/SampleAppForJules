@@ -397,5 +397,6 @@
     <string name="blocking_pick_contact_trusted_sender_cd">Pick trusted sender from contacts</string>
     <string name="blocking_choose_phone_number_title">Choose phone number</string>
     <string name="blocking_contact_no_phone_number">Selected contact has no phone number.</string>
+    <string name="blocking_contact_permission_required">Contacts permission is required to read this contact\'s phone number.</string>
     <string name="blocking_contact_picker_unavailable">No contacts app found on this device.</string>
 </resources>

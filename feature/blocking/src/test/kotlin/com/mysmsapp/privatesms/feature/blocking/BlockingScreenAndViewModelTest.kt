@@ -1,6 +1,13 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.content.Intent
 import android.net.Uri
+import android.provider.ContactsContract
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,6 +16,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +25,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
@@ -646,4 +656,164 @@ class BlockingScreenAndViewModelTest {
         composeRule.onNodeWithTag("blocking_multi_number_option_1").assertIsDisplayed().performClick()
         assertEquals(choices[1], selectedMultiNumber)
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun blockingViewModel_senderRuleContactPickPermissionDenialPublishesInlineErrorAndResolvesOnReturn() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val senderUri = Uri.parse("content://contacts/5")
+                val uriResults = mutableMapOf<Uri, List<ContactSummary>>()
+                val resolver = FakeContactsResolver(granted = false, uriResults = uriResults)
+                val viewModel = createContactPickerTestViewModel(resolver, dispatcher)
+                advanceUntilIdle()
+
+                viewModel.openAddRuleOverlay(BlockingRuleKind.SENDER)
+                viewModel.onPickedContactUri(senderUri, BlockingContactPickTarget.SENDER_RULE)
+                advanceUntilIdle()
+                assertTrue(viewModel.uiState.value.pendingContactsPermissionForContactPick)
+
+                viewModel.onContactsPermissionResult(granted = false, permanentlyDenied = true)
+                advanceUntilIdle()
+                val addRuleAfterDenial = viewModel.uiState.value.activeOverlay as BlockingOverlayState.AddRule
+                assertEquals(
+                    BlockingTextResource.Plain(R.string.blocking_contact_permission_required),
+                    addRuleAfterDenial.draftErrorRes,
+                )
+                assertEquals(
+                    BlockingTextResource.Plain(R.string.blocking_contact_permission_required),
+                    viewModel.uiState.value.statusBannerRes,
+                )
+                assertTrue(viewModel.uiState.value.isContactsPermissionPermanentlyDenied)
+
+                resolver.granted = true
+                uriResults[senderUri] = listOf(ContactSummary("Alice", "+919876543210", "Mobile"))
+                viewModel.refreshContactsPermission()
+                advanceUntilIdle()
+                val addRuleAfterReturn = viewModel.uiState.value.activeOverlay as BlockingOverlayState.AddRule
+                assertEquals("+919876543210", addRuleAfterReturn.draftPattern)
+                assertEquals(null, addRuleAfterReturn.draftErrorRes)
+                assertFalse(viewModel.uiState.value.isContactsPermissionPermanentlyDenied)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun blockingViewModel_trustedSenderContactPickPermissionDenialPublishesInlineErrorAndResolvesOnReturn() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val trustedUri = Uri.parse("content://contacts/6")
+                val uriResults = mutableMapOf<Uri, List<ContactSummary>>()
+                val resolver = FakeContactsResolver(granted = false, uriResults = uriResults)
+                val viewModel = createContactPickerTestViewModel(resolver, dispatcher)
+                advanceUntilIdle()
+
+                viewModel.onPickedContactUri(trustedUri, BlockingContactPickTarget.TRUSTED_SENDER)
+                advanceUntilIdle()
+                assertTrue(viewModel.uiState.value.pendingContactsPermissionForContactPick)
+
+                viewModel.onContactsPermissionResult(granted = false, permanentlyDenied = false)
+                advanceUntilIdle()
+                assertEquals(
+                    BlockingTextResource.Plain(R.string.blocking_contact_permission_required),
+                    viewModel.uiState.value.trustedSenderInputErrorRes,
+                )
+                assertEquals(
+                    BlockingTextResource.Plain(R.string.blocking_contact_permission_required),
+                    viewModel.uiState.value.statusBannerRes,
+                )
+
+                resolver.granted = true
+                uriResults[trustedUri] = listOf(ContactSummary("Bob", "+919811112222", "Mobile"))
+                viewModel.refreshContactsPermission()
+                advanceUntilIdle()
+                assertEquals("+919811112222", viewModel.uiState.value.trustedSenderInput)
+                assertEquals(null, viewModel.uiState.value.trustedSenderInputErrorRes)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun blockingRoute_launchesPhonePickerContractAndPreservesTrustedSenderTargetAcrossRecreation() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val trustedUri = Uri.parse("content://com.android.contacts/data/99")
+                val resolver =
+                    FakeContactsResolver(
+                        granted = true,
+                        uriResults =
+                            mutableMapOf(
+                                trustedUri to listOf(ContactSummary("Trusted", "+919900112233", "Mobile")),
+                            ),
+                    )
+                val viewModel = createContactPickerTestViewModel(resolver, dispatcher)
+                advanceUntilIdle()
+
+                var launchedIntent: Intent? = null
+                var pendingRequestCode: Int? = null
+                val registry =
+                    object : ActivityResultRegistry() {
+                        override fun <I : Any?, O : Any?> onLaunch(
+                            requestCode: Int,
+                            contract: ActivityResultContract<I, O>,
+                            input: I,
+                            options: ActivityOptionsCompat?,
+                        ) {
+                            launchedIntent =
+                                contract.createIntent(
+                                    ApplicationProvider.getApplicationContext(),
+                                    input,
+                                )
+                            pendingRequestCode = requestCode
+                        }
+                    }
+                val registryOwner =
+                    object : ActivityResultRegistryOwner {
+                        override val activityResultRegistry: ActivityResultRegistry = registry
+                    }
+
+                val restorationTester = StateRestorationTester(composeRule)
+                restorationTester.setContent {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                        MySmsTheme {
+                            BlockingRoute(
+                                onBackClick = {},
+                                viewModel = viewModel,
+                            )
+                        }
+                    }
+                }
+                advanceUntilIdle()
+                composeRule.waitForIdle()
+
+                composeRule.onNodeWithTag("blocking_trusted_senders_empty").performScrollTo()
+                composeRule.onNodeWithTag("blocking_trusted_sender_pick_contact_button").performClick()
+
+                assertEquals(Intent.ACTION_PICK, launchedIntent?.action)
+                assertEquals(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, launchedIntent?.data)
+                val requestCode = requireNotNull(pendingRequestCode)
+
+                // Simulate Activity recreation while the external contacts app is open
+                restorationTester.emulateSavedInstanceStateRestore()
+                composeRule.waitForIdle()
+
+                registry.dispatchResult(requestCode, trustedUri)
+                advanceUntilIdle()
+                composeRule.waitForIdle()
+
+                assertEquals("+919900112233", viewModel.uiState.value.trustedSenderInput)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
 }

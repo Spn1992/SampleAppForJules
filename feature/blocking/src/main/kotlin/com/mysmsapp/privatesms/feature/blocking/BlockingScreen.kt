@@ -65,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,6 +101,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.MultiNumberContactPickerDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PickPhoneNumberContract
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -159,10 +161,10 @@ fun BlockingRoute(
                 )
             }
         }
-    var pendingContactPickTarget by remember { mutableStateOf(BlockingContactPickTarget.SENDER_RULE) }
+    var pendingContactPickTarget by rememberSaveable { mutableStateOf(BlockingContactPickTarget.SENDER_RULE) }
     val pickContactLauncher =
         rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.PickContact(),
+            contract = PickPhoneNumberContract(),
         ) { contactUri: Uri? ->
             viewModel.onPickedContactUri(contactUri, pendingContactPickTarget)
         }
