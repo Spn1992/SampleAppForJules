@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -1211,7 +1212,7 @@ internal fun ConversationThreadGalleryDialog(
 
 @Composable
 @Suppress("LongParameterList")
-private fun ThreadGalleryTopBar(
+internal fun ThreadGalleryTopBar(
     threadTitle: String,
     isLoading: Boolean,
     canSelectOnCurrentTab: Boolean,
@@ -1235,78 +1236,92 @@ private fun ThreadGalleryTopBar(
                     .fillMaxWidth()
                     .statusBarsPadding(),
         ) {
-            Row(
+            AdaptiveHeaderRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onBackClick,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("thread_gallery_close"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription =
-                            if (isSearchExpanded) {
-                                "Close search"
-                            } else {
-                                stringResource(R.string.inbox_gallery_close_cd)
-                            },
-                        tint = colors.onSurface,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    Text(
-                        text = stringResource(R.string.inbox_menu_media_links_files),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    if (threadTitle.isNotBlank()) {
-                        Text(
-                            text = threadTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (!isLoading) {
-                    IconButton(
-                        onClick = onToggleSearch,
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .testTag("thread_gallery_search_toggle"),
+                titleContent = { titleModifier ->
+                    Row(
+                        modifier = titleModifier,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = if (isSearchExpanded) Icons.Filled.Close else Icons.Outlined.Search,
-                            contentDescription =
-                                if (isSearchExpanded) {
-                                    "Close search"
-                                } else {
-                                    "Search gallery"
-                                },
-                            tint = colors.onSurface,
-                        )
+                        IconButton(
+                            onClick = onBackClick,
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("thread_gallery_close"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription =
+                                    if (isSearchExpanded) {
+                                        "Close search"
+                                    } else {
+                                        stringResource(R.string.inbox_gallery_close_cd)
+                                    },
+                                tint = colors.onSurface,
+                            )
+                        }
+                        Column(
+                            modifier =
+                                Modifier
+                                    .weight(1f, fill = false)
+                                    .padding(horizontal = 8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.inbox_menu_media_links_files),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onSurface,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            if (threadTitle.isNotBlank()) {
+                                Text(
+                                    text = threadTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
-                }
-                if (!isLoading && canSelectOnCurrentTab) {
-                    TextButton(
-                        onClick = onEnterSelection,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("thread_gallery_enter_selection"),
-                    ) {
-                        Text(text = stringResource(R.string.inbox_gallery_select_action))
+                },
+                trailingContent = {
+                    if (!isLoading) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = onToggleSearch,
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .testTag("thread_gallery_search_toggle"),
+                            ) {
+                                Icon(
+                                    imageVector = if (isSearchExpanded) Icons.Filled.Close else Icons.Outlined.Search,
+                                    contentDescription =
+                                        if (isSearchExpanded) {
+                                            "Close search"
+                                        } else {
+                                            "Search gallery"
+                                        },
+                                    tint = colors.onSurface,
+                                )
+                            }
+                            if (canSelectOnCurrentTab) {
+                                TextButton(
+                                    onClick = onEnterSelection,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("thread_gallery_enter_selection"),
+                                ) {
+                                    Text(text = stringResource(R.string.inbox_gallery_select_action))
+                                }
+                            }
+                        }
                     }
-                }
-            }
+                },
+            )
             if (!isLoading && isSearchExpanded) {
                 PrivateSmsSearchField(
                     value = searchQuery,
@@ -1825,14 +1840,18 @@ private fun ThreadGalleryLinksTab(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val showInChatLabel = stringResource(R.string.inbox_gallery_show_in_chat)
                         TextButton(
                             onClick = { onShowInChat(item.messageId) },
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("thread_gallery_link_show_in_chat_$index"),
+                                    .accessibleLabelWithContext(
+                                        visibleLabel = showInChatLabel,
+                                        supplementalContext = item.displayUrl,
+                                    ).testTag("thread_gallery_link_show_in_chat_$index"),
                         ) {
-                            Text(stringResource(R.string.inbox_gallery_show_in_chat))
+                            Text(showInChatLabel)
                         }
                     }
                 },
@@ -1997,12 +2016,19 @@ internal fun ThreadGalleryFileItemCard(
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val allowFullWrap = LocalDensity.current.fontScale >= 1.3f || maxWidth < 300.dp
         val stackAction = !isSelectionMode && allowFullWrap
+        val showInChatLabel = stringResource(R.string.inbox_gallery_show_in_chat)
         val showInChatButton: @Composable () -> Unit = {
             TextButton(
                 onClick = onShowInChat,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("thread_gallery_file_show_in_chat_$index"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .accessibleLabelWithContext(
+                            visibleLabel = showInChatLabel,
+                            supplementalContext = resolvedDisplayName,
+                        ).testTag("thread_gallery_file_show_in_chat_$index"),
             ) {
-                Text(stringResource(R.string.inbox_gallery_show_in_chat))
+                Text(showInChatLabel)
             }
         }
         SelectableActionCard(
