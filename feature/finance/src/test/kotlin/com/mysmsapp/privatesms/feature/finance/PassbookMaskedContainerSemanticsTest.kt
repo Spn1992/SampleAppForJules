@@ -1,9 +1,14 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -16,8 +21,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -189,6 +198,377 @@ class PassbookMaskedContainerSemanticsTest {
         assertEquals("netflix", managedItem?.merchantKey)
     }
 
+    @Test
+    fun safeToSpend30dRow_hiddenMode_clearsMaskGlyphsAndOmitsShortfallLiveRegion() {
+        val shortfallSummary = sampleLiquidPositionSummary(safeToSpendPaise = -50_000L)
+        composeRule.setContent {
+            MySmsTheme {
+                LiquidPositionSummaryCard(
+                    summary = shortfallSummary,
+                    hideBalances = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val node = composeRule.onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_ROW).fetchSemanticsNode()
+        assertNull(
+            "Cleared SafeToSpend30dRow must not merge child Text nodes",
+            node.config.getOrNull(SemanticsProperties.Text),
+        )
+        assertEquals("Cleared SafeToSpend30dRow should have no merged children", 0, node.children.size)
+        assertNull(
+            "Hidden SafeToSpend30dRow must not expose shortfall live region",
+            node.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        val cdList = node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertEquals("Expected single ContentDescription on SafeToSpend30dRow: $cdList", 1, cdList.size)
+        val cd = cdList.first()
+        assertTrue("Expected hidden amount copy in SafeToSpend30dRow CD: $cd", cd.contains("Amount hidden"))
+        assertFalse("SafeToSpend30dRow CD must not leak mask glyphs: $cd", cd.contains('•'))
+        assertFalse("Hidden SafeToSpend30dRow CD must not expose shortfall status: $cd", cd.contains("Shortfall"))
+
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_VALUE, useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_BILLS_SUBTITLE, useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun safeToSpend30dRow_visibleNormalMode_exposesSingleContentDescriptionWithoutLiveRegion() {
+        val healthySummary = sampleLiquidPositionSummary(safeToSpendPaise = 150_000L)
+        composeRule.setContent {
+            MySmsTheme {
+                LiquidPositionSummaryCard(
+                    summary = healthySummary,
+                    hideBalances = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val node = composeRule.onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_ROW).fetchSemanticsNode()
+        assertNull("Cleared SafeToSpend30dRow must not merge child Text nodes", node.config.getOrNull(SemanticsProperties.Text))
+        assertEquals("Cleared SafeToSpend30dRow should have no merged children", 0, node.children.size)
+        assertNull(
+            "Non-shortfall SafeToSpend30dRow must not expose live region",
+            node.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        val cdList = node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertEquals("Expected single ContentDescription on SafeToSpend30dRow: $cdList", 1, cdList.size)
+        val cd = cdList.first()
+        assertFalse("Visible SafeToSpend30dRow CD must not contain mask glyphs: $cd", cd.contains('•'))
+        assertFalse("Healthy SafeToSpend30dRow CD must not contain Shortfall: $cd", cd.contains("Shortfall"))
+    }
+
+    @Test
+    fun safeToSpend30dRow_visibleShortfallMode_appendsShortfallTextAndSetsPoliteLiveRegion() {
+        val shortfallSummary = sampleLiquidPositionSummary(safeToSpendPaise = -50_000L)
+        composeRule.setContent {
+            MySmsTheme {
+                LiquidPositionSummaryCard(
+                    summary = shortfallSummary,
+                    hideBalances = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val node = composeRule.onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_ROW).fetchSemanticsNode()
+        assertNull("Cleared SafeToSpend30dRow must not merge child Text nodes", node.config.getOrNull(SemanticsProperties.Text))
+        assertEquals("Cleared SafeToSpend30dRow should have no merged children", 0, node.children.size)
+        assertEquals(
+            "Shortfall SafeToSpend30dRow must expose LiveRegionMode.Polite",
+            LiveRegionMode.Polite,
+            node.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        val cdList = node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertEquals("Expected single ContentDescription on SafeToSpend30dRow: $cdList", 1, cdList.size)
+        val cd = cdList.first()
+        assertTrue("Shortfall SafeToSpend30dRow CD must include shortfall warning: $cd", cd.contains("Shortfall"))
+        assertFalse("Shortfall SafeToSpend30dRow CD must not contain mask glyphs: $cd", cd.contains('•'))
+
+        composeRule
+            .onNodeWithTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_SHORTFALL_BADGE, useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun calendarDayCell_hiddenAndVisibleModes_clearChildTextAndPreserveButtonRoleSelectionAndClick() {
+        val selectedDate = LocalDate.of(2026, 12, 10)
+        val otherDate = LocalDate.of(2026, 12, 11)
+        val calendarMonth = sampleCalendarMonth(selectedDate = selectedDate, otherDate = otherDate)
+        var clickedDate: LocalDate? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PassbookActivityCalendarCard(
+                        calendarMonth = calendarMonth,
+                        hideBalances = true,
+                        onSelectDate = { clickedDate = it },
+                        onNavigateMonth = {},
+                        onReturnToMonthScope = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val selectedTag = PassbookActivityCalendarTestTags.dayCellTag(selectedDate)
+        val otherTag = PassbookActivityCalendarTestTags.dayCellTag(otherDate)
+        assertClearedSelectableButtonCard(tag = selectedTag, expectedSelected = true, expectHidden = true)
+        assertClearedSelectableButtonCard(tag = otherTag, expectedSelected = false, expectHidden = true)
+
+        composeRule.onNodeWithTag(otherTag).performClick()
+        assertEquals(otherDate, clickedDate)
+    }
+
+    @Test
+    fun calendarDayCell_visibleMode_exposesSingleContentDescriptionWithoutDuplicateMergedText() {
+        val selectedDate = LocalDate.of(2026, 12, 10)
+        val otherDate = LocalDate.of(2026, 12, 11)
+        val calendarMonth = sampleCalendarMonth(selectedDate = selectedDate, otherDate = otherDate)
+        var clickedDate: LocalDate? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PassbookActivityCalendarCard(
+                        calendarMonth = calendarMonth,
+                        hideBalances = false,
+                        onSelectDate = { clickedDate = it },
+                        onNavigateMonth = {},
+                        onReturnToMonthScope = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val selectedTag = PassbookActivityCalendarTestTags.dayCellTag(selectedDate)
+        val selectedNode = assertClearedSelectableButtonCard(tag = selectedTag, expectedSelected = true, expectHidden = false)
+        val cd =
+            selectedNode.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected bill summary in CalendarDayCell CD: $cd", cd.contains("bill"))
+        assertTrue("Expected credit summary in CalendarDayCell CD: $cd", cd.contains("credit", ignoreCase = true))
+
+        composeRule.onNodeWithTag(selectedTag).performClick()
+        assertEquals(selectedDate, clickedDate)
+    }
+
+    @Test
+    fun recurringCommitmentRow_includesAllBadgesInContentDescriptionForHiddenAndVisibleModes() {
+        val summary = sampleRecurringSummaryWithAllBadges()
+        var managedItem: PassbookRecurringBillItem? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PassbookRecurringBillsCard(
+                        summary = summary,
+                        hideBalances = true,
+                        onSelectRecurringBill = {},
+                        onManageRecurringCommitment = { managedItem = it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val hiddenRowTag = PassbookAnalyticsTestTags.recurringBillRow(0)
+        val hiddenNode = assertClearedSelectableButtonCard(tag = hiddenRowTag, expectedSelected = false, expectHidden = true)
+        val hiddenCd =
+            hiddenNode.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected cadence badge in hidden recurring row CD: $hiddenCd", hiddenCd.contains("Monthly"))
+        assertTrue("Expected Manual badge in hidden recurring row CD: $hiddenCd", hiddenCd.contains("Manual"))
+        assertTrue("Expected masked price-change badge in hidden recurring row CD: $hiddenCd", hiddenCd.contains("Price up"))
+        assertTrue("Expected remaining EMI badge in hidden recurring row CD: $hiddenCd", hiddenCd.contains("4 EMIs left"))
+        assertFalse("Hidden recurring row CD must not leak raw delta amount: $hiddenCd", hiddenCd.contains("150"))
+
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringBillEmiBadge("car_loan"), useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringBillManageButton("car_loan"))
+            .performScrollTo()
+            .performClick()
+        assertEquals("car_loan", managedItem?.merchantKey)
+    }
+
+    @Test
+    fun recurringCommitmentRow_visibleMode_includesDetailedPriceChangeAndCompletedEmiInContentDescription() {
+        val summary = sampleRecurringSummaryWithAllBadges(remainingInstallments = 0)
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PassbookRecurringBillsCard(
+                        summary = summary,
+                        hideBalances = false,
+                        onSelectRecurringBill = {},
+                        onManageRecurringCommitment = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rowTag = PassbookAnalyticsTestTags.recurringBillRow(0)
+        val node = assertClearedSelectableButtonCard(tag = rowTag, expectedSelected = false, expectHidden = false)
+        val cd =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected cadence badge in visible recurring row CD: $cd", cd.contains("Monthly"))
+        assertTrue("Expected Manual badge in visible recurring row CD: $cd", cd.contains("Manual"))
+        assertTrue("Expected percentage price-change badge in visible recurring row CD: $cd", cd.contains("+30%"))
+        assertTrue("Expected completed EMI badge in visible recurring row CD: $cd", cd.contains("Paid off"))
+    }
+
+    @Test
+    fun passbookTabSegment_withAndWithoutBadgeCount_exposesTabRoleSelectionAndSingleAnnouncement() {
+        var selectedTab: PassbookTab? = null
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookTabBar(
+                    selectedTab = PassbookTab.OVERVIEW,
+                    activeFilterCount = 2,
+                    onSelectTab = { selectedTab = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Activity tab has badgeCount = 2 -> cleared semantics with single ContentDescription
+        val activityNode =
+            composeRule
+                .onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
+                .fetchSemanticsNode()
+        assertNotNull("Expected OnClick action on Activity tab", activityNode.config.getOrNull(SemanticsActions.OnClick))
+        assertNull(
+            "Cleared Activity tab with badge must not merge duplicate child Text",
+            activityNode.config.getOrNull(SemanticsProperties.Text),
+        )
+        assertEquals("Cleared Activity tab should have no merged children", 0, activityNode.children.size)
+        val activityCdList = activityNode.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertEquals("Expected single ContentDescription on Activity tab: $activityCdList", 1, activityCdList.size)
+        assertTrue("Expected tab label in Activity tab CD: ${activityCdList.first()}", activityCdList.first().contains("Activity"))
+        assertTrue("Expected filter count in Activity tab CD: ${activityCdList.first()}", activityCdList.first().contains("2"))
+        composeRule
+            .onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE, useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Overview tab has no badge -> normal merged text with Role.Tab and Selected = true
+        val overviewNode =
+            composeRule
+                .onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                .fetchSemanticsNode()
+        assertNotNull("Expected OnClick action on Overview tab", overviewNode.config.getOrNull(SemanticsActions.OnClick))
+        val overviewText =
+            overviewNode.config
+                .getOrNull(SemanticsProperties.Text)
+                ?.joinToString(" ")
+                .orEmpty()
+        assertTrue("Expected Overview label text on tab without badge: $overviewText", overviewText.contains("Overview"))
+
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        assertEquals(PassbookTab.ACTIVITY, selectedTab)
+    }
+
+    @Test
+    fun calendarBillStripRow_wrapsLongTitleWithoutTruncationAt200PercentFontScale() {
+        val longTitle = "Municipal Electricity & Piped Natural Gas AutoPay Monthly Utility Statement"
+        val bill =
+            PassbookCalendarBillItem(
+                id = "bill-long",
+                source = PassbookCalendarBillSource.UPCOMING_MANDATE,
+                dueDate = LocalDate.of(2026, 12, 10),
+                title = longTitle,
+                amountPaise = 245_000L,
+                accountLast4 = "1234",
+            )
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        PassbookCalendarSelectedDayBillsStrip(
+                            selectedDate = LocalDate.of(2026, 12, 10),
+                            bills = listOf(bill),
+                            hideBalances = false,
+                            onClearDate = {},
+                            onBillClick = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val titleNode = composeRule.onNodeWithText(longTitle, useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        val action = titleNode.config.getOrNull(SemanticsActions.GetTextLayoutResult)
+        assertNotNull("Expected GetTextLayoutResult on bill title", action)
+        assertTrue(action?.action?.invoke(layouts) == true)
+        val layout = layouts.first()
+        assertTrue(
+            "Expected long bill title to wrap across multiple lines at 200% font scale (lines=${layout.lineCount})",
+            layout.lineCount > 1,
+        )
+        assertFalse("Bill title must not overflow visually at 200% font scale", layout.hasVisualOverflow)
+        val ellipsized = (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
+        assertFalse("Bill title must not ellipsize at 200% font scale", ellipsized)
+    }
+
+    @Test
+    fun passbookTabSegment_wrapsLabelWithoutClippingAt200PercentFontScale() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(160.dp)) {
+                        PassbookTabBar(
+                            selectedTab = PassbookTab.OVERVIEW,
+                            activeFilterCount = 0,
+                            onSelectTab = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        listOf("Overview", "Activity", "Budgets", "Trackers").forEach { tabLabel ->
+            val labelNode = composeRule.onNodeWithText(tabLabel, useUnmergedTree = true).fetchSemanticsNode()
+            val layouts = mutableListOf<TextLayoutResult>()
+            val action = labelNode.config.getOrNull(SemanticsActions.GetTextLayoutResult)
+            assertNotNull("Expected GetTextLayoutResult on PassbookTabSegment label $tabLabel", action)
+            assertTrue(action?.action?.invoke(layouts) == true)
+            val layout = layouts.first()
+            assertFalse(
+                "Tab label '$tabLabel' must not clip or overflow at 200% font scale (lines=${layout.lineCount})",
+                layout.hasVisualOverflow,
+            )
+            val ellipsized = (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
+            assertFalse("Tab label '$tabLabel' must not ellipsize at 200% font scale", ellipsized)
+        }
+    }
+
     private fun assertClearedSelectableButtonCard(
         tag: String,
         expectedSelected: Boolean,
@@ -215,138 +595,253 @@ class PassbookMaskedContainerSemanticsTest {
         assertEquals("Cleared container $tag should have no merged children", 0, node.children.size)
         return node
     }
+}
 
-    private fun sampleForecastWithIncome(): PassbookForwardCashflowSummary {
-        val monthPoint =
-            PassbookForecastMonthPoint(
-                yearMonth = YearMonth.of(2026, 12),
-                monthLabel = "Dec 2026",
-                projectedBillsPaise = 500_000L,
-                projectedIncomePaise = 3_000_000L,
-                netCashflowPaise = 2_500_000L,
-                endingLiquidBalancePaise = 4_500_000L,
-                billCount = 1,
-            )
-        val horizon =
-            PassbookHorizonForecast(
-                horizon = PassbookForecastHorizon.DAYS_30,
-                includeRecurringIncome = true,
-                startingLiquidBalancePaise = 2_000_000L,
-                totalProjectedBillsPaise = 500_000L,
-                totalProjectedIncomePaise = 3_000_000L,
-                netCashflowPaise = 2_500_000L,
-                endingLiquidBalancePaise = 4_500_000L,
-                billCount = 1,
-                monthlyPoints = listOf(monthPoint),
-            )
-        return PassbookForwardCashflowSummary(
+private fun sampleForecastWithIncome(): PassbookForwardCashflowSummary {
+    val monthPoint =
+        PassbookForecastMonthPoint(
+            yearMonth = YearMonth.of(2026, 12),
+            monthLabel = "Dec 2026",
+            projectedBillsPaise = 500_000L,
+            projectedIncomePaise = 3_000_000L,
+            netCashflowPaise = 2_500_000L,
+            endingLiquidBalancePaise = 4_500_000L,
+            billCount = 1,
+        )
+    val horizon =
+        PassbookHorizonForecast(
+            horizon = PassbookForecastHorizon.DAYS_30,
+            includeRecurringIncome = true,
             startingLiquidBalancePaise = 2_000_000L,
-            inferredMonthlyIncomePaise = 3_000_000L,
-            billsOnlyByHorizon =
-                PassbookForecastHorizon.entries.associateWith {
-                    horizon.copy(
-                        horizon = it,
-                        includeRecurringIncome = false,
-                    )
-                },
-            withIncomeByHorizon = PassbookForecastHorizon.entries.associateWith { horizon.copy(horizon = it) },
+            totalProjectedBillsPaise = 500_000L,
+            totalProjectedIncomePaise = 3_000_000L,
+            netCashflowPaise = 2_500_000L,
+            endingLiquidBalancePaise = 4_500_000L,
+            billCount = 1,
+            monthlyPoints = listOf(monthPoint),
         )
-    }
+    return PassbookForwardCashflowSummary(
+        startingLiquidBalancePaise = 2_000_000L,
+        inferredMonthlyIncomePaise = 3_000_000L,
+        billsOnlyByHorizon =
+            PassbookForecastHorizon.entries.associateWith {
+                horizon.copy(
+                    horizon = it,
+                    includeRecurringIncome = false,
+                )
+            },
+        withIncomeByHorizon = PassbookForecastHorizon.entries.associateWith { horizon.copy(horizon = it) },
+    )
+}
 
-    private fun sampleAccounts(): List<FinancialAccountRef> =
-        listOf(
-            FinancialAccountRef(
-                accountId = "bank-1",
-                institution = "HDFC Bank",
-                displayName = "HDFC Bank",
-                accountKind = AccountKind.BANK_ACCOUNT,
-                last4 = "1234",
-                reportedBalancePaise = 250_000L,
-                availableCreditLimitPaise = null,
-                lastSmsTimestampMillis = 1_764_500_000_000L,
-                lastSmsId = "SMS-B1",
-            ),
-            FinancialAccountRef(
-                accountId = "card-1",
-                institution = "ICICI Bank",
-                displayName = "ICICI Bank",
-                accountKind = AccountKind.CREDIT_CARD,
-                last4 = "9876",
-                reportedBalancePaise = null,
-                availableCreditLimitPaise = 12_000_000L,
-                totalCreditLimitPaise = 15_000_000L,
-                billingCycleDay = 15,
-                cycleTotalSpendPaise = 3_000_000L,
-                lastSmsTimestampMillis = 1_764_500_000_000L,
-                lastSmsId = "SMS-C1",
-            ),
-            FinancialAccountRef(
-                accountId = "wallet-1",
-                institution = "Amazon Pay",
-                displayName = "Amazon Pay",
-                accountKind = AccountKind.WALLET,
-                last4 = "0000",
-                reportedBalancePaise = 75_000L,
-                availableCreditLimitPaise = null,
-                lastSmsTimestampMillis = 1_764_500_000_000L,
-                lastSmsId = "SMS-W1",
-            ),
-        )
-
-    private fun sampleBillDue(): CardBillDueSummary =
-        CardBillDueSummary(
+private fun sampleAccounts(): List<FinancialAccountRef> =
+    listOf(
+        FinancialAccountRef(
+            accountId = "bank-1",
+            institution = "HDFC Bank",
+            displayName = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "1234",
+            reportedBalancePaise = 250_000L,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = 1_764_500_000_000L,
+            lastSmsId = "SMS-B1",
+        ),
+        FinancialAccountRef(
             accountId = "card-1",
-            reminderId = "rem-1",
-            totalDuePaise = 200_000L,
-            minimumDuePaise = 10_000L,
-            dueEpochMillis = 1_764_800_000_000L,
-            providerName = "ICICI Bank",
-            maskedLast4 = "9876",
-        )
+            institution = "ICICI Bank",
+            displayName = "ICICI Bank",
+            accountKind = AccountKind.CREDIT_CARD,
+            last4 = "9876",
+            reportedBalancePaise = null,
+            availableCreditLimitPaise = 12_000_000L,
+            totalCreditLimitPaise = 15_000_000L,
+            billingCycleDay = 15,
+            cycleTotalSpendPaise = 3_000_000L,
+            lastSmsTimestampMillis = 1_764_500_000_000L,
+            lastSmsId = "SMS-C1",
+        ),
+        FinancialAccountRef(
+            accountId = "wallet-1",
+            institution = "Amazon Pay",
+            displayName = "Amazon Pay",
+            accountKind = AccountKind.WALLET,
+            last4 = "0000",
+            reportedBalancePaise = 75_000L,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = 1_764_500_000_000L,
+            lastSmsId = "SMS-W1",
+        ),
+    )
 
-    private fun sampleRecurringSummary(): PassbookRecurringBillsSummary {
-        val item =
-            PassbookRecurringBillItem(
-                merchantKey = "netflix",
-                merchantDisplayName = "Netflix",
-                amountPaise = 64_900L,
-                category = PassbookExpenseCategory.SUBSCRIPTIONS,
-                status = PassbookRecurringBillStatus.UPCOMING,
-                dateEpochMillis =
-                    LocalDate
-                        .of(2026, 12, 10)
-                        .atStartOfDay(ZoneOffset.UTC)
-                        .toInstant()
-                        .toEpochMilli(),
-                accountLast4 = "1234",
-                commitmentKind = PassbookCommitmentKind.SUBSCRIPTION,
-                cadence = PassbookRecurringCadence.MONTHLY,
-                monthlyEquivalentPaise = 64_900L,
-                annualizedPaise = 778_800L,
-                priceChange =
-                    PassbookRecurringPriceChange(
-                        previousAmountPaise = 49_900L,
-                        latestAmountPaise = 64_900L,
-                        deltaPaise = 15_000L,
-                        deltaPercent = 30,
-                    ),
-            )
-        return PassbookRecurringBillsSummary(
-            items = listOf(item),
-            totalMonthlyPaise = 64_900L,
-            totalAnnualizedPaise = 778_800L,
-            upcomingCount = 1,
-            paidCount = 0,
-            activeCount = 1,
-            groupedSections =
-                listOf(
-                    PassbookRecurringCommitmentGroup(
-                        kind = PassbookCommitmentKind.SUBSCRIPTION,
-                        items = listOf(item),
-                        activeMonthlyPaise = 64_900L,
-                        activeAnnualizedPaise = 778_800L,
-                    ),
+private fun sampleBillDue(): CardBillDueSummary =
+    CardBillDueSummary(
+        accountId = "card-1",
+        reminderId = "rem-1",
+        totalDuePaise = 200_000L,
+        minimumDuePaise = 10_000L,
+        dueEpochMillis = 1_764_800_000_000L,
+        providerName = "ICICI Bank",
+        maskedLast4 = "9876",
+    )
+
+private fun sampleRecurringSummary(): PassbookRecurringBillsSummary {
+    val item =
+        PassbookRecurringBillItem(
+            merchantKey = "netflix",
+            merchantDisplayName = "Netflix",
+            amountPaise = 64_900L,
+            category = PassbookExpenseCategory.SUBSCRIPTIONS,
+            status = PassbookRecurringBillStatus.UPCOMING,
+            dateEpochMillis =
+                LocalDate
+                    .of(2026, 12, 10)
+                    .atStartOfDay(ZoneOffset.UTC)
+                    .toInstant()
+                    .toEpochMilli(),
+            accountLast4 = "1234",
+            commitmentKind = PassbookCommitmentKind.SUBSCRIPTION,
+            cadence = PassbookRecurringCadence.MONTHLY,
+            monthlyEquivalentPaise = 64_900L,
+            annualizedPaise = 778_800L,
+            priceChange =
+                PassbookRecurringPriceChange(
+                    previousAmountPaise = 49_900L,
+                    latestAmountPaise = 64_900L,
+                    deltaPaise = 15_000L,
+                    deltaPercent = 30,
                 ),
         )
-    }
+    return PassbookRecurringBillsSummary(
+        items = listOf(item),
+        totalMonthlyPaise = 64_900L,
+        totalAnnualizedPaise = 778_800L,
+        upcomingCount = 1,
+        paidCount = 0,
+        activeCount = 1,
+        groupedSections =
+            listOf(
+                PassbookRecurringCommitmentGroup(
+                    kind = PassbookCommitmentKind.SUBSCRIPTION,
+                    items = listOf(item),
+                    activeMonthlyPaise = 64_900L,
+                    activeAnnualizedPaise = 778_800L,
+                ),
+            ),
+    )
+}
+
+private fun sampleRecurringSummaryWithAllBadges(remainingInstallments: Int = 4): PassbookRecurringBillsSummary {
+    val item =
+        PassbookRecurringBillItem(
+            merchantKey = "car_loan",
+            merchantDisplayName = "HDFC Auto Loan",
+            amountPaise = 1_500_000L,
+            category = PassbookExpenseCategory.SUBSCRIPTIONS,
+            status = PassbookRecurringBillStatus.UPCOMING,
+            dateEpochMillis =
+                LocalDate
+                    .of(2026, 12, 10)
+                    .atStartOfDay(ZoneOffset.UTC)
+                    .toInstant()
+                    .toEpochMilli(),
+            accountLast4 = "1234",
+            commitmentKind = PassbookCommitmentKind.EMI,
+            cadence = PassbookRecurringCadence.MONTHLY,
+            monthlyEquivalentPaise = 1_500_000L,
+            annualizedPaise = 18_000_000L,
+            manualTemplateId = "manual-car-loan",
+            remainingInstallments = remainingInstallments,
+            priceChange =
+                PassbookRecurringPriceChange(
+                    previousAmountPaise = 1_150_000L,
+                    latestAmountPaise = 1_500_000L,
+                    deltaPaise = 350_000L,
+                    deltaPercent = 30,
+                ),
+        )
+    return PassbookRecurringBillsSummary(
+        items = listOf(item),
+        totalMonthlyPaise = 1_500_000L,
+        totalAnnualizedPaise = 18_000_000L,
+        upcomingCount = 1,
+        paidCount = 0,
+        activeCount = 1,
+        groupedSections =
+            listOf(
+                PassbookRecurringCommitmentGroup(
+                    kind = PassbookCommitmentKind.EMI,
+                    items = listOf(item),
+                    activeMonthlyPaise = 1_500_000L,
+                    activeAnnualizedPaise = 18_000_000L,
+                ),
+            ),
+    )
+}
+
+private fun sampleLiquidPositionSummary(safeToSpendPaise: Long): PassbookLiquidPositionSummary =
+    PassbookLiquidPositionSummary(
+        totalLiquidBalancePaise = 200_000L,
+        totalCardDuesPaise = 50_000L,
+        netLiquidPositionPaise = 150_000L,
+        reportingLiquidAccountCount = 1,
+        totalLiquidAccountCount = 1,
+        reportingCardDueCount = 1,
+        oldestBalanceSmsTimestampMillis = 1_764_500_000_000L,
+        upcoming30dObligationsPaise = if (safeToSpendPaise < 0L) 250_000L else 50_000L,
+        upcoming30dObligationCount = 1,
+        overdueBillsPaise = 0L,
+        overdueBillCount = 0,
+        safeToSpend30dPaise = safeToSpendPaise,
+    )
+
+private fun sampleCalendarMonth(
+    selectedDate: LocalDate,
+    otherDate: LocalDate,
+): PassbookActivityCalendarMonth {
+    val month = YearMonth.of(2026, 12)
+    val bill =
+        PassbookCalendarBillItem(
+            id = "bill-1",
+            source = PassbookCalendarBillSource.UPCOMING_MANDATE,
+            dueDate = selectedDate,
+            title = "Netflix",
+            amountPaise = 64_900L,
+            accountLast4 = "1234",
+        )
+    val days =
+        listOf(
+            PassbookCalendarDayAggregate(
+                date = selectedDate,
+                isInActivePeriod = true,
+                isToday = false,
+                isSelected = true,
+                netSpendPaise = 125_000L,
+                displaySpendMinorUnits = 125_000L,
+                hasCredit = true,
+                transactionCount = 2,
+                bills = listOf(bill),
+            ),
+            PassbookCalendarDayAggregate(
+                date = otherDate,
+                isInActivePeriod = true,
+                isToday = false,
+                isSelected = false,
+                netSpendPaise = 50_000L,
+                displaySpendMinorUnits = 50_000L,
+                hasCredit = false,
+                transactionCount = 1,
+                bills = emptyList(),
+            ),
+        )
+    return PassbookActivityCalendarMonth(
+        displayedYearMonth = month,
+        navigableYearMonths = listOf(month),
+        activePeriodDateRange = month.atDay(1) to month.atEndOfMonth(),
+        isMultiMonthScope = false,
+        leadingEmptyCellCount = 0,
+        days = days,
+        selectedDate = selectedDate,
+        selectedDateBills = listOf(bill),
+    )
 }

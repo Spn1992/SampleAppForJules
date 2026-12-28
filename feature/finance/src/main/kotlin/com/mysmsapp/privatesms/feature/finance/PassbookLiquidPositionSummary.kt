@@ -16,8 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -374,18 +373,25 @@ private fun SafeToSpend30dRow(
             hasShortfall -> MaterialTheme.colorScheme.error
             else -> MaterialTheme.colorScheme.primary
         }
+    val showShortfall = !hideBalances && hasShortfall
     val containerColor =
-        if (!hideBalances && hasShortfall) {
+        if (showShortfall) {
             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         }
-    val rowCd =
+    val baseRowCd =
         stringResource(
             R.string.passbook_liquid_position_safe_to_spend_cd,
             safeDisplay.spokenText,
             billsSpokenSubtitle,
         )
+    val rowCd =
+        if (showShortfall) {
+            "$baseRowCd. $shortfallText"
+        } else {
+            baseRowCd
+        }
 
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -394,9 +400,10 @@ private fun SafeToSpend30dRow(
             Modifier
                 .fillMaxWidth()
                 .testTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_ROW)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = rowCd
-                },
+                .passbookMaskedContainerSemantics(
+                    contentDescription = rowCd,
+                    liveRegion = if (showShortfall) LiveRegionMode.Polite else null,
+                ),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -428,7 +435,7 @@ private fun SafeToSpend30dRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag(PassbookLiquidPositionTestTags.SAFE_TO_SPEND_BILLS_SUBTITLE),
             )
-            if (!hideBalances && hasShortfall) {
+            if (showShortfall) {
                 Text(
                     text = shortfallText,
                     style = MaterialTheme.typography.labelSmall,
