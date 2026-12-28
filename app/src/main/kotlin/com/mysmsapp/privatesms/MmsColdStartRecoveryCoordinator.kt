@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
@@ -24,71 +25,93 @@ data class MmsColdStartRecoveryReport(
  * Runs off the main thread during `PrivateSmsApplication.onCreate` and `ACTION_USER_UNLOCKED`:
  * - Reconciles stale/abandoned outbound sends and inbound downloads in `Telephony.Mms` and
  *   invokes [MmsTransferLifecycleHooks] so persistent failure alerts and inbox refreshes fire.
+ * - Reconciles stale/abandoned Private Vault outbound sends in SQLCipher (`archived_mms_pdu`)
+ *   without invoking public failure notifications.
  * - Ensures [MmsStagedFilePruneScheduler] is armed for still-fresh in-flight transfers whose
  *   carrier `PendingIntent` may still arrive.
  * - Prunes orphaned staged PDU files older than [staleThresholdMs].
  */
 @Singleton
-class MmsColdStartRecoveryCoordinator
+@Suppress("LongParameterList")
+class MmsColdStartRecoveryCoordinator(
+    private val transferJournal: MmsTransferJournal,
+    private val stagingStore: MmsPduStagingStore,
+    private val pruneScheduler: MmsStagedFilePruneScheduler,
+    private val accessGuard: TelephonyAccessGuard,
+    private val persistenceAdapter: MmsProviderPersistenceAdapter,
+    private val lifecycleHooks: MmsTransferLifecycleHooks,
+    private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+) {
     @Inject
     constructor(
-        private val transferJournal: MmsTransferJournal,
-        private val stagingStore: MmsPduStagingStore,
-        private val pruneScheduler: MmsStagedFilePruneScheduler,
-        private val accessGuard: TelephonyAccessGuard,
-        private val persistenceAdapter: MmsProviderPersistenceAdapter,
-        private val lifecycleHooks: MmsTransferLifecycleHooks,
-    ) {
-        private val staleTransferReconciler =
-            MmsStaleTransferReconciler(
-                transferJournal = transferJournal,
-                stagingStore = stagingStore,
-                accessGuard = accessGuard,
-                persistenceAdapter = persistenceAdapter,
-                lifecycleHooks = lifecycleHooks,
-            )
+        transferJournal: MmsTransferJournal,
+        stagingStore: MmsPduStagingStore,
+        pruneScheduler: MmsStagedFilePruneScheduler,
+        accessGuard: TelephonyAccessGuard,
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        vaultTrashDaoLazy: dagger.Lazy<VaultTrashDao>,
+    ) : this(
+        transferJournal = transferJournal,
+        stagingStore = stagingStore,
+        pruneScheduler = pruneScheduler,
+        accessGuard = accessGuard,
+        persistenceAdapter = persistenceAdapter,
+        lifecycleHooks = lifecycleHooks,
+        vaultTrashDaoProvider = { vaultTrashDaoLazy.get() },
+    )
 
-        suspend fun recoverInterruptedTransfersIfNeeded(
-            nowEpochMs: Long = System.currentTimeMillis(),
-            staleThresholdMs: Long = MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS,
-        ): MmsColdStartRecoveryReport {
-            val entries = runCatching { transferJournal.listAll() }.getOrDefault(emptyList())
-            var reconciledOutbound = 0
-            var reconciledInbound = 0
-            var freshInFlight = 0
+    private val staleTransferReconciler =
+        MmsStaleTransferReconciler(
+            transferJournal = transferJournal,
+            stagingStore = stagingStore,
+            accessGuard = accessGuard,
+            persistenceAdapter = persistenceAdapter,
+            lifecycleHooks = lifecycleHooks,
+            vaultTrashDaoProvider = vaultTrashDaoProvider,
+        )
 
-            if (entries.isNotEmpty()) {
-                val cutoffEpochMs = nowEpochMs - staleThresholdMs.coerceAtLeast(0L)
-                val (staleEntries, freshEntries) = entries.partition { it.createdAtEpochMs <= cutoffEpochMs }
-                freshInFlight = freshEntries.size
-                if (staleEntries.isNotEmpty()) {
-                    val summary =
-                        staleTransferReconciler.reconcileStaleEntries(
-                            staleEntries = staleEntries,
-                            nowEpochMs = nowEpochMs,
-                            storageErrorPolicy = MmsStaleStorageErrorPolicy.BEST_EFFORT,
-                        )
-                    reconciledOutbound = summary.reconciledOutboundCount
-                    reconciledInbound = summary.reconciledInboundCount
-                }
-                if (freshInFlight > 0) {
-                    runCatching { pruneScheduler.scheduleOrphanPrune(maxAgeMillis = staleThresholdMs) }
-                }
-            }
+    suspend fun recoverInterruptedTransfersIfNeeded(
+        nowEpochMs: Long = System.currentTimeMillis(),
+        staleThresholdMs: Long = MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS,
+    ): MmsColdStartRecoveryReport {
+        val entries = runCatching { transferJournal.listAll() }.getOrDefault(emptyList())
+        var reconciledOutbound = 0
+        var reconciledInbound = 0
+        var freshInFlight = 0
 
-            val prunedOrphans =
-                runCatching {
-                    stagingStore.pruneOrphanedFiles(
-                        maxAgeMillis = staleThresholdMs,
+        if (entries.isNotEmpty()) {
+            val cutoffEpochMs = nowEpochMs - staleThresholdMs.coerceAtLeast(0L)
+            val (staleEntries, freshEntries) = entries.partition { it.createdAtEpochMs <= cutoffEpochMs }
+            freshInFlight = freshEntries.size
+            if (staleEntries.isNotEmpty()) {
+                val summary =
+                    staleTransferReconciler.reconcileStaleEntries(
+                        staleEntries = staleEntries,
                         nowEpochMs = nowEpochMs,
+                        storageErrorPolicy = MmsStaleStorageErrorPolicy.BEST_EFFORT,
                     )
-                }.getOrDefault(0)
-
-            return MmsColdStartRecoveryReport(
-                reconciledOutboundCount = reconciledOutbound,
-                reconciledInboundCount = reconciledInbound,
-                rescheduledInFlightCount = freshInFlight,
-                prunedOrphanFilesCount = prunedOrphans,
-            )
+                reconciledOutbound = summary.reconciledOutboundCount
+                reconciledInbound = summary.reconciledInboundCount
+            }
+            if (freshInFlight > 0) {
+                runCatching { pruneScheduler.scheduleOrphanPrune(maxAgeMillis = staleThresholdMs) }
+            }
         }
+
+        val prunedOrphans =
+            runCatching {
+                stagingStore.pruneOrphanedFiles(
+                    maxAgeMillis = staleThresholdMs,
+                    nowEpochMs = nowEpochMs,
+                )
+            }.getOrDefault(0)
+
+        return MmsColdStartRecoveryReport(
+            reconciledOutboundCount = reconciledOutbound,
+            reconciledInboundCount = reconciledInbound,
+            rescheduledInFlightCount = freshInFlight,
+            prunedOrphanFilesCount = prunedOrphans,
+        )
     }
+}

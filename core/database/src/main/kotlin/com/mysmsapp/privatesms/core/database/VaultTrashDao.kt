@@ -780,6 +780,16 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         serverMessageId: String?,
     ): Int
 
+    @Query(
+        """
+        UPDATE archived_mms_pdu
+        SET msg_box = 5
+        WHERE message_meta_id = :messageMetaId
+          AND msg_box = 4
+        """,
+    )
+    suspend fun reconcileAbandonedArchivedMmsRow(messageMetaId: Long): Int
+
     @Suppress("LongParameterList")
     @Query(
         """
@@ -867,6 +877,19 @@ interface VaultTrashDao : VaultedThreadLookupDao {
                 responseStatus = responseStatus,
                 serverMessageId = serverMessageId,
             )
+        if (updatedRows > 0) {
+            touchMessageMetaUpdatedAt(messageMetaId, updatedAtMillis)
+            return true
+        }
+        return false
+    }
+
+    @Transaction
+    suspend fun reconcileAbandonedVaultOutboundMms(
+        messageMetaId: Long,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val updatedRows = reconcileAbandonedArchivedMmsRow(messageMetaId = messageMetaId)
         if (updatedRows > 0) {
             touchMessageMetaUpdatedAt(messageMetaId, updatedAtMillis)
             return true

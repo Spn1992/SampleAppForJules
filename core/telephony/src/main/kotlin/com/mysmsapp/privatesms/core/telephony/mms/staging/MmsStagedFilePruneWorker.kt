@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
@@ -39,6 +40,8 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 internal interface DraftAttachmentPruneEntryPoint {
     fun appMetadataDao(): AppMetadataDao
+
+    fun vaultTrashDaoLazy(): dagger.Lazy<VaultTrashDao>
 }
 
 /**
@@ -113,6 +116,7 @@ class MmsStagedFilePruneWorker(
                 accessGuard = dependencies.accessGuard,
                 persistenceAdapter = dependencies.persistenceAdapter,
                 lifecycleHooks = dependencies.lifecycleHooks,
+                vaultTrashDaoProvider = ::resolveVaultTrashDao,
             )
         return reconciler
             .reconcileStaleEntries(
@@ -162,6 +166,22 @@ class MmsStagedFilePruneWorker(
             return runCatching {
                 EntryPointAccessors.fromApplication(app, DraftAttachmentPruneEntryPoint::class.java).appMetadataDao()
             }.getOrNull()
+        }
+        return null
+    }
+
+    private fun resolveVaultTrashDao(): VaultTrashDao? {
+        val overrideDao = testVaultTrashDaoOverride
+        if (overrideDao != null) return overrideDao
+        val app = applicationContext
+        if (app is GeneratedComponentManagerHolder) {
+            return runCatching {
+                EntryPointAccessors
+                    .fromApplication(app, DraftAttachmentPruneEntryPoint::class.java)
+                    .vaultTrashDaoLazy()
+                    .get()
+            }.onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
         }
         return null
     }
@@ -246,6 +266,9 @@ class MmsStagedFilePruneWorker(
 
         @Volatile
         internal var testAppMetadataDaoOverride: AppMetadataDao? = null
+
+        @Volatile
+        internal var testVaultTrashDaoOverride: VaultTrashDao? = null
     }
 }
 

@@ -4,10 +4,17 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Telephony
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.workDataOf
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
@@ -50,12 +57,23 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("TooManyFunctions")
 class MmsStaleTransferReconcilerRobolectricTest {
     private lateinit var context: Context
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var vaultDao: VaultTrashDao
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        database =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        vaultDao = database.vaultTrashDao()
     }
 
     @After
@@ -65,6 +83,8 @@ class MmsStaleTransferReconcilerRobolectricTest {
         MmsStagedFilePruneWorker.testLifecycleHooksOverride = null
         MmsStagedFilePruneWorker.testTransferJournalOverride = null
         MmsStagedFilePruneWorker.testClockEpochMsOverride = null
+        MmsStagedFilePruneWorker.testVaultTrashDaoOverride = null
+        database.close()
     }
 
     @Test
@@ -287,6 +307,335 @@ class MmsStaleTransferReconcilerRobolectricTest {
             assertNull(journal.find("tx-ack"))
             assertNull(journal.find("tx-none"))
         }
+
+    @Test
+    fun `reconcileStaleEntries marks stale VAULT_OUTBOUND_SEND as FAILED without provider or hook side effects`() =
+        runTest {
+            val createdMs = 1_999_000_000L
+            val nowMs = 2_000_000_000L
+            val metaId = seedVaultOutboundMms(msgBox = Telephony.Mms.MESSAGE_BOX_OUTBOX, timestampMs = createdMs)
+            val journal = InMemoryJournal()
+            val entry = MmsTransferMetadata("tx-vault", MmsTransferKind.VAULT_OUTBOUND_SEND, "slot-vault", metaId, 1, false, createdMs)
+            journal.record(entry)
+            val deletedSlots = mutableListOf<String>()
+            val persistence = FakePersistenceAdapter()
+            val hooks = RecordingHooks()
+            val reconciler =
+                MmsStaleTransferReconciler(
+                    transferJournal = journal,
+                    deleteStagedSlot = { deletedSlots += it },
+                    accessGuard = createAccessGuard(holdsRole = true),
+                    persistenceAdapter = persistence,
+                    lifecycleHooks = hooks,
+                    vaultTrashDaoProvider = { vaultDao },
+                )
+
+            val summary = reconciler.reconcileStaleEntries(listOf(entry), nowMs, MmsStaleStorageErrorPolicy.BEST_EFFORT)
+
+            assertEquals(1, summary.reconciledOutboundCount)
+            assertEquals(0, summary.reconciledInboundCount)
+            assertEquals(listOf("slot-vault"), deletedSlots)
+            assertNull(journal.find("tx-vault"))
+            assertTrue(persistence.reconciledCalls.isEmpty())
+            assertTrue(hooks.outboundFailed.isEmpty())
+            assertTrue(hooks.inboundFailed.isEmpty())
+            assertEquals(Telephony.Mms.MESSAGE_BOX_FAILED, vaultDao.getArchivedMmsPdu(metaId)?.msgBox)
+            assertEquals(nowMs, vaultDao.getMessageMetaById(metaId)?.updatedAtMillis)
+            val retryReset =
+                vaultDao.resetVaultOutboundMmsForRetry(
+                    messageMetaId = metaId,
+                    msgBox = Telephony.Mms.MESSAGE_BOX_OUTBOX,
+                    dateSeconds = nowMs / 1_000L,
+                    transactionId = "retry-tx",
+                    messageSize = 256L,
+                    subId = 1,
+                    simSlot = 0,
+                    timestampMillis = nowMs + 1_000L,
+                    deliveryReport = null,
+                )
+            assertTrue("Reconciled FAILED vault row should be eligible for retry reset", retryReset)
+        }
+
+    @Test
+    fun `reconcileStaleEntries leaves already-sent VAULT_OUTBOUND_SEND intact and removes journal entry`() =
+        runTest {
+            val nowMs = 2_000_000_000L
+            val metaId = seedVaultOutboundMms(msgBox = Telephony.Mms.MESSAGE_BOX_SENT, timestampMs = nowMs - 60_000L)
+            val journal = InMemoryJournal()
+            val entry =
+                MmsTransferMetadata(
+                    "tx-vault-sent",
+                    MmsTransferKind.VAULT_OUTBOUND_SEND,
+                    "slot-sent",
+                    metaId,
+                    1,
+                    false,
+                    nowMs - 60_000L,
+                )
+            journal.record(entry)
+            val reconciler =
+                MmsStaleTransferReconciler(
+                    transferJournal = journal,
+                    deleteStagedSlot = {},
+                    accessGuard = createAccessGuard(holdsRole = true),
+                    persistenceAdapter = FakePersistenceAdapter(),
+                    lifecycleHooks = RecordingHooks(),
+                    vaultTrashDaoProvider = { vaultDao },
+                )
+
+            val summary = reconciler.reconcileStaleEntries(listOf(entry), nowMs, MmsStaleStorageErrorPolicy.PROPAGATE)
+
+            assertEquals(0, summary.reconciledOutboundCount)
+            assertNull(journal.find("tx-vault-sent"))
+            assertEquals(Telephony.Mms.MESSAGE_BOX_SENT, vaultDao.getArchivedMmsPdu(metaId)?.msgBox)
+        }
+
+    @Test
+    fun `reconcileStaleEntries retains VAULT_OUTBOUND_SEND journal entry when VaultTrashDao is unavailable or fails`() =
+        runTest {
+            val nowMs = 2_000_000_000L
+            val metaId = seedVaultOutboundMms(msgBox = Telephony.Mms.MESSAGE_BOX_OUTBOX, timestampMs = nowMs - 60_000L)
+            val entry =
+                MmsTransferMetadata(
+                    "tx-vault-unavail",
+                    MmsTransferKind.VAULT_OUTBOUND_SEND,
+                    "slot-u",
+                    metaId,
+                    1,
+                    false,
+                    nowMs - 60_000L,
+                )
+            val failingDao =
+                object : VaultTrashDao by vaultDao {
+                    override suspend fun reconcileAbandonedVaultOutboundMms(
+                        messageMetaId: Long,
+                        updatedAtMillis: Long,
+                    ): Boolean = throw IllegalStateException("sqlcipher locked")
+                }
+            val providers: List<(() -> VaultTrashDao?)?> =
+                listOf(
+                    null,
+                    { null },
+                    { throw IllegalStateException("dao provider failed") },
+                    { failingDao },
+                )
+
+            for (provider in providers) {
+                val journal = InMemoryJournal().apply { record(entry) }
+                val reconciler =
+                    MmsStaleTransferReconciler(
+                        transferJournal = journal,
+                        deleteStagedSlot = {},
+                        accessGuard = createAccessGuard(holdsRole = true),
+                        persistenceAdapter = FakePersistenceAdapter(),
+                        lifecycleHooks = RecordingHooks(),
+                        vaultTrashDaoProvider = provider,
+                    )
+                val summary = reconciler.reconcileStaleEntries(listOf(entry), nowMs, MmsStaleStorageErrorPolicy.BEST_EFFORT)
+                assertEquals(0, summary.reconciledOutboundCount)
+                assertNotNull("Journal entry must stay for retry when vault DAO is unavailable", journal.find("tx-vault-unavail"))
+                assertEquals(Telephony.Mms.MESSAGE_BOX_OUTBOX, vaultDao.getArchivedMmsPdu(metaId)?.msgBox)
+            }
+        }
+
+    @Test
+    fun `reconcileStaleEntries reconciles VAULT_OUTBOUND_SEND even without ROLE_SMS custody`() =
+        runTest {
+            val nowMs = 2_000_000_000L
+            val metaId = seedVaultOutboundMms(msgBox = Telephony.Mms.MESSAGE_BOX_OUTBOX, timestampMs = nowMs - 60_000L)
+            val vaultEntry =
+                MmsTransferMetadata(
+                    "tx-vault-nocustody",
+                    MmsTransferKind.VAULT_OUTBOUND_SEND,
+                    "slot-v",
+                    metaId,
+                    1,
+                    false,
+                    nowMs - 60_000L,
+                )
+            val providerEntry =
+                MmsTransferMetadata(
+                    "tx-pub-nocustody",
+                    MmsTransferKind.OUTBOUND_SEND,
+                    "slot-p",
+                    101L,
+                    1,
+                    false,
+                    nowMs - 60_000L,
+                )
+            val journal = InMemoryJournal().apply { listOf(vaultEntry, providerEntry).forEach(::record) }
+            val persistence = FakePersistenceAdapter()
+            val hooks = RecordingHooks()
+            val reconciler =
+                MmsStaleTransferReconciler(
+                    transferJournal = journal,
+                    deleteStagedSlot = {},
+                    accessGuard = createAccessGuard(holdsRole = false),
+                    persistenceAdapter = persistence,
+                    lifecycleHooks = hooks,
+                    vaultTrashDaoProvider = { vaultDao },
+                )
+
+            val summary = reconciler.reconcileStaleEntries(listOf(vaultEntry, providerEntry), nowMs, MmsStaleStorageErrorPolicy.PROPAGATE)
+
+            assertEquals(1, summary.reconciledOutboundCount)
+            assertNull(journal.find("tx-vault-nocustody"))
+            assertNotNull(journal.find("tx-pub-nocustody"))
+            assertTrue(persistence.reconciledCalls.isEmpty())
+            assertTrue(hooks.outboundFailed.isEmpty())
+            assertEquals(Telephony.Mms.MESSAGE_BOX_FAILED, vaultDao.getArchivedMmsPdu(metaId)?.msgBox)
+        }
+
+    @Test
+    fun `reconcileStaleEntries propagates CancellationException from vault DAO provider and update`() =
+        runTest {
+            val nowMs = 2_000_000_000L
+            val vaultEntry =
+                MmsTransferMetadata(
+                    "tx-vault-cancel",
+                    MmsTransferKind.VAULT_OUTBOUND_SEND,
+                    "slot-vc",
+                    55L,
+                    1,
+                    false,
+                    nowMs - 60_000L,
+                )
+
+            assertCancellationPropagates("vault provider cancelled", vaultEntry, nowMs) {
+                MmsStaleTransferReconciler(
+                    transferJournal = InMemoryJournal().apply { record(vaultEntry) },
+                    deleteStagedSlot = {},
+                    accessGuard = createAccessGuard(holdsRole = true),
+                    persistenceAdapter = FakePersistenceAdapter(),
+                    lifecycleHooks = RecordingHooks(),
+                    vaultTrashDaoProvider = { throw CancellationException("vault provider cancelled") },
+                )
+            }
+            val cancellingDao =
+                object : VaultTrashDao by vaultDao {
+                    override suspend fun reconcileAbandonedVaultOutboundMms(
+                        messageMetaId: Long,
+                        updatedAtMillis: Long,
+                    ): Boolean {
+                        yield()
+                        throw CancellationException("vault dao cancelled")
+                    }
+                }
+            assertCancellationPropagates("vault dao cancelled", vaultEntry, nowMs) {
+                MmsStaleTransferReconciler(
+                    transferJournal = InMemoryJournal().apply { record(vaultEntry) },
+                    deleteStagedSlot = {},
+                    accessGuard = createAccessGuard(holdsRole = true),
+                    persistenceAdapter = FakePersistenceAdapter(),
+                    lifecycleHooks = RecordingHooks(),
+                    vaultTrashDaoProvider = { cancellingDao },
+                )
+            }
+        }
+
+    @Test
+    fun `MmsStagedFilePruneWorker reconciles stale VAULT_OUTBOUND_SEND using testVaultTrashDaoOverride`() =
+        runTest {
+            val nowMs = 2_000_000_000L
+            val staleMs = nowMs - MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS - 60_000L
+            val metaId = seedVaultOutboundMms(msgBox = Telephony.Mms.MESSAGE_BOX_OUTBOX, timestampMs = staleMs)
+            val journal =
+                InMemoryJournal().apply {
+                    record(
+                        MmsTransferMetadata("tx-worker-vault", MmsTransferKind.VAULT_OUTBOUND_SEND, "slot-wv", metaId, 1, false, staleMs),
+                    )
+                }
+            MmsStagedFilePruneWorker.testAccessGuardOverride = createAccessGuard(holdsRole = false)
+            MmsStagedFilePruneWorker.testPersistenceAdapterOverride = FakePersistenceAdapter()
+            MmsStagedFilePruneWorker.testLifecycleHooksOverride = RecordingHooks()
+            MmsStagedFilePruneWorker.testTransferJournalOverride = journal
+            MmsStagedFilePruneWorker.testClockEpochMsOverride = { nowMs }
+            MmsStagedFilePruneWorker.testVaultTrashDaoOverride = vaultDao
+
+            val worker =
+                TestListenableWorkerBuilder<MmsStagedFilePruneWorker>(context)
+                    .setInputData(
+                        workDataOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS to MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS),
+                    ).build()
+
+            val result = worker.doWork()
+            assertTrue("Expected Result.success()", result is ListenableWorker.Result.Success)
+            val output = (result as ListenableWorker.Result.Success).outputData
+            assertEquals(1, output.getInt(MmsStagedFilePruneWorker.KEY_RECONCILED_COUNT, 0))
+            assertNull(journal.find("tx-worker-vault"))
+            assertEquals(Telephony.Mms.MESSAGE_BOX_FAILED, vaultDao.getArchivedMmsPdu(metaId)?.msgBox)
+        }
+
+    private suspend fun seedVaultOutboundMms(
+        msgBox: Int,
+        timestampMs: Long,
+    ): Long {
+        val meta =
+            MessageMetaEntity(
+                threadId = 77L,
+                address = "+919820144110",
+                protocol = MessageProtocol.MMS,
+                providerMessageId = null,
+                storageState = MessageStorageState.VAULT_OWNED,
+                timestampMillis = timestampMs,
+                isRead = true,
+                displayTitle = "Private",
+                previewSummary = "Photo",
+                attachmentCount = 1,
+                mmsPhotoCount = 1,
+                createdAtMillis = timestampMs,
+                updatedAtMillis = timestampMs,
+                subscriptionId = 1,
+                simSlot = 0,
+                normalizedAddress = "+919820144110",
+                isOutbound = true,
+            )
+        val pdu = createArchivedMmsPdu(msgBox = msgBox, dateSeconds = timestampMs / 1_000L)
+        return vaultDao.insertVaultOutboundMmsAtomic(meta = meta, pdu = pdu, addrs = emptyList(), parts = emptyList())
+    }
+
+    private fun createArchivedMmsPdu(
+        msgBox: Int,
+        dateSeconds: Long,
+    ): ArchivedMmsPduEntity =
+        ArchivedMmsPduEntity(
+            messageMetaId = 0L,
+            originalPduId = 0L,
+            originalThreadId = 77L,
+            msgBox = msgBox,
+            dateSeconds = dateSeconds,
+            dateSentSeconds = dateSeconds,
+            read = true,
+            seen = true,
+            messageIdHeader = null,
+            subject = null,
+            subjectCharset = null,
+            contentType = "application/vnd.wap.multipart.related",
+            contentLocation = null,
+            expiry = null,
+            messageClass = "personal",
+            pduMessageType = 128,
+            mmsVersion = 18,
+            messageSize = 128L,
+            priority = 129,
+            readReport = 129,
+            reportAllowed = null,
+            responseStatus = null,
+            status = null,
+            transactionId = "tx-vault-seed",
+            retrieveStatus = null,
+            retrieveText = null,
+            retrieveTextCharset = null,
+            readStatus = null,
+            contentClass = null,
+            responseText = null,
+            deliveryTime = null,
+            deliveryReport = 129,
+            locked = false,
+            subId = 1,
+            textOnly = false,
+            creator = context.packageName,
+        )
 
     private suspend fun assertCancellationPropagates(
         expectedMessage: String,
