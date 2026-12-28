@@ -381,4 +381,76 @@ class WaveEContactsAndNotificationActionsTest {
             assertEquals("+15550009999", rules.first().pattern)
             assertTrue(sorter.refreshCount > 0)
         }
+
+    @Test
+    fun `ACTION_BLOCK_SENDER mirrors numeric sender to system blocklist when sync is enabled and skips when disabled`() =
+        runTest {
+            val dao = db.vaultTrashDao()
+            val blockDao = db.blockRuleDao()
+            val metadataDao = db.appMetadataDao()
+            val blockedInSystem = mutableListOf<String>()
+            val fakeProvider =
+                object : SystemBlockedNumbersProvider {
+                    override fun isAvailable(): Boolean = true
+
+                    override fun unavailableReason(): SystemBlocklistUnavailableReason? = null
+
+                    override suspend fun queryBlockedNumbers(): SystemBlocklistReadResult = SystemBlocklistReadResult.Success(emptyList())
+
+                    override suspend fun blockNumber(number: String): SystemBlocklistWriteResult {
+                        blockedInSystem.add(number)
+                        return SystemBlocklistWriteResult.Applied
+                    }
+
+                    override suspend fun unblockNumber(number: String): SystemBlocklistWriteResult = SystemBlocklistWriteResult.Applied
+                }
+            val syncCoordinator =
+                SystemBlocklistSyncCoordinator(
+                    systemBlockedNumbersProvider = fakeProvider,
+                    appMetadataDao = metadataDao,
+                    blockRuleDao = blockDao,
+                )
+            val receiver =
+                NotificationActionReceiver(
+                    notificationDispatcherOverride = AndroidSmsNotificationDispatcher(context, MessageNotificationPrivacyFilter(dao)),
+                    vaultAuthSessionManagerOverride = unlockedAuthManager(),
+                    asyncDispatcher = UnconfinedTestDispatcher(testScheduler),
+                    blockRuleDaoOverride = blockDao,
+                    userUnlockedOverride = { true },
+                    systemBlocklistSyncCoordinatorOverride = syncCoordinator,
+                )
+
+            // Sync disabled -> local rule persisted, Android system blocklist untouched
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_BLOCK_SENDER).apply {
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "+15550001111")
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 445)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+            assertTrue(blockedInSystem.isEmpty())
+
+            // Sync enabled -> numeric sender mirrored, alphanumeric sender stays local only
+            syncCoordinator.setSyncEnabled(true)
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_BLOCK_SENDER).apply {
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "+15550002222")
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 446)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_BLOCK_SENDER).apply {
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "VM-PROMO-P")
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 447)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+
+            assertEquals(listOf("+15550002222"), blockedInSystem)
+            assertEquals(3, blockDao.getRulesByType(BlockRuleType.SENDER.name).size)
+        }
 }

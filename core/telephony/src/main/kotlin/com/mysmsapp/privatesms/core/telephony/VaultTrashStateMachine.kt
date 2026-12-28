@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.core.security.AttachmentCryptoException
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.security.toHexLower
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -1153,11 +1154,11 @@ class VaultTrashStateMachine(
                         ?: throw VaultTrashTransitionException(
                             "MMS PDU $providerId not found in TelephonyProvider; aborting transition.",
                         )
-                if (mmsRecord.addresses.isEmpty()) {
-                    throw VaultTrashTransitionException(
-                        "MMS PDU $providerId has zero addr rows; refusing unsafe snapshot.",
-                    )
-                }
+                validateMmsRecordForHideSnapshot(
+                    providerId = providerId,
+                    targetState = targetState,
+                    mmsRecord = mmsRecord,
+                )
                 val itemEncryptedPaths = mutableListOf<String>()
                 val archivedParts =
                     encryptAndBuildArchivedMmsParts(
@@ -1215,6 +1216,25 @@ class VaultTrashStateMachine(
                     encryptedPaths = itemEncryptedPaths,
                 )
             }
+        }
+    }
+
+    private fun validateMmsRecordForHideSnapshot(
+        providerId: Long,
+        targetState: MessageStorageState,
+        mmsRecord: ProviderMmsRecord,
+    ) {
+        if (targetState == MessageStorageState.VAULT_OWNED &&
+            mmsRecord.pdu.pduMessageType == TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND
+        ) {
+            throw VaultTrashTransitionException(
+                "MMS PDU $providerId is an undownloaded NotificationInd; refusing premature vault snapshot.",
+            )
+        }
+        if (mmsRecord.addresses.isEmpty()) {
+            throw VaultTrashTransitionException(
+                "MMS PDU $providerId has zero addr rows; refusing unsafe snapshot.",
+            )
         }
     }
 

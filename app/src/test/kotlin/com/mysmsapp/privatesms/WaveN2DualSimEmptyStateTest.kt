@@ -3,6 +3,17 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -13,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -131,4 +143,54 @@ class WaveN2DualSimEmptyStateTest {
             .onNodeWithTag("inbox_empty_view_all_button")
             .assertDoesNotExist()
     }
+
+    @Test
+    fun inboxEmptyThreadsCard_isolatesPoliteLiveRegionFromViewAllButtonAndPreservesHeading() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                InboxEmptyThreadsCard(
+                    activeFilterLabel = "Unread",
+                    isAllMessagesSelected = false,
+                    unreadOnly = true,
+                    onShowAllClick = {},
+                    modifier = Modifier.testTag("inbox_empty_card_root"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("inbox_empty_card_root")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+
+        val statusNode =
+            composeRule
+                .onNodeWithTag("inbox_empty_threads_status")
+                .assertIsDisplayed()
+                .assertHasNoClickAction()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertTrue(statusNode.hasNoClickableDescendants())
+
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_empty_unread_title, "Unread"), useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule
+            .onNodeWithTag("inbox_empty_view_all_button")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+    }
+
+    private fun SemanticsNode.hasNoClickableDescendants(): Boolean =
+        children.all { child ->
+            SemanticsActions.OnClick !in child.config && child.hasNoClickableDescendants()
+        }
 }

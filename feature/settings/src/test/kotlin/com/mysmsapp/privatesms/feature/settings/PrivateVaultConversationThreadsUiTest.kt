@@ -3,15 +3,22 @@ package com.mysmsapp.privatesms.feature.settings
 import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -27,6 +34,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -36,6 +45,7 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -478,6 +488,60 @@ class PrivateVaultConversationThreadsUiTest {
         assertTrue("Expected Retrying… Label in Name prefix, got: $retryingCd", retryingCd.startsWith("Retrying…"))
         assertTrue("Expected sender 'You' in retrying description, got: $retryingCd", retryingCd.contains("You"))
         assertTrue("Expected timestamp '$outboundTime' in retrying description, got: $retryingCd", retryingCd.contains(outboundTime))
+    }
+
+    @Test
+    fun privateVaultThreadRow_wrapsLongTitleWithoutEllipsisOrOverlapAt320dpAnd200PercentScale() {
+        val longTitle = "Dr. Elizabeth Montgomery-Worthington III"
+        val longTitleMessage =
+            inboundAlice.copy(
+                messageMetaId = 301L,
+                threadId = 30L,
+                displayTitle = longTitle,
+                previewSummary = "Confidential medical summary",
+            )
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp).testTag("vault_narrow_container")) {
+                        PrivateVaultManagementScreen(
+                            isUnlocked = true,
+                            vaultMessages = listOf(longTitleMessage),
+                            onNavigateBack = {},
+                            onRequestBiometricUnlock = {},
+                            onUnvaultMessageToInbox = {},
+                            onMoveVaultMessageToTrash = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val titleNode = composeRule.onNodeWithText(longTitle, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        val countNode = composeRule.onNodeWithTag("vault_thread_count_301", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        val containerBounds = composeRule.onNodeWithTag("vault_narrow_container").fetchSemanticsNode().boundsInRoot
+
+        val layoutResults = mutableListOf<TextLayoutResult>()
+        val getTextLayoutAction = requireNotNull(titleNode.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action)
+        getTextLayoutAction.invoke(layoutResults)
+        val layoutResult = layoutResults.single()
+        assertFalse("Expected title without visual overflow at 320dp/200%", layoutResult.hasVisualOverflow)
+        assertFalse("Expected title not ellipsized at 320dp/200%", layoutResult.isLineEllipsized(layoutResult.lineCount - 1))
+        assertTrue("Expected title to wrap across multiple lines (${layoutResult.lineCount})", layoutResult.lineCount >= 2)
+
+        val titleBounds = titleNode.boundsInRoot
+        val countBounds = countNode.boundsInRoot
+        assertTrue(
+            "Expected title and count not to overlap (title=$titleBounds, count=$countBounds)",
+            countBounds.top >= titleBounds.bottom - 1f || countBounds.left >= titleBounds.right - 1f,
+        )
+        assertTrue(
+            "Expected title and count within 320dp container (container=$containerBounds, title=$titleBounds, count=$countBounds)",
+            titleBounds.right <= containerBounds.right + 1f && countBounds.right <= containerBounds.right + 1f,
+        )
     }
 
     @Composable

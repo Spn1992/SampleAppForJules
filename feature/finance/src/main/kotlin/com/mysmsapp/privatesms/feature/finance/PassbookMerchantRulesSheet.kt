@@ -32,14 +32,14 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
@@ -485,6 +485,7 @@ private fun MerchantRulesSheetHeader(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = stringResource(R.string.passbook_merchant_rules_count_header, totalCount),
@@ -537,19 +538,19 @@ private fun MerchantRulesFilterBar(
         horizontalSpacing = 8.dp,
         verticalSpacing = 6.dp,
     ) {
-        PrivateSmsFilterChip(
+        RadioChip(
             selected = modeFilter == RuleModeFilter.ALL,
             onClick = { onSelectModeFilter(RuleModeFilter.ALL) },
             label = { Text(stringResource(R.string.passbook_merchant_rules_filter_all)) },
             modifier = Modifier.testTag(PassbookMerchantRulesTestTags.FILTER_ALL),
         )
-        PrivateSmsFilterChip(
+        RadioChip(
             selected = modeFilter == RuleModeFilter.EXACT,
             onClick = { onSelectModeFilter(RuleModeFilter.EXACT) },
             label = { Text(stringResource(R.string.passbook_merchant_rules_mode_exact)) },
             modifier = Modifier.testTag(PassbookMerchantRulesTestTags.FILTER_EXACT),
         )
-        PrivateSmsFilterChip(
+        RadioChip(
             selected = modeFilter == RuleModeFilter.CONTAINS,
             onClick = { onSelectModeFilter(RuleModeFilter.CONTAINS) },
             label = { Text(stringResource(R.string.passbook_merchant_rules_mode_contains)) },
@@ -604,6 +605,7 @@ private fun MerchantRuleEditorCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
             PrivateSmsLabeledTextField(
                 value = draftPattern,
@@ -628,13 +630,13 @@ private fun MerchantRuleEditorCard(
                 horizontalSpacing = 8.dp,
                 verticalSpacing = 6.dp,
             ) {
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = draftMode == PassbookMerchantRuleMatchMode.EXACT,
                     onClick = { onModeChange(PassbookMerchantRuleMatchMode.EXACT) },
                     label = { Text(stringResource(R.string.passbook_merchant_rules_mode_exact)) },
                     modifier = Modifier.testTag(PassbookMerchantRulesTestTags.MODE_EXACT_CHIP),
                 )
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = draftMode == PassbookMerchantRuleMatchMode.CONTAINS,
                     onClick = { onModeChange(PassbookMerchantRuleMatchMode.CONTAINS) },
                     label = { Text(stringResource(R.string.passbook_merchant_rules_mode_contains)) },
@@ -703,13 +705,14 @@ private fun MerchantRuleCategorySelector(
     customCategories: List<PassbookCustomCategory>,
     onSelectCategoryKey: (PassbookCategoryKey) -> Unit,
 ) {
-    PrivateSmsChipFlowRow(
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
         horizontalSpacing = 6.dp,
         verticalSpacing = 6.dp,
     ) {
         PassbookExpenseCategory.entries.forEach { category ->
             val key = PassbookCategoryKey.of(category)
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = selectedCategoryKey == key,
                 onClick = { onSelectCategoryKey(key) },
                 label = { Text(stringResource(category.labelResId)) },
@@ -717,7 +720,7 @@ private fun MerchantRuleCategorySelector(
             )
         }
         customCategories.forEach { custom ->
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = selectedCategoryKey == custom.key,
                 onClick = { onSelectCategoryKey(custom.key) },
                 label = { Text(custom.label) },
@@ -751,7 +754,10 @@ private fun MerchantRuleLivePreviewCard(preview: PassbookMerchantRuleMatchPrevie
                 text = stringResource(R.string.passbook_merchant_rules_preview_matches, preview.totalMatchedCount),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.testTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES),
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES),
             )
             Text(
                 text =
@@ -770,7 +776,10 @@ private fun MerchantRuleLivePreviewCard(preview: PassbookMerchantRuleMatchPrevie
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                modifier = Modifier.testTag(PassbookMerchantRulesTestTags.PREVIEW_CONFLICTS),
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(PassbookMerchantRulesTestTags.PREVIEW_CONFLICTS),
             )
         }
     }
@@ -800,6 +809,7 @@ private fun MerchantRulesListSection(
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 8.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
                     .testTag(PassbookMerchantRulesTestTags.EMPTY_STATE),
         )
         return
@@ -898,6 +908,8 @@ private fun MerchantRuleListItemCard(
                     )
                 }
             }
+            val editCd = stringResource(R.string.passbook_merchant_rules_edit_cd, row.entry.pattern)
+            val deleteCd = stringResource(R.string.passbook_merchant_rules_delete_cd, row.entry.pattern)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -907,16 +919,23 @@ private fun MerchantRuleListItemCard(
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
+                            .semantics { contentDescription = editCd }
                             .testTag(PassbookMerchantRulesTestTags.editButton(row.entry.matchMode, row.entry.pattern)),
                 ) {
                     Text(stringResource(R.string.passbook_merchant_rules_edit_action))
                 }
                 if (row.preview.conflictingOverrideCount > 0) {
+                    val applyRetroactiveCd =
+                        stringResource(
+                            R.string.passbook_merchant_rules_apply_retroactive_cd,
+                            row.entry.pattern,
+                        )
                     TextButton(
                         onClick = onApplyRetroactively,
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
+                                .semantics { contentDescription = applyRetroactiveCd }
                                 .testTag(
                                     PassbookMerchantRulesTestTags.applyButton(
                                         row.entry.matchMode,
@@ -932,6 +951,7 @@ private fun MerchantRuleListItemCard(
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
+                            .semantics { contentDescription = deleteCd }
                             .testTag(
                                 PassbookMerchantRulesTestTags.deleteButton(
                                     row.entry.matchMode,

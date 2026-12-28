@@ -13,6 +13,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -287,6 +295,54 @@ class ConversationReferenceCodeActionChipsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("copy_reference_code_chip_m-otp-ref").assertDoesNotExist()
         composeRule.onNodeWithTag("copy_reference_code_chip_m-phish-ref").assertDoesNotExist()
+    }
+
+    @Test
+    fun `reference code chip omits liveRegion and announces copied state via non-interactive sibling`() {
+        clearClipboard()
+        val pnrMessage =
+            sampleEvaluatedMessage(
+                id = "m-pnr-a11y",
+                sender = "AD-IRCTCi-T",
+                body = "IRCTC: PNR 8421904412 Train No 12009 confirmed.",
+            )
+        setConversationContent(messages = listOf(pnrMessage))
+
+        waitForTag("copy_reference_code_chip_m-pnr-a11y")
+
+        val chip = composeRule.onNodeWithTag("copy_reference_code_chip_m-pnr-a11y")
+        chip
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+
+        val initialStatus =
+            composeRule
+                .onNodeWithTag("copy_reference_code_chip_status_m-pnr-a11y", useUnmergedTree = true)
+                .assertExists()
+                .assertHasNoClickAction()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals(
+            "",
+            initialStatus.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull(),
+        )
+
+        chip.performClick()
+        composeRule.waitForIdle()
+
+        val copiedStatus =
+            composeRule
+                .onNodeWithTag("copy_reference_code_chip_status_m-pnr-a11y", useUnmergedTree = true)
+                .assertExists()
+                .assertHasNoClickAction()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals(
+            "Copied PNR 8421904412",
+            copiedStatus.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull(),
+        )
     }
 
     private fun clearClipboard(): ClipboardManager {

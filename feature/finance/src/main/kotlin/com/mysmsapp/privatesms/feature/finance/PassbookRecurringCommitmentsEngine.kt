@@ -367,36 +367,21 @@ object PassbookRecurringCommitmentsEngine {
         refundTotalsByDebitId: Map<String, Long>,
         offlineFxRates: Map<String, OfflineFxRate>,
     ): Map<String, MerchantCommitmentInputs> {
-        val debitsByKey = LinkedHashMap<String, MutableList<SettledDebitSample>>()
-        val mandatesByKey = LinkedHashMap<String, MutableList<OpenMandateSample>>()
-
-        summary.settledActivity.forEach { txn ->
-            if (selectedAccountId != null && txn.accountId != selectedAccountId) return@forEach
-            val spend =
-                effectiveSpendInrPaise(
-                    transaction = txn,
-                    annotation = annotations[txn.id],
-                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
-                    offlineFxRates = offlineFxRates,
-                )
-            if (spend <= 0L) return@forEach
-            val key = resolveMerchantKey(txn)
-            debitsByKey.getOrPut(key) { mutableListOf() }.add(SettledDebitSample(txn, spend))
-        }
-
-        summary.openUpcomingMandates.forEach { mandate ->
-            if (mandate.mandateStatus != MandateLifecycleStatus.OPEN || mandate.amountPaise <= 0L) return@forEach
-            if (selectedAccountId != null && mandate.accountId != selectedAccountId) return@forEach
-            val amountInrPaise =
-                PassbookOfflineFxResolver.resolveInrPaise(
-                    transaction = mandate,
-                    annotation = annotations[mandate.id],
-                    offlineFxRates = offlineFxRates,
-                ) ?: return@forEach
-            if (amountInrPaise <= 0L) return@forEach
-            val key = resolveMerchantKey(mandate)
-            mandatesByKey.getOrPut(key) { mutableListOf() }.add(OpenMandateSample(mandate, amountInrPaise))
-        }
+        val debitsByKey =
+            collectSettledDebitsByKey(
+                settledActivity = summary.settledActivity,
+                selectedAccountId = selectedAccountId,
+                annotations = annotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                offlineFxRates = offlineFxRates,
+            )
+        val mandatesByKey =
+            collectOpenMandatesByKey(
+                openUpcomingMandates = summary.openUpcomingMandates,
+                selectedAccountId = selectedAccountId,
+                annotations = annotations,
+                offlineFxRates = offlineFxRates,
+            )
 
         val allKeys = LinkedHashSet<String>()
         allKeys.addAll(debitsByKey.keys)
@@ -412,6 +397,54 @@ object PassbookRecurringCommitmentsEngine {
                     },
             )
         }
+    }
+
+    private fun collectSettledDebitsByKey(
+        settledActivity: List<FinancialTransaction>,
+        selectedAccountId: String?,
+        annotations: Map<String, TransactionAnnotation>,
+        refundTotalsByDebitId: Map<String, Long>,
+        offlineFxRates: Map<String, OfflineFxRate>,
+    ): Map<String, List<SettledDebitSample>> {
+        val debitsByKey = LinkedHashMap<String, MutableList<SettledDebitSample>>()
+        settledActivity.forEach { txn ->
+            if (selectedAccountId != null && txn.accountId != selectedAccountId) return@forEach
+            if (isManualRecurringPostedTransaction(txn)) return@forEach
+            val spend =
+                effectiveSpendInrPaise(
+                    transaction = txn,
+                    annotation = annotations[txn.id],
+                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
+                    offlineFxRates = offlineFxRates,
+                )
+            if (spend <= 0L) return@forEach
+            val key = resolveMerchantKey(txn)
+            debitsByKey.getOrPut(key) { mutableListOf() }.add(SettledDebitSample(txn, spend))
+        }
+        return debitsByKey
+    }
+
+    private fun collectOpenMandatesByKey(
+        openUpcomingMandates: List<FinancialTransaction>,
+        selectedAccountId: String?,
+        annotations: Map<String, TransactionAnnotation>,
+        offlineFxRates: Map<String, OfflineFxRate>,
+    ): Map<String, List<OpenMandateSample>> {
+        val mandatesByKey = LinkedHashMap<String, MutableList<OpenMandateSample>>()
+        openUpcomingMandates.forEach { mandate ->
+            if (mandate.mandateStatus != MandateLifecycleStatus.OPEN || mandate.amountPaise <= 0L) return@forEach
+            if (selectedAccountId != null && mandate.accountId != selectedAccountId) return@forEach
+            val amountInrPaise =
+                PassbookOfflineFxResolver.resolveInrPaise(
+                    transaction = mandate,
+                    annotation = annotations[mandate.id],
+                    offlineFxRates = offlineFxRates,
+                ) ?: return@forEach
+            if (amountInrPaise <= 0L) return@forEach
+            val key = resolveMerchantKey(mandate)
+            mandatesByKey.getOrPut(key) { mutableListOf() }.add(OpenMandateSample(mandate, amountInrPaise))
+        }
+        return mandatesByKey
     }
 
     private fun groupCadenceHistoryByMerchant(

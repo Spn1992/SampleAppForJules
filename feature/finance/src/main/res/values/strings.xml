@@ -1193,12 +1193,15 @@
     <string name="passbook_merchant_rules_preview_conflicts">%1$d blocked by manual overrides</string>
     <string name="passbook_merchant_rules_preview_no_conflicts">No conflicting manual overrides</string>
     <string name="passbook_merchant_rules_apply_retroactive_action">Apply retroactively</string>
+    <string name="passbook_merchant_rules_apply_retroactive_cd">Apply retroactively for %1$s</string>
     <string name="passbook_merchant_rules_apply_confirm_title">Apply rule retroactively?</string>
     <string name="passbook_merchant_rules_apply_confirm_body">This will clear %1$d conflicting manual category overrides on transactions matching “%2$s” so they use %3$s.</string>
     <string name="passbook_merchant_rules_apply_confirm_action">Clear overrides &amp; apply</string>
     <string name="passbook_merchant_rules_applied_feedback">Cleared %1$d conflicting overrides.</string>
     <string name="passbook_merchant_rules_delete_action">Delete</string>
+    <string name="passbook_merchant_rules_delete_cd">Delete rule for %1$s</string>
     <string name="passbook_merchant_rules_edit_action">Edit</string>
+    <string name="passbook_merchant_rules_edit_cd">Edit rule for %1$s</string>
     <string name="passbook_merchant_rules_delete_confirm_title">Delete merchant rule?</string>
     <string name="passbook_merchant_rules_delete_confirm_body">Remove the %1$s rule for “%2$s”? Existing manual overrides will remain unchanged.</string>
     <string name="passbook_merchant_rules_delete_confirm_action">Delete rule</string>

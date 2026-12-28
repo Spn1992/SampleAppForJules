@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OutboundSmsSignatureApplier
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
@@ -108,6 +109,8 @@ interface NotificationActionEntryPoint {
     fun threadTriageStateDao(): ThreadTriageStateDao
 
     fun conversationNotificationPreferenceDao(): ConversationNotificationPreferenceDao
+
+    fun systemBlocklistSyncCoordinator(): SystemBlocklistSyncCoordinator
 }
 
 private data class ResolvedNotificationActionDependencies(
@@ -131,6 +134,7 @@ private data class ResolvedNotificationActionDependencies(
     val appMetadataDao: AppMetadataDao? = null,
     val threadTriageStateDao: ThreadTriageStateDao? = null,
     val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
+    val systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator? = null,
 )
 
 private object NotificationActionDependencyResolver {
@@ -170,33 +174,7 @@ private object NotificationActionDependencyResolver {
     ): ResolvedNotificationActionDependencies {
         val appContext = context.applicationContext ?: context
         if (appContext is GeneratedComponentManagerHolder) {
-            val ep =
-                EntryPointAccessors.fromApplication(
-                    appContext,
-                    NotificationActionEntryPoint::class.java,
-                )
-            return ResolvedNotificationActionDependencies(
-                outboundSmsHandler = ep.outboundSmsCustodyHandler(),
-                threadRepository = ep.telephonyThreadRepository(),
-                notificationDispatcher = ep.smsNotificationDispatcher(),
-                vaultAuthSessionManager = ep.vaultAuthSessionManager(),
-                contactsResolver = ep.contactsResolver(),
-                vaultTrashDao = ep.vaultTrashDao(),
-                vaultTrashStateMachine = ep.vaultTrashStateMachine(),
-                telephonySyncReconciler = ep.telephonySyncReconciler(),
-                blockRuleDao = ep.blockRuleDao(),
-                directBootScheduleCoordinator = ep.directBootScheduleCoordinator(),
-                scheduledSmsRadioDispatcher = ep.scheduledSmsRadioDispatcher(),
-                backgroundInboxSorter = ep.backgroundInboxSorter(),
-                preferenceReader = ep.preferenceReader(),
-                activeSimProvider = ep.activeSimProvider(),
-                awayModePreferencesStore = ep.awayModePreferencesStore(),
-                awayModeStatusNotifier = ep.awayModeStatusNotifier(),
-                awayModeExpirationScheduler = ep.awayModeExpirationScheduler(),
-                appMetadataDao = ep.appMetadataDao(),
-                threadTriageStateDao = ep.threadTriageStateDao(),
-                conversationNotificationPreferenceDao = ep.conversationNotificationPreferenceDao(),
-            )
+            return resolveFromHilt(appContext)
         }
         val fallback = TelephonyReceiverFallbackFactory.create(appContext)
         val contactsResolver = AndroidContactsResolver(appContext)
@@ -224,6 +202,37 @@ private object NotificationActionDependencyResolver {
             vaultTrashDao = fallbackVaultTrashDao,
             backgroundInboxSorter = fallback.backgroundInboxSorter,
             activeSimProvider = fallback.activeSimProvider,
+        )
+    }
+
+    private fun resolveFromHilt(appContext: Context): ResolvedNotificationActionDependencies {
+        val ep =
+            EntryPointAccessors.fromApplication(
+                appContext,
+                NotificationActionEntryPoint::class.java,
+            )
+        return ResolvedNotificationActionDependencies(
+            outboundSmsHandler = ep.outboundSmsCustodyHandler(),
+            threadRepository = ep.telephonyThreadRepository(),
+            notificationDispatcher = ep.smsNotificationDispatcher(),
+            vaultAuthSessionManager = ep.vaultAuthSessionManager(),
+            contactsResolver = ep.contactsResolver(),
+            vaultTrashDao = ep.vaultTrashDao(),
+            vaultTrashStateMachine = ep.vaultTrashStateMachine(),
+            telephonySyncReconciler = ep.telephonySyncReconciler(),
+            blockRuleDao = ep.blockRuleDao(),
+            directBootScheduleCoordinator = ep.directBootScheduleCoordinator(),
+            scheduledSmsRadioDispatcher = ep.scheduledSmsRadioDispatcher(),
+            backgroundInboxSorter = ep.backgroundInboxSorter(),
+            preferenceReader = ep.preferenceReader(),
+            activeSimProvider = ep.activeSimProvider(),
+            awayModePreferencesStore = ep.awayModePreferencesStore(),
+            awayModeStatusNotifier = ep.awayModeStatusNotifier(),
+            awayModeExpirationScheduler = ep.awayModeExpirationScheduler(),
+            appMetadataDao = ep.appMetadataDao(),
+            threadTriageStateDao = ep.threadTriageStateDao(),
+            conversationNotificationPreferenceDao = ep.conversationNotificationPreferenceDao(),
+            systemBlocklistSyncCoordinator = ep.systemBlocklistSyncCoordinator(),
         )
     }
 }
@@ -259,6 +268,7 @@ class NotificationActionReceiver(
     private val threadTriageStateDaoOverride: ThreadTriageStateDao? = null,
     private val conversationNotificationPreferenceDaoOverride: ConversationNotificationPreferenceDao? = null,
     private val clockMillisOverride: (() -> Long)? = null,
+    private val systemBlocklistSyncCoordinatorOverride: SystemBlocklistSyncCoordinator? = null,
 ) : BroadcastReceiver() {
     constructor() : this(
         outboundSmsHandlerOverride = null,
@@ -720,6 +730,8 @@ class NotificationActionReceiver(
             val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
             val blockDao = blockRuleDaoOverride ?: resolved?.blockRuleDao
             val inboxSorter = backgroundInboxSorterOverride ?: resolved?.backgroundInboxSorter
+            val syncCoordinator =
+                systemBlocklistSyncCoordinatorOverride ?: resolved?.systemBlocklistSyncCoordinator
 
             if (sender.isNotEmpty() && blockDao != null) {
                 val normalized = sender.replace(SENDER_NORMALIZE_REGEX, "").uppercase(Locale.ROOT)
@@ -738,6 +750,11 @@ class NotificationActionReceiver(
                         updatedAtEpochMillis = now,
                     ),
                 )
+                if (syncCoordinator != null) {
+                    runCatching {
+                        syncCoordinator.mirrorBlockIfEnabled(sender)
+                    }.onFailure { if (it is CancellationException) throw it }
+                }
             }
             if (notificationId > 0) {
                 dispatcher.cancelThreadNotification(notificationId)

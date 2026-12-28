@@ -8,6 +8,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -30,6 +37,7 @@ import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -294,6 +302,110 @@ class PassbookMerchantRulesUiTest {
             mapOf("t1" to PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING)),
             harness.overrides,
         )
+    }
+
+    @Test
+    fun rulesSheet_exposesSheetHeadingFilterRadioGroupEmptyLiveRegionAndActionDescriptions() {
+        val harness = createSemanticsTestHarness()
+        setRulesSheetContent(harness)
+
+        composeRule
+            .onNodeWithText("Merchant rules")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        assertRadioChipGroupSemantics(
+            PassbookMerchantRulesTestTags.FILTER_ALL,
+            PassbookMerchantRulesTestTags.FILTER_EXACT,
+            PassbookMerchantRulesTestTags.FILTER_CONTAINS,
+        )
+
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.editButton(PassbookMerchantRuleMatchMode.CONTAINS, "uber"))
+            .performScrollTo()
+            .assertContentDescriptionEquals("Edit rule for uber")
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.applyButton(PassbookMerchantRuleMatchMode.CONTAINS, "uber"))
+            .performScrollTo()
+            .assertContentDescriptionEquals("Apply retroactively for uber")
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.deleteButton(PassbookMerchantRuleMatchMode.CONTAINS, "uber"))
+            .performScrollTo()
+            .assertContentDescriptionEquals("Delete rule for uber")
+
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.SEARCH_INPUT)
+            .performScrollTo()
+            .performTextInput("no-matching-rule-xyz")
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.EMPTY_STATE)
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun rulesSheet_editorExposesHeadingRadioGroupsAndPreviewLiveRegionSemantics() {
+        val harness = createSemanticsTestHarness()
+        setRulesSheetContent(harness)
+
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.ADD_RULE_BUTTON).performScrollTo().performClick()
+        composeRule
+            .onNodeWithText("Create merchant rule")
+            .performScrollTo()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        assertRadioChipGroupSemantics(
+            PassbookMerchantRulesTestTags.MODE_EXACT_CHIP,
+            PassbookMerchantRulesTestTags.MODE_CONTAINS_CHIP,
+        )
+        assertRadioChipGroupSemantics(
+            PassbookMerchantRulesTestTags.categoryChip(PassbookExpenseCategory.FOOD_AND_DINING.name),
+            PassbookMerchantRulesTestTags.categoryChip(PassbookExpenseCategory.TRAVEL.name),
+        )
+
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.PATTERN_INPUT).performScrollTo().performTextInput("uber")
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES)
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.PREVIEW_CONFLICTS)
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.editButton(PassbookMerchantRuleMatchMode.CONTAINS, "uber"))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithText("Edit merchant rule")
+            .performScrollTo()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    private fun createSemanticsTestHarness(): RulesSheetHarness =
+        RulesSheetHarness(
+            listOf(
+                sampleTxn("t1", "uber trip", "Uber Trip"),
+                sampleTxn("t2", "swiggy instamart", "Swiggy Instamart"),
+            ),
+        ).apply {
+            saveRule(
+                pattern = "uber",
+                mode = PassbookMerchantRuleMatchMode.CONTAINS,
+                categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL),
+                repPattern = null,
+                repMode = null,
+            )
+        }
+
+    private fun assertRadioChipGroupSemantics(vararg chipTags: String) {
+        chipTags.forEach { tag ->
+            val interaction = composeRule.onNodeWithTag(tag).performScrollTo()
+            interaction.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            val parent = interaction.fetchSemanticsNode().parent
+            assertNotNull("Expected SelectableGroup parent for $tag", parent?.config?.getOrNull(SemanticsProperties.SelectableGroup))
+        }
     }
 
     private fun setRulesSheetContent(harness: RulesSheetHarness) {

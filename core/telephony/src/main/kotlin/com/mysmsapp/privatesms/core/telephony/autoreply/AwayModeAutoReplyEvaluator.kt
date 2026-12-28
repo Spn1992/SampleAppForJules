@@ -42,6 +42,8 @@ data class AwayModeInboundCandidate(
     val category: SmsCategory? = null,
     val isOtpMessage: Boolean = false,
     val isScamFlagged: Boolean = false,
+    val vaultPreVerified: Boolean = false,
+    val blocklistPreVerified: Boolean = false,
 )
 
 /**
@@ -180,10 +182,10 @@ class AwayModeAutoReplyEvaluator private constructor(
         if (isSelfSimNumber(rawSender, normalizedSender)) {
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.SELF_NUMBER)
         }
-        if (isVaultedThreadInDbSuspend(candidate.threadId, normalizedSender)) {
+        if (!candidate.vaultPreVerified && isVaultedThreadInDbSuspend(candidate.threadId, normalizedSender)) {
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.VAULTED_THREAD)
         }
-        if (isBlockedSenderSuspend(rawSender, candidate.body)) {
+        if (!candidate.blocklistPreVerified && isBlockedSenderSuspend(rawSender, candidate.body)) {
             return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.BLOCKED_SENDER)
         }
         if (settings.isSenderExcluded(rawSender, normalizedSender)) {

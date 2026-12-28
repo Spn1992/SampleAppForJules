@@ -1267,7 +1267,7 @@ class BackupSettingsViewModel
                             ),
                         )
                 stream.use { input ->
-                    restoreManager.previewSmsBackupRestoreXml(input)
+                    restoreManager.previewMessageBackupStream(input)
                 }
             }
 
@@ -1333,7 +1333,9 @@ class BackupSettingsViewModel
                 is XmlImportOutcome.Completed -> {
                     val report = outcome.report
                     val summary = BackupStatusMessageFormatter.xmlImportComplete(report, resources)
-                    val kind = if (report.missingAttachments > 0) BackupStatusKind.WARNING else BackupStatusKind.SUCCESS
+                    val hasWarnings =
+                        report.missingAttachments > 0 || report.skippedMalformed > 0 || report.warnings.isNotEmpty()
+                    val kind = if (hasWarnings) BackupStatusKind.WARNING else BackupStatusKind.SUCCESS
                     _uiState.update {
                         it.copy(
                             isImportingXml = false,
@@ -1365,7 +1367,7 @@ class BackupSettingsViewModel
                             ),
                         )
                 stream.use { input ->
-                    restoreManager.importSmsBackupRestoreXml(
+                    restoreManager.importMessageBackupStream(
                         inputStream = input,
                         overwriteExisting = overwriteExisting,
                         stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
@@ -3790,13 +3792,13 @@ private object BackupStatusMessageFormatter {
                 "attachment",
                 "attachments",
             )
-        if (report.missingAttachments > 0) {
+        if (report.missingAttachments > 0 || report.skippedMalformed > 0 || report.warnings.isNotEmpty()) {
             return xmlImportCompleteWithWarnings(report, resources, duplicatesText, restoredText)
         }
         return if (report.attachmentsRestored > 0) {
             resources.resolveString(
                 R.string.backup_xml_import_complete_with_attachments,
-                "XML import complete: ${report.importedSms} SMS, ${report.importedMms} MMS, " +
+                "Import complete: ${report.importedSms} SMS, ${report.importedMms} MMS, " +
                     "and $restoredText imported, $duplicatesText skipped.",
                 report.importedSms,
                 report.importedMms,
@@ -3806,7 +3808,7 @@ private object BackupStatusMessageFormatter {
         } else {
             resources.resolveString(
                 R.string.backup_xml_import_complete,
-                "XML import complete: ${report.importedSms} SMS and ${report.importedMms} MMS imported, $duplicatesText skipped.",
+                "Import complete: ${report.importedSms} SMS and ${report.importedMms} MMS imported, $duplicatesText skipped.",
                 report.importedSms,
                 report.importedMms,
                 duplicatesText,
@@ -3820,33 +3822,52 @@ private object BackupStatusMessageFormatter {
         duplicatesText: String,
         restoredText: String,
     ): String {
-        val missingText =
-            formatQuantity(
-                resources,
-                R.plurals.backup_xml_import_attachments_missing,
-                report.missingAttachments,
-                "attachment could not be restored",
-                "attachments could not be restored",
-            )
+        val warningParts = mutableListOf<String>()
+        if (report.missingAttachments > 0) {
+            warningParts +=
+                formatQuantity(
+                    resources,
+                    R.plurals.backup_xml_import_attachments_missing,
+                    report.missingAttachments,
+                    "attachment could not be restored",
+                    "attachments could not be restored",
+                )
+        }
+        if (report.skippedMalformed > 0) {
+            warningParts +=
+                formatQuantity(
+                    resources,
+                    R.plurals.backup_import_malformed_skipped,
+                    report.skippedMalformed,
+                    "malformed entry skipped",
+                    "malformed entries skipped",
+                )
+        }
+        val warningSummary =
+            if (warningParts.isNotEmpty()) {
+                warningParts.joinToString("; ")
+            } else {
+                report.warnings.firstOrNull().orEmpty()
+            }
         return if (report.attachmentsRestored > 0) {
             resources.resolveString(
                 R.string.backup_xml_import_complete_with_attachments_and_warnings,
-                "XML import complete with warnings: ${report.importedSms} SMS, ${report.importedMms} MMS, " +
-                    "and $restoredText imported; $missingText; $duplicatesText skipped.",
+                "Import complete with warnings: ${report.importedSms} SMS, ${report.importedMms} MMS, " +
+                    "and $restoredText imported; $warningSummary; $duplicatesText skipped.",
                 report.importedSms,
                 report.importedMms,
                 restoredText,
-                missingText,
+                warningSummary,
                 duplicatesText,
             )
         } else {
             resources.resolveString(
                 R.string.backup_xml_import_complete_with_warnings,
-                "XML import complete with warnings: ${report.importedSms} SMS and ${report.importedMms} MMS imported; " +
-                    "$missingText; $duplicatesText skipped.",
+                "Import complete with warnings: ${report.importedSms} SMS and ${report.importedMms} MMS imported; " +
+                    "$warningSummary; $duplicatesText skipped.",
                 report.importedSms,
                 report.importedMms,
-                missingText,
+                warningSummary,
                 duplicatesText,
             )
         }

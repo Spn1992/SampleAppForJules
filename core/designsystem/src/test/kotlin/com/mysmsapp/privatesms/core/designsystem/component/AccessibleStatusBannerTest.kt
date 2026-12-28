@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -438,6 +439,74 @@ class AccessibleStatusBannerTest {
         assertTrue(
             "Dismiss button clipped past banner right edge: $dismissBounds vs $bannerBounds",
             dismissBounds.right <= bannerBounds.right,
+        )
+    }
+
+    @Test
+    fun trailingContent_stacksBelowStatusTextAt320dpWidthWithoutClipping() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.width(320.dp)) {
+                    AccessibleStatusBanner(
+                        message = "2 messages not sent",
+                        severity = AccessibleStatusBannerSeverity.Error,
+                        liveRegionMode = LiveRegionMode.Polite,
+                        statusTextTestTag = "narrow_320_status",
+                        trailingContent = {
+                            Button(
+                                onClick = {},
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("narrow_320_action"),
+                            ) {
+                                Text("Retry all")
+                            }
+                        },
+                        modifier = Modifier.testTag("narrow_320_banner"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bannerBounds = composeRule.onNodeWithTag("narrow_320_banner").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val statusBounds = composeRule.onNodeWithTag("narrow_320_status").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val actionBounds = composeRule.onNodeWithTag("narrow_320_action").assertIsDisplayed().getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Action should stack below status text at 320dp: $actionBounds vs $statusBounds",
+            actionBounds.top >= statusBounds.bottom,
+        )
+        assertTrue("Action must stay within banner bounds: $actionBounds vs $bannerBounds", actionBounds.right <= bannerBounds.right)
+    }
+
+    @Test
+    fun politeStatusAnnouncement_exposesNonInteractivePoliteLiveRegionAndUpdatesDescription() {
+        var announcement by mutableStateOf("")
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                PoliteStatusAnnouncement(
+                    announcement = announcement,
+                    modifier = Modifier.testTag("polite_status_node"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialNode =
+            composeRule
+                .onNodeWithTag("polite_status_node")
+                .assertExists()
+                .assertHasNoClickAction()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals("", initialNode.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull())
+
+        composeRule.runOnIdle { announcement = "Copied PNR 8421904412" }
+        composeRule.waitForIdle()
+
+        val updatedNode = composeRule.onNodeWithTag("polite_status_node").fetchSemanticsNode()
+        assertEquals(
+            "Copied PNR 8421904412",
+            updatedNode.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull(),
         )
     }
 

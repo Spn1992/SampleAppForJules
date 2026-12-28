@@ -1,10 +1,16 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
@@ -13,11 +19,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -27,6 +35,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -143,6 +152,114 @@ class ConversationFailedSendBannerUiTest {
         composeRule.onNodeWithText("Retry all").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_failed_send_retry_btn").assertIsNotEnabled()
         composeRule.onNodeWithTag("conversation_failed_send_view_btn").assertIsEnabled()
+
+        val pluralViewCd =
+            composeRule
+                .onNodeWithTag("conversation_failed_send_view_btn")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.firstOrNull()
+                .orEmpty()
+        assertTrue(
+            "Plural View button accessible name must start with 'View', got: $pluralViewCd",
+            pluralViewCd.startsWith("View"),
+        )
+    }
+
+    @Test
+    fun singularViewButtonAccessibleName_startsWithView() {
+        val summary =
+            FailedSendSummaryUiState(
+                failedMessages =
+                    listOf(
+                        FailedSendMessageEntryUiModel(
+                            messageId = "sms:10",
+                            providerUri = "content://sms/10",
+                            timestampEpochMillis = 1_766_000_000_000L,
+                        ),
+                    ),
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationFailedSendBanner(
+                    summary = summary,
+                    onViewClick = {},
+                    onRetryClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val viewCd =
+            composeRule
+                .onNodeWithTag("conversation_failed_send_view_btn")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.firstOrNull()
+                .orEmpty()
+        assertTrue(
+            "Singular View button accessible name must start with 'View', got: $viewCd",
+            viewCd.startsWith("View"),
+        )
+    }
+
+    @Test
+    fun bannerAt320dpAnd200PercentFontScale_wrapsStatusTextAndKeepsActionsWithinBounds() {
+        val summary =
+            FailedSendSummaryUiState(
+                failedMessages =
+                    listOf(
+                        FailedSendMessageEntryUiModel(
+                            messageId = "sms:20",
+                            providerUri = "content://sms/20",
+                            timestampEpochMillis = 1_766_000_002_000L,
+                        ),
+                        FailedSendMessageEntryUiModel(
+                            messageId = "mms:21",
+                            providerUri = "content://mms/21",
+                            timestampEpochMillis = 1_766_000_001_000L,
+                            isMms = true,
+                        ),
+                    ),
+            )
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        ConversationFailedSendBanner(
+                            summary = summary,
+                            onViewClick = {},
+                            onRetryClick = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bannerBounds = composeRule.onNodeWithTag("conversation_failed_send_banner").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val statusBounds = composeRule.onNodeWithTag("conversation_failed_send_banner_text").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val viewBounds =
+            composeRule
+                .onNodeWithTag("conversation_failed_send_view_btn")
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        val retryBounds =
+            composeRule
+                .onNodeWithTag("conversation_failed_send_retry_btn")
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+
+        composeRule.onNodeWithText("2 messages not sent").assertIsDisplayed()
+        assertTrue("Status text clipped horizontally: $statusBounds vs $bannerBounds", statusBounds.right <= bannerBounds.right)
+        assertTrue("View button must stack below status text: $viewBounds vs $statusBounds", viewBounds.top >= statusBounds.bottom)
+        assertTrue("View button clipped past banner right edge: $viewBounds vs $bannerBounds", viewBounds.right <= bannerBounds.right)
+        assertTrue("Retry button clipped past banner right edge: $retryBounds vs $bannerBounds", retryBounds.right <= bannerBounds.right)
     }
 
     @Test

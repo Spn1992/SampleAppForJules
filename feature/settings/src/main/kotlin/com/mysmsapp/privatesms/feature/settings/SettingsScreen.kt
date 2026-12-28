@@ -82,6 +82,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,8 +94,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MultiNumberContactPickerDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PickPhoneNumberContract
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
+import com.mysmsapp.privatesms.core.designsystem.component.findActivity
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -534,16 +537,30 @@ fun SettingsRoute(
             viewModel.onSmsRoleRequestResult()
         }
 
+    var hasRequestedContactsPermissionOnce by rememberSaveable { mutableStateOf(false) }
+    val latestIsContactsPermanentlyDenied by rememberUpdatedState(uiState.isContactsPermissionPermanentlyDenied)
     val contactsPermissionLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
-            viewModel.onContactsPermissionResult(granted)
+            val activity = context.findActivity()
+            val permanentlyDenied =
+                !granted &&
+                    hasRequestedContactsPermissionOnce &&
+                    activity != null &&
+                    !ActivityCompat.shouldShowRequestPermissionRationale(
+                        activity,
+                        Manifest.permission.READ_CONTACTS,
+                    )
+            viewModel.onContactsPermissionResult(
+                granted = granted,
+                permanentlyDenied = permanentlyDenied,
+            )
         }
 
     val pickAwayModeExclusionContactLauncher =
         rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.PickContact(),
+            contract = PickPhoneNumberContract(),
         ) { contactUri: Uri? ->
             viewModel.onPickedAwayModeExclusionContactUri(contactUri)
         }
@@ -615,10 +632,26 @@ fun SettingsRoute(
                 }
 
                 SettingsEffect.RequestContactsPermission -> {
-                    runCatching {
-                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                    }.onFailure {
-                        viewModel.onContactsPermissionResult(granted = false)
+                    val activity = context.findActivity()
+                    val shouldOpenAppInfo =
+                        latestIsContactsPermanentlyDenied ||
+                            (
+                                hasRequestedContactsPermissionOnce &&
+                                    activity != null &&
+                                    !ActivityCompat.shouldShowRequestPermissionRationale(
+                                        activity,
+                                        Manifest.permission.READ_CONTACTS,
+                                    )
+                            )
+                    if (shouldOpenAppInfo) {
+                        viewModel.onOpenContactsAppInfoClicked()
+                    } else {
+                        hasRequestedContactsPermissionOnce = true
+                        runCatching {
+                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }.onFailure {
+                            viewModel.onContactsPermissionResult(granted = false)
+                        }
                     }
                 }
 

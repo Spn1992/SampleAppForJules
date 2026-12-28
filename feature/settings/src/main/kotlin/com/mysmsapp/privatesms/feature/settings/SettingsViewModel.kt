@@ -117,6 +117,7 @@ data class SettingsUiState(
     val isNotificationsGranted: Boolean = false,
     val isContactsGranted: Boolean = true,
     val hasRequestedContactsPermission: Boolean = false,
+    val isContactsPermissionPermanentlyDenied: Boolean = false,
     val appVersionLabel: String = "",
     val installSource: InstallSourceClassification,
     val selectedOemSkin: OemSkin = OemSkin.PIXEL,
@@ -1065,6 +1066,14 @@ class SettingsViewModel private constructor(
             )
         }
 
+        if (refreshed.contactsGranted) {
+            val pendingUri = pendingAwayModeContactUriAfterPermission
+            pendingAwayModeContactUriAfterPermission = null
+            if (pendingUri != null) {
+                onPickedAwayModeExclusionContactUri(pendingUri)
+            }
+        }
+
         if (!refreshed.roleHeld) {
             handleReturnFromAppInfoIfNeeded(previousSnapshot)
         }
@@ -1098,6 +1107,8 @@ class SettingsViewModel private constructor(
             isContactsGranted = refreshed.contactsGranted,
             hasRequestedContactsPermission =
                 if (refreshed.contactsGranted) false else current.hasRequestedContactsPermission,
+            isContactsPermissionPermanentlyDenied =
+                if (refreshed.contactsGranted) false else current.isContactsPermissionPermanentlyDenied,
             showRestrictedUnlockGuide =
                 if (refreshed.roleHeld) false else current.showRestrictedUnlockGuide,
             awaitingReturnFromAppInfo =
@@ -1173,6 +1184,10 @@ class SettingsViewModel private constructor(
                 applyContactsPermissionResult(granted = true)
                 return@launch
             }
+            if (_uiState.value.isContactsPermissionPermanentlyDenied) {
+                _effects.trySend(SettingsEffect.OpenContactsAppInfoSettings)
+                return@launch
+            }
             _uiState.update {
                 it.copy(
                     hasRequestedContactsPermission = true,
@@ -1183,27 +1198,39 @@ class SettingsViewModel private constructor(
         }
     }
 
-    fun onContactsPermissionResult(granted: Boolean) {
+    fun onContactsPermissionResult(
+        granted: Boolean,
+        permanentlyDenied: Boolean = false,
+    ) {
         viewModelScope.launch(ioDispatcher) {
-            applyContactsPermissionResult(granted)
+            applyContactsPermissionResult(
+                granted = granted,
+                permanentlyDenied = permanentlyDenied,
+            )
         }
     }
 
-    private fun applyContactsPermissionResult(granted: Boolean) {
+    private fun applyContactsPermissionResult(
+        granted: Boolean,
+        permanentlyDenied: Boolean = false,
+    ) {
         val effectiveGranted = granted || (contactsResolver?.hasReadContactsPermission() == true)
         val wasGranted = _uiState.value.isContactsGranted
         _uiState.update {
             it.copy(
                 isContactsGranted = effectiveGranted,
                 hasRequestedContactsPermission = !effectiveGranted,
+                isContactsPermissionPermanentlyDenied = !effectiveGranted && permanentlyDenied,
                 snackbarEvent =
-                    newSnackbarEvent(
-                        if (effectiveGranted) {
-                            context.getString(R.string.settings_status_contacts_granted)
-                        } else {
-                            context.getString(R.string.settings_status_contacts_not_granted)
-                        },
-                    ),
+                    if (effectiveGranted) {
+                        newSnackbarEvent(context.getString(R.string.settings_status_contacts_granted))
+                    } else {
+                        newSnackbarEvent(
+                            message = context.getString(R.string.settings_status_contacts_not_granted),
+                            actionLabel = context.getString(R.string.settings_contacts_app_info_cta),
+                            onAction = ::onOpenContactsAppInfoClicked,
+                        )
+                    },
             )
         }
         if (effectiveGranted && !wasGranted) {
@@ -1211,10 +1238,12 @@ class SettingsViewModel private constructor(
         } else if (effectiveGranted) {
             contactsResolver?.clearCache()
         }
-        val pendingUri = pendingAwayModeContactUriAfterPermission
-        pendingAwayModeContactUriAfterPermission = null
-        if (effectiveGranted && pendingUri != null) {
-            onPickedAwayModeExclusionContactUri(pendingUri)
+        if (effectiveGranted) {
+            val pendingUri = pendingAwayModeContactUriAfterPermission
+            pendingAwayModeContactUriAfterPermission = null
+            if (pendingUri != null) {
+                onPickedAwayModeExclusionContactUri(pendingUri)
+            }
         }
     }
 

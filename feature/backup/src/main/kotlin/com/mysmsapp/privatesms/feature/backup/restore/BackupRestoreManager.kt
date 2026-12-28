@@ -86,6 +86,8 @@ import com.mysmsapp.privatesms.feature.backup.evaluateSimRemapping
 import com.mysmsapp.privatesms.feature.backup.export.SmsBackupRestoreXmlImporter
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportProgress
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
+import com.mysmsapp.privatesms.feature.backup.export.importUnifiedMessageBackupStream
+import com.mysmsapp.privatesms.feature.backup.export.scanUnifiedMessageBackupPreview
 import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
@@ -969,6 +971,34 @@ class BackupRestoreManager(
                     contentSelection = contentSelection,
                 )
             XmlImportOutcome.Completed(report)
+        }
+
+    /** Streams Pass 1 preview metadata from XML or JSON (Fossify / `mysmsapp_plaintext_v1`) backups. */
+    suspend fun previewMessageBackupStream(inputStream: InputStream): XmlPreviewOutcome =
+        withContext(dispatcherProvider.io) {
+            if (!store.canWriteSmsToDevice()) {
+                logger.warn(event = "message_backup_preview_blocked_not_default_role")
+                return@withContext XmlPreviewOutcome.RoleRequired()
+            }
+            XmlPreviewOutcome.Ready(scanUnifiedMessageBackupPreview(inputStream))
+        }
+
+    /** Streams XML or JSON (Fossify / `mysmsapp_plaintext_v1`) backups into [store] with deduplication. */
+    suspend fun importMessageBackupStream(
+        inputStream: InputStream,
+        overwriteExisting: Boolean = false,
+        stagingDirectory: File? = null,
+        onProgress: ((XmlImportProgress) -> Unit)? = null,
+        contentSelection: RestoreContentSelection = RestoreContentSelection(),
+    ): XmlImportOutcome =
+        withContext(dispatcherProvider.io) {
+            if (!store.canWriteSmsToDevice()) {
+                logger.warn(event = "message_backup_import_blocked_not_default_role")
+                return@withContext XmlImportOutcome.RoleRequired()
+            }
+            XmlImportOutcome.Completed(
+                importUnifiedMessageBackupStream(inputStream, store, overwriteExisting, stagingDirectory, onProgress, contentSelection),
+            )
         }
 
     /**

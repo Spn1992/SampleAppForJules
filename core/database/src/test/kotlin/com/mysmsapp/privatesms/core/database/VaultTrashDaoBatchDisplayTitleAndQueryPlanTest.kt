@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -213,6 +214,221 @@ class VaultTrashDaoBatchDisplayTitleAndQueryPlanTest {
             )
         }
 
+    @Test
+    fun `EXPLAIN QUERY PLAN on observeArchivedSmsForVaultThread uses covering composite indexes without sqlite_stat1`() =
+        runTest {
+            val now = 1_766_400_000_000L
+            seedPopulatedVaultSmsRows(count = 60, now = now)
+
+            val sqliteDb = db.openHelper.readableDatabase
+            assertSqliteStat1Empty(sqliteDb)
+
+            val normalizedPlan =
+                explainQueryPlan(
+                    sqliteDb,
+                    OBSERVE_ARCHIVED_SMS_FOR_VAULT_THREAD_SQL
+                        .replace(":threadId", "3")
+                        .replace(":normalizedAddress", "'+15550001003'"),
+                ).replace("SEARCH TABLE ", "SEARCH ")
+                    .replace("SCAN TABLE ", "SCAN ")
+
+            assertTrue(
+                "Expected covering index on (storage_state, thread_id, timestamp_millis), got: $normalizedPlan",
+                normalizedPlan.contains(
+                    "USING COVERING INDEX " +
+                        "index_message_meta_storage_state_thread_id_timestamp_millis " +
+                        "(storage_state=? AND thread_id=?)",
+                ),
+            )
+            assertTrue(
+                "Expected covering index on (storage_state, normalized_address, timestamp_millis), got: $normalizedPlan",
+                normalizedPlan.contains(
+                    "USING COVERING INDEX " +
+                        "index_message_meta_storage_state_normalized_address_timestamp_millis " +
+                        "(storage_state=? AND normalized_address=?)",
+                ),
+            )
+            assertFalse(
+                "Must not fall back to single-column (storage_state=?) scan, got: $normalizedPlan",
+                normalizedPlan.contains("(storage_state=?)"),
+            )
+            assertFalse(
+                "Must not full-scan message_meta, got: $normalizedPlan",
+                normalizedPlan.contains("SCAN m") || normalizedPlan.contains("SCAN message_meta"),
+            )
+        }
+
+    @Test
+    fun `observeArchivedSmsForVaultThread preserves parity across all key combinations`() =
+        runTest {
+            val now = 1_766_500_000_000L
+            val fixture = seedVaultThreadParityFixture(now)
+
+            // Thread-only query (normalizedAddress empty)
+            val threadOnlyResults = dao.observeArchivedSmsForVaultThread(threadId = 42L, normalizedAddress = "").first()
+            assertEquals(
+                listOf(fixture.bothKeysEarlyId, fixture.threadOnlyId, fixture.bothKeysLateId),
+                threadOnlyResults.map { it.messageMetaId },
+            )
+
+            // Address-only query (threadId <= 0)
+            val addressOnlyResults =
+                dao.observeArchivedSmsForVaultThread(threadId = 0L, normalizedAddress = "+15551234567").first()
+            assertEquals(
+                listOf(fixture.addressOnlyId, fixture.bothKeysEarlyId, fixture.bothKeysLateId),
+                addressOnlyResults.map { it.messageMetaId },
+            )
+            val negativeThreadResults =
+                dao.observeArchivedSmsForVaultThread(threadId = -5L, normalizedAddress = "+15551234567").first()
+            assertEquals(
+                listOf(fixture.addressOnlyId, fixture.bothKeysEarlyId, fixture.bothKeysLateId),
+                negativeThreadResults.map { it.messageMetaId },
+            )
+
+            // Dual-key query: includes thread-only, address-only, and deduplicated duplicate-match rows
+            // sorted by date_millis ASC, message_meta_id ASC (tie-breaking addressOnlyId vs bothKeysEarlyId).
+            val dualKeyResults =
+                dao.observeArchivedSmsForVaultThread(threadId = 42L, normalizedAddress = "+15551234567").first()
+            assertEquals(
+                listOf(fixture.addressOnlyId, fixture.bothKeysEarlyId, fixture.threadOnlyId, fixture.bothKeysLateId),
+                dualKeyResults.map { it.messageMetaId },
+            )
+            assertEquals(dualKeyResults.size, dualKeyResults.map { it.messageMetaId }.toSet().size)
+
+            // Empty-key queries return empty list
+            assertEquals(
+                emptyList<ArchivedSmsEnvelopeEntity>(),
+                dao.observeArchivedSmsForVaultThread(threadId = 0L, normalizedAddress = "").first(),
+            )
+            assertEquals(
+                emptyList<ArchivedSmsEnvelopeEntity>(),
+                dao.observeArchivedSmsForVaultThread(threadId = -1L, normalizedAddress = "").first(),
+            )
+        }
+
+    private data class VaultSmsSeed(
+        val providerId: Long,
+        val storageState: MessageStorageState,
+        val threadId: Long,
+        val normalizedAddress: String,
+        val body: String,
+        val dateMillis: Long,
+        val now: Long,
+    )
+
+    private data class VaultThreadParityFixture(
+        val threadOnlyId: Long,
+        val addressOnlyId: Long,
+        val bothKeysEarlyId: Long,
+        val bothKeysLateId: Long,
+    )
+
+    private suspend fun seedPopulatedVaultSmsRows(
+        count: Int,
+        now: Long,
+    ) {
+        val seeds =
+            (1..count).map { index ->
+                VaultSmsSeed(
+                    providerId = index.toLong(),
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    threadId = (index % 10 + 1).toLong(),
+                    normalizedAddress = "+1555000${1000 + (index % 10)}",
+                    body = "vault body $index",
+                    dateMillis = now + index,
+                    now = now + index,
+                )
+            }
+        val metaIds =
+            dao.insertMessageMetas(
+                seeds.map { seed ->
+                    buildMeta(seed.providerId, seed.storageState, "Vault ${seed.providerId}", seed.now).copy(
+                        threadId = seed.threadId,
+                        address = seed.normalizedAddress,
+                        normalizedAddress = seed.normalizedAddress,
+                    )
+                },
+            )
+        dao.upsertArchivedSmsBatch(
+            metaIds.zip(seeds) { metaId, seed -> buildArchivedSmsEnvelope(metaId, seed) },
+        )
+    }
+
+    private suspend fun seedVaultThreadParityFixture(now: Long): VaultThreadParityFixture {
+        val threadOnlyId =
+            insertVaultSmsRow(
+                VaultSmsSeed(1L, MessageStorageState.VAULT_OWNED, 42L, "+15550009999", "thread-only", now + 200L, now),
+            )
+        val addressOnlyId =
+            insertVaultSmsRow(
+                VaultSmsSeed(2L, MessageStorageState.VAULT_OWNED, 99L, "+15551234567", "address-only", now + 100L, now),
+            )
+        val bothKeysEarlyId =
+            insertVaultSmsRow(
+                VaultSmsSeed(3L, MessageStorageState.VAULT_OWNED, 42L, "+15551234567", "both-early", now + 100L, now),
+            )
+        val bothKeysLateId =
+            insertVaultSmsRow(
+                VaultSmsSeed(4L, MessageStorageState.VAULT_OWNED, 42L, "+15551234567", "both-late", now + 300L, now),
+            )
+        // Non-VAULT_OWNED rows and unrelated vault rows must be excluded.
+        insertVaultSmsRow(
+            VaultSmsSeed(5L, MessageStorageState.TRASH_OWNED, 42L, "+15551234567", "trashed", now + 50L, now),
+        )
+        insertVaultSmsRow(
+            VaultSmsSeed(6L, MessageStorageState.PROVIDER_BACKED, 42L, "+15551234567", "inbox", now + 60L, now),
+        )
+        insertVaultSmsRow(
+            VaultSmsSeed(7L, MessageStorageState.VAULT_OWNED, 77L, "+15557777777", "other-vault", now + 70L, now),
+        )
+        return VaultThreadParityFixture(
+            threadOnlyId = threadOnlyId,
+            addressOnlyId = addressOnlyId,
+            bothKeysEarlyId = bothKeysEarlyId,
+            bothKeysLateId = bothKeysLateId,
+        )
+    }
+
+    private suspend fun insertVaultSmsRow(seed: VaultSmsSeed): Long {
+        val metaId =
+            dao.insertMessageMeta(
+                buildMeta(seed.providerId, seed.storageState, seed.normalizedAddress, seed.now).copy(
+                    threadId = seed.threadId,
+                    address = seed.normalizedAddress,
+                    normalizedAddress = seed.normalizedAddress,
+                ),
+            )
+        dao.upsertArchivedSms(buildArchivedSmsEnvelope(metaId, seed))
+        return metaId
+    }
+
+    private fun buildArchivedSmsEnvelope(
+        messageMetaId: Long,
+        seed: VaultSmsSeed,
+    ): ArchivedSmsEnvelopeEntity =
+        ArchivedSmsEnvelopeEntity(
+            messageMetaId = messageMetaId,
+            originalProviderId = seed.providerId,
+            originalThreadId = seed.threadId,
+            address = seed.normalizedAddress,
+            body = seed.body,
+            dateMillis = seed.dateMillis,
+            dateSentMillis = seed.dateMillis,
+            smsType = 1,
+            read = true,
+            seen = true,
+            status = -1,
+            subject = null,
+            serviceCenter = null,
+            protocolId = 0,
+            replyPathPresent = false,
+            locked = false,
+            subId = 1,
+            errorCode = 0,
+            creator = null,
+            person = null,
+        )
+
     private fun buildMeta(
         providerId: Long,
         storageState: MessageStorageState,
@@ -235,6 +451,22 @@ class VaultTrashDaoBatchDisplayTitleAndQueryPlanTest {
             updatedAtMillis = now,
             normalizedAddress = "+15551230000",
         )
+
+    private fun assertSqliteStat1Empty(sqliteDb: SupportSQLiteDatabase) {
+        val hasStat1Rows =
+            sqliteDb
+                .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'")
+                .use { cursor ->
+                    if (!cursor.moveToFirst()) {
+                        false
+                    } else {
+                        sqliteDb.query("SELECT COUNT(*) FROM sqlite_stat1").use { countCursor ->
+                            countCursor.moveToFirst() && countCursor.getInt(0) > 0
+                        }
+                    }
+                }
+        assertFalse("Expected sqlite_stat1 to be empty before EXPLAIN QUERY PLAN", hasStat1Rows)
+    }
 
     private fun explainQueryPlan(
         sqliteDb: SupportSQLiteDatabase,

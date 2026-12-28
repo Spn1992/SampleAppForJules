@@ -1093,7 +1093,20 @@ class WaveD8TelephonyReliabilityTest {
             selection: String?,
             selectionArgs: Array<out String>?,
             sortOrder: String?,
-        ): Cursor = MatrixCursor(arrayOf(BaseColumns._ID))
+        ): Cursor {
+            val cursor = MatrixCursor(arrayOf(BaseColumns._ID))
+            val path = uri.path.orEmpty()
+            val singleRowId =
+                if (!path.endsWith("/addr") && !path.endsWith("/part")) {
+                    runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }
+                } else {
+                    null
+                }
+            if (singleRowId != null) {
+                cursor.addRow(arrayOf(singleRowId))
+            }
+            return cursor
+        }
 
         override fun getType(uri: Uri): String? = null
 

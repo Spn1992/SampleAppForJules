@@ -1067,29 +1067,32 @@ class BlockingViewModel(
             }
         } else {
             pendingUnknownSenderQuarantineMode = null
-            val hadPendingContactPick = pendingContactUriAfterPermission != null
-            pendingContactUriAfterPermission = null
+            val pendingPick = pendingContactUriAfterPermission
             _uiState.update {
                 it.copy(
                     isContactsPermissionGranted = false,
                     isContactsPermissionPermanentlyDenied = permanentlyDenied,
                     pendingContactsPermissionForContactPick = false,
-                    statusBannerMessage =
-                        if (hadPendingContactPick) {
-                            "Selected contact has no phone number."
-                        } else {
-                            "Contacts permission is required before unknown senders can be quarantined."
-                        },
-                    statusBannerRes =
-                        BlockingTextResource.Plain(
-                            if (hadPendingContactPick) {
-                                R.string.blocking_contact_no_phone_number
-                            } else {
-                                R.string.blocking_status_quarantine_unknown_contacts_needed
-                            },
-                        ),
-                    statusBannerIsError = true,
                 )
+            }
+            if (pendingPick != null) {
+                publishContactPickError(
+                    target = pendingPick.second,
+                    fallbackMessage = "Contacts permission is required to read this contact's phone number.",
+                    resId = R.string.blocking_contact_permission_required,
+                )
+            } else {
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage =
+                            "Contacts permission is required before unknown senders can be quarantined.",
+                        statusBannerRes =
+                            BlockingTextResource.Plain(
+                                R.string.blocking_status_quarantine_unknown_contacts_needed,
+                            ),
+                        statusBannerIsError = true,
+                    )
+                }
             }
         }
     }
@@ -1219,7 +1222,9 @@ class BlockingViewModel(
         _uiState.update { current ->
             val clearBanner =
                 current.statusBannerRes ==
-                    BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_contacts_needed)
+                    BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_contacts_needed) ||
+                    current.statusBannerRes ==
+                    BlockingTextResource.Plain(R.string.blocking_contact_permission_required)
             current.copy(
                 isContactsPermissionGranted = true,
                 isContactsPermissionPermanentlyDenied = false,
@@ -2462,6 +2467,9 @@ class BlockingViewModel(
         val clearMultiNumber = pendingContactPickTarget == BlockingContactPickTarget.SENDER_RULE
         if (clearMultiNumber) {
             pendingContactPickTarget = null
+        }
+        if (pendingContactUriAfterPermission?.second == BlockingContactPickTarget.SENDER_RULE) {
+            pendingContactUriAfterPermission = null
         }
         _uiState.update { current ->
             if (current.activeOverlay is BlockingOverlayState.AddRule) {
