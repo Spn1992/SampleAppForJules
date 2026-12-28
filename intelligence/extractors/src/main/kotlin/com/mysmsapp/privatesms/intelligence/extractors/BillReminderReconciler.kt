@@ -61,7 +61,9 @@ data class BillReminderReconciliationMatch(
  * - Prevents duplicate credits for already reconciled transaction IDs and prior-cycle watermarks.
  * - Requires payment timestamp >= bill SMS timestamp and within the bill due window.
  * - Requires either validated masked card `last4` match ([AccountMaskValidator]) or normalized provider identity match.
- * - Skips auto-reconciliation whenever a single payment matches more than one open bill (ambiguous tie).
+ * - Prefers a unique exact-remaining-balance match over partial-balance candidates, and skips
+ *   auto-reconciliation whenever a payment ties across multiple exact-balance bills or (with no exact match)
+ *   multiple partial-balance bills.
  * - Honors manual user overrides by refusing to match any reminder whose `userModifiedAtEpochMillis`
  *   is newer than the matched payment timestamp.
  */
@@ -229,10 +231,46 @@ class BillReminderReconciler(
         val seenTransactionIds: MutableSet<String>,
     )
 
-    private class CandidateLookupResult(
-        val matchedBill: PreparedBill?,
-        val isAmbiguous: Boolean,
-    )
+    private class MatchAccumulator {
+        private var exactMatch: PreparedBill? = null
+        private var exactReason: BillReconciliationMatchReason? = null
+        private var partialMatch: PreparedBill? = null
+        private var partialReason: BillReconciliationMatchReason? = null
+        private var hasMultiplePartialMatches: Boolean = false
+
+        fun record(
+            candidate: PreparedBill,
+            paymentAmountPaise: Long,
+            reason: BillReconciliationMatchReason,
+        ): Boolean {
+            if (paymentAmountPaise == candidate.remainingPaise) {
+                val existingExact = exactMatch
+                if (existingExact != null && existingExact !== candidate) return false
+                if (existingExact == null) {
+                    exactMatch = candidate
+                    exactReason = reason
+                }
+            } else {
+                val existingPartial = partialMatch
+                if (existingPartial == null) {
+                    partialMatch = candidate
+                    partialReason = reason
+                } else if (existingPartial !== candidate) {
+                    hasMultiplePartialMatches = true
+                }
+            }
+            return true
+        }
+
+        fun resolveUniqueMatch(): Pair<PreparedBill, BillReconciliationMatchReason>? {
+            val uniqueExact = exactMatch
+            return when {
+                uniqueExact != null -> uniqueExact to requireNotNull(exactReason)
+                hasMultiplePartialMatches -> null
+                else -> partialMatch?.let { it to requireNotNull(partialReason) }
+            }
+        }
+    }
 
     private inner class ReconciliationIndex(
         preparedBills: List<PreparedBill>,
@@ -245,61 +283,50 @@ class BillReminderReconciler(
         private val providerCandidatesCache = HashMap<String, List<PreparedBill>>()
 
         fun findUniqueMatch(payment: FinancialTransaction): Pair<PreparedBill, BillReconciliationMatchReason>? {
-            val cardLookup = findCardMatch(payment)
-            if (cardLookup.isAmbiguous) return null
-
-            var matchedPrepared = cardLookup.matchedBill
-            var matchedReason =
-                if (matchedPrepared != null) BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT else null
-
-            if (billsByProvider.isNotEmpty()) {
-                val providerLookup = findProviderMatch(payment, matchedPrepared)
-                if (providerLookup.isAmbiguous) return null
-                if (matchedPrepared == null && providerLookup.matchedBill != null) {
-                    matchedPrepared = providerLookup.matchedBill
-                    matchedReason = BillReconciliationMatchReason.PROVIDER_AND_AMOUNT
-                }
-            }
-
-            val uniquePrepared = matchedPrepared ?: return null
-            val uniqueReason = matchedReason ?: return null
-            return uniquePrepared to uniqueReason
+            val accumulator = MatchAccumulator()
+            if (!scanCardCandidates(payment, accumulator)) return null
+            if (billsByProvider.isNotEmpty() && !scanProviderCandidates(payment, accumulator)) return null
+            return accumulator.resolveUniqueMatch()
         }
 
-        private fun findCardMatch(payment: FinancialTransaction): CandidateLookupResult {
+        private fun scanCardCandidates(
+            payment: FinancialTransaction,
+            accumulator: MatchAccumulator,
+        ): Boolean {
             val counterpartyLast4 = payment.counterpartyLast4?.let(::safeValidateLast4)
             val creditCardAccountLast4 = extractCreditCardAccountLast4(payment)
-            var matched: PreparedBill? = null
 
             for (candidate in counterpartyLast4?.let(billsByCardLast4::get).orEmpty()) {
                 if (!isEligibleAndInWindow(candidate, payment)) continue
-                if (matched != null) return AMBIGUOUS_MATCH
-                matched = candidate
+                if (!accumulator.record(candidate, payment.amountPaise, BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT)) {
+                    return false
+                }
             }
             if (creditCardAccountLast4 != null && creditCardAccountLast4 != counterpartyLast4) {
                 for (candidate in billsByCardLast4[creditCardAccountLast4].orEmpty()) {
                     if (!isEligibleAndInWindow(candidate, payment)) continue
-                    if (matched != null) return AMBIGUOUS_MATCH
-                    matched = candidate
+                    if (!accumulator.record(candidate, payment.amountPaise, BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT)) {
+                        return false
+                    }
                 }
             }
-            return matched?.let { CandidateLookupResult(it, isAmbiguous = false) } ?: NO_MATCH
+            return true
         }
 
-        private fun findProviderMatch(
+        private fun scanProviderCandidates(
             payment: FinancialTransaction,
-            existingMatch: PreparedBill?,
-        ): CandidateLookupResult {
-            var matched = existingMatch
+            accumulator: MatchAccumulator,
+        ): Boolean {
             val providerKeys = collectPaymentProviderKeys(payment, normalizedProviderCache)
             for (paymentKey in providerKeys) {
                 for (candidate in resolveBillsForProviderKey(paymentKey)) {
-                    if (candidate === matched || !isEligibleAndInWindow(candidate, payment)) continue
-                    if (matched != null) return AMBIGUOUS_MATCH
-                    matched = candidate
+                    if (!isEligibleAndInWindow(candidate, payment)) continue
+                    if (!accumulator.record(candidate, payment.amountPaise, BillReconciliationMatchReason.PROVIDER_AND_AMOUNT)) {
+                        return false
+                    }
                 }
             }
-            return matched?.let { CandidateLookupResult(it, isAmbiguous = false) } ?: NO_MATCH
+            return true
         }
 
         private fun resolveBillsForProviderKey(paymentKey: String): List<PreparedBill> =
@@ -325,8 +352,6 @@ class BillReminderReconciler(
         private const val MILLIS_PER_DAY: Long = 24L * 60L * 60L * 1000L
         const val DEFAULT_PRE_DUE_WINDOW_MILLIS: Long = 45L * MILLIS_PER_DAY
         const val DEFAULT_POST_DUE_GRACE_WINDOW_MILLIS: Long = 14L * MILLIS_PER_DAY
-        private val NO_MATCH = CandidateLookupResult(matchedBill = null, isAmbiguous = false)
-        private val AMBIGUOUS_MATCH = CandidateLookupResult(matchedBill = null, isAmbiguous = true)
     }
 }
 
