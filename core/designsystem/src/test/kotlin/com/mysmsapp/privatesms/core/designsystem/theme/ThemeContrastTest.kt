@@ -981,6 +981,37 @@ class QuoteAndInteractiveChipGuardrailTest {
         )
     }
 
+    @Test
+    fun `findInteractiveOutlineVariantBorders detects direct and indirect OutlinedButton outlineVariant borders`() {
+        val sample =
+            """
+            @Composable
+            fun Sample() {
+                val subtleBorder = MaterialTheme.colorScheme.outlineVariant
+                OutlinedButton(
+                    onClick = {},
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {}
+                OutlinedButton(
+                    onClick = {},
+                    border = BorderStroke(1.dp, subtleBorder),
+                ) {}
+                OutlinedButton(
+                    onClick = {},
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                ) {}
+            }
+            """.trimIndent()
+        val findings = findInteractiveOutlineVariantBorders(sample)
+        assertEquals(
+            listOf(
+                "OutlinedButton(..., border = BorderStroke(..., outlineVariant))",
+                "OutlinedButton(..., border = BorderStroke(..., subtleBorder /* outlineVariant */))",
+            ),
+            findings,
+        )
+    }
+
     private fun mainUiKotlinFiles(root: File): List<File> =
         listOf(File(root, "app/src/main"), File(root, "core"), File(root, "feature"))
             .filter(File::exists)
@@ -1022,6 +1053,14 @@ class QuoteAndInteractiveChipGuardrailTest {
                 findIndirectOutlineVariantBorder(args, indirectOutlineVars)?.let { findings += it }
             }
         }
+        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])OutlinedButton\s*\(""")).forEach { args ->
+            if (borderOutlineVariantRegex.containsMatchIn(args)) {
+                findings += "OutlinedButton(..., border = BorderStroke(..., outlineVariant))"
+            } else {
+                findIndirectOutlineVariantBorder(args, indirectOutlineVars, controlName = "OutlinedButton")
+                    ?.let { findings += it }
+            }
+        }
         val chipBorderCallRegex = Regex("""(?:FilterChipDefaults\.filterChipBorder|InputChipDefaults\.inputChipBorder)\s*\(""")
         extractCallBlocks(source, chipBorderCallRegex).forEach { args ->
             if (Regex("""\boutlineVariant\b""").containsMatchIn(args)) {
@@ -1032,21 +1071,22 @@ class QuoteAndInteractiveChipGuardrailTest {
     }
 
     private fun findIndirectOutlineVariantBorder(
-        surfaceArgs: String,
+        controlArgs: String,
         indirectOutlineVars: Set<String>,
+        controlName: String = "Surface",
     ): String? {
         if (indirectOutlineVars.isEmpty()) return null
-        return extractCallBlocks(surfaceArgs, Regex("""\bBorderStroke\s*\(""")).firstNotNullOfOrNull { borderArgs ->
+        return extractCallBlocks(controlArgs, Regex("""\bBorderStroke\s*\(""")).firstNotNullOfOrNull { borderArgs ->
             indirectOutlineVars
                 .firstOrNull { varName -> Regex("""\b${Regex.escape(varName)}\b""").containsMatchIn(borderArgs) }
-                ?.let { matchedVar -> "Surface(..., border = BorderStroke(..., $matchedVar /* outlineVariant */))" }
+                ?.let { matchedVar -> "$controlName(..., border = BorderStroke(..., $matchedVar /* outlineVariant */))" }
         }
     }
 
     private fun findLocalOutlineVariantVars(source: String): Set<String> {
         if (!source.contains("outlineVariant")) return emptySet()
         val declRegex = Regex("""\bval\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=""")
-        val boundaryRegex = Regex("""\n\s*(?:val |var |fun |@Composable|Surface\s*\()""")
+        val boundaryRegex = Regex("""\n\s*(?:val |var |fun |@Composable|Surface\s*\(|OutlinedButton\s*\()""")
         return declRegex
             .findAll(source)
             .mapNotNull { match ->

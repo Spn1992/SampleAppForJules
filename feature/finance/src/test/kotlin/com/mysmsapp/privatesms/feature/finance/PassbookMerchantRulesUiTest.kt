@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -381,6 +382,53 @@ class PassbookMerchantRulesUiTest {
             .onNodeWithText("Edit merchant rule")
             .performScrollTo()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
+    fun rulesSheet_editorExposesDisclosureToggleSwitchAndFormErrorSemantics() {
+        val harness = createSemanticsTestHarness()
+        setRulesSheetContent(harness)
+
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.ADD_RULE_BUTTON).performScrollTo().performClick()
+
+        val moreActions = composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.MORE_ACTIONS_TOGGLE).performScrollTo()
+        moreActions.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        moreActions.performClick()
+        moreActions.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+
+        val excludeSwitch = composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.EXCLUDE_FROM_SPEND_SWITCH).performScrollTo()
+        excludeSwitch
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+            .assertTextContains("Exclude from spend", substring = true)
+        excludeSwitch.performClick()
+        excludeSwitch.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        excludeSwitch.performClick()
+        excludeSwitch.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+
+        moreActions.performScrollTo().performClick()
+        moreActions.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.PATTERN_INPUT).performScrollTo().performTextInput("uber")
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.KEEP_CURRENT_CATEGORY_CHIP).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SAVE_BUTTON).performScrollTo().performClick()
+
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.FORM_ERROR)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Configure at least one action", substring = true)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.PATTERN_ERROR, useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.PATTERN_INPUT)
+            .performScrollTo()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.EXCLUDE_FROM_SPEND_SWITCH).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.FORM_ERROR).assertDoesNotExist()
     }
 
     private fun createSemanticsTestHarness(): RulesSheetHarness =
