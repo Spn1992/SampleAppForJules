@@ -339,6 +339,22 @@ fun PassbookScreen(
     )? = null,
     onDeleteMerchantRule: ((String, PassbookMerchantRuleMatchMode) -> Boolean)? = null,
     onApplyMerchantRuleRetroactively: ((String, PassbookMerchantRuleMatchMode, PassbookCategoryKey) -> Int)? = null,
+    onSaveMultiActionMerchantRule: (
+        (
+            pattern: String,
+            matchMode: PassbookMerchantRuleMatchMode,
+            actions: PassbookMerchantRuleActions,
+            replacingPattern: String?,
+            replacingMatchMode: PassbookMerchantRuleMatchMode?,
+        ) -> PassbookMerchantRuleSaveResult
+    )? = null,
+    onApplyMultiActionMerchantRuleRetroactively: (
+        (
+            pattern: String,
+            matchMode: PassbookMerchantRuleMatchMode,
+            actions: PassbookMerchantRuleActions,
+        ) -> Int
+    )? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -368,30 +384,6 @@ fun PassbookScreen(
             PassbookCustomCategoryStoreRegistry
                 .getOrCreate(context)
                 .setMerchantCategoryRule(merchantNormalized, categoryKey)
-        }
-    val effectiveOnSaveMerchantRule: (
-        String,
-        PassbookMerchantRuleMatchMode,
-        PassbookCategoryKey,
-        String?,
-        PassbookMerchantRuleMatchMode?,
-    ) -> PassbookMerchantRuleSaveResult =
-        onSaveMerchantRule ?: { pattern, matchMode, categoryKey, replacingPattern, replacingMatchMode ->
-            PassbookCustomCategoryStoreRegistry
-                .getOrCreate(context)
-                .saveMerchantRule(
-                    pattern = pattern,
-                    matchMode = matchMode,
-                    categoryKey = categoryKey,
-                    replacingPattern = replacingPattern,
-                    replacingMatchMode = replacingMatchMode,
-                )
-        }
-    val effectiveOnDeleteMerchantRule: (String, PassbookMerchantRuleMatchMode) -> Boolean =
-        onDeleteMerchantRule ?: { pattern, matchMode ->
-            PassbookCustomCategoryStoreRegistry
-                .getOrCreate(context)
-                .deleteMerchantRule(pattern, matchMode)
         }
     val effectiveOnAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult =
         onAddCustomCategory ?: { label ->
@@ -2922,43 +2914,14 @@ fun PassbookScreen(
         }
 
         if (showMerchantRulesSheet && !state.isFinanceLocked) {
-            PassbookMerchantRulesSheet(
-                exactRules = effectiveState.merchantCategoryRules,
-                exactRuleLabels = effectiveState.merchantRuleLabels,
-                patternRules = effectiveState.merchantPatternRules,
-                customCategories = effectiveState.customCategories,
-                allTransactions = summary.allTransactions,
-                categoryKeyOverrides = effectiveState.effectiveCategoryKeyOverrides,
+            PassbookMerchantRulesSheetHost(
+                state = effectiveState,
                 initialDraftPattern = merchantRulesInitialPattern,
-                onSaveRule = effectiveOnSaveMerchantRule,
-                onDeleteRule = effectiveOnDeleteMerchantRule,
-                onApplyRuleRetroactively = { pattern, matchMode, categoryKey ->
-                    if (onApplyMerchantRuleRetroactively != null) {
-                        onApplyMerchantRuleRetroactively(pattern, matchMode, categoryKey)
-                    } else {
-                        val preview =
-                            PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
-                                transactions = summary.allTransactions,
-                                categoryKeyOverrides = effectiveState.effectiveCategoryKeyOverrides,
-                                request =
-                                    PassbookMerchantRulePreviewRequest(
-                                        pattern = pattern,
-                                        matchMode = matchMode,
-                                        targetCategoryKey = categoryKey,
-                                        existingExactRules = effectiveState.merchantCategoryRules,
-                                        existingPatternRules = effectiveState.merchantPatternRules,
-                                    ),
-                            )
-                        if (preview.conflictingTransactionIds.isNotEmpty()) {
-                            PassbookCategoryOverrideStoreRegistry
-                                .getOrCreate(context)
-                                .applyCategoryKeyOverrides(
-                                    preview.conflictingTransactionIds.associateWith { null },
-                                )
-                        }
-                        preview.conflictingOverrideCount
-                    }
-                },
+                onSaveMerchantRule = onSaveMerchantRule,
+                onSaveMultiActionMerchantRule = onSaveMultiActionMerchantRule,
+                onDeleteMerchantRule = onDeleteMerchantRule,
+                onApplyMerchantRuleRetroactively = onApplyMerchantRuleRetroactively,
+                onApplyMultiActionMerchantRuleRetroactively = onApplyMultiActionMerchantRuleRetroactively,
                 onDismiss = {
                     showMerchantRulesSheet = false
                     merchantRulesInitialPattern = ""
@@ -7683,4 +7646,158 @@ private sealed interface PassbookIouSheetState {
         val returnCounterpartyKey: String? = null,
         val returnCurrencyCode: String? = null,
     ) : PassbookIouSheetState
+}
+
+@Suppress("LongParameterList", "LongMethod")
+@Composable
+private fun PassbookMerchantRulesSheetHost(
+    state: PassbookUiState,
+    initialDraftPattern: String,
+    onSaveMerchantRule: (
+        (
+            pattern: String,
+            matchMode: PassbookMerchantRuleMatchMode,
+            categoryKey: PassbookCategoryKey,
+            replacingPattern: String?,
+            replacingMatchMode: PassbookMerchantRuleMatchMode?,
+        ) -> PassbookMerchantRuleSaveResult
+    )?,
+    onSaveMultiActionMerchantRule: (
+        (
+            pattern: String,
+            matchMode: PassbookMerchantRuleMatchMode,
+            actions: PassbookMerchantRuleActions,
+            replacingPattern: String?,
+            replacingMatchMode: PassbookMerchantRuleMatchMode?,
+        ) -> PassbookMerchantRuleSaveResult
+    )?,
+    onDeleteMerchantRule: ((String, PassbookMerchantRuleMatchMode) -> Boolean)?,
+    onApplyMerchantRuleRetroactively: ((String, PassbookMerchantRuleMatchMode, PassbookCategoryKey) -> Int)?,
+    onApplyMultiActionMerchantRuleRetroactively: (
+        (String, PassbookMerchantRuleMatchMode, PassbookMerchantRuleActions) -> Int
+    )?,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val summary = state.summary
+    val effectiveOnSaveMerchantRule: (
+        String,
+        PassbookMerchantRuleMatchMode,
+        PassbookCategoryKey,
+        String?,
+        PassbookMerchantRuleMatchMode?,
+    ) -> PassbookMerchantRuleSaveResult =
+        onSaveMerchantRule ?: { pattern, matchMode, categoryKey, replacingPattern, replacingMatchMode ->
+            PassbookCustomCategoryStoreRegistry
+                .getOrCreate(context)
+                .saveMerchantRule(
+                    pattern = pattern,
+                    matchMode = matchMode,
+                    categoryKey = categoryKey,
+                    replacingPattern = replacingPattern,
+                    replacingMatchMode = replacingMatchMode,
+                )
+        }
+    val effectiveOnSaveMultiActionMerchantRule: (
+        String,
+        PassbookMerchantRuleMatchMode,
+        PassbookMerchantRuleActions,
+        String?,
+        PassbookMerchantRuleMatchMode?,
+    ) -> PassbookMerchantRuleSaveResult =
+        onSaveMultiActionMerchantRule ?: { pattern, matchMode, actions, replacingPattern, replacingMatchMode ->
+            PassbookCustomCategoryStoreRegistry
+                .getOrCreate(context)
+                .saveMerchantRule(
+                    pattern = pattern,
+                    matchMode = matchMode,
+                    actions = actions,
+                    replacingPattern = replacingPattern,
+                    replacingMatchMode = replacingMatchMode,
+                )
+        }
+    val effectiveOnDeleteMerchantRule: (String, PassbookMerchantRuleMatchMode) -> Boolean =
+        onDeleteMerchantRule ?: { pattern, matchMode ->
+            PassbookCustomCategoryStoreRegistry
+                .getOrCreate(context)
+                .deleteMerchantRule(pattern, matchMode)
+        }
+    PassbookMerchantRulesSheet(
+        exactRules = state.merchantCategoryRules,
+        exactRuleLabels = state.merchantRuleLabels,
+        exactRuleActions = state.exactMerchantRuleActions,
+        transactionAnnotations = state.transactionAnnotations,
+        patternRules = state.merchantPatternRules,
+        customCategories = state.customCategories,
+        allTransactions = summary.allTransactions,
+        categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+        initialDraftPattern = initialDraftPattern,
+        onSaveRule = effectiveOnSaveMerchantRule,
+        onSaveMultiActionRule = effectiveOnSaveMultiActionMerchantRule,
+        onDeleteRule = effectiveOnDeleteMerchantRule,
+        onApplyRuleRetroactively = { pattern, matchMode, categoryKey ->
+            if (onApplyMerchantRuleRetroactively != null) {
+                onApplyMerchantRuleRetroactively(pattern, matchMode, categoryKey)
+            } else {
+                val preview =
+                    PassbookExpenseCategorizer.computeMerchantRuleMatchPreview(
+                        transactions = summary.allTransactions,
+                        categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+                        request =
+                            PassbookMerchantRulePreviewRequest(
+                                pattern = pattern,
+                                matchMode = matchMode,
+                                targetCategoryKey = categoryKey,
+                                existingExactRules = state.merchantCategoryRules,
+                                existingPatternRules = state.merchantPatternRules,
+                            ),
+                    )
+                if (preview.conflictingTransactionIds.isNotEmpty()) {
+                    PassbookCategoryOverrideStoreRegistry
+                        .getOrCreate(context)
+                        .applyCategoryKeyOverrides(
+                            preview.conflictingTransactionIds.associateWith { null },
+                        )
+                }
+                preview.conflictingOverrideCount
+            }
+        },
+        onApplyMultiActionRuleRetroactively = { pattern, matchMode, actions ->
+            if (onApplyMultiActionMerchantRuleRetroactively != null) {
+                onApplyMultiActionMerchantRuleRetroactively(pattern, matchMode, actions)
+            } else {
+                val preview =
+                    PassbookMerchantRuleEngine.computeMatchPreview(
+                        preparedTransactions = PreparedMerchantRuleTransactions.from(summary.allTransactions),
+                        categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+                        compiledRuleIndex =
+                            CompiledMerchantRuleIndex.compile(
+                                exactRules = state.merchantCategoryRules,
+                                patternRules = state.merchantPatternRules,
+                                exactRuleActions = state.exactMerchantRuleActions,
+                            ),
+                        pattern = pattern,
+                        matchMode = matchMode,
+                        targetCategoryKey = actions.categoryKey ?: PassbookCategoryKey.KEEP_CURRENT,
+                        annotations = state.transactionAnnotations,
+                        targetActions = actions,
+                    )
+                if (preview.conflictingTransactionIds.isNotEmpty()) {
+                    PassbookCategoryOverrideStoreRegistry
+                        .getOrCreate(context)
+                        .applyCategoryKeyOverrides(
+                            preview.conflictingTransactionIds.associateWith { null },
+                        )
+                }
+                if (preview.conflictingExclusionTransactionIds.isNotEmpty()) {
+                    val localStore = PassbookLocalMetadataStoreRegistry.getOrCreate(context)
+                    preview.conflictingExclusionTransactionIds.forEach { txnId ->
+                        localStore.setExcludeFromSpendOverride(txnId, null)
+                    }
+                }
+                preview.allConflictingTransactionIds.size
+            }
+        },
+        onDismiss = onDismiss,
+    )
 }

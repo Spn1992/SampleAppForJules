@@ -623,3 +623,49 @@ internal object PassbookCustomCategoryCodec {
         return rule.takeIf { it.hasAnyAction }
     }
 }
+
+internal suspend fun PassbookCustomCategoryCodec.writeCustomCategories(
+    appMetadataDao: AppMetadataDao,
+    customCategories: List<PassbookCustomCategory>,
+    nowMillis: Long,
+) {
+    val existingCategories = appMetadataDao.getByKey(PassbookCustomCategoryCodec.METADATA_KEY_CUSTOM_CATEGORIES)
+    appMetadataDao.upsertAll(
+        listOf(
+            AppMetadataEntity(
+                metadataKey = PassbookCustomCategoryCodec.METADATA_KEY_CUSTOM_CATEGORIES,
+                metadataValue = encodeCustomCategories(customCategories),
+                createdAtEpochMillis = existingCategories?.createdAtEpochMillis ?: nowMillis,
+                updatedAtEpochMillis = nowMillis,
+            ),
+        ),
+    )
+}
+
+@Suppress("LongParameterList")
+internal suspend fun PassbookCustomCategoryCodec.writeMerchantRules(
+    appMetadataDao: AppMetadataDao,
+    merchantRules: Map<String, PassbookCategoryKey>,
+    merchantPatternRules: List<PassbookMerchantPatternRule>,
+    merchantRuleLabels: Map<String, String>,
+    exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions>,
+    nowMillis: Long,
+) {
+    val existingRules = appMetadataDao.getByKey(PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES)
+    appMetadataDao.upsertAll(
+        listOf(
+            AppMetadataEntity(
+                metadataKey = PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES,
+                metadataValue =
+                    encodeMerchantRules(
+                        rules = merchantRules,
+                        patternRules = merchantPatternRules,
+                        ruleLabels = merchantRuleLabels,
+                        exactRuleActions = exactMerchantRuleActions,
+                    ),
+                createdAtEpochMillis = existingRules?.createdAtEpochMillis ?: nowMillis,
+                updatedAtEpochMillis = nowMillis,
+            ),
+        ),
+    )
+}
