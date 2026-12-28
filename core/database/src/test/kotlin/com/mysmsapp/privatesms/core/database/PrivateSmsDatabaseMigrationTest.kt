@@ -1352,14 +1352,7 @@ class PrivateSmsDatabaseMigrationTest {
                         WHERE m.smsId IN ('sms-pre-1', 'sms-pre-2')
                           AND a.passbookEligible = 1
                           AND a.phishingFlagged = 0
-                          AND m.smsId NOT IN (
-                              SELECT CASE protocol
-                                  WHEN 'SMS' THEN 'sms:' || suppressed_provider_id
-                                  WHEN 'MMS' THEN 'mms:' || suppressed_provider_id
-                              END
-                              FROM suppression_tombstone
-                              WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                          )
+                          AND ${SuppressionSqlPredicates.SMS_MESSAGE_META_NOT_SUPPRESSED_SQL}
                         """.trimIndent(),
                     )
                 assertFalse(
@@ -1369,6 +1362,48 @@ class PrivateSmsDatabaseMigrationTest {
                 assertFalse(
                     "Must not USE TEMP B-TREE FOR ORDER BY on getFinancialEligibleMessagesByIds, got: $eligibleByIdsPlan",
                     eligibleByIdsPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+                assertTrue(
+                    "Expected CORRELATED SCALAR SUBQUERY on getFinancialEligibleMessagesByIds, got: $eligibleByIdsPlan",
+                    eligibleByIdsPlan.contains("CORRELATED SCALAR SUBQUERY"),
+                )
+                assertTrue(
+                    "Expected covering-index three-column seek on suppression_tombstone, got: $eligibleByIdsPlan",
+                    eligibleByIdsPlan.contains(
+                        "USING COVERING INDEX index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id " +
+                            "(ownership_state=? AND protocol=? AND suppressed_provider_id=?)",
+                    ),
+                )
+                assertFalse(
+                    "Must not materialize LIST SUBQUERY on getFinancialEligibleMessagesByIds, got: $eligibleByIdsPlan",
+                    eligibleByIdsPlan.contains("LIST SUBQUERY"),
+                )
+
+                val quarantineCandidatesPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        SELECT m.smsId, m.senderAddress, m.previewBody, m.timestampEpochMillis, m.category, m.simSlot
+                        FROM sms_message_meta AS m
+                        WHERE ${SuppressionSqlPredicates.SMS_MESSAGE_META_NOT_SUPPRESSED_SQL}
+                        ORDER BY m.timestampEpochMillis DESC
+                        LIMIT 250
+                        """.trimIndent(),
+                    )
+                assertTrue(
+                    "Expected CORRELATED SCALAR SUBQUERY on observeRecentQuarantineCandidates, got: $quarantineCandidatesPlan",
+                    quarantineCandidatesPlan.contains("CORRELATED SCALAR SUBQUERY"),
+                )
+                assertTrue(
+                    "Expected covering-index three-column seek on observeRecentQuarantineCandidates, got: $quarantineCandidatesPlan",
+                    quarantineCandidatesPlan.contains(
+                        "USING COVERING INDEX index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id " +
+                            "(ownership_state=? AND protocol=? AND suppressed_provider_id=?)",
+                    ),
+                )
+                assertFalse(
+                    "Must not materialize LIST SUBQUERY on observeRecentQuarantineCandidates, got: $quarantineCandidatesPlan",
+                    quarantineCandidatesPlan.contains("LIST SUBQUERY"),
                 )
 
                 // 2. deleteRemindersByDirectSourceSmsIds

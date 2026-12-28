@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LargeClass")
 class PassbookIncrementalSyncTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
@@ -131,6 +132,114 @@ class PassbookIncrementalSyncTest {
                 )
             assertEquals(listOf("sms:101"), result.map { it.smsId })
             assertTrue(repository.getFinancialEligibleMessagesByIds(emptyList()).isEmpty())
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `getFinancialEligibleMessagesByIds correlated NOT EXISTS preserves exact id parity and avoids LIST SUBQUERY`() =
+        runTest {
+            val baseTime = 1_764_100_000_000L
+            val allIds =
+                listOf(
+                    "sms:104",
+                    "sms:0104",
+                    "sms:104extra",
+                    "sms:abc",
+                    "SMS:104",
+                    "104",
+                    "legacy-104",
+                    "mms:104",
+                    "mms:201",
+                    "mms:0201",
+                    "sms:201",
+                    "sms:0",
+                    "sms:300",
+                )
+            database.passbookDao().upsertSmsMessages(
+                allIds.mapIndexed { idx, id -> smsMeta(id, baseTime + idx * 1_000L) },
+            )
+            database.classificationAuditDao().upsertAll(
+                allIds.map { id -> auditRecord(id, passbookEligible = true, phishingFlagged = false, evaluatedAt = baseTime) },
+            )
+
+            // Suppress SMS 104 (VAULT_OWNED), MMS 201 (TRASH_OWNED), and SMS 0 (VAULT_OWNED) to guard CAST('abc' AS INTEGER) == 0.
+            // Also seed a PROVIDER_BACKED tombstone for SMS 300 to confirm only VAULT_OWNED / TRASH_OWNED suppress.
+            val tombstones =
+                listOf(
+                    Triple(MessageProtocol.SMS, 104L, MessageStorageState.VAULT_OWNED),
+                    Triple(MessageProtocol.MMS, 201L, MessageStorageState.TRASH_OWNED),
+                    Triple(MessageProtocol.SMS, 0L, MessageStorageState.VAULT_OWNED),
+                    Triple(MessageProtocol.SMS, 300L, MessageStorageState.PROVIDER_BACKED),
+                )
+            tombstones.forEachIndexed { idx, (protocol, providerId, state) ->
+                val metaId =
+                    database.vaultTrashDao().insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = 100L + idx,
+                            address = "AD-HDFCBK-T",
+                            protocol = protocol,
+                            providerMessageId = null,
+                            storageState = state,
+                            timestampMillis = baseTime,
+                            isRead = true,
+                            displayTitle = "AD-HDFCBK-T",
+                            previewSummary = "Alert",
+                            createdAtMillis = baseTime,
+                            updatedAtMillis = baseTime,
+                        ),
+                    )
+                database.vaultTrashDao().upsertSuppressionTombstone(
+                    SuppressionTombstoneEntity(
+                        messageMetaId = metaId,
+                        protocol = protocol,
+                        suppressedProviderId = providerId,
+                        suppressedProviderUri = "content://${protocol.name.lowercase()}/$providerId",
+                        envelopeFingerprint = "fp-$protocol-$providerId",
+                        ownershipState = state,
+                        createdAtMillis = baseTime,
+                    ),
+                )
+            }
+
+            val visibleIds = repository.getFinancialEligibleMessagesByIds(allIds).map { it.smsId }.toSet()
+            assertEquals(
+                setOf(
+                    "sms:0104",
+                    "sms:104extra",
+                    "sms:abc",
+                    "SMS:104",
+                    "104",
+                    "legacy-104",
+                    "mms:104",
+                    "mms:0201",
+                    "sms:201",
+                    "sms:300",
+                ),
+                visibleIds,
+            )
+
+            val plan =
+                explainQueryPlan(
+                    database.openHelper.writableDatabase,
+                    """
+                    SELECT m.* FROM sms_message_meta AS m
+                    INNER JOIN classification_audit_records AS a
+                        ON a.messageId = m.smsId
+                    WHERE m.smsId IN ('sms:104', 'sms:0104', 'mms:201')
+                      AND a.passbookEligible = 1
+                      AND a.phishingFlagged = 0
+                      AND ${SuppressionSqlPredicates.SMS_MESSAGE_META_NOT_SUPPRESSED_SQL}
+                    """.trimIndent(),
+                )
+            assertTrue("Expected CORRELATED SCALAR SUBQUERY, got: $plan", plan.contains("CORRELATED SCALAR SUBQUERY"))
+            assertTrue(
+                "Expected covering-index three-column seek on suppression_tombstone, got: $plan",
+                plan.contains(
+                    "USING COVERING INDEX index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id " +
+                        "(ownership_state=? AND protocol=? AND suppressed_provider_id=?)",
+                ),
+            )
+            assertFalse("Must not materialize LIST SUBQUERY, got: $plan", plan.contains("LIST SUBQUERY"))
         }
 
     @Test
