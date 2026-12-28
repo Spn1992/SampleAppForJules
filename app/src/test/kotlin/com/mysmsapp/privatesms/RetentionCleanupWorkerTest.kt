@@ -193,6 +193,64 @@ class RetentionCleanupWorkerTest {
         }
 
     @Test
+    fun `protects all pinned message IDs across a multi-pin thread during retention cleanup`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+
+            val threadId = 77L
+            val pinned1Id =
+                seedSms(providerId = 701L, address = "VM-SALE-P", body = "Pinned deal 1", ageDays = 20, category = SmsCategory.PROMOTIONS)
+            val pinned2Id =
+                seedSms(providerId = 702L, address = "VM-SALE-P", body = "Pinned deal 2", ageDays = 20, category = SmsCategory.PROMOTIONS)
+            val pinned3Id =
+                seedSms(providerId = 703L, address = "VM-SALE-P", body = "Pinned deal 3", ageDays = 20, category = SmsCategory.PROMOTIONS)
+            val unpinnedId =
+                seedSms(
+                    providerId = 704L,
+                    address = "VM-SALE-P",
+                    body = "Unpinned expired deal",
+                    ageDays = 20,
+                    category = SmsCategory.PROMOTIONS,
+                )
+
+            db.pinnedMessageDao().pinMessages(
+                listOf(
+                    com.mysmsapp.privatesms.core.database.PinnedMessageEntity(
+                        threadId,
+                        "sms:701",
+                        "Pinned deal 1",
+                        nowMillis,
+                        nowMillis + 1L,
+                    ),
+                    com.mysmsapp.privatesms.core.database.PinnedMessageEntity(
+                        threadId,
+                        "sms:702",
+                        "Pinned deal 2",
+                        nowMillis,
+                        nowMillis + 2L,
+                    ),
+                    com.mysmsapp.privatesms.core.database.PinnedMessageEntity(
+                        threadId,
+                        "sms:703",
+                        "Pinned deal 3",
+                        nowMillis,
+                        nowMillis + 3L,
+                    ),
+                ),
+            )
+
+            val coordinator = buildCoordinator(roleHeld = { true })
+            val report = coordinator.runCleanup()
+
+            assertEquals(3, report.skippedPinnedCount)
+            assertEquals(1, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(pinned1Id)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(pinned2Id)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(pinned3Id)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unpinnedId)!!.storageState)
+        }
+
+    @Test
     @Suppress("LongMethod")
     fun `moves expired extended block rule messages to Trash while sparing allowlisted trusted senders`() =
         runTest {

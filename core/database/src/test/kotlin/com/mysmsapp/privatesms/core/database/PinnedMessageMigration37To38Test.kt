@@ -93,8 +93,8 @@ class PinnedMessageMigration37To38Test {
                 assertEquals(firstPin, dao.getPinnedMessage(42L))
                 assertEquals(firstPin, dao.observePinnedMessage(42L).first())
 
-                // Pinning another message in the same thread replaces the previous pin.
-                val replacementPin =
+                // Pinning another message in the same thread preserves the previous pin (v62 composite PK).
+                val secondPin =
                     PinnedMessageEntity(
                         threadId = 42L,
                         messageId = "sms:202",
@@ -102,14 +102,15 @@ class PinnedMessageMigration37To38Test {
                         messageTimestampEpochMillis = now - 30_000L,
                         pinnedAtEpochMillis = now + 5_000L,
                     )
-                dao.pinMessage(replacementPin)
-                assertEquals(replacementPin, dao.getPinnedMessage(42L))
+                dao.pinMessage(secondPin)
+                assertEquals(secondPin, dao.getPinnedMessage(42L))
+                assertEquals(listOf(secondPin, firstPin), dao.getPinnedMessages(42L))
 
-                // Unpinning a non-matching message leaves the active pin intact.
+                // Unpinning the earlier message leaves the newer pin intact.
                 dao.unpinIfMatches(threadId = 42L, messageId = "sms:101")
-                assertEquals(replacementPin, dao.getPinnedMessage(42L))
+                assertEquals(listOf(secondPin), dao.getPinnedMessages(42L))
 
-                // Unpinning the matching message clears it.
+                // Unpinning the remaining message clears the thread.
                 dao.unpinIfMatches(threadId = 42L, messageId = "sms:202")
                 assertNull(dao.getPinnedMessage(42L))
             } finally {

@@ -370,9 +370,18 @@ internal class StreamingDeviceBackupDataSource(
         flow {
             val entities = database.pinnedMessageDao().getAllPinnedMessages()
             if (entities.isEmpty()) return@flow
-            val candidates = entities.mapNotNull(::parsePinnedBackupCandidate)
+            val vaultTrashDao = database.vaultTrashDao()
+            val vaultedThreadIds = vaultTrashDao.getAllVaultedThreads().mapTo(HashSet()) { it.threadId }
+            val nonVaultedEntities =
+                if (vaultedThreadIds.isEmpty()) {
+                    entities
+                } else {
+                    entities.filterNot { it.threadId in vaultedThreadIds }
+                }
+            if (nonVaultedEntities.isEmpty()) return@flow
+            val candidates = nonVaultedEntities.mapNotNull(::parsePinnedBackupCandidate)
             if (candidates.isEmpty()) return@flow
-            val excludedKeys = loadExcludedPinnedMessageKeys(database.vaultTrashDao(), candidates)
+            val excludedKeys = loadExcludedPinnedMessageKeys(vaultTrashDao, candidates)
             val activeCandidates = candidates.filterNot { (it.protocol to it.providerId) in excludedKeys }
             if (activeCandidates.isEmpty()) return@flow
             val addressByThreadId =

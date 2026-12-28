@@ -586,6 +586,7 @@ internal data class AutoDeleteRetroactiveImpactPreview(
     val messages: List<EvaluatedSmsMessage> = emptyList(),
     val starredMessageIds: Set<String> = emptySet(),
     val pinnedMessageId: String? = null,
+    val pinnedMessageIds: Set<String> = emptySet(),
     val hasMoreOlderMessages: Boolean = false,
     val nowMillis: Long = System.currentTimeMillis(),
 ) {
@@ -598,7 +599,8 @@ internal data class AutoDeleteRetroactiveImpactPreview(
             timestamp > 0L &&
                 timestamp < cutoffMillis &&
                 messageId !in starredMessageIds &&
-                messageId != pinnedMessageId
+                messageId != pinnedMessageId &&
+                messageId !in pinnedMessageIds
         }
     }
 }

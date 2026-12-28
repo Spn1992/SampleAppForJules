@@ -441,7 +441,10 @@ class ConversationActionBridge(
     )? = null,
     val onTogglePinMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
     val onUnpinMessage: (() -> Unit)? = null,
+    val onUnpinPinnedMessageById: ((String) -> Unit)? = null,
+    val onUnpinAllPinnedMessages: (() -> Unit)? = null,
     val onJumpToPinnedMessage: (() -> Unit)? = null,
+    val onJumpToPinnedMessageById: ((String) -> Unit)? = null,
     val onJumpToDateEpochDay: ((Long) -> Unit)? = null,
     val onDismissDateJumpStatus: (() -> Unit)? = null,
     val onAddQuickReplyTemplate: ((String) -> Unit)? = null,
@@ -584,7 +587,8 @@ data class ConversationMoveUiState(
     val activeUnansweredNudge: UnansweredNudgeResult? = null,
     val customGroupName: String? = null,
     val isVaultOwnedThread: Boolean = false,
-    val pinnedMessage: PinnedConversationMessageUiModel? = null,
+    val pinnedMessages: List<PinnedConversationMessageUiModel> = emptyList(),
+    val activePinnedMessageIndex: Int = 0,
     val dateJumpStatusMessage: String? = null,
     val isDateJumpLoadCapped: Boolean = false,
     val highlightJumpNonce: Int = 0,
@@ -605,6 +609,9 @@ data class ConversationMoveUiState(
 
     val selectedCount: Int
         get() = selectedMessageIds.size
+
+    val pinnedMessage: PinnedConversationMessageUiModel?
+        get() = pinnedMessages.getOrNull(activePinnedMessageIndex) ?: pinnedMessages.firstOrNull()
 
     fun canMarkThreadAsUnread(): Boolean {
         if (!isSmsRoleHeld || isVaultOwnedThread || messages.isEmpty()) return false
@@ -928,9 +935,6 @@ fun ConversationMoveRuleScreen(
     val accessibilityManager = LocalAccessibilityManager.current
     var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var localDateHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
-    var localPinnedMessage by remember(state.threadHeader.rawSender) {
-        mutableStateOf<PinnedConversationMessageUiModel?>(null)
-    }
     var localDateJumpStatusMessage by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var showJumpToDatePicker by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var highlightJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
@@ -945,22 +949,20 @@ fun ConversationMoveRuleScreen(
             localActionFeedback = message
         }
     }
-    val pinnedAttachmentFallback = stringResource(R.string.inbox_pinned_attachment_fallback)
-    val pinnedFeedbackText = stringResource(R.string.inbox_feedback_message_pinned)
-    val unpinnedFeedbackText = stringResource(R.string.inbox_feedback_message_unpinned)
     val dateJumpNoMessagesText = stringResource(R.string.inbox_date_jump_no_messages)
-    val hasExternalPinBridge = state.actionBridge?.onTogglePinMessage != null
-    val rawEffectivePinnedMessage =
-        if (hasExternalPinBridge) {
-            state.pinnedMessage
-        } else {
-            state.pinnedMessage ?: localPinnedMessage
-        }
-    val effectivePinnedMessage =
-        rawEffectivePinnedMessage?.takeIf { pin ->
-            state.messages.any { it.sms.messageId == pin.messageId } ||
-                (state.hasMoreOlderMessages && state.messages.isNotEmpty() && pin.isVerifiedProviderBacked)
-        }
+    val pinnedController =
+        rememberConversationPinnedMessagesController(
+            state = state,
+            onDismissSheet = onDismissSheet,
+            reportActionFeedback = reportActionFeedback,
+            onLocalJumpToMessage = { targetId ->
+                localGalleryHighlightedMessageId = null
+                localDateHighlightedMessageId = targetId
+                highlightJumpNonce += 1
+            },
+        )
+    val effectivePinnedMessages = pinnedController.effectivePinnedMessages
+    val effectivePinnedMessage = pinnedController.effectivePinnedMessage
     val effectiveDateJumpStatusMessage = state.dateJumpStatusMessage ?: localDateJumpStatusMessage
     val effectiveHighlightJumpNonce = highlightJumpNonce + state.highlightJumpNonce
 
@@ -987,47 +989,7 @@ fun ConversationMoveRuleScreen(
             else -> state.highlightedMessageId
         }
 
-    val handleTogglePinMessage: (EvaluatedSmsMessage) -> Unit = { item ->
-        val bridgeToggle = state.actionBridge?.onTogglePinMessage
-        if (bridgeToggle != null) {
-            bridgeToggle(item)
-        } else {
-            if (localPinnedMessage?.messageId == item.sms.messageId) {
-                localPinnedMessage = null
-                reportActionFeedback(unpinnedFeedbackText)
-            } else {
-                localPinnedMessage =
-                    PinnedConversationMessageUiModel(
-                        messageId = item.sms.messageId,
-                        previewText = buildPinnedMessagePreview(item.sms.body, pinnedAttachmentFallback),
-                        messageTimestampEpochMillis = item.sms.timestampEpochMs,
-                    )
-                reportActionFeedback(pinnedFeedbackText)
-            }
-            onDismissSheet()
-        }
-    }
-    val handleUnpinMessage: () -> Unit = {
-        val bridgeUnpin = state.actionBridge?.onUnpinMessage
-        if (bridgeUnpin != null) {
-            bridgeUnpin()
-        } else {
-            localPinnedMessage = null
-            reportActionFeedback(unpinnedFeedbackText)
-        }
-    }
-    val handleJumpToPinnedMessage: () -> Unit = {
-        val bridgeJump = state.actionBridge?.onJumpToPinnedMessage
-        if (bridgeJump != null) {
-            bridgeJump()
-        } else {
-            effectivePinnedMessage?.let { pinned ->
-                localGalleryHighlightedMessageId = null
-                localDateHighlightedMessageId = pinned.messageId
-                highlightJumpNonce += 1
-            }
-        }
-    }
+    val handleTogglePinMessage: (EvaluatedSmsMessage) -> Unit = pinnedController::togglePinMessage
     val handleJumpToDateEpochDay: (Long) -> Unit = { epochDay ->
         val bridgeDateJump = state.actionBridge?.onJumpToDateEpochDay
         if (bridgeDateJump != null) {
@@ -2652,11 +2614,14 @@ fun ConversationMoveRuleScreen(
                     messages = state.messages,
                     starredMessageIds = state.starredMessageIds,
                     pinnedMessageId = effectivePinnedMessage?.messageId,
+                    pinnedMessageIds = effectivePinnedMessages.mapTo(HashSet()) { it.messageId },
                     hasMoreOlderMessages = state.hasMoreOlderMessages,
                     nowMillis = autoDeleteSheetOpenedAtMillis,
                 ),
         )
     }
+
+    ConversationPinnedMessagesSheetHost(controller = pinnedController)
 
     ConversationSignatureOverrideSheetHost(controller = signatureOverrideController)
 
@@ -2921,11 +2886,13 @@ fun ConversationMoveRuleScreen(
                 },
             )
 
-            effectivePinnedMessage?.let { pinned ->
+            if (effectivePinnedMessages.isNotEmpty()) {
                 ConversationPinnedMessageBanner(
-                    pinnedMessage = pinned,
-                    onJumpClick = handleJumpToPinnedMessage,
-                    onUnpinClick = handleUnpinMessage,
+                    pinnedMessages = effectivePinnedMessages,
+                    activeIndex = pinnedController.effectiveActivePinnedIndex,
+                    onJumpClick = pinnedController::jumpToActivePinnedMessage,
+                    onUnpinClick = pinnedController::unpinActiveMessage,
+                    onOpenListClick = pinnedController::openSheet,
                 )
             }
 
@@ -3045,7 +3012,7 @@ fun ConversationMoveRuleScreen(
 
             if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null) {
                 val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
-                val isSelectedPinned = effectivePinnedMessage?.messageId == selectedItem.sms.messageId
+                val isSelectedPinned = effectivePinnedMessages.any { it.messageId == selectedItem.sms.messageId }
                 MessageActionBar(
                     isStarred = isSelectedStarred,
                     isPinned = isSelectedPinned,

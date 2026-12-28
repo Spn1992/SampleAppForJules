@@ -715,7 +715,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             val candidates = parsePinnedRestoreCandidates(items, resolveSmsProviderId)
             if (candidates.isEmpty()) return@withRestoreIoContext 0
             val db = databaseProvider.get()
-            val lookupState = loadPinnedRestoreVaultLookup(db.vaultTrashDao(), candidates)
+            val vaultTrashDao = db.vaultTrashDao()
+            val lookupState = loadPinnedRestoreVaultLookup(vaultTrashDao, candidates)
+            val vaultedThreadIds = vaultTrashDao.getAllVaultedThreads().mapTo(HashSet()) { it.threadId }
             val survivingCandidates =
                 candidates.filter { candidate ->
                     val key = candidate.protocol to candidate.providerId
@@ -723,15 +725,23 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 }
             if (survivingCandidates.isEmpty()) return@withRestoreIoContext 0
             val providerThreadIds = resolveProviderThreadIdsBatch(survivingCandidates)
-            val entities =
-                survivingCandidates.mapNotNull { candidate ->
+            val entitiesByCompositeKey = LinkedHashMap<Pair<Long, String>, PinnedMessageEntity>(survivingCandidates.size)
+            for (candidate in survivingCandidates) {
+                val entity =
                     buildRestoredPinnedEntity(
                         candidate = candidate,
                         lookupState = lookupState,
                         providerThreadId = providerThreadIds[candidate.protocol to candidate.providerId],
                         resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
-                    )
+                    ) ?: continue
+                if (entity.threadId in vaultedThreadIds) continue
+                val compositeKey = entity.threadId to entity.messageId
+                val existing = entitiesByCompositeKey[compositeKey]
+                if (existing == null || entity.pinnedAtEpochMillis >= existing.pinnedAtEpochMillis) {
+                    entitiesByCompositeKey[compositeKey] = entity
                 }
+            }
+            val entities = entitiesByCompositeKey.values.toList()
             if (entities.isEmpty()) return@withRestoreIoContext 0
             val dao = db.pinnedMessageDao()
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {

@@ -565,7 +565,12 @@ class LiveConversationViewModel(
             },
             onTogglePinMessage = { message -> togglePinMessage(message) },
             onUnpinMessage = { unpinMessage() },
+            onUnpinPinnedMessageById = { messageId -> unpinMessage(messageId) },
+            onUnpinAllPinnedMessages = { unpinAllMessages() },
             onJumpToPinnedMessage = { jumpToPinnedMessage() },
+            onJumpToPinnedMessageById = { messageId ->
+                jumpToPinnedMessage(messageId = messageId, cycleAfterJump = false)
+            },
             onJumpToDateEpochDay = { epochDay -> jumpToDateEpochDay(epochDay) },
             onDismissDateJumpStatus = { dismissDateJumpStatus() },
             onAddQuickReplyTemplate = { rawText -> onAddQuickReplyTemplate(rawText) },
@@ -1247,7 +1252,8 @@ class LiveConversationViewModel(
             showIphoneReactionsAsEmoji = true,
             activeUnansweredNudge = null,
             customGroupName = null,
-            pinnedMessage = null,
+            pinnedMessages = emptyList(),
+            activePinnedMessageIndex = 0,
             starredMessageIds = emptySet(),
             dateJumpStatusMessage = null,
             isDateJumpLoadCapped = false,
@@ -1522,27 +1528,39 @@ class LiveConversationViewModel(
         val dao = pinnedMessageDao ?: return
         pinnedObserveJob?.cancel()
         if (resolvedThreadId <= 0L) {
-            _uiState.update { it.copy(pinnedMessage = null) }
+            _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
             return
         }
         pinnedObserveJob =
             viewModelScope.launch {
                 dao
-                    .observePinnedMessage(resolvedThreadId)
+                    .observePinnedMessages(resolvedThreadId)
                     .flowOn(ioDispatcher)
                     .distinctUntilChanged()
-                    .collect { entity ->
+                    .collect { entities ->
                         if (bindGeneration.get() != expectedGeneration) return@collect
-                        if (entity == null) {
-                            _uiState.update { it.copy(pinnedMessage = null) }
+                        if (entities.isEmpty()) {
+                            _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
                             return@collect
                         }
                         val resolved =
                             withContext(ioDispatcher) {
-                                resolveObservedPinnedMessage(dao, entity, resolvedThreadId)
+                                entities.mapNotNull { entity ->
+                                    resolveObservedPinnedMessage(dao, entity, resolvedThreadId)
+                                }
                             }
                         if (bindGeneration.get() != expectedGeneration) return@collect
-                        _uiState.update { it.copy(pinnedMessage = resolved) }
+                        _uiState.update { current ->
+                            current.copy(
+                                pinnedMessages = resolved,
+                                activePinnedMessageIndex =
+                                    resolveNextActivePinnedIndex(
+                                        previousPins = current.pinnedMessages,
+                                        previousIndex = current.activePinnedMessageIndex,
+                                        nextPins = resolved,
+                                    ),
+                            )
+                        }
                     }
             }
     }
@@ -2348,17 +2366,13 @@ class LiveConversationViewModel(
                     persistedThreadSubscriptionId = persistedThreadSubscriptionId,
                     threadRecords = threadRecords,
                 )
-            val selected =
-                evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
-                    ?: evaluated.lastOrNull()
+            val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId } ?: evaluated.lastOrNull()
             val nextStatusMessage =
                 resolveGroupMmsStatusMessage(groupState.isGroupMmsThread, groupMmsSupported, current.mmsStatusMessage)
             val recomputedSearch = recomputeThreadSearchState(current, evaluated, outboundMeta)
-            val evaluatedNudge =
-                resolveActiveUnansweredNudgeForLoadedThread(current, resolvedSender, evaluated, outboundMeta)
-            val resolvedPinnedMessage = resolvePinnedMessageAfterLoad(current.pinnedMessage, evaluated, hasMoreOlder)
-            val resolvedHasInboundInHistory =
-                resolveHasInboundInHistory(threadRecords, hasMoreOlder, current.hasInboundMessagesInHistory)
+            val evaluatedNudge = resolveActiveUnansweredNudgeForLoadedThread(current, resolvedSender, evaluated, outboundMeta)
+            val resolvedPinnedMessages = resolvePinnedMessagesAfterLoad(current.pinnedMessages, evaluated, hasMoreOlder)
+            val resolvedHasInboundInHistory = resolveHasInboundInHistory(threadRecords, hasMoreOlder, current.hasInboundMessagesInHistory)
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
                 contactDisplayName = resolvedContact?.displayName,
@@ -2374,7 +2388,9 @@ class LiveConversationViewModel(
                 selectedMessageId = selected?.sms?.messageId,
                 selectedDestination = selected?.decision?.category ?: current.selectedDestination,
                 highlightedMessageId = recomputedSearch.highlightedId,
-                pinnedMessage = resolvedPinnedMessage,
+                pinnedMessages = resolvedPinnedMessages,
+                activePinnedMessageIndex =
+                    resolveNextActivePinnedIndex(current.pinnedMessages, current.activePinnedMessageIndex, resolvedPinnedMessages),
                 activeUnansweredNudge = evaluatedNudge,
                 hasMoreOlderMessages = hasMoreOlder,
                 hasInboundMessagesInHistory = resolvedHasInboundInHistory,
@@ -4924,24 +4940,30 @@ class LiveConversationViewModel(
     }
 
     fun togglePinMessage(message: EvaluatedSmsMessage) {
-        val currentPinned = _uiState.value.pinnedMessage
-        if (currentPinned?.messageId == message.sms.messageId) {
-            unpinMessage()
+        val currentPins = _uiState.value.pinnedMessages
+        if (currentPins.any { it.messageId == message.sms.messageId }) {
+            unpinMessage(message.sms.messageId)
             return
         }
         val attachmentFallback = resolveText(R.string.inbox_pinned_attachment_fallback, "Attachment")
         val preview = buildPinnedMessagePreview(message.sms.body, attachmentFallback)
+        val latestExistingPinnedAt = currentPins.maxOfOrNull { it.pinnedAtEpochMillis } ?: 0L
+        val pinnedAtEpochMillis = maxOf(System.currentTimeMillis(), latestExistingPinnedAt + 1L)
         val pinnedUiModel =
             PinnedConversationMessageUiModel(
                 messageId = message.sms.messageId,
                 previewText = preview,
                 messageTimestampEpochMillis = message.sms.timestampEpochMs,
                 isVerifiedProviderBacked = true,
+                pinnedAtEpochMillis = pinnedAtEpochMillis,
             )
         val feedback = resolveText(R.string.inbox_feedback_message_pinned, "Message pinned")
         _uiState.update { current ->
+            val updatedPins =
+                listOf(pinnedUiModel) + current.pinnedMessages.filterNot { it.messageId == pinnedUiModel.messageId }
             current.copy(
-                pinnedMessage = pinnedUiModel,
+                pinnedMessages = updatedPins,
+                activePinnedMessageIndex = 0,
                 activeSheetMode = ActiveSheetMode.NONE,
                 actionFeedbackMessage = feedback,
             )
@@ -4955,21 +4977,57 @@ class LiveConversationViewModel(
                 messageId = message.sms.messageId,
                 previewText = preview,
                 messageTimestampEpochMillis = message.sms.timestampEpochMs,
-                pinnedAtEpochMillis = System.currentTimeMillis(),
+                pinnedAtEpochMillis = pinnedAtEpochMillis,
             )
         viewModelScope.launch(ioDispatcher) {
             dao.pinMessage(entity)
         }
     }
 
-    fun unpinMessage() {
-        if (pendingJumpTarget is PendingJumpTarget.PinnedMessage) {
+    fun unpinMessage(messageId: String? = null) {
+        val targetId = messageId ?: _uiState.value.pinnedMessage?.messageId ?: return
+        if ((pendingJumpTarget as? PendingJumpTarget.PinnedMessage)?.targetId == targetId) {
             pendingJumpTarget = null
         }
         val feedback = resolveText(R.string.inbox_feedback_message_unpinned, "Message unpinned")
         _uiState.update { current ->
+            val updatedPins = current.pinnedMessages.filterNot { it.messageId == targetId }
             current.copy(
-                pinnedMessage = null,
+                pinnedMessages = updatedPins,
+                activePinnedMessageIndex =
+                    resolveNextActivePinnedIndex(
+                        previousPins = current.pinnedMessages,
+                        previousIndex = current.activePinnedMessageIndex,
+                        nextPins = updatedPins,
+                    ),
+                activeSheetMode =
+                    if (current.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR) {
+                        ActiveSheetMode.NONE
+                    } else {
+                        current.activeSheetMode
+                    },
+                actionFeedbackMessage = feedback,
+            )
+        }
+        val dao = pinnedMessageDao ?: return
+        val threadId = boundThreadId
+        if (threadId <= 0L) return
+        viewModelScope.launch(ioDispatcher) {
+            dao.unpinIfMatches(threadId = threadId, messageId = targetId)
+        }
+    }
+
+    fun unpinAllMessages() {
+        if (_uiState.value.pinnedMessages.isEmpty()) return
+        if (pendingJumpTarget is PendingJumpTarget.PinnedMessage) {
+            pendingJumpTarget = null
+        }
+        val feedback =
+            resolveText(R.string.inbox_feedback_all_messages_unpinned, "All pinned messages cleared")
+        _uiState.update { current ->
+            current.copy(
+                pinnedMessages = emptyList(),
+                activePinnedMessageIndex = 0,
                 activeSheetMode =
                     if (current.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR) {
                         ActiveSheetMode.NONE
@@ -4987,9 +5045,36 @@ class LiveConversationViewModel(
         }
     }
 
-    fun jumpToPinnedMessage() {
-        val pinned = _uiState.value.pinnedMessage ?: return
+    fun jumpToPinnedMessage(
+        messageId: String? = null,
+        cycleAfterJump: Boolean = true,
+    ) {
+        val snapshot = _uiState.value
+        val pins = snapshot.pinnedMessages
+        if (pins.isEmpty()) return
+        val targetIndex =
+            if (messageId != null) {
+                pins.indexOfFirst { it.messageId == messageId }.takeIf { it >= 0 } ?: return
+            } else {
+                snapshot.activePinnedMessageIndex.coerceIn(0, pins.lastIndex)
+            }
+        val pinned = pins[targetIndex]
         val targetId = pinned.messageId
+        val nextIndex =
+            if (messageId == null && cycleAfterJump && pins.size > 1) {
+                (targetIndex + 1) % pins.size
+            } else {
+                targetIndex
+            }
+        if (nextIndex != snapshot.activePinnedMessageIndex) {
+            _uiState.update { current ->
+                if (current.pinnedMessages.isEmpty()) {
+                    current.copy(activePinnedMessageIndex = 0)
+                } else {
+                    current.copy(activePinnedMessageIndex = nextIndex.coerceIn(0, current.pinnedMessages.lastIndex))
+                }
+            }
+        }
         if (hasLoadedRecordWithId(loadedThreadRecords, targetId)) {
             pendingJumpTarget = null
             highlightJumpTarget(targetId)
@@ -5206,18 +5291,32 @@ class LiveConversationViewModel(
         }
     }
 
-    private fun resolvePinnedMessageAfterLoad(
-        currentPinned: PinnedConversationMessageUiModel?,
+    private fun resolvePinnedMessagesAfterLoad(
+        currentPins: List<PinnedConversationMessageUiModel>,
         evaluated: List<EvaluatedSmsMessage>,
         hasMoreOlder: Boolean,
+    ): List<PinnedConversationMessageUiModel> {
+        if (currentPins.isEmpty()) return emptyList()
+        val evaluatedIds = evaluated.mapTo(HashSet(evaluated.size)) { it.sms.messageId }
+        return currentPins.mapNotNull { pin ->
+            resolveSinglePinnedMessageAfterLoad(
+                pin = pin,
+                evaluatedIds = evaluatedIds,
+                hasMoreOlder = hasMoreOlder,
+            )
+        }
+    }
+
+    private fun resolveSinglePinnedMessageAfterLoad(
+        pin: PinnedConversationMessageUiModel,
+        evaluatedIds: Set<String>,
+        hasMoreOlder: Boolean,
     ): PinnedConversationMessageUiModel? {
-        val pin = currentPinned ?: return null
-        if (evaluated.isEmpty()) {
+        if (evaluatedIds.isEmpty()) {
             clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = pin.messageId)
             return null
         }
-        val inEvaluated = evaluated.any { it.sms.messageId == pin.messageId }
-        if (inEvaluated) {
+        if (pin.messageId in evaluatedIds) {
             if (vaultTrashDao != null) {
                 revalidatePinnedMessageAsync(
                     threadId = boundThreadId,
@@ -5262,8 +5361,17 @@ class LiveConversationViewModel(
                 pinDao.unpinIfMatches(threadId = threadId, messageId = messageId)
                 if (bindGeneration.get() == expectedGeneration) {
                     _uiState.update { current ->
-                        if (current.pinnedMessage?.messageId == messageId) {
-                            current.copy(pinnedMessage = null)
+                        if (current.pinnedMessages.any { it.messageId == messageId }) {
+                            val updatedPins = current.pinnedMessages.filterNot { it.messageId == messageId }
+                            current.copy(
+                                pinnedMessages = updatedPins,
+                                activePinnedMessageIndex =
+                                    resolveNextActivePinnedIndex(
+                                        previousPins = current.pinnedMessages,
+                                        previousIndex = current.activePinnedMessageIndex,
+                                        nextPins = updatedPins,
+                                    ),
+                            )
                         } else {
                             current
                         }
@@ -5393,14 +5501,38 @@ class LiveConversationViewModel(
                 "Pinned message is no longer in this conversation.",
             )
         _uiState.update { current ->
+            val updatedPins = current.pinnedMessages.filterNot { it.messageId == messageId }
             current.copy(
-                pinnedMessage = null,
+                pinnedMessages = updatedPins,
+                activePinnedMessageIndex =
+                    resolveNextActivePinnedIndex(
+                        previousPins = current.pinnedMessages,
+                        previousIndex = current.activePinnedMessageIndex,
+                        nextPins = updatedPins,
+                    ),
                 actionFeedbackMessage = missingText,
                 dateJumpStatusMessage = null,
                 isDateJumpLoadCapped = false,
             )
         }
         clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = messageId)
+    }
+
+    private fun resolveNextActivePinnedIndex(
+        previousPins: List<PinnedConversationMessageUiModel>,
+        previousIndex: Int,
+        nextPins: List<PinnedConversationMessageUiModel>,
+    ): Int {
+        if (nextPins.isEmpty()) return 0
+        val newestId = nextPins.first().messageId
+        val wasBrandNewHead = previousPins.none { it.messageId == newestId }
+        if (wasBrandNewHead) return 0
+        val previousActiveId = previousPins.getOrNull(previousIndex)?.messageId
+        if (previousActiveId != null) {
+            val preservedIndex = nextPins.indexOfFirst { it.messageId == previousActiveId }
+            if (preservedIndex >= 0) return preservedIndex
+        }
+        return previousIndex.coerceIn(0, nextPins.lastIndex)
     }
 
     private fun clearStalePinnedMessageAsync(
@@ -7064,18 +7196,25 @@ class LiveConversationViewModel(
                 fallback = if (count == 1) "Deleted 1 message" else "Deleted $count messages",
                 count,
             )
-        val deletedPinnedId =
-            snapshot.pinnedMessage
-                ?.messageId
-                ?.takeIf { it in selectedIds }
-        if ((pendingJumpTarget as? PendingJumpTarget.FailedMessage)?.targetId in selectedIds) {
+        val deletedPinnedIds = snapshot.pinnedMessages.map { it.messageId }.filter { it in selectedIds }
+        if ((pendingJumpTarget as? PendingJumpTarget.PinnedMessage)?.targetId in selectedIds ||
+            (pendingJumpTarget as? PendingJumpTarget.FailedMessage)?.targetId in selectedIds
+        ) {
             pendingJumpTarget = null
         }
         _uiState.update { current ->
+            val updatedPins =
+                if (deletedPinnedIds.isNotEmpty()) {
+                    current.pinnedMessages.filterNot { it.messageId in selectedIds }
+                } else {
+                    current.pinnedMessages
+                }
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in selectedIds },
                 selectedMessageIds = emptySet(),
-                pinnedMessage = if (deletedPinnedId != null) null else current.pinnedMessage,
+                pinnedMessages = updatedPins,
+                activePinnedMessageIndex =
+                    resolveNextActivePinnedIndex(current.pinnedMessages, current.activePinnedMessageIndex, updatedPins),
                 failedSendSummary =
                     current.failedSendSummary.copy(
                         failedMessages =
@@ -7089,7 +7228,7 @@ class LiveConversationViewModel(
                     ),
             )
         }
-        if (deletedPinnedId != null) {
+        for (deletedPinnedId in deletedPinnedIds) {
             clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = deletedPinnedId)
         }
         onPersistDelete?.invoke(deletedMessages)
@@ -7888,13 +8027,19 @@ class LiveConversationViewModel(
                     .mapValues { (_, meta) ->
                         meta.copy(parts = meta.parts.filterNot { it.partUri.toString() in deletedUris })
                     }
-            val updatedPinnedMessage =
-                current.pinnedMessage?.takeUnless { it.messageId in deletedParentMmsMessageIds }
+            val updatedPinnedMessages =
+                current.pinnedMessages.filterNot { it.messageId in deletedParentMmsMessageIds }
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in deletedParentMmsMessageIds },
                 mmsMetaByMessageId = updatedMmsMeta,
                 outboundMetaByMessageId = current.outboundMetaByMessageId.filterKeys { it !in deletedParentMmsMessageIds },
-                pinnedMessage = updatedPinnedMessage,
+                pinnedMessages = updatedPinnedMessages,
+                activePinnedMessageIndex =
+                    resolveNextActivePinnedIndex(
+                        previousPins = current.pinnedMessages,
+                        previousIndex = current.activePinnedMessageIndex,
+                        nextPins = updatedPinnedMessages,
+                    ),
                 starredMessageIds = current.starredMessageIds - deletedParentMmsMessageIds,
                 threadGalleryContent = updatedGallery,
             )
@@ -9193,10 +9338,7 @@ class LiveConversationViewModel(
             }
         if (spamMessages.isEmpty()) return
         val spamIds = spamMessages.mapTo(HashSet(spamMessages.size)) { it.sms.messageId }
-        val deletedPinnedId =
-            snapshot.pinnedMessage
-                ?.messageId
-                ?.takeIf { it in spamIds }
+        val deletedPinnedIds = snapshot.pinnedMessages.map { it.messageId }.filter { it in spamIds }
         val count = spamMessages.size
         val summary =
             resolveQuantityText(
@@ -9206,17 +9348,24 @@ class LiveConversationViewModel(
                 count,
             )
         val clearedFeedback = resolveText(R.string.inbox_feedback_spam_cleared, "Spam cleared")
-        if (deletedPinnedId != null && (pendingJumpTarget as? PendingJumpTarget.PinnedMessage)?.targetId == deletedPinnedId) {
-            pendingJumpTarget = null
-        }
-        if ((pendingJumpTarget as? PendingJumpTarget.FailedMessage)?.targetId in spamIds) {
+        if ((pendingJumpTarget as? PendingJumpTarget.PinnedMessage)?.targetId in spamIds ||
+            (pendingJumpTarget as? PendingJumpTarget.FailedMessage)?.targetId in spamIds
+        ) {
             pendingJumpTarget = null
         }
         _uiState.update { current ->
+            val updatedPins =
+                if (deletedPinnedIds.isNotEmpty()) {
+                    current.pinnedMessages.filterNot { it.messageId in spamIds }
+                } else {
+                    current.pinnedMessages
+                }
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in spamIds },
                 selectedMessageIds = current.selectedMessageIds - spamIds,
-                pinnedMessage = if (deletedPinnedId != null) null else current.pinnedMessage,
+                pinnedMessages = updatedPins,
+                activePinnedMessageIndex =
+                    resolveNextActivePinnedIndex(current.pinnedMessages, current.activePinnedMessageIndex, updatedPins),
                 failedSendSummary =
                     current.failedSendSummary.copy(
                         failedMessages =
@@ -9231,7 +9380,7 @@ class LiveConversationViewModel(
                 actionFeedbackMessage = clearedFeedback,
             )
         }
-        if (deletedPinnedId != null) {
+        for (deletedPinnedId in deletedPinnedIds) {
             clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = deletedPinnedId)
         }
         onPersistDelete?.invoke(spamMessages)

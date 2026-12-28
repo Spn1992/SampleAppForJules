@@ -3432,6 +3432,63 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v61 -> v62: Non-destructive idempotent migration recreating `pinned_messages` with a
+     * composite primary key `(thread_id, message_id)` and composite index
+     * `(thread_id, pinned_at_epoch_millis)` so multiple messages can be pinned per conversation
+     * while preserving every existing single-pin row intact.
+     */
+    val MIGRATION_61_62: Migration =
+        object : Migration(61, 62) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `pinned_messages_v62_new`")
+                db.execSQL(
+                    """
+                    CREATE TABLE `pinned_messages_v62_new` (
+                        `thread_id` INTEGER NOT NULL,
+                        `message_id` TEXT NOT NULL,
+                        `preview_text` TEXT NOT NULL,
+                        `message_timestamp_epoch_millis` INTEGER NOT NULL,
+                        `pinned_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`thread_id`, `message_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `pinned_messages_v62_new` (
+                        `thread_id`,
+                        `message_id`,
+                        `preview_text`,
+                        `message_timestamp_epoch_millis`,
+                        `pinned_at_epoch_millis`
+                    )
+                    SELECT
+                        `thread_id`,
+                        `message_id`,
+                        `preview_text`,
+                        `message_timestamp_epoch_millis`,
+                        `pinned_at_epoch_millis`
+                    FROM `pinned_messages`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `pinned_messages`")
+                db.execSQL("ALTER TABLE `pinned_messages_v62_new` RENAME TO `pinned_messages`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pinned_messages_thread_id_pinned_at_epoch_millis` " +
+                        "ON `pinned_messages` (`thread_id`, `pinned_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pinned_messages_message_id` " +
+                        "ON `pinned_messages` (`message_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pinned_messages_pinned_at_epoch_millis` " +
+                        "ON `pinned_messages` (`pinned_at_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3494,6 +3551,7 @@ object DatabaseMigrations {
             MIGRATION_58_59,
             MIGRATION_59_60,
             MIGRATION_60_61,
+            MIGRATION_61_62,
         )
 }
 
@@ -3549,7 +3607,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 61,
+    version = 62,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
