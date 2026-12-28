@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.BrokenImage
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
@@ -48,6 +50,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -59,6 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -69,6 +74,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -81,6 +87,10 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
@@ -108,6 +118,31 @@ enum class ThreadGalleryTab {
     STARRED,
 }
 
+enum class ThreadGalleryMediaFilter {
+    ALL,
+    PHOTOS,
+    VIDEOS,
+}
+
+enum class ThreadGalleryFileFilter {
+    ALL,
+    DOCUMENTS,
+    AUDIO,
+    OTHER,
+}
+
+enum class ThreadGalleryLinkFilter {
+    ALL,
+    STANDARD,
+    FLAGGED,
+}
+
+enum class ThreadGalleryStarredFilter {
+    ALL,
+    SENT,
+    RECEIVED,
+}
+
 data class ThreadGalleryStarredItem(
     val messageId: String,
     val body: String,
@@ -122,6 +157,7 @@ data class ThreadGalleryMediaItem(
     val timestampEpochMs: Long,
     val isVideo: Boolean,
     val sizeBytes: Long? = null,
+    val caption: String? = null,
 )
 
 data class ThreadGalleryLinkItem(
@@ -202,6 +238,7 @@ internal object ThreadGalleryExtractor {
                 messageId = record.stableMessageId,
                 parts = record.mmsParts,
                 timestampEpochMs = record.timestampEpochMs,
+                caption = normalizeCaption(record.body),
                 target = partTarget,
             )
             if (record.stableMessageId in starredMessageIds) {
@@ -259,6 +296,7 @@ internal object ThreadGalleryExtractor {
                 messageId = messageId,
                 parts = parts,
                 timestampEpochMs = item.sms.timestampEpochMs,
+                caption = normalizeCaption(item.sms.body),
                 target = partTarget,
             )
             if (messageId in state.starredMessageIds) {
@@ -372,6 +410,7 @@ internal object ThreadGalleryExtractor {
         messageId: String,
         parts: List<ThreadMmsPart>,
         timestampEpochMs: Long,
+        caption: String?,
         target: PartExtractionTarget,
     ) {
         for (part in parts) {
@@ -384,6 +423,7 @@ internal object ThreadGalleryExtractor {
                             part = part,
                             timestampEpochMs = timestampEpochMs,
                             isVideo = false,
+                            caption = caption,
                         )
                 }
 
@@ -394,6 +434,7 @@ internal object ThreadGalleryExtractor {
                             part = part,
                             timestampEpochMs = timestampEpochMs,
                             isVideo = true,
+                            caption = caption,
                         )
                 }
 
@@ -415,6 +456,8 @@ internal object ThreadGalleryExtractor {
         }
     }
 
+    private fun normalizeCaption(body: String): String? = body.trim().takeIf { it.isNotEmpty() }
+
     internal fun formatShortDate(
         timestampEpochMs: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
@@ -427,6 +470,128 @@ internal object ThreadGalleryExtractor {
                 .atZone(zoneId)
                 .format(InboxFormattingCache.dateTimeFormatter(GALLERY_DATE_PATTERN, locale))
         }.getOrDefault("")
+    }
+}
+
+internal object ThreadGalleryFilterHelpers {
+    private val documentMimeTypes =
+        setOf(
+            "application/pdf",
+            "application/msword",
+            "application/rtf",
+            "text/csv",
+            "text/markdown",
+        )
+    private val documentMimePrefixes =
+        listOf(
+            "application/vnd.openxmlformats-officedocument.",
+            "application/vnd.oasis.opendocument.",
+            "application/vnd.ms-",
+        )
+    private val documentTypeLabels =
+        setOf(
+            "pdf",
+            "document",
+            "doc",
+            "docx",
+            "spreadsheet",
+            "presentation",
+        )
+
+    fun classifyFileSubtype(item: ThreadGalleryFileItem): ThreadGalleryFileFilter {
+        val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(item.part.contentType)
+        val normalizedLabel = item.typeLabel.trim().lowercase(Locale.ROOT)
+        return when {
+            normalizedMime.startsWith("audio/") || normalizedLabel == "audio" ->
+                ThreadGalleryFileFilter.AUDIO
+
+            normalizedMime in documentMimeTypes ||
+                documentMimePrefixes.any { normalizedMime.startsWith(it) } ||
+                normalizedLabel in documentTypeLabels ->
+                ThreadGalleryFileFilter.DOCUMENTS
+
+            else -> ThreadGalleryFileFilter.OTHER
+        }
+    }
+
+    fun filterMediaItems(
+        items: List<ThreadGalleryMediaItem>,
+        query: String,
+        filter: ThreadGalleryMediaFilter,
+    ): List<ThreadGalleryMediaItem> {
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.isEmpty() && filter == ThreadGalleryMediaFilter.ALL) return items
+        return items.filter { item ->
+            val matchesSubtype =
+                when (filter) {
+                    ThreadGalleryMediaFilter.ALL -> true
+                    ThreadGalleryMediaFilter.PHOTOS -> !item.isVideo
+                    ThreadGalleryMediaFilter.VIDEOS -> item.isVideo
+                }
+            if (!matchesSubtype) return@filter false
+            if (normalizedQuery.isEmpty()) return@filter true
+            item.part.filename?.contains(normalizedQuery, ignoreCase = true) == true ||
+                item.caption?.contains(normalizedQuery, ignoreCase = true) == true
+        }
+    }
+
+    fun filterFileItems(
+        items: List<ThreadGalleryFileItem>,
+        query: String,
+        filter: ThreadGalleryFileFilter,
+    ): List<ThreadGalleryFileItem> {
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.isEmpty() && filter == ThreadGalleryFileFilter.ALL) return items
+        return items.filter { item ->
+            val matchesSubtype = filter == ThreadGalleryFileFilter.ALL || classifyFileSubtype(item) == filter
+            if (!matchesSubtype) return@filter false
+            if (normalizedQuery.isEmpty()) return@filter true
+            item.displayName.contains(normalizedQuery, ignoreCase = true) ||
+                item.part.filename?.contains(normalizedQuery, ignoreCase = true) == true ||
+                item.typeLabel.contains(normalizedQuery, ignoreCase = true)
+        }
+    }
+
+    fun filterLinkItems(
+        items: List<ThreadGalleryLinkItem>,
+        query: String,
+        filter: ThreadGalleryLinkFilter,
+    ): List<ThreadGalleryLinkItem> {
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.isEmpty() && filter == ThreadGalleryLinkFilter.ALL) return items
+        return items.filter { item ->
+            val matchesSubtype =
+                when (filter) {
+                    ThreadGalleryLinkFilter.ALL -> true
+                    ThreadGalleryLinkFilter.STANDARD -> !item.requiresConfirmation
+                    ThreadGalleryLinkFilter.FLAGGED -> item.requiresConfirmation
+                }
+            if (!matchesSubtype) return@filter false
+            if (normalizedQuery.isEmpty()) return@filter true
+            item.displayUrl.contains(normalizedQuery, ignoreCase = true) ||
+                item.rawUrl.contains(normalizedQuery, ignoreCase = true)
+        }
+    }
+
+    fun filterStarredItems(
+        items: List<ThreadGalleryStarredItem>,
+        query: String,
+        filter: ThreadGalleryStarredFilter,
+    ): List<ThreadGalleryStarredItem> {
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.isEmpty() && filter == ThreadGalleryStarredFilter.ALL) return items
+        return items.filter { item ->
+            val matchesSubtype =
+                when (filter) {
+                    ThreadGalleryStarredFilter.ALL -> true
+                    ThreadGalleryStarredFilter.SENT -> item.isOutbound
+                    ThreadGalleryStarredFilter.RECEIVED -> !item.isOutbound
+                }
+            if (!matchesSubtype) return@filter false
+            if (normalizedQuery.isEmpty()) return@filter true
+            item.body.contains(normalizedQuery, ignoreCase = true) ||
+                item.senderLabel.contains(normalizedQuery, ignoreCase = true)
+        }
     }
 }
 
@@ -458,23 +623,108 @@ internal fun ConversationThreadGalleryDialog(
     val effectiveBulkScope = bulkActionScope ?: dialogCoroutineScope
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var sortOrder by remember { mutableStateOf(ThreadGallerySortOrder.NEWEST_FIRST) }
+    var isSearchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var mediaFilter by remember { mutableStateOf(ThreadGalleryMediaFilter.ALL) }
+    var fileFilter by remember { mutableStateOf(ThreadGalleryFileFilter.ALL) }
+    var linkFilter by remember { mutableStateOf(ThreadGalleryLinkFilter.ALL) }
+    var starredFilter by remember { mutableStateOf(ThreadGalleryStarredFilter.ALL) }
     var isSelectionMode by remember { mutableStateOf(false) }
     val selectedPartUrisState = remember { mutableStateOf<Set<String>>(emptySet()) }
     var isBulkOperationRunning by remember { mutableStateOf(false) }
     var bulkStatusMessage by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
 
-    val sortedMedia =
-        remember(content.media, sortOrder) {
-            ThreadGalleryStorageHelpers.sortMediaItems(content.media, sortOrder)
+    LaunchedEffect(isSearchExpanded) {
+        if (isSearchExpanded) {
+            runCatching { searchFocusRequester.requestFocus() }.getOrNull()
         }
-    val sortedFiles =
-        remember(content.files, sortOrder) {
-            ThreadGalleryStorageHelpers.sortFileItems(content.files, sortOrder)
+    }
+
+    val closeSearch: () -> Unit = {
+        isSearchExpanded = false
+        searchQuery = ""
+    }
+    val clearActiveTabFilters: () -> Unit = {
+        searchQuery = ""
+        when (selectedTab) {
+            ThreadGalleryTab.MEDIA -> mediaFilter = ThreadGalleryMediaFilter.ALL
+            ThreadGalleryTab.LINKS -> linkFilter = ThreadGalleryLinkFilter.ALL
+            ThreadGalleryTab.FILES -> fileFilter = ThreadGalleryFileFilter.ALL
+            ThreadGalleryTab.STARRED -> starredFilter = ThreadGalleryStarredFilter.ALL
+        }
+    }
+
+    val filteredSortedMedia by
+        remember(content.media, searchQuery, mediaFilter, sortOrder) {
+            derivedStateOf {
+                val filtered =
+                    ThreadGalleryFilterHelpers.filterMediaItems(
+                        items = content.media,
+                        query = searchQuery,
+                        filter = mediaFilter,
+                    )
+                ThreadGalleryStorageHelpers.sortMediaItems(filtered, sortOrder)
+            }
+        }
+    val filteredSortedFiles by
+        remember(content.files, searchQuery, fileFilter, sortOrder) {
+            derivedStateOf {
+                val filtered =
+                    ThreadGalleryFilterHelpers.filterFileItems(
+                        items = content.files,
+                        query = searchQuery,
+                        filter = fileFilter,
+                    )
+                ThreadGalleryStorageHelpers.sortFileItems(filtered, sortOrder)
+            }
+        }
+    val filteredLinks by
+        remember(content.links, searchQuery, linkFilter) {
+            derivedStateOf {
+                ThreadGalleryFilterHelpers.filterLinkItems(
+                    items = content.links,
+                    query = searchQuery,
+                    filter = linkFilter,
+                )
+            }
+        }
+    val filteredStarred by
+        remember(content.starred, searchQuery, starredFilter) {
+            derivedStateOf {
+                ThreadGalleryFilterHelpers.filterStarredItems(
+                    items = content.starred,
+                    query = searchQuery,
+                    filter = starredFilter,
+                )
+            }
+        }
+    val hasSearchQuery = searchQuery.isNotBlank()
+    val hasActiveTabFilter =
+        when (selectedTab) {
+            ThreadGalleryTab.MEDIA -> hasSearchQuery || mediaFilter != ThreadGalleryMediaFilter.ALL
+            ThreadGalleryTab.LINKS -> hasSearchQuery || linkFilter != ThreadGalleryLinkFilter.ALL
+            ThreadGalleryTab.FILES -> hasSearchQuery || fileFilter != ThreadGalleryFileFilter.ALL
+            ThreadGalleryTab.STARRED -> hasSearchQuery || starredFilter != ThreadGalleryStarredFilter.ALL
+        }
+    val activeTabVisibleCount =
+        when (selectedTab) {
+            ThreadGalleryTab.MEDIA -> filteredSortedMedia.size
+            ThreadGalleryTab.LINKS -> filteredLinks.size
+            ThreadGalleryTab.FILES -> filteredSortedFiles.size
+            ThreadGalleryTab.STARRED -> filteredStarred.size
+        }
+    val activeTabTotalCount =
+        when (selectedTab) {
+            ThreadGalleryTab.MEDIA -> content.media.size
+            ThreadGalleryTab.LINKS -> content.links.size
+            ThreadGalleryTab.FILES -> content.files.size
+            ThreadGalleryTab.STARRED -> content.starred.size
         }
     val imageParts =
-        remember(sortedMedia) {
-            sortedMedia.filterNot { it.isVideo }.map { it.part }
+        remember(filteredSortedMedia) {
+            filteredSortedMedia.filterNot { it.isVideo }.map { it.part }
         }
     val effectiveStorageSummary =
         remember(content) {
@@ -491,10 +741,19 @@ internal fun ConversationThreadGalleryDialog(
                 content.files.forEach { put(it.part.partUri.toString(), it.part to (it.sizeBytes ?: 0L)) }
             }
         }
+    val visibleFilteredPartUris =
+        remember(filteredSortedMedia, filteredSortedFiles) {
+            buildSet {
+                filteredSortedMedia.forEach { add(it.part.partUri.toString()) }
+                filteredSortedFiles.forEach { add(it.part.partUri.toString()) }
+            }
+        }
     val activeSelectedUrisState: State<Set<String>> =
-        remember(partByUri, selectedPartUrisState) {
+        remember(partByUri, visibleFilteredPartUris, selectedPartUrisState) {
             derivedStateOf {
-                selectedPartUrisState.value.filterTo(LinkedHashSet()) { it in partByUri }
+                selectedPartUrisState.value.filterTo(LinkedHashSet()) {
+                    it in partByUri && it in visibleFilteredPartUris
+                }
             }
         }
     val activeSelectedUris = activeSelectedUrisState.value
@@ -507,10 +766,10 @@ internal fun ConversationThreadGalleryDialog(
             activeSelectedUris.sumOf { (partByUri[it]?.second ?: 0L).coerceAtLeast(0L) }
         }
     val activeTabSelectableUris =
-        remember(selectedTab, sortedMedia, sortedFiles) {
+        remember(selectedTab, filteredSortedMedia, filteredSortedFiles) {
             when (selectedTab) {
-                ThreadGalleryTab.MEDIA -> sortedMedia.map { it.part.partUri.toString() }.toSet()
-                ThreadGalleryTab.FILES -> sortedFiles.map { it.part.partUri.toString() }.toSet()
+                ThreadGalleryTab.MEDIA -> filteredSortedMedia.map { it.part.partUri.toString() }.toSet()
+                ThreadGalleryTab.FILES -> filteredSortedFiles.map { it.part.partUri.toString() }.toSet()
                 else -> emptySet()
             }
         }
@@ -559,10 +818,10 @@ internal fun ConversationThreadGalleryDialog(
 
     MySmsModalDialog(
         onDismissRequest = {
-            if (isSelectionMode) {
-                exitSelection()
-            } else {
-                onDismiss()
+            when {
+                isSelectionMode -> exitSelection()
+                isSearchExpanded -> closeSearch()
+                else -> onDismiss()
             }
         },
         fullScreen = true,
@@ -593,59 +852,31 @@ internal fun ConversationThreadGalleryDialog(
                     },
                 )
             } else {
-                Surface(
-                    color = colors.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 4.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("thread_gallery_close"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.inbox_gallery_close_cd),
-                                tint = colors.onSurface,
-                            )
+                ThreadGalleryTopBar(
+                    threadTitle = threadTitle,
+                    isLoading = isLoading,
+                    canSelectOnCurrentTab = canSelectOnCurrentTab,
+                    isSearchExpanded = isSearchExpanded,
+                    searchQuery = searchQuery,
+                    searchFocusRequester = searchFocusRequester,
+                    onBackClick = {
+                        if (isSearchExpanded) {
+                            closeSearch()
+                        } else {
+                            onDismiss()
                         }
-                        Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                            Text(
-                                text = stringResource(R.string.inbox_menu_media_links_files),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurface,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                            if (threadTitle.isNotBlank()) {
-                                Text(
-                                    text = threadTitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
+                    },
+                    onToggleSearch = {
+                        if (isSearchExpanded) {
+                            closeSearch()
+                        } else {
+                            isSearchExpanded = true
                         }
-                        if (!isLoading && canSelectOnCurrentTab) {
-                            TextButton(
-                                onClick = { isSelectionMode = true },
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("thread_gallery_enter_selection"),
-                            ) {
-                                Text(text = stringResource(R.string.inbox_gallery_select_action))
-                            }
-                        }
-                    }
-                }
+                    },
+                    onSearchQueryChange = { searchQuery = it },
+                    onClearSearchQuery = { searchQuery = "" },
+                    onEnterSelection = { isSelectionMode = true },
+                )
             }
 
             PrimaryScrollableTabRow(
@@ -741,6 +972,33 @@ internal fun ConversationThreadGalleryDialog(
                 )
             }
 
+            if (!isLoading) {
+                ThreadGallerySubtypeFilterRow(
+                    selectedTab = selectedTab,
+                    mediaFilter = mediaFilter,
+                    fileFilter = fileFilter,
+                    linkFilter = linkFilter,
+                    starredFilter = starredFilter,
+                    onSelectMediaFilter = { mediaFilter = it },
+                    onSelectFileFilter = { fileFilter = it },
+                    onSelectLinkFilter = { linkFilter = it },
+                    onSelectStarredFilter = { starredFilter = it },
+                )
+                if (hasActiveTabFilter) {
+                    Text(
+                        text = "Showing $activeTabVisibleCount of $activeTabTotalCount items",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("thread_gallery_filter_count"),
+                    )
+                }
+            }
+
             bulkStatusMessage?.let { status ->
                 Surface(
                     color = colors.secondaryContainer,
@@ -759,7 +1017,8 @@ internal fun ConversationThreadGalleryDialog(
                 }
             }
 
-            if (!isLoading && (selectedTab == ThreadGalleryTab.MEDIA || selectedTab == ThreadGalleryTab.FILES)) {
+            val isAttachmentTab = selectedTab == ThreadGalleryTab.MEDIA || selectedTab == ThreadGalleryTab.FILES
+            if (!isLoading && !isSearchExpanded && isAttachmentTab) {
                 ThreadGalleryStorageSummaryCard(
                     summary = effectiveStorageSummary,
                     sortOrder = sortOrder,
@@ -790,36 +1049,44 @@ internal fun ConversationThreadGalleryDialog(
                     when (selectedTab) {
                         ThreadGalleryTab.MEDIA ->
                             ThreadGalleryMediaTab(
-                                items = sortedMedia,
+                                items = filteredSortedMedia,
                                 isSelectionMode = isSelectionMode,
                                 selectedPartUrisState = activeSelectedUrisState,
                                 onToggleSelect = toggleSelection,
                                 onMediaClick = onMediaClick,
                                 onShowInChat = onShowInChat,
+                                hasActiveFilter = hasActiveTabFilter,
+                                onClearFilters = clearActiveTabFilters,
                             )
 
                         ThreadGalleryTab.LINKS ->
                             ThreadGalleryLinksTab(
-                                items = content.links,
+                                items = filteredLinks,
                                 onLinkClick = onOpenLink,
                                 onShowInChat = onShowInChat,
+                                hasActiveFilter = hasActiveTabFilter,
+                                onClearFilters = clearActiveTabFilters,
                             )
 
                         ThreadGalleryTab.FILES ->
                             ThreadGalleryFilesTab(
-                                items = sortedFiles,
+                                items = filteredSortedFiles,
                                 isSelectionMode = isSelectionMode,
                                 selectedPartUrisState = activeSelectedUrisState,
                                 onToggleSelect = toggleSelection,
                                 onFileClick = onFileClick,
                                 onShowInChat = onShowInChat,
+                                hasActiveFilter = hasActiveTabFilter,
+                                onClearFilters = clearActiveTabFilters,
                             )
 
                         ThreadGalleryTab.STARRED ->
                             ThreadGalleryStarredTab(
-                                items = content.starred,
+                                items = filteredStarred,
                                 onShowInChat = onShowInChat,
                                 onUnstarMessage = onUnstarMessage,
+                                hasActiveFilter = hasActiveTabFilter,
+                                onClearFilters = clearActiveTabFilters,
                             )
                     }
                 }
@@ -941,10 +1208,263 @@ internal fun ConversationThreadGalleryDialog(
     }
 }
 
+@Composable
+@Suppress("LongParameterList")
+private fun ThreadGalleryTopBar(
+    threadTitle: String,
+    isLoading: Boolean,
+    canSelectOnCurrentTab: Boolean,
+    isSearchExpanded: Boolean,
+    searchQuery: String,
+    searchFocusRequester: FocusRequester,
+    onBackClick: () -> Unit,
+    onToggleSearch: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onClearSearchQuery: () -> Unit,
+    onEnterSelection: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding(),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onBackClick,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("thread_gallery_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription =
+                            if (isSearchExpanded) {
+                                "Close search"
+                            } else {
+                                stringResource(R.string.inbox_gallery_close_cd)
+                            },
+                        tint = colors.onSurface,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    Text(
+                        text = stringResource(R.string.inbox_menu_media_links_files),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    if (threadTitle.isNotBlank()) {
+                        Text(
+                            text = threadTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (!isLoading) {
+                    IconButton(
+                        onClick = onToggleSearch,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("thread_gallery_search_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = if (isSearchExpanded) Icons.Filled.Close else Icons.Outlined.Search,
+                            contentDescription =
+                                if (isSearchExpanded) {
+                                    "Close search"
+                                } else {
+                                    "Search gallery"
+                                },
+                            tint = colors.onSurface,
+                        )
+                    }
+                }
+                if (!isLoading && canSelectOnCurrentTab) {
+                    TextButton(
+                        onClick = onEnterSelection,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("thread_gallery_enter_selection"),
+                    ) {
+                        Text(text = stringResource(R.string.inbox_gallery_select_action))
+                    }
+                }
+            }
+            if (!isLoading && isSearchExpanded) {
+                PrivateSmsSearchField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    label = "Search gallery",
+                    placeholder = "Filter items in this tab",
+                    clearButtonContentDescription = stringResource(R.string.inbox_thread_search_clear_cd),
+                    clearButtonTestTag = "thread_gallery_search_clear",
+                    onClear = onClearSearchQuery,
+                    singleLineLabelAndPlaceholder = true,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .focusRequester(searchFocusRequester)
+                            .testTag("thread_gallery_search_field"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun ThreadGallerySubtypeFilterRow(
+    selectedTab: ThreadGalleryTab,
+    mediaFilter: ThreadGalleryMediaFilter,
+    fileFilter: ThreadGalleryFileFilter,
+    linkFilter: ThreadGalleryLinkFilter,
+    starredFilter: ThreadGalleryStarredFilter,
+    onSelectMediaFilter: (ThreadGalleryMediaFilter) -> Unit,
+    onSelectFileFilter: (ThreadGalleryFileFilter) -> Unit,
+    onSelectLinkFilter: (ThreadGalleryLinkFilter) -> Unit,
+    onSelectStarredFilter: (ThreadGalleryStarredFilter) -> Unit,
+) {
+    PrivateSmsChipFlowRow(
+        selectableGroup = true,
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 4.dp,
+        modifier =
+            Modifier
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("thread_gallery_filter_row"),
+    ) {
+        when (selectedTab) {
+            ThreadGalleryTab.MEDIA -> {
+                ThreadGallerySubtypeChip(
+                    label = "All",
+                    selected = mediaFilter == ThreadGalleryMediaFilter.ALL,
+                    testTag = "thread_gallery_filter_media_all",
+                    onClick = { onSelectMediaFilter(ThreadGalleryMediaFilter.ALL) },
+                )
+                ThreadGallerySubtypeChip(
+                    label = "Photos",
+                    selected = mediaFilter == ThreadGalleryMediaFilter.PHOTOS,
+                    testTag = "thread_gallery_filter_media_photos",
+                    onClick = { onSelectMediaFilter(ThreadGalleryMediaFilter.PHOTOS) },
+                )
+                ThreadGallerySubtypeChip(
+                    label = "Videos",
+                    selected = mediaFilter == ThreadGalleryMediaFilter.VIDEOS,
+                    testTag = "thread_gallery_filter_media_videos",
+                    onClick = { onSelectMediaFilter(ThreadGalleryMediaFilter.VIDEOS) },
+                )
+            }
+
+            ThreadGalleryTab.FILES -> {
+                ThreadGallerySubtypeChip(
+                    label = "All",
+                    selected = fileFilter == ThreadGalleryFileFilter.ALL,
+                    testTag = "thread_gallery_filter_files_all",
+                    onClick = { onSelectFileFilter(ThreadGalleryFileFilter.ALL) },
+                )
+                ThreadGallerySubtypeChip(
+                    label = "Documents",
+                    selected = fileFilter == ThreadGalleryFileFilter.DOCUMENTS,
+                    testTag = "thread_gallery_filter_files_documents",
+                    onClick = { onSelectFileFilter(ThreadGalleryFileFilter.DOCUMENTS) },
+                )
+                ThreadGallerySubtypeChip(
+                    label = "Audio",
+                    selected = fileFilter == ThreadGalleryFileFilter.AUDIO,
+                    testTag = "thread_gallery_filter_files_audio",
+                    onClick = { onSelectFileFilter(ThreadGalleryFileFilter.AUDIO) },
+                )
+                ThreadGallerySubtypeChip(
+                    label = "Other",
+                    selected = fileFilter == ThreadGalleryFileFilter.OTHER,
+                    testTag = "thread_gallery_filter_files_other",
+                    onClick = { onSelectFileFilter(ThreadGalleryFileFilter.OTHER) },
+                )
+            }
+
+            ThreadGalleryTab.LINKS -> {
+                ThreadGallerySubtypeChip(
+                    label = "All",
+                    selected = linkFilter == ThreadGalleryLinkFilter.ALL,
+                    testTag = "thread_gallery_filter_links_all",
+                    onClick = { onSelectLinkFilter(ThreadGalleryLinkFilter.ALL) },
+                )
+                ThreadGallerySubtypeChip(
+                    label = "Standard",
+                    selected = linkFilter == ThreadGalleryLinkFilter.STANDARD,
+                    testTag = "thread_gallery_filter_links_standard",
+                    onClick = { onSelectLinkFilter(ThreadGalleryLinkFilter.STANDARD) },
+                )
+                ThreadGallerySubtypeChip(
+                    label = "Flagged",
+                    selected = linkFilter == ThreadGalleryLinkFilter.FLAGGED,
+                    testTag = "thread_gallery_filter_links_flagged",
+                    onClick = { onSelectLinkFilter(ThreadGalleryLinkFilter.FLAGGED) },
+                )
+            }
+
+            ThreadGalleryTab.STARRED -> {
+                ThreadGallerySubtypeChip(
+                    label = "All",
+                    selected = starredFilter == ThreadGalleryStarredFilter.ALL,
+                    testTag = "thread_gallery_filter_starred_all",
+                    onClick = { onSelectStarredFilter(ThreadGalleryStarredFilter.ALL) },
+                )
+                ThreadGallerySubtypeChip(
+                    label = stringResource(R.string.inbox_status_sent),
+                    selected = starredFilter == ThreadGalleryStarredFilter.SENT,
+                    testTag = "thread_gallery_filter_starred_sent",
+                    onClick = { onSelectStarredFilter(ThreadGalleryStarredFilter.SENT) },
+                )
+                ThreadGallerySubtypeChip(
+                    label = "Received",
+                    selected = starredFilter == ThreadGalleryStarredFilter.RECEIVED,
+                    testTag = "thread_gallery_filter_starred_received",
+                    onClick = { onSelectStarredFilter(ThreadGalleryStarredFilter.RECEIVED) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadGallerySubtypeChip(
+    label: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    PrivateSmsFilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(text = label) },
+        role = Role.RadioButton,
+        modifier = Modifier.testTag(testTag),
+    )
+}
+
 internal var onThreadGalleryMediaTileComposedForTest: ((String) -> Unit)? = null
 internal var onThreadGalleryFileCardComposedForTest: ((String) -> Unit)? = null
 
 @Composable
+@Suppress("LongParameterList")
 private fun ThreadGalleryMediaTab(
     items: List<ThreadGalleryMediaItem>,
     isSelectionMode: Boolean,
@@ -952,13 +1472,19 @@ private fun ThreadGalleryMediaTab(
     onToggleSelect: (String) -> Unit,
     onMediaClick: (ThreadGalleryMediaItem) -> Unit,
     onShowInChat: (String) -> Unit,
+    hasActiveFilter: Boolean,
+    onClearFilters: () -> Unit,
 ) {
     if (items.isEmpty()) {
-        ThreadGalleryEmptyState(
-            icon = Icons.Outlined.Image,
-            message = stringResource(R.string.inbox_gallery_empty_media),
-            testTag = "thread_gallery_empty_media",
-        )
+        if (hasActiveFilter) {
+            ThreadGalleryFilteredEmptyState(onClearFilters = onClearFilters)
+        } else {
+            ThreadGalleryEmptyState(
+                icon = Icons.Outlined.Image,
+                message = stringResource(R.string.inbox_gallery_empty_media),
+                testTag = "thread_gallery_empty_media",
+            )
+        }
         return
     }
     val selectionState = rememberSelectionStateHolder(selectedPartUrisState)
@@ -1248,13 +1774,19 @@ private fun ThreadGalleryLinksTab(
     items: List<ThreadGalleryLinkItem>,
     onLinkClick: (ThreadGalleryLinkItem) -> Unit,
     onShowInChat: (String) -> Unit,
+    hasActiveFilter: Boolean,
+    onClearFilters: () -> Unit,
 ) {
     if (items.isEmpty()) {
-        ThreadGalleryEmptyState(
-            icon = Icons.Outlined.Link,
-            message = stringResource(R.string.inbox_gallery_empty_links),
-            testTag = "thread_gallery_empty_links",
-        )
+        if (hasActiveFilter) {
+            ThreadGalleryFilteredEmptyState(onClearFilters = onClearFilters)
+        } else {
+            ThreadGalleryEmptyState(
+                icon = Icons.Outlined.Link,
+                message = stringResource(R.string.inbox_gallery_empty_links),
+                testTag = "thread_gallery_empty_links",
+            )
+        }
         return
     }
     val colors = MaterialTheme.colorScheme
@@ -1342,6 +1874,7 @@ private fun ThreadGalleryLinksTab(
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun ThreadGalleryFilesTab(
     items: List<ThreadGalleryFileItem>,
     isSelectionMode: Boolean,
@@ -1349,13 +1882,19 @@ private fun ThreadGalleryFilesTab(
     onToggleSelect: (String) -> Unit,
     onFileClick: (ThreadGalleryFileItem) -> Unit,
     onShowInChat: (String) -> Unit,
+    hasActiveFilter: Boolean,
+    onClearFilters: () -> Unit,
 ) {
     if (items.isEmpty()) {
-        ThreadGalleryEmptyState(
-            icon = Icons.Outlined.AttachFile,
-            message = stringResource(R.string.inbox_gallery_empty_files),
-            testTag = "thread_gallery_empty_files",
-        )
+        if (hasActiveFilter) {
+            ThreadGalleryFilteredEmptyState(onClearFilters = onClearFilters)
+        } else {
+            ThreadGalleryEmptyState(
+                icon = Icons.Outlined.AttachFile,
+                message = stringResource(R.string.inbox_gallery_empty_files),
+                testTag = "thread_gallery_empty_files",
+            )
+        }
         return
     }
     val selectionState = rememberSelectionStateHolder(selectedPartUrisState)
@@ -1511,13 +2050,19 @@ private fun ThreadGalleryStarredTab(
     items: List<ThreadGalleryStarredItem>,
     onShowInChat: (String) -> Unit,
     onUnstarMessage: ((String) -> Unit)?,
+    hasActiveFilter: Boolean,
+    onClearFilters: () -> Unit,
 ) {
     if (items.isEmpty()) {
-        ThreadGalleryEmptyState(
-            icon = Icons.Outlined.StarOutline,
-            message = stringResource(R.string.inbox_gallery_empty_starred),
-            testTag = "thread_gallery_empty_starred",
-        )
+        if (hasActiveFilter) {
+            ThreadGalleryFilteredEmptyState(onClearFilters = onClearFilters)
+        } else {
+            ThreadGalleryEmptyState(
+                icon = Icons.Outlined.StarOutline,
+                message = stringResource(R.string.inbox_gallery_empty_starred),
+                testTag = "thread_gallery_empty_starred",
+            )
+        }
         return
     }
     val colors = MaterialTheme.colorScheme
@@ -1639,10 +2184,25 @@ private fun ThreadGalleryStarredTab(
 }
 
 @Composable
+private fun ThreadGalleryFilteredEmptyState(onClearFilters: () -> Unit) {
+    ThreadGalleryEmptyState(
+        icon = Icons.Outlined.Search,
+        message = "No matching items for the current search or filter.",
+        testTag = "thread_gallery_empty_filtered",
+        actionLabel = "Clear filters",
+        actionTestTag = "thread_gallery_clear_filters",
+        onAction = onClearFilters,
+    )
+}
+
+@Composable
 private fun ThreadGalleryEmptyState(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     message: String,
     testTag: String,
+    actionLabel: String? = null,
+    actionTestTag: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Box(
@@ -1653,26 +2213,44 @@ private fun ThreadGalleryEmptyState(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier =
-                Modifier
-                    .semantics(mergeDescendants = true) {
-                        liveRegion = LiveRegionMode.Polite
-                    }.testTag(testTag),
+            modifier = Modifier.testTag(testTag),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.onSurfaceVariant,
-                modifier = Modifier.size(40.dp),
-            )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
+            Column(
+                modifier =
+                    Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(40.dp),
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+            if (actionLabel != null && onAction != null) {
+                PrivateSmsOutlinedButton(
+                    onClick = onAction,
+                    modifier =
+                        if (actionTestTag != null) {
+                            Modifier.testTag(actionTestTag)
+                        } else {
+                            Modifier
+                        },
+                ) {
+                    Text(text = actionLabel)
+                }
+            }
         }
     }
 }
