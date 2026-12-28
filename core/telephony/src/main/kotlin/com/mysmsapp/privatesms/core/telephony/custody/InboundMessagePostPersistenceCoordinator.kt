@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.Trai1909CarrierAckMatcher
 import com.mysmsapp.privatesms.core.database.Trai1909ReportDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -194,6 +195,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
     private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
+    private val vaultMembershipResolverProvider: (() -> VaultMembershipResolver?)? = null,
     private val inboxThreadSummaryDaoProvider: (() -> InboxThreadSummaryDao?)?,
     private val awayModeAutoReplyEvaluatorProvider: (() -> AwayModeAutoReplyEvaluator?)?,
     private val trai1909ReportDaoProvider: (() -> Trai1909ReportDao?)?,
@@ -218,6 +220,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         trustedSenderDao: Lazy<TrustedSenderDao>,
         vaultTrashDao: Lazy<VaultTrashDao>,
+        vaultMembershipResolver: Lazy<VaultMembershipResolver>,
         inboxThreadSummaryDao: Lazy<InboxThreadSummaryDao>,
         awayModeAutoReplyEvaluator: Lazy<AwayModeAutoReplyEvaluator>,
         trai1909ReportDao: Lazy<Trai1909ReportDao>,
@@ -241,6 +244,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
         trustedSenderDaoProvider = { trustedSenderDao.get() },
         vaultTrashDaoProvider = { vaultTrashDao.get() },
+        vaultMembershipResolverProvider = { vaultMembershipResolver.get() },
         inboxThreadSummaryDaoProvider = { inboxThreadSummaryDao.get() },
         awayModeAutoReplyEvaluatorProvider = { awayModeAutoReplyEvaluator.get() },
         trai1909ReportDaoProvider = { trai1909ReportDao.get() },
@@ -267,6 +271,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         trustedSenderDao: TrustedSenderDao? = null,
         singleMessageOverrideDao: SingleMessageOverrideDao? = null,
         vaultTrashDao: VaultTrashDao? = null,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
         inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
         awayModeAutoReplyEvaluator: AwayModeAutoReplyEvaluator? = null,
         trai1909ReportDao: Trai1909ReportDao? = null,
@@ -291,6 +296,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         trustedSenderDaoProvider = trustedSenderDao?.let { dao -> { dao } },
         vaultTrashDaoProvider = vaultTrashDao?.let { dao -> { dao } },
+        vaultMembershipResolverProvider = vaultMembershipResolver?.let { resolver -> { resolver } },
         inboxThreadSummaryDaoProvider = inboxThreadSummaryDao?.let { dao -> { dao } },
         awayModeAutoReplyEvaluatorProvider = awayModeAutoReplyEvaluator?.let { evaluator -> { evaluator } },
         trai1909ReportDaoProvider = trai1909ReportDao?.let { dao -> { dao } },
@@ -402,6 +408,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                 senderAddress = request.senderAddress,
                 trustedSenderDaoProvider = trustedSenderDaoProvider,
                 vaultTrashDaoProvider = vaultTrashDaoProvider,
+                vaultMembershipResolverProvider = vaultMembershipResolverProvider,
                 inboxThreadSummaryDaoProvider = inboxThreadSummaryDaoProvider,
                 singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
                 quarantineMessageId = messageMetaId,

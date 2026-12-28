@@ -440,6 +440,7 @@ class PerThreadNotificationChannelManager
                 sender: String?,
                 nowMillis: Long = System.currentTimeMillis(),
                 additionalMetadataKeys: List<String> = emptyList(),
+                preloadedMetadataByKey: Map<String, com.mysmsapp.privatesms.core.database.AppMetadataEntity>? = null,
             ): ChatSnoozeReconciliationSnapshot =
                 executeChatSnoozeReconciliation(
                     appMetadataDao = appMetadataDao,
@@ -449,6 +450,7 @@ class PerThreadNotificationChannelManager
                     sender = sender,
                     nowMillis = nowMillis,
                     additionalMetadataKeys = additionalMetadataKeys,
+                    preloadedMetadataByKey = preloadedMetadataByKey,
                     clearLeakedMuteState = { preloadedPrefs ->
                         clearLeakedSnoozeMuteState(
                             threadTriageStateDao = threadTriageStateDao,
@@ -779,6 +781,7 @@ private suspend fun executeChatSnoozeReconciliation(
     sender: String?,
     nowMillis: Long,
     additionalMetadataKeys: List<String>,
+    preloadedMetadataByKey: Map<String, com.mysmsapp.privatesms.core.database.AppMetadataEntity>? = null,
     clearLeakedMuteState: suspend (
         List<ConversationNotificationPreferenceEntity>,
     ) -> List<ConversationNotificationPreferenceEntity>,
@@ -794,7 +797,7 @@ private suspend fun executeChatSnoozeReconciliation(
         )
     }
 
-    val metadataByKey = loadSnoozeMetadataByKey(appMetadataDao, combinedKeys)
+    val metadataByKey = preloadedMetadataByKey ?: loadSnoozeMetadataByKey(appMetadataDao, combinedKeys)
     val (hasActiveSnooze, expiredKeys) = inspectSnoozeMetadata(snoozeKeys, metadataByKey, nowMillis)
     if (hasActiveSnooze) {
         return ChatSnoozeReconciliationSnapshot(

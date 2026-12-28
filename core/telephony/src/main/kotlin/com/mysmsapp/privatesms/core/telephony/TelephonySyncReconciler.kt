@@ -6,6 +6,8 @@ import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjection
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -54,7 +56,11 @@ class TelephonySyncReconciler(
     private val collectionWatermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
     private val preRegisteredVaultContactsStore: VaultPreRegisteredContactsStore? = null,
+    vaultMembershipResolver: VaultMembershipResolver? = null,
 ) {
+    private val resolvedVaultMembershipResolver: VaultMembershipResolver =
+        vaultMembershipResolver ?: VaultMembershipResolver.create(dao, preRegisteredVaultContactsStore)
+
     private class RefCountedMutex {
         val mutex = Mutex()
         var refCount = 0
@@ -467,10 +473,10 @@ class TelephonySyncReconciler(
             return noOpSingleRowReport(hiddenCounts, suppressedTombstones = 1)
         }
 
-        val vaultedThreads = dao.getAllVaultedThreads()
-        val vaultedThreadsById = vaultedThreads.associateBy { it.threadId }
-        val vaultedAddresses = loadAllVaultedAddresses(vaultedThreads)
         val now = clockMillis()
+        val vaultSnapshot = loadVaultMembershipSnapshotAndCleanupSentinels(now)
+        val vaultedThreadsById = vaultSnapshot.vaultedThreadsById
+        val vaultedAddresses = vaultSnapshot.vaultedNormalizedAddresses
 
         val outcome =
             when (target.protocol) {
@@ -757,10 +763,10 @@ class TelephonySyncReconciler(
 
         val hiddenCounts = countHiddenMessagesBounded(includeHiddenCounts)
 
-        val vaultedThreads = dao.getAllVaultedThreads()
-        val vaultedThreadsById = vaultedThreads.associateBy { it.threadId }
-        val vaultedAddresses = loadAllVaultedAddresses(vaultedThreads)
         val now = clockMillis()
+        val vaultSnapshot = loadVaultMembershipSnapshotAndCleanupSentinels(now)
+        val vaultedThreadsById = vaultSnapshot.vaultedThreadsById
+        val vaultedAddresses = vaultSnapshot.vaultedNormalizedAddresses
         val slotBySubId = simMetadataHelper.activeSimSlotMap()
 
         val smsDelta = pullProtocolDelta(protocol = MessageProtocol.SMS)
@@ -1977,30 +1983,20 @@ class TelephonySyncReconciler(
             .ifBlank { resolveSmsDisplayTitle(primarySender, hasContactsPermission, effectiveCache) }
     }
 
-    private suspend fun loadAllVaultedAddresses(
-        vaultedThreads: List<com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
-    ): Set<String> {
-        val fromThreads = normalizeVaultedAddresses(vaultedThreads)
-        val preRegistered =
-            runCatching { preRegisteredVaultContactsStore?.getNormalizedAddresses().orEmpty() }
-                .getOrDefault(emptySet())
-        if (preRegistered.isEmpty()) return fromThreads
-        return buildSet(fromThreads.size + preRegistered.size) {
-            addAll(fromThreads)
-            for (raw in preRegistered) {
-                val normalized = SenderAddressNormalizer.DEFAULT.normalize(raw)
-                if (normalized.isNotEmpty()) {
-                    add(normalized)
-                }
+    private suspend fun loadVaultMembershipSnapshotAndCleanupSentinels(nowMillis: Long): VaultMembershipSnapshot {
+        val snapshot = resolvedVaultMembershipResolver.loadSnapshot()
+        if (snapshot.vaultedThreads.any { it.threadId <= 0L }) {
+            runCatching {
+                resolvedVaultMembershipResolver.cleanupLegacyZeroThreadSentinelRules(
+                    nowMillis = nowMillis,
+                    existingVaultedThreads = snapshot.vaultedThreads,
+                )
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
             }
         }
+        return snapshot
     }
-
-    private fun normalizeVaultedAddresses(vaultedThreads: List<com.mysmsapp.privatesms.core.database.VaultedThreadEntity>): Set<String> =
-        vaultedThreads
-            .map { SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey) }
-            .filter { it.isNotEmpty() }
-            .toSet()
 
     private fun isSmsVaulted(
         sms: com.mysmsapp.privatesms.core.model.SmsEnvelope,

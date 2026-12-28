@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -381,6 +382,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val keywordSortingRuleDaoLazy: Lazy<KeywordSortingRuleDao?>,
     private val unknownSenderQuarantineRemediatorLazy: Lazy<UnknownSenderQuarantineRemediator?> = Lazy { null },
     private val vaultTrashDaoLazy: Lazy<VaultTrashDao?> = Lazy { null },
+    private val vaultMembershipResolverLazy: Lazy<VaultMembershipResolver?> = Lazy { null },
 ) : TelephonyInboxThreadLoader {
     constructor(
         context: Context,
@@ -400,6 +402,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
         unknownSenderQuarantineRemediator: UnknownSenderQuarantineRemediator? = null,
         vaultTrashDao: VaultTrashDao? = null,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -418,6 +421,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         keywordSortingRuleDaoLazy = Lazy { keywordSortingRuleDao },
         unknownSenderQuarantineRemediatorLazy = Lazy { unknownSenderQuarantineRemediator },
         vaultTrashDaoLazy = Lazy { vaultTrashDao },
+        vaultMembershipResolverLazy = Lazy { vaultMembershipResolver },
     )
 
     constructor(
@@ -462,6 +466,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
         unknownSenderQuarantineRemediator: Lazy<UnknownSenderQuarantineRemediator>,
         vaultTrashDao: Lazy<VaultTrashDao>,
+        vaultMembershipResolver: Lazy<VaultMembershipResolver>,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -480,6 +485,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         keywordSortingRuleDaoLazy = Lazy { keywordSortingRuleDao.get() },
         unknownSenderQuarantineRemediatorLazy = Lazy { unknownSenderQuarantineRemediator.get() },
         vaultTrashDaoLazy = Lazy { vaultTrashDao.get() },
+        vaultMembershipResolverLazy = Lazy { vaultMembershipResolver.get() },
     )
 
     private val threadCacheLock = Any()
@@ -2026,7 +2032,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         }
     }
 
-    private data class HiddenDraftFilter(
+    internal data class HiddenDraftFilter(
         val hiddenThreadIds: Set<Long> = emptySet(),
         val hiddenNormalizedAddresses: Set<String> = emptySet(),
     ) {
@@ -2056,6 +2062,15 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             null
         }
 
+    private fun resolveVaultMembershipResolverOrNull(): VaultMembershipResolver? =
+        try {
+            vaultMembershipResolverLazy.get()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+
     private fun addNormalizedHiddenAddress(
         target: MutableSet<String>,
         raw: String,
@@ -2069,7 +2084,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         SenderAddressNormalizer.normalizeForGrouping(trimmed).takeIf { it.isNotEmpty() }?.let(target::add)
     }
 
-    private data class VaultedMmsFilter(
+    internal data class VaultedMmsFilter(
         val vaultedThreadIds: Set<Long> = emptySet(),
         val vaultedNormalizedAddresses: Set<String> = emptySet(),
     ) {
@@ -2096,7 +2111,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         }
     }
 
-    private data class PassHiddenFilters(
+    internal data class PassHiddenFilters(
         val hiddenDraftFilter: HiddenDraftFilter = HiddenDraftFilter.EMPTY,
         val vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
     ) {
@@ -2113,20 +2128,22 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return messages.filterNot { msg -> vaultedMmsFilter.isVaulted(msg.threadId, msg.sender) }
     }
 
-    private suspend fun loadPassHiddenFilters(): PassHiddenFilters {
-        val dao = resolveVaultTrashDaoOrNull() ?: return PassHiddenFilters.EMPTY
+    internal suspend fun loadPassHiddenFilters(): PassHiddenFilters {
+        val dao = resolveVaultTrashDaoOrNull()
+        val membershipResolver = resolveVaultMembershipResolverOrNull()
+        if (dao == null && membershipResolver == null) return PassHiddenFilters.EMPTY
         return try {
             val vaultedThreadIds = HashSet<Long>()
             val vaultedAddresses = HashSet<String>()
-            dao.getDistinctVaultOwnedThreadIds().filterTo(vaultedThreadIds) { it > 0L }
-            dao.getDistinctVaultedAddresses().forEach { addNormalizedHiddenAddress(vaultedAddresses, it) }
-            dao.getAllVaultedThreads().forEach { rule ->
-                if (rule.threadId > 0L) vaultedThreadIds.add(rule.threadId)
-                addNormalizedHiddenAddress(vaultedAddresses, rule.normalizedAddressKey)
-            }
+            populateVaultedMembershipFilters(
+                dao = dao,
+                membershipResolver = membershipResolver,
+                vaultedThreadIds = vaultedThreadIds,
+                vaultedAddresses = vaultedAddresses,
+            )
             val hiddenThreadIds = HashSet<Long>(vaultedThreadIds)
             val hiddenAddresses = HashSet<String>(vaultedAddresses)
-            dao.getDistinctTrashedThreadAddresses().forEach { trashed ->
+            dao?.getDistinctTrashedThreadAddresses()?.forEach { trashed ->
                 if (trashed.threadId > 0L) hiddenThreadIds.add(trashed.threadId)
                 addNormalizedHiddenAddress(hiddenAddresses, trashed.address)
             }
@@ -2146,6 +2163,28 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             throw e
         } catch (_: Throwable) {
             PassHiddenFilters.EMPTY
+        }
+    }
+
+    private suspend fun populateVaultedMembershipFilters(
+        dao: VaultTrashDao?,
+        membershipResolver: VaultMembershipResolver?,
+        vaultedThreadIds: MutableSet<Long>,
+        vaultedAddresses: MutableSet<String>,
+    ) {
+        if (dao != null) {
+            dao.getDistinctVaultOwnedThreadIds().filterTo(vaultedThreadIds) { it > 0L }
+            dao.getDistinctVaultedAddresses().forEach { addNormalizedHiddenAddress(vaultedAddresses, it) }
+        }
+        if (membershipResolver != null) {
+            val snapshot = membershipResolver.loadSnapshot()
+            vaultedThreadIds.addAll(snapshot.vaultedThreadIds)
+            snapshot.vaultedNormalizedAddresses.forEach { addNormalizedHiddenAddress(vaultedAddresses, it) }
+        } else if (dao != null) {
+            dao.getAllVaultedThreads().forEach { rule ->
+                if (rule.threadId > 0L) vaultedThreadIds.add(rule.threadId)
+                addNormalizedHiddenAddress(vaultedAddresses, rule.normalizedAddressKey)
+            }
         }
     }
 

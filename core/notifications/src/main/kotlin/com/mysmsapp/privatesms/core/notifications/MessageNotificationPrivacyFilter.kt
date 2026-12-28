@@ -3,15 +3,19 @@ package com.mysmsapp.privatesms.core.notifications
 import android.content.ContentUris
 import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import kotlinx.coroutines.CancellationException
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -134,6 +138,12 @@ class MessageNotificationPrivacyFilter private constructor(
         internalMarker = 0,
     )
 
+    private val vaultMembershipResolver =
+        VaultMembershipResolver(
+            vaultTrashDao = dao,
+            appMetadataDao = appMetadataDao,
+        )
+
     /**
      * Whether this filter is configured with a [ThreadTriageStateDao] to evaluate triage-level
      * mute flags during [shouldPostIncomingNotification], [shouldPostDiscreetVaultNotification],
@@ -152,20 +162,40 @@ class MessageNotificationPrivacyFilter private constructor(
     /**
      * Evaluates whether an incoming SMS or MMS notification is permitted for [threadId],
      * [senderAddress], [providerMessageUri], and optional [messageBody]. Suppresses notifications
-     * for any vaulted thread, muted thread, matching block rule, active suppression tombstone, or
-     * non-`PROVIDER_BACKED` message metadata.
+     * for any vaulted thread, pre-registered private contact, muted thread, matching block rule,
+     * active suppression tombstone, or non-`PROVIDER_BACKED` message metadata.
      */
-    @Suppress("CyclomaticComplexMethod")
+    @Suppress("CyclomaticComplexMethod", "ReturnCount")
     suspend fun shouldPostIncomingNotification(
         threadId: Long? = null,
         senderAddress: String? = null,
         providerMessageUri: String? = null,
         messageBody: String? = null,
     ): Boolean {
-        if (isThreadOrSenderVaulted(threadId = threadId, senderAddress = senderAddress)) {
+        if (isThreadOrSenderVaultedInRules(threadId = threadId, senderAddress = senderAddress)) {
             return false
         }
-        if (isThreadOrSenderMuted(threadId, senderAddress)) {
+        val preloadedMetadata =
+            preloadPrivacyMetadataOrNull(
+                threadId = threadId,
+                senderAddress = senderAddress,
+            )
+        if (preloadedMetadata == null && appMetadataDao != null && !senderAddress.isNullOrBlank()) {
+            // Fail closed if app_metadata could not be read while verifying pre-registered contacts.
+            return false
+        }
+        if (preloadedMetadata != null && !senderAddress.isNullOrBlank()) {
+            val isPreRegistered =
+                vaultMembershipResolver.isPreRegisteredAddressStrictOrDefault(
+                    senderAddress = senderAddress,
+                    rawJson = preloadedMetadata[VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS]?.metadataValue,
+                    failClosedDefault = true,
+                )
+            if (isPreRegistered) {
+                return false
+            }
+        }
+        if (isThreadOrSenderMuted(threadId, senderAddress, preloadedMetadataByKey = preloadedMetadata)) {
             return false
         }
         if (blockRuleMatcher?.isBlocked(senderAddress, messageBody) == true) {
@@ -197,8 +227,9 @@ class MessageNotificationPrivacyFilter private constructor(
 
     /**
      * Batched equivalent of [shouldPostIncomingNotification] that preloads vaulted threads,
-     * block rules, trusted senders, muted triage states, snooze/mode metadata, conversation
-     * preferences, and message tombstones/storage states once per batch instead of per thread.
+     * pre-registered private contacts, block rules, trusted senders, muted triage states,
+     * snooze/mode metadata, conversation preferences, and message tombstones/storage states once
+     * per batch instead of per thread.
      *
      * Preserves exact parity with [shouldPostIncomingNotification], including expired snooze
      * cleanup for non-vaulted candidates whose preloaded snooze timestamps have expired.
@@ -216,10 +247,11 @@ class MessageNotificationPrivacyFilter private constructor(
     /**
      * Evaluates whether an opt-in discreet Vault alert is permitted for a vaulted conversation.
      *
-     * Returns `true` ONLY when the thread/sender/message belongs to the Vault AND is NOT muted,
-     * snoozed, blocked, trashed, or tombstone-suppressed. Normal inbox notifications must
-     * continue using [shouldPostIncomingNotification], which always returns `false` for vaulted
-     * threads.
+     * Returns `true` ONLY when the thread/sender/message belongs to the Vault (via
+     * `vaulted_thread_rule`, `VAULT_OWNED` metadata, or [VaultPreRegisteredContactsStore]) AND is
+     * NOT muted, snoozed, blocked, trashed, or tombstone-suppressed. Normal inbox notifications
+     * must continue using [shouldPostIncomingNotification], which always returns `false` for
+     * vaulted threads and pre-registered contacts.
      */
     @Suppress("CyclomaticComplexMethod", "ReturnCount")
     suspend fun shouldPostDiscreetVaultNotification(
@@ -228,7 +260,12 @@ class MessageNotificationPrivacyFilter private constructor(
         providerMessageUri: String? = null,
         messageBody: String? = null,
     ): Boolean {
-        if (isThreadOrSenderMuted(threadId, senderAddress)) {
+        val preloadedMetadata =
+            preloadPrivacyMetadataOrNull(
+                threadId = threadId,
+                senderAddress = senderAddress,
+            )
+        if (isThreadOrSenderMuted(threadId, senderAddress, preloadedMetadataByKey = preloadedMetadata)) {
             return false
         }
         if (blockRuleMatcher?.isBlocked(senderAddress, messageBody) == true) {
@@ -245,15 +282,22 @@ class MessageNotificationPrivacyFilter private constructor(
             }
             isVaultOwnedMeta = storageState == MessageStorageState.VAULT_OWNED
         }
-        return isVaultOwnedMeta || isThreadOrSenderVaulted(threadId = threadId, senderAddress = senderAddress)
+        if (isVaultOwnedMeta) return true
+        return isThreadOrSenderVaulted(
+            threadId = threadId,
+            senderAddress = senderAddress,
+            preloadedMetadata = preloadedMetadata,
+            failClosed = false,
+        )
     }
 
     /**
      * Evaluates whether a failed outbound SMS or MMS notification is permitted for [threadId],
      * [recipientAddress], and [providerMessageUri]. Suppresses notifications when the thread or
      * any recipient token in [recipientAddress] (including comma-/semicolon-separated group MMS
-     * summaries) is vaulted, when [providerMessageUri] has an active suppression tombstone, or
-     * when [providerMessageUri] resolves to `VAULT_OWNED` or `TRASH_OWNED`.
+     * summaries) is vaulted or pre-registered in Private Vault, when [providerMessageUri] has an
+     * active suppression tombstone, or when [providerMessageUri] resolves to `VAULT_OWNED` or
+     * `TRASH_OWNED`.
      */
     suspend fun shouldPostFailedMessageNotification(
         threadId: Long? = null,
@@ -261,9 +305,10 @@ class MessageNotificationPrivacyFilter private constructor(
         providerMessageUri: String? = null,
     ): Boolean {
         val vaulted =
-            dao.isThreadOrNormalizedAddressesVaulted(
+            vaultMembershipResolver.isThreadOrAddressesVaulted(
                 threadId = threadId,
-                normalizedAddressKeys = buildMultiRecipientVaultedAddressCandidateKeys(recipientAddress),
+                recipientAddress = recipientAddress,
+                failClosed = true,
             )
         val suppressedByUri =
             !providerMessageUri.isNullOrBlank() &&
@@ -289,35 +334,75 @@ class MessageNotificationPrivacyFilter private constructor(
         return dao.findByProviderMessage(protocol, parsedId)?.storageState
     }
 
-    private suspend fun isThreadOrSenderVaulted(
+    private suspend fun isThreadOrSenderVaultedInRules(
         threadId: Long?,
         senderAddress: String?,
     ): Boolean =
         dao.isThreadOrNormalizedAddressesVaulted(
             threadId = threadId,
-            normalizedAddressKeys = buildVaultedAddressCandidateKeys(senderAddress),
+            normalizedAddressKeys = VaultMembershipResolver.buildVaultedAddressCandidateKeys(senderAddress),
         )
 
-    private fun buildMultiRecipientVaultedAddressCandidateKeys(recipientAddress: String?): List<String> {
-        if (recipientAddress.isNullOrBlank()) return emptyList()
-        val keys = LinkedHashSet<String>()
-        keys.addAll(buildVaultedAddressCandidateKeys(recipientAddress))
-        for (token in recipientAddress.split(',', ';')) {
-            if (token.isNotBlank()) {
-                keys.addAll(buildVaultedAddressCandidateKeys(token))
-            }
+    @Suppress("ReturnCount")
+    private suspend fun isThreadOrSenderVaulted(
+        threadId: Long?,
+        senderAddress: String?,
+        preloadedMetadata: Map<String, AppMetadataEntity>? = null,
+        failClosed: Boolean = true,
+    ): Boolean {
+        if (isThreadOrSenderVaultedInRules(threadId = threadId, senderAddress = senderAddress)) {
+            return true
         }
-        return keys.toList()
+        if (senderAddress.isNullOrBlank() || appMetadataDao == null) {
+            return false
+        }
+        val rawJson =
+            if (preloadedMetadata != null) {
+                preloadedMetadata[VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS]?.metadataValue
+            } else {
+                return vaultMembershipResolver.isThreadOrAddressVaulted(
+                    threadId = threadId,
+                    address = senderAddress,
+                    failClosed = failClosed,
+                )
+            }
+        return vaultMembershipResolver.isPreRegisteredAddressStrictOrDefault(
+            senderAddress = senderAddress,
+            rawJson = rawJson,
+            failClosedDefault = failClosed,
+        )
     }
 
-    private fun buildVaultedAddressCandidateKeys(senderAddress: String?): List<String> {
-        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
-        if (normalizedSender.isEmpty()) return emptyList()
-        val trimmedSender = senderAddress.orEmpty().trim()
-        return if (trimmedSender.isNotEmpty() && trimmedSender != normalizedSender) {
-            listOf(normalizedSender, trimmedSender)
-        } else {
-            listOf(normalizedSender)
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun preloadPrivacyMetadataOrNull(
+        threadId: Long?,
+        senderAddress: String?,
+    ): Map<String, AppMetadataEntity>? {
+        val metadataDao = appMetadataDao ?: return null
+        val snoozeKeys =
+            PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(
+                threadId = threadId,
+                sender = senderAddress,
+            )
+        val notifModeKeys =
+            PerThreadNotificationChannelManager
+                .candidateNotificationModeMetadataKeys(
+                    threadId = threadId,
+                    sender = senderAddress,
+                ).map { it.first }
+        val keys = LinkedHashSet<String>(snoozeKeys.size + notifModeKeys.size + 1)
+        keys.addAll(snoozeKeys)
+        keys.addAll(notifModeKeys)
+        if (!senderAddress.isNullOrBlank()) {
+            keys.add(VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS)
+        }
+        if (keys.isEmpty()) return emptyMap()
+        return try {
+            metadataDao.getByKeys(keys.toList()).associateBy { it.metadataKey }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -326,10 +411,21 @@ class MessageNotificationPrivacyFilter private constructor(
      * reconciling any expired timed mutes or snoozes (and clearing leaked triage mute flags)
      * before reading [ThreadTriageStateDao].
      */
-    @Suppress("ReturnCount")
     suspend fun isThreadOrSenderMuted(
         threadId: Long?,
         senderAddress: String?,
+    ): Boolean =
+        isThreadOrSenderMuted(
+            threadId = threadId,
+            senderAddress = senderAddress,
+            preloadedMetadataByKey = null,
+        )
+
+    @Suppress("ReturnCount")
+    private suspend fun isThreadOrSenderMuted(
+        threadId: Long?,
+        senderAddress: String?,
+        preloadedMetadataByKey: Map<String, AppMetadataEntity>?,
     ): Boolean {
         val candidateKeys =
             PerThreadNotificationChannelManager.candidateThreadKeys(
@@ -353,6 +449,7 @@ class MessageNotificationPrivacyFilter private constructor(
                 sender = senderAddress,
                 nowMillis = nowMillis,
                 additionalMetadataKeys = notifModeCandidates.map { it.first },
+                preloadedMetadataByKey = preloadedMetadataByKey,
             )
         if (reconciliation.status == ChatSnoozeStatus.ACTIVE) {
             return true
@@ -387,24 +484,6 @@ class MessageNotificationPrivacyFilter private constructor(
         }
     }
 
-    private fun buildTriageCandidateKeys(
-        candidateKeys: List<String>,
-        trimmedSender: String,
-    ): List<String> {
-        if (trimmedSender.isEmpty()) return candidateKeys
-        val keys = LinkedHashSet<String>(candidateKeys.size + 4)
-        keys.addAll(candidateKeys)
-        val lowerSender = trimmedSender.lowercase(Locale.ROOT)
-        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-        keys.add("sender:$trimmedSender")
-        keys.add(lowerSender)
-        keys.add(trimmedSender)
-        if (normalizedSender.isNotEmpty()) {
-            keys.add(normalizedSender)
-        }
-        return keys.toList()
-    }
-
     companion object {
         private val FAILED_SUPPRESSED_STORAGE_STATES =
             setOf(
@@ -413,3 +492,38 @@ class MessageNotificationPrivacyFilter private constructor(
             )
     }
 }
+
+private fun buildTriageCandidateKeys(
+    candidateKeys: List<String>,
+    trimmedSender: String,
+): List<String> {
+    if (trimmedSender.isEmpty()) return candidateKeys
+    val keys = LinkedHashSet<String>(candidateKeys.size + 4)
+    keys.addAll(candidateKeys)
+    val lowerSender = trimmedSender.lowercase(Locale.ROOT)
+    val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+    keys.add("sender:$trimmedSender")
+    keys.add(lowerSender)
+    keys.add(trimmedSender)
+    if (normalizedSender.isNotEmpty()) {
+        keys.add(normalizedSender)
+    }
+    return keys.toList()
+}
+
+@Suppress("TooGenericExceptionCaught")
+private fun VaultMembershipResolver.isPreRegisteredAddressStrictOrDefault(
+    senderAddress: String,
+    rawJson: String?,
+    failClosedDefault: Boolean,
+): Boolean =
+    try {
+        isAddressPreRegisteredStrict(
+            address = senderAddress,
+            preloadedRawJson = rawJson,
+        )
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        failClosedDefault
+    }

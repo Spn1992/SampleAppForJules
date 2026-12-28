@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -49,22 +50,24 @@ internal class BatchedNotificationPrivacyEvaluator(
         )
     }
 
-    private suspend fun preloadVaultState(): VaultLookupState {
-        val vaultedThreads = dao.getAllVaultedThreads()
-        val vaultedThreadIds = HashSet<Long>(vaultedThreads.size)
-        val vaultedNormalizedAddresses = HashSet<String>(vaultedThreads.size)
-        for (vaulted in vaultedThreads) {
-            vaultedThreadIds += vaulted.threadId
-            val normalized = SenderAddressNormalizer.DEFAULT.normalize(vaulted.normalizedAddressKey)
-            if (normalized.isNotEmpty()) {
-                vaultedNormalizedAddresses += normalized
-            }
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun preloadVaultState(): VaultLookupState =
+        try {
+            val snapshot =
+                VaultMembershipResolver(
+                    vaultTrashDao = dao,
+                    appMetadataDao = appMetadataDao,
+                ).loadSnapshot()
+            VaultLookupState(
+                vaultedThreadIds = snapshot.vaultedThreadIds,
+                vaultedNormalizedAddresses = snapshot.vaultedNormalizedAddresses,
+                failClosedAll = false,
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            VaultLookupState.FAIL_CLOSED
         }
-        return VaultLookupState(
-            vaultedThreadIds = vaultedThreadIds,
-            vaultedNormalizedAddresses = vaultedNormalizedAddresses,
-        )
-    }
 
     private suspend fun preloadMuteState(prepared: List<PreparedCandidate>): MuteLookupState {
         val mutedTriageRows = threadTriageStateDao?.getMutedStates()?.toMutableList() ?: mutableListOf()
@@ -263,13 +266,24 @@ private data class PreparedCandidate(
 private class VaultLookupState(
     private val vaultedThreadIds: Set<Long>,
     private val vaultedNormalizedAddresses: Set<String>,
+    private val failClosedAll: Boolean = false,
 ) {
     fun isVaulted(item: PreparedCandidate): Boolean {
+        if (failClosedAll) return true
         val threadId = item.candidate.threadId
         if (threadId != null && threadId > 0L && threadId in vaultedThreadIds) {
             return true
         }
         return item.normalizedSender.isNotEmpty() && item.normalizedSender in vaultedNormalizedAddresses
+    }
+
+    companion object {
+        val FAIL_CLOSED =
+            VaultLookupState(
+                vaultedThreadIds = emptySet(),
+                vaultedNormalizedAddresses = emptySet(),
+                failClosedAll = true,
+            )
     }
 }
 
