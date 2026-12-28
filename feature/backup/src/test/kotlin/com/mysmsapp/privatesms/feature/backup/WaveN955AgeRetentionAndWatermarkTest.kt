@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.model.BackupRetentionPolicy
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
+import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
@@ -38,6 +39,8 @@ import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +53,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import javax.crypto.KeyGenerator
@@ -393,4 +397,217 @@ class WaveN955AgeRetentionAndWatermarkTest {
         assertEquals(30, schedule.maxAgeDays)
         assertTrue(schedule.skipScheduledIfUnchanged)
     }
+
+    @Test
+    fun daysRetention_allExistingArchivesExpired_skipsPreScanDecryptsAndPrunesOrphanedBlobs() =
+        runBlocking {
+            val dayMs = BackupRetentionPolicy.MILLIS_PER_DAY
+            val nowEpochMs = 200L * dayMs
+            var includeAttachment = true
+            val h =
+                createCountingBackupHarness(
+                    safRoot = tempFolder.newFolder("n955_all_expired"),
+                    passphraseText = "all-expired-passphrase!",
+                    keepLastN = 10,
+                    argon2Config = fastArgon2,
+                ) { now ->
+                    if (includeAttachment) mmsGenerationSource(now, 1) else smsOnlySource(now)
+                }
+
+            h.repo.updateScheduleConfig(
+                BackupScheduleConfig(retentionMode = BackupRetentionMode.DAYS, maxAgeDays = 365, wifiOnlyForDriveMirror = true),
+            )
+            val expiredUris =
+                listOf(30L, 20L).map { daysAgo ->
+                    h.orchestrator
+                        .runBackupNow(nowEpochMs - daysAgo * dayMs)
+                        .safResult.writtenEntry.uriString
+                }
+            assertEquals(1, h.safStorage.listBlobs(h.treeUri).size)
+
+            includeAttachment = false
+            h.repo.updateScheduleConfig(
+                BackupScheduleConfig(retentionMode = BackupRetentionMode.DAYS, maxAgeDays = 7, wifiOnlyForDriveMirror = true),
+            )
+            h.countingGateway.resetCounts()
+
+            val report = h.orchestrator.runBackupNow(nowEpochMs)
+
+            expiredUris.forEach { uri ->
+                assertEquals("Expired archive $uri must not be opened", 0, h.countingGateway.archiveOpensFor(uri))
+            }
+            assertEquals(1, h.countingGateway.archiveOpensFor(report.safResult.writtenEntry.uriString))
+            assertEquals(2, report.safResult.rotatedOutCount)
+            assertEquals(1, report.safResult.retainedArchiveCount)
+            assertEquals(1, report.safResult.prunedBlobCount)
+            assertTrue(h.safStorage.listBlobs(h.treeUri).isEmpty())
+        }
+
+    @Test
+    fun daysRetention_10RetainedAnd5ExpiredArchives_skipsExpiredAndExitsPreScanEarly() =
+        runBlocking {
+            val dayMs = BackupRetentionPolicy.MILLIS_PER_DAY
+            val nowEpochMs = 100L * dayMs
+            val shared = listOf("shared.jpg" to "shared-attachment-payload")
+            val h =
+                createCountingBackupHarness(
+                    safRoot = tempFolder.newFolder("n955_days_prescan_early_exit"),
+                    passphraseText = "days-prescan-passphrase!",
+                    keepLastN = 10,
+                    argon2Config = fastArgon2,
+                ) { now -> daysRetentionMmsSource(now, shared) }
+
+            h.repo.updateScheduleConfig(BackupScheduleConfig(retentionMode = BackupRetentionMode.DAYS, maxAgeDays = 365))
+            val expiredUris =
+                (20 downTo 16).map { d ->
+                    h.orchestrator
+                        .runBackupNow(nowEpochMs - d * dayMs)
+                        .safResult.writtenEntry.uriString
+                }
+            val retainedUris =
+                (10 downTo 1).map { d ->
+                    h.orchestrator
+                        .runBackupNow(nowEpochMs - d * dayMs)
+                        .safResult.writtenEntry.uriString
+                }
+
+            h.repo.updateScheduleConfig(BackupScheduleConfig(retentionMode = BackupRetentionMode.DAYS, maxAgeDays = 15))
+            h.argon2Calls.set(0)
+            h.countingGateway.resetCounts()
+
+            val report = h.orchestrator.runBackupNow(nowEpochMs)
+            expiredUris.forEach { uri ->
+                assertEquals("Expired archive $uri must not be opened", 0, h.countingGateway.archiveOpensFor(uri))
+            }
+            retainedUris.forEach { uri -> assertTrue("Retained archive $uri opened >1 time", h.countingGateway.archiveOpensFor(uri) <= 1) }
+            assertEquals(1, retainedUris.sumOf { h.countingGateway.archiveOpensFor(it) })
+            assertEquals(1, h.countingGateway.archiveOpensFor(report.safResult.writtenEntry.uriString))
+            assertEquals(1, h.argon2Calls.get())
+            assertEquals(5, report.safResult.rotatedOutCount)
+            assertEquals(11, report.safResult.retainedArchiveCount)
+            assertEquals(1, report.existingBlobsSkipped)
+            assertEquals(0, report.newBlobsEncrypted)
+        }
+
+    @Test
+    fun daysRetention_afterDeletingMmsAttachment_lazilyAuthenticatesAndPrunesOrphanedBlob() =
+        runBlocking {
+            val dayMs = BackupRetentionPolicy.MILLIS_PER_DAY
+            val nowEpochMs = 100L * dayMs
+            var attachments = listOf("orphan.jpg" to "orphan-payload", "kept.jpg" to "kept-payload")
+            val h =
+                createCountingBackupHarness(
+                    safRoot = tempFolder.newFolder("n955_days_lazy_gc"),
+                    passphraseText = "days-lazy-gc-passphrase!",
+                    keepLastN = 10,
+                    argon2Config = fastArgon2,
+                ) { now -> daysRetentionMmsSource(now, attachments) }
+
+            h.repo.updateScheduleConfig(BackupScheduleConfig(retentionMode = BackupRetentionMode.DAYS, maxAgeDays = 365))
+            val expiredUris =
+                listOf(25L, 20L).map { d ->
+                    h.orchestrator
+                        .runBackupNow(nowEpochMs - d * dayMs)
+                        .safResult.writtenEntry.uriString
+                }
+            attachments = listOf("older_kept.jpg" to "older-kept-payload", "kept.jpg" to "kept-payload")
+            val olderRetainedUris =
+                listOf(10L, 5L).map { d ->
+                    h.orchestrator
+                        .runBackupNow(nowEpochMs - d * dayMs)
+                        .safResult.writtenEntry.uriString
+                }
+            attachments = listOf("kept.jpg" to "kept-payload")
+            val retainedUris =
+                olderRetainedUris +
+                    h.orchestrator
+                        .runBackupNow(nowEpochMs - dayMs)
+                        .safResult.writtenEntry.uriString
+
+            h.repo.updateScheduleConfig(BackupScheduleConfig(retentionMode = BackupRetentionMode.DAYS, maxAgeDays = 15))
+            h.argon2Calls.set(0)
+            h.countingGateway.resetCounts()
+
+            val report = h.orchestrator.runBackupNow(nowEpochMs)
+            expiredUris.forEach { uri ->
+                assertEquals("Expired archive $uri must not be opened", 0, h.countingGateway.archiveOpensFor(uri))
+            }
+            retainedUris.forEach { uri -> assertEquals("Retained archive $uri must open once", 1, h.countingGateway.archiveOpensFor(uri)) }
+            assertEquals(1, h.countingGateway.archiveOpensFor(report.safResult.writtenEntry.uriString))
+            assertEquals(2, report.safResult.rotatedOutCount)
+            assertEquals(1, report.safResult.prunedBlobCount)
+            assertEquals(2, h.safStorage.listBlobs(h.treeUri).size)
+        }
+
+    @Test
+    fun daysRetention_corruptedNonExpiredArchive_abortsGcFailClosedAfterEarlyPreScanExit() =
+        runBlocking {
+            val dayMs = BackupRetentionPolicy.MILLIS_PER_DAY
+            val nowEpochMs = 100L * dayMs
+            val safRoot = tempFolder.newFolder("n955_days_corrupt_fail_closed")
+            var attachments = listOf("keep.jpg" to "keep-payload", "deleted.jpg" to "deleted-payload")
+            val h =
+                createCountingBackupHarness(
+                    safRoot = safRoot,
+                    passphraseText = "days-corrupt-passphrase!",
+                    keepLastN = 10,
+                    argon2Config = fastArgon2,
+                ) { now -> daysRetentionMmsSource(now, attachments) }
+
+            h.repo.updateScheduleConfig(BackupScheduleConfig(retentionMode = BackupRetentionMode.DAYS, maxAgeDays = 15))
+            val olderEntry =
+                h.orchestrator
+                    .runBackupNow(nowEpochMs - 5L * dayMs)
+                    .safResult.writtenEntry
+            val newestEntry =
+                h.orchestrator
+                    .runBackupNow(nowEpochMs - dayMs)
+                    .safResult.writtenEntry
+
+            // Corrupt older archive; pre-scan resolves both blobs from newestEntry and exits early before reaching olderEntry.
+            File(safRoot, olderEntry.name).writeBytes("corrupted-non-expired-archive".encodeToByteArray())
+            attachments = listOf("keep.jpg" to "keep-payload")
+            h.countingGateway.resetCounts()
+
+            val report = h.orchestrator.runBackupNow(nowEpochMs)
+            assertEquals(0, report.safResult.prunedBlobCount)
+            assertEquals(2, h.safStorage.listBlobs(h.treeUri).size)
+            assertEquals(1, h.countingGateway.archiveOpensFor(newestEntry.uriString))
+            assertTrue(h.countingGateway.archiveOpensFor(olderEntry.uriString) >= 1)
+        }
 }
+
+private fun daysRetentionMmsSource(
+    nowMs: Long,
+    attachments: List<Pair<String, String>>,
+): StreamingBackupDataSource =
+    object : StreamingBackupDataSource {
+        override val createdAtEpochMs: Long = nowMs
+
+        override fun smsMessages(): Flow<SmsMessageRecord> =
+            flowOf(SmsMessageRecord(address = "+15550007777", timestampEpochMs = nowMs, body = "MMS backup at $nowMs", isIncoming = true))
+
+        override fun mmsMessages(): Flow<MmsMessageBackupSource> =
+            if (attachments.isEmpty()) {
+                flowOf()
+            } else {
+                flowOf(
+                    MmsMessageBackupSource(
+                        timestampEpochMs = nowMs,
+                        messageBox = 1,
+                        messageId = "mms-$nowMs",
+                        subject = "Attachments",
+                        addresses = listOf(MmsAddressRecord(type = 137, address = "+15550007777")),
+                        parts =
+                            attachments.mapIndexed { idx, (fileName, payload) ->
+                                MmsPartBackupSource(
+                                    seq = idx,
+                                    contentType = "image/jpeg",
+                                    fileName = fileName,
+                                    openBinaryStream = { ByteArrayInputStream(payload.encodeToByteArray()) },
+                                )
+                            },
+                    ),
+                )
+            }
+    }
