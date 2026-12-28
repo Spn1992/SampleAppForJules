@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentEntity
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
@@ -1182,8 +1183,14 @@ internal class StreamingDeviceBackupDataSource(
     override fun passbookReceiptAttachments(): Flow<PassbookReceiptAttachmentBackupRecord> =
         flow {
             val entities = database.passbookReceiptAttachmentDao().getAllSnapshot()
+            if (entities.isEmpty()) return@flow
+            val activeManualCashIds = loadActiveManualCashIdsIfNeeded(entities)
+            val activeCsvTransactionIds = loadActiveCsvTransactionIdsIfNeeded(entities)
             for (entity in entities) {
                 currentCoroutineContext().ensureActive()
+                if (!hasActiveReceiptParent(entity.transactionId, activeManualCashIds, activeCsvTransactionIds)) {
+                    continue
+                }
                 val decryptedBytes =
                     runCatching {
                         receiptVaultCrypto.decryptReceipt(
@@ -1221,6 +1228,43 @@ internal class StreamingDeviceBackupDataSource(
                 )
             }
         }
+
+    private suspend fun loadActiveManualCashIdsIfNeeded(entities: List<PassbookReceiptAttachmentEntity>): Set<String> {
+        if (entities.none { it.transactionId.trim().startsWith(MANUAL_CASH_TRANSACTION_ID_PREFIX) }) {
+            return emptySet()
+        }
+        val raw =
+            database
+                .appMetadataDao()
+                .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES)
+                ?.metadataValue
+        return PassbookLocalMetadataJsonCodec
+            .decodeManualCashExpenses(raw)
+            .mapTo(HashSet()) { it.id }
+    }
+
+    private suspend fun loadActiveCsvTransactionIdsIfNeeded(entities: List<PassbookReceiptAttachmentEntity>): Set<String> {
+        if (entities.none { it.transactionId.trim().startsWith(CSV_IMPORT_TRANSACTION_ID_PREFIX) }) {
+            return emptySet()
+        }
+        return database
+            .passbookCsvImportDao()
+            .getAllTransactionsSnapshot()
+            .mapTo(HashSet()) { it.id }
+    }
+
+    private fun hasActiveReceiptParent(
+        transactionId: String,
+        activeManualCashIds: Set<String>,
+        activeCsvTransactionIds: Set<String>,
+    ): Boolean {
+        val cleanId = transactionId.trim()
+        return when {
+            cleanId.startsWith(MANUAL_CASH_TRANSACTION_ID_PREFIX) -> cleanId in activeManualCashIds
+            cleanId.startsWith(CSV_IMPORT_TRANSACTION_ID_PREFIX) -> cleanId in activeCsvTransactionIds
+            else -> true
+        }
+    }
 
     override fun passbookSmartReminders(): Flow<PassbookSmartReminderBackupRecord> =
         flow {
@@ -1334,6 +1378,8 @@ internal class StreamingDeviceBackupDataSource(
         private const val HIDDEN_PAGE_SIZE = 100
         private const val SMS_AUDIT_BATCH_SIZE = 250
         private const val THREAD_KEY_PREFIX = "thread:"
+        private const val MANUAL_CASH_TRANSACTION_ID_PREFIX = "cash_"
+        private const val CSV_IMPORT_TRANSACTION_ID_PREFIX = "csv_import:"
     }
 }
 

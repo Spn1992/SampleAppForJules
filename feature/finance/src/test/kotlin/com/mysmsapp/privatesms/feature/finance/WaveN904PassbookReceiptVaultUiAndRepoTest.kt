@@ -127,6 +127,128 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
         }
 
     @Test
+    fun `deleteAttachmentsForTransaction removes files and rows idempotently`() =
+        runTest {
+            val pngBytes = createTinyPngBytes()
+            val pdfBytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF".encodeToByteArray()
+
+            val cashAtt1 =
+                (
+                    repository.attachFromStream(
+                        transactionId = "cash_n962_1",
+                        displayName = "lunch_1.png",
+                        mimeType = PassbookReceiptVaultCrypto.MIME_IMAGE_PNG,
+                        openInputStream = { ByteArrayInputStream(pngBytes) },
+                        nowEpochMillis = 1_798_100_000_000L,
+                    ) as PassbookReceiptAttachResult.Success
+                ).attachment
+            val cashAtt2 =
+                (
+                    repository.attachFromStream(
+                        transactionId = "cash_n962_1",
+                        displayName = "lunch_2.pdf",
+                        mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                        openInputStream = { ByteArrayInputStream(pdfBytes) },
+                        nowEpochMillis = 1_798_100_001_000L,
+                    ) as PassbookReceiptAttachResult.Success
+                ).attachment
+            val keepSmsAtt =
+                (
+                    repository.attachFromStream(
+                        transactionId = "SMS-9620",
+                        displayName = "keep.png",
+                        mimeType = PassbookReceiptVaultCrypto.MIME_IMAGE_PNG,
+                        openInputStream = { ByteArrayInputStream(pngBytes) },
+                        nowEpochMillis = 1_798_100_004_000L,
+                    ) as PassbookReceiptAttachResult.Success
+                ).attachment
+
+            val cashFile1 = vaultCrypto.resolveSafeReceiptFile(cashAtt1.relativeFilePath)
+            val cashFile2 = vaultCrypto.resolveSafeReceiptFile(cashAtt2.relativeFilePath)
+            val keepSmsFile = vaultCrypto.resolveSafeReceiptFile(keepSmsAtt.relativeFilePath)
+
+            // Simulate a missing file on disk for cashAtt2 before transaction-level cleanup
+            assertTrue(cashFile2.delete())
+            assertFalse(cashFile2.exists())
+
+            assertEquals(2, repository.deleteAttachmentsForTransaction("cash_n962_1"))
+            assertFalse(cashFile1.exists())
+            assertFalse(cashFile2.exists())
+            assertTrue(repository.getForTransactionSnapshot("cash_n962_1").isEmpty())
+
+            // Re-running on an already empty or blank transaction ID is idempotent
+            assertEquals(0, repository.deleteAttachmentsForTransaction("cash_n962_1"))
+            assertEquals(0, repository.deleteAttachmentsForTransaction("   "))
+
+            // Unrelated SMS receipt remains intact
+            assertTrue(keepSmsFile.isFile)
+            assertEquals(1, repository.getForTransactionSnapshot("SMS-9620").size)
+        }
+
+    @Test
+    fun `deleteAttachmentsForTransactions removes batch files and rows idempotently`() =
+        runTest {
+            val pngBytes = createTinyPngBytes()
+            val pdfBytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF".encodeToByteArray()
+
+            val csvAtt1 =
+                (
+                    repository.attachFromStream(
+                        transactionId = "csv_import:batchA:1",
+                        displayName = "stmt_1.pdf",
+                        mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                        openInputStream = { ByteArrayInputStream(pdfBytes) },
+                        nowEpochMillis = 1_798_100_002_000L,
+                    ) as PassbookReceiptAttachResult.Success
+                ).attachment
+            val csvAtt2 =
+                (
+                    repository.attachFromStream(
+                        transactionId = "csv_import:batchA:2",
+                        displayName = "stmt_2.png",
+                        mimeType = PassbookReceiptVaultCrypto.MIME_IMAGE_PNG,
+                        openInputStream = { ByteArrayInputStream(pngBytes) },
+                        nowEpochMillis = 1_798_100_003_000L,
+                    ) as PassbookReceiptAttachResult.Success
+                ).attachment
+            val keepSmsAtt =
+                (
+                    repository.attachFromStream(
+                        transactionId = "SMS-9621",
+                        displayName = "keep_batch.png",
+                        mimeType = PassbookReceiptVaultCrypto.MIME_IMAGE_PNG,
+                        openInputStream = { ByteArrayInputStream(pngBytes) },
+                        nowEpochMillis = 1_798_100_005_000L,
+                    ) as PassbookReceiptAttachResult.Success
+                ).attachment
+
+            val csvFile1 = vaultCrypto.resolveSafeReceiptFile(csvAtt1.relativeFilePath)
+            val csvFile2 = vaultCrypto.resolveSafeReceiptFile(csvAtt2.relativeFilePath)
+            val keepSmsFile = vaultCrypto.resolveSafeReceiptFile(keepSmsAtt.relativeFilePath)
+
+            // Batch deletion handles duplicates, blank entries, missing disk files, and transactions without receipts
+            assertTrue(csvFile1.delete())
+            val batchDeleted =
+                repository.deleteAttachmentsForTransactions(
+                    listOf(
+                        "csv_import:batchA:1",
+                        "csv_import:batchA:2",
+                        "csv_import:batchA:2",
+                        "csv_import:batchA:3_no_receipts",
+                        "   ",
+                    ),
+                )
+            assertEquals(2, batchDeleted)
+            assertFalse(csvFile1.exists())
+            assertFalse(csvFile2.exists())
+            assertTrue(repository.getForTransactionSnapshot("csv_import:batchA:1").isEmpty())
+            assertTrue(repository.getForTransactionSnapshot("csv_import:batchA:2").isEmpty())
+            assertEquals(0, repository.deleteAttachmentsForTransactions(emptyList()))
+            assertTrue(keepSmsFile.isFile)
+            assertEquals(1, repository.getForTransactionSnapshot("SMS-9621").size)
+        }
+
+    @Test
     fun `attachFromStream enforces per-file size limit, MIME allowlist, and per-transaction count limit`() =
         runTest {
             val badMime =
