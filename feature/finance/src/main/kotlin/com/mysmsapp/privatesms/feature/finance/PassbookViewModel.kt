@@ -469,6 +469,31 @@ class PassbookDerivedCache {
         val obligations: Passbook30dObligationsSummary,
     )
 
+    private data class LiquidBalanceSummaryKey(
+        val isFinanceLocked: Boolean,
+        val accounts: List<FinancialAccountRef>,
+        val hiddenAccountIds: Set<String>,
+        val cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+    )
+
+    private data class LiquidBalanceSummaryResult(
+        val key: LiquidBalanceSummaryKey,
+        val summary: PassbookLiquidBalanceSummary,
+    )
+
+    private data class NetWorthSummaryKey(
+        val isFinanceLocked: Boolean,
+        val accounts: List<FinancialAccountRef>,
+        val hiddenAccountIds: Set<String>,
+        val cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+        val manualAccounts: List<PassbookManualAccount>,
+    )
+
+    private data class NetWorthSummaryResult(
+        val key: NetWorthSummaryKey,
+        val summary: PassbookNetWorthSummary,
+    )
+
     private data class LiquidPositionSummaryKey(
         val isFinanceLocked: Boolean,
         val accounts: List<FinancialAccountRef>,
@@ -547,6 +572,8 @@ class PassbookDerivedCache {
     internal val cashflowTrendSummaryComputeCount = AtomicInteger(0)
     internal val forwardCashflowSummaryComputeCount = AtomicInteger(0)
     internal val visibleAccounts30dObligationsComputeCount = AtomicInteger(0)
+    internal val liquidBalanceSummaryComputeCount = AtomicInteger(0)
+    internal val netWorthSummaryComputeCount = AtomicInteger(0)
     internal val liquidPositionSummaryComputeCount = AtomicInteger(0)
     internal val recurringBillsSummaryComputeCount = AtomicInteger(0)
     internal val excludedIncomeSmsIdsComputeCount = AtomicInteger(0)
@@ -620,6 +647,12 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedVisibleAccounts30dObligations: VisibleAccounts30dObligationsResult? = null
+
+    @Volatile
+    private var cachedLiquidBalanceSummary: LiquidBalanceSummaryResult? = null
+
+    @Volatile
+    private var cachedNetWorthSummary: NetWorthSummaryResult? = null
 
     @Volatile
     private var cachedLiquidPositionSummary: LiquidPositionSummaryResult? = null
@@ -1974,6 +2007,52 @@ class PassbookDerivedCache {
         return Passbook30dObligationsSummary.fromHorizon(horizon)
     }
 
+    internal fun liquidBalanceSummary(state: PassbookUiState): PassbookLiquidBalanceSummary {
+        if (state.isFinanceLocked) {
+            return PassbookLiquidBalanceSummary.EMPTY
+        }
+        val key =
+            LiquidBalanceSummaryKey(
+                isFinanceLocked = state.isFinanceLocked,
+                accounts = state.summary.accounts,
+                hiddenAccountIds = state.hiddenAccountIds,
+                cardBillDueByAccountId = state.cardBillDueByAccountId,
+            )
+        cachedLiquidBalanceSummary?.takeIf { it.key == key }?.let { return it.summary }
+        liquidBalanceSummaryComputeCount.incrementAndGet()
+        val computed =
+            computeLiquidBalanceSummary(
+                accounts = state.summary.accounts,
+                hiddenAccountIds = state.hiddenAccountIds,
+                cardBillDueByAccountId = state.cardBillDueByAccountId,
+            )
+        cachedLiquidBalanceSummary = LiquidBalanceSummaryResult(key = key, summary = computed)
+        return computed
+    }
+
+    internal fun netWorthSummary(state: PassbookUiState): PassbookNetWorthSummary {
+        if (state.isFinanceLocked) {
+            return PassbookNetWorthSummary.EMPTY
+        }
+        val key =
+            NetWorthSummaryKey(
+                isFinanceLocked = state.isFinanceLocked,
+                accounts = state.summary.accounts,
+                hiddenAccountIds = state.hiddenAccountIds,
+                cardBillDueByAccountId = state.cardBillDueByAccountId,
+                manualAccounts = state.manualAccounts,
+            )
+        cachedNetWorthSummary?.takeIf { it.key == key }?.let { return it.summary }
+        netWorthSummaryComputeCount.incrementAndGet()
+        val computed =
+            computeNetWorthSummary(
+                liquidBalanceSummary = liquidBalanceSummary(state),
+                manualAccounts = state.manualAccounts,
+            )
+        cachedNetWorthSummary = NetWorthSummaryResult(key = key, summary = computed)
+        return computed
+    }
+
     internal fun liquidPositionSummary(
         state: PassbookUiState,
         upcoming30dObligations: Passbook30dObligationsSummary,
@@ -2628,10 +2707,7 @@ data class PassbookUiState(
         if (isFinanceLocked) {
             PassbookNetWorthSummary.EMPTY
         } else {
-            computeNetWorthSummary(
-                liquidPositionSummary = liquidPositionSummary,
-                manualAccounts = manualAccounts,
-            )
+            derivedCache.netWorthSummary(this)
         }
     }
 
@@ -3131,6 +3207,8 @@ class PassbookViewModel(
     internal var cachedCsvDuplicateIndex: PassbookCsvImportEngine.DuplicateLookupIndex? = null
         private set
 
+    internal val netWorthSnapshotSyncActionBuildCount = AtomicInteger(0)
+
     private val _uiState: MutableStateFlow<PassbookUiState> =
         MutableStateFlow(
             run {
@@ -3394,6 +3472,16 @@ class PassbookViewModel(
         }
     }
 
+    private data class NetWorthObservationKey(
+        val isFinanceLocked: Boolean,
+        val isLoading: Boolean,
+        val accounts: List<FinancialAccountRef>,
+        val hiddenAccountIds: Set<String>,
+        val cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+        val manualAccounts: List<PassbookManualAccount>,
+        val monthKey: String,
+    )
+
     private sealed interface NetWorthSnapshotSyncAction {
         data class Record(
             val monthKey: String,
@@ -3433,7 +3521,17 @@ class PassbookViewModel(
         }
         viewModelScope.launch {
             combine(
-                _uiState,
+                _uiState.distinctUntilChangedBy { state ->
+                    NetWorthObservationKey(
+                        isFinanceLocked = state.isFinanceLocked,
+                        isLoading = state.isLoading,
+                        accounts = state.summary.accounts,
+                        hiddenAccountIds = state.hiddenAccountIds,
+                        cardBillDueByAccountId = state.cardBillDueByAccountId,
+                        manualAccounts = state.manualAccounts,
+                        monthKey = formatNetWorthMonthKey(state.referenceTimeMillis),
+                    )
+                },
                 baseSummaryFlow.map { it.isHydrated }.distinctUntilChanged(),
                 netWorthUiHydrated,
             ) { state, isLedgerHydrated, isNetWorthStoreHydrated ->
@@ -3456,6 +3554,7 @@ class PassbookViewModel(
         isLedgerHydrated: Boolean,
         isNetWorthStoreHydrated: Boolean,
     ): NetWorthSnapshotSyncAction? {
+        netWorthSnapshotSyncActionBuildCount.incrementAndGet()
         if (state.isFinanceLocked || isFinanceCurrentlyLocked()) return null
         val monthKey = formatNetWorthMonthKey(state.referenceTimeMillis)
         val summary = state.netWorthSummary
