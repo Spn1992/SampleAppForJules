@@ -59,7 +59,8 @@ internal suspend fun reconcileDeliveredPackageReminders(
 ) {
     if (coordinator == null || evaluated.isEmpty()) return
     val smsCandidates = toDeliverySmsCandidates(evaluated)
-    if (!deliveryReminderReconciler.hasPotentialDeliveryConfirmation(smsCandidates)) return
+    val confirmations = deliveryReminderReconciler.parseDeliveredConfirmations(smsCandidates)
+    if (confirmations.isEmpty()) return
     runCatching {
         val openDeliveryEntities = coordinator.getOpenDeliveryRemindersForReconciliation()
         if (openDeliveryEntities.isEmpty()) return@runCatching
@@ -67,9 +68,9 @@ internal suspend fun reconcileDeliveredPackageReminders(
             loadReminderSourceSmsTimestamps(offlinePassbookRepository, openDeliveryEntities)
         val candidates = buildOpenDeliveryReminderCandidates(openDeliveryEntities, deliverySmsTimestampsById)
         val matches =
-            deliveryReminderReconciler.reconcile(
+            deliveryReminderReconciler.reconcileParsed(
                 openReminders = candidates,
-                messages = smsCandidates,
+                confirmations = confirmations,
             )
         if (matches.isNotEmpty()) {
             coordinator.completeAutoReconciledDeliveries(

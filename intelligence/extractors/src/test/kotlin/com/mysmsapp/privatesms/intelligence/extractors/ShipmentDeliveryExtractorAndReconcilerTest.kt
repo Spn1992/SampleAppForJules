@@ -272,6 +272,110 @@ class ShipmentDeliveryExtractorAndReconcilerTest {
         assertTrue(reconciler.reconcile(ineligible, validDelivered).isEmpty())
     }
 
+    @Test
+    fun `reconcileParsed matches reconcile across tracking, courier fallback, and unsorted confirmations`() {
+        val openAmazon =
+            OpenDeliveryReminderCandidate(
+                reminderId = "rem-amazon-1",
+                status = ReminderStatus.ACTIVE,
+                title = "Amazon Package Delivery · Out for delivery",
+                providerName = "Amazon",
+                referenceCode = "Track AWB12345",
+                eventEpochMillis = anchorMillis + dayMs,
+                deliverySmsTimestampEpochMillis = anchorMillis,
+            )
+        val openFlipkart =
+            OpenDeliveryReminderCandidate(
+                reminderId = "rem-flipkart-1",
+                status = ReminderStatus.SUGGESTED,
+                title = "Flipkart Package Delivery · Arriving today",
+                providerName = "Flipkart",
+                referenceCode = null,
+                eventEpochMillis = anchorMillis + dayMs,
+                deliverySmsTimestampEpochMillis = anchorMillis,
+            )
+        val sameTs = anchorMillis + dayMs + 3_600_000L
+        val unsortedMessages =
+            listOf(
+                sms("sms:del-b", "AX-FLPKRT-S", "Flipkart: Your parcel was handed over to security at reception.", sameTs),
+                sms(
+                    "sms:del-a",
+                    "VM-AMAZON-S",
+                    "Amazon: Your package Tracking AWB-12345 has been delivered and left at doorstep.",
+                    sameTs,
+                ),
+                sms("sms:noise", "AX-HDFCBK-S", "Your OTP for login is 123456. Do not share.", sameTs - 10_000L),
+            )
+        val reminders = listOf(openAmazon, openFlipkart)
+        val confirmations = reconciler.parseDeliveredConfirmations(unsortedMessages)
+
+        assertEquals(2, confirmations.size)
+        val expected = reconciler.reconcile(reminders, unsortedMessages)
+        val actual = reconciler.reconcileParsed(reminders, confirmations.reversed())
+
+        assertEquals(expected, actual)
+        assertEquals(
+            listOf(
+                DeliveryReminderReconciliationMatch("rem-amazon-1", DeliveryReconciliationMatchReason.TRACKING_REFERENCE),
+                DeliveryReminderReconciliationMatch("rem-flipkart-1", DeliveryReconciliationMatchReason.SINGLE_OPEN_COURIER_FALLBACK),
+            ),
+            actual,
+        )
+    }
+
+    @Test
+    fun `reconcileParsed matches reconcile across empty inputs, time windows, ineligible reminders, and user overrides`() {
+        val openDelivery =
+            OpenDeliveryReminderCandidate(
+                reminderId = "rem-dlh-1",
+                status = ReminderStatus.ACTIVE,
+                title = "Delhivery Package Delivery",
+                providerName = "Delhivery",
+                referenceCode = "Track DLH123456",
+                eventEpochMillis = anchorMillis + dayMs,
+                deliverySmsTimestampEpochMillis = anchorMillis,
+            )
+        val validTs = anchorMillis + dayMs + 3_600_000L
+        val validDelivered = listOf(sms("sms:valid-del", "VM-DLHVRY-S", "Delhivery: Package AWB DLH123456 has been delivered.", validTs))
+        val validConfirmations = reconciler.parseDeliveredConfirmations(validDelivered)
+
+        assertTrue(reconciler.parseDeliveredConfirmations(emptyList()).isEmpty())
+        assertTrue(reconciler.reconcileParsed(emptyList(), validConfirmations).isEmpty())
+        assertTrue(reconciler.reconcileParsed(listOf(openDelivery), emptyList()).isEmpty())
+
+        val outOfWindowMessages =
+            listOf(
+                sms("sms:before-open", "VM-DLHVRY-S", "Delhivery: Package AWB DLH123456 has been delivered.", anchorMillis - 60_000L),
+                sms("sms:too-late", "VM-DLHVRY-S", "Delhivery: Package AWB DLH123456 has been delivered.", anchorMillis + 25L * dayMs),
+            )
+        val outOfWindowConfirmations = reconciler.parseDeliveredConfirmations(outOfWindowMessages)
+        assertEquals(2, outOfWindowConfirmations.size)
+        assertEquals(
+            reconciler.reconcile(listOf(openDelivery), outOfWindowMessages),
+            reconciler.reconcileParsed(listOf(openDelivery), outOfWindowConfirmations),
+        )
+        assertTrue(reconciler.reconcileParsed(listOf(openDelivery), outOfWindowConfirmations).isEmpty())
+
+        val userModifiedDelivery = openDelivery.copy(userModifiedAtEpochMillis = anchorMillis + 2L * dayMs)
+        assertEquals(
+            reconciler.reconcile(listOf(userModifiedDelivery), validDelivered),
+            reconciler.reconcileParsed(listOf(userModifiedDelivery), validConfirmations),
+        )
+        assertTrue(reconciler.reconcileParsed(listOf(userModifiedDelivery), validConfirmations).isEmpty())
+
+        val ineligible =
+            listOf(
+                openDelivery.copy(reminderId = "rem-vault", isVaultOrTrashOwned = true),
+                openDelivery.copy(reminderId = "rem-bill", reminderType = ReminderType.BILL),
+                openDelivery.copy(reminderId = "rem-dismissed", status = ReminderStatus.DISMISSED),
+            )
+        assertEquals(
+            reconciler.reconcile(ineligible, validDelivered),
+            reconciler.reconcileParsed(ineligible, validConfirmations),
+        )
+        assertTrue(reconciler.reconcileParsed(ineligible, validConfirmations).isEmpty())
+    }
+
     private fun sms(
         id: String,
         sender: String,

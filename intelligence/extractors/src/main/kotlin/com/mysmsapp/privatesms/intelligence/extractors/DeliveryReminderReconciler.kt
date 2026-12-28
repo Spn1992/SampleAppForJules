@@ -47,6 +47,16 @@ data class DeliveryReminderReconciliationMatch(
 )
 
 /**
+ * Normalized delivery confirmation extracted from an incoming SMS candidate for reuse during reconciliation.
+ */
+data class ParsedDeliveryConfirmation(
+    val smsId: String,
+    val timestampEpochMillis: Long,
+    val normalizedProvider: String?,
+    val normalizedTrackingRef: String?,
+)
+
+/**
  * Deterministic, strictly offline package delivery reminder reconciler matching open
  * [ReminderType.DELIVERY] reminders (`ACTIVE` and `SUGGESTED`) against incoming delivered
  * confirmation SMS messages.
@@ -65,35 +75,55 @@ data class DeliveryReminderReconciliationMatch(
  * - Honors manual user overrides by refusing to match any reminder whose `userModifiedAtEpochMillis`
  *   is newer than the delivered SMS timestamp.
  */
-class DeliveryReminderReconciler(
+open class DeliveryReminderReconciler(
     private val preEventWindowMillis: Long = DEFAULT_PRE_EVENT_WINDOW_MILLIS,
     private val postEventGraceWindowMillis: Long = DEFAULT_POST_EVENT_GRACE_WINDOW_MILLIS,
 ) {
     /**
      * Lightweight pre-check to skip Room queries when a batch contains no delivered confirmation SMS.
      */
-    fun hasPotentialDeliveryConfirmation(messages: List<DeliverySmsCandidate>): Boolean =
+    open fun hasPotentialDeliveryConfirmation(messages: List<DeliverySmsCandidate>): Boolean =
         messages.any { parseDeliveredConfirmation(it) != null }
 
-    fun reconcile(
+    /**
+     * Parses all eligible delivery confirmations from [messages] in a single pass for reuse in [reconcileParsed].
+     */
+    open fun parseDeliveredConfirmations(messages: List<DeliverySmsCandidate>): List<ParsedDeliveryConfirmation> {
+        if (messages.isEmpty()) return emptyList()
+        return messages.mapNotNull(::parseDeliveredConfirmation)
+    }
+
+    open fun reconcile(
         openReminders: List<OpenDeliveryReminderCandidate>,
         messages: List<DeliverySmsCandidate>,
     ): List<DeliveryReminderReconciliationMatch> {
         if (openReminders.isEmpty() || messages.isEmpty()) return emptyList()
+        if (openReminders.none(::isEligibleOpenDeliveryReminder)) return emptyList()
+
+        val confirmations = parseDeliveredConfirmations(messages)
+        if (confirmations.isEmpty()) return emptyList()
+
+        return reconcileParsed(openReminders = openReminders, confirmations = confirmations)
+    }
+
+    open fun reconcileParsed(
+        openReminders: List<OpenDeliveryReminderCandidate>,
+        confirmations: List<ParsedDeliveryConfirmation>,
+    ): List<DeliveryReminderReconciliationMatch> {
+        if (openReminders.isEmpty() || confirmations.isEmpty()) return emptyList()
 
         val preparedReminders = prepareEligibleReminders(openReminders)
         if (preparedReminders.isEmpty()) return emptyList()
 
-        val confirmations =
-            messages
-                .mapNotNull(::parseDeliveredConfirmation)
-                .sortedWith(compareBy<ParsedDeliveryConfirmation> { it.timestampEpochMillis }.thenBy { it.smsId })
-        if (confirmations.isEmpty()) return emptyList()
+        val sortedConfirmations =
+            confirmations.sortedWith(
+                compareBy<ParsedDeliveryConfirmation> { it.timestampEpochMillis }.thenBy { it.smsId },
+            )
 
         val matches = mutableListOf<DeliveryReminderReconciliationMatch>()
         val matchedReminderIds = HashSet<String>()
 
-        for (confirmation in confirmations) {
+        for (confirmation in sortedConfirmations) {
             val (matchedReminder, reason) =
                 findUniqueMatch(preparedReminders, confirmation, matchedReminderIds) ?: continue
             if (isBlockedByUserOverride(matchedReminder, confirmation.timestampEpochMillis)) {
@@ -119,7 +149,7 @@ class DeliveryReminderReconciler(
             )
         }
 
-    private fun parseDeliveredConfirmation(candidate: DeliverySmsCandidate): ParsedDeliveryConfirmation? {
+    protected open fun parseDeliveredConfirmation(candidate: DeliverySmsCandidate): ParsedDeliveryConfirmation? {
         if (candidate.isPhishingFlagged) return null
         val body = candidate.body.trim()
         if (body.length < MIN_BODY_LENGTH) return null
@@ -236,13 +266,6 @@ class DeliveryReminderReconciler(
         val reminder: OpenDeliveryReminderCandidate,
         val normalizedTrackingRef: String?,
         val normalizedProvider: String?,
-    )
-
-    private class ParsedDeliveryConfirmation(
-        val smsId: String,
-        val timestampEpochMillis: Long,
-        val normalizedProvider: String?,
-        val normalizedTrackingRef: String?,
     )
 
     companion object {
