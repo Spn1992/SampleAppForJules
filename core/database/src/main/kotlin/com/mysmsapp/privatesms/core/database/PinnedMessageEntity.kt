@@ -12,20 +12,27 @@ import kotlinx.coroutines.flow.map
 
 private const val PINNED_DELETE_CHUNK_SIZE = 500
 
-private const val VISIBLE_PINNED_MESSAGE_SQL = """
-    SELECT * FROM pinned_messages
-    WHERE thread_id = :threadId
-      AND thread_id NOT IN (SELECT thread_id FROM vaulted_thread_rule)
-      AND message_id NOT IN (
-          SELECT CASE protocol
-              WHEN 'SMS' THEN 'sms:' || suppressed_provider_id
-              WHEN 'MMS' THEN 'mms:' || suppressed_provider_id
-          END
-          FROM suppression_tombstone
-          WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-            AND protocol IN ('SMS', 'MMS')
+internal const val VISIBLE_PINNED_MESSAGE_SQL = """
+    SELECT pm.* FROM pinned_messages pm
+    WHERE pm.thread_id = :threadId
+      AND NOT EXISTS (
+          SELECT 1 FROM vaulted_thread_rule vtr
+          WHERE vtr.thread_id = pm.thread_id
       )
-    ORDER BY pinned_at_epoch_millis DESC, message_id ASC
+      AND NOT EXISTS (
+          SELECT 1 FROM suppression_tombstone st
+          WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+            AND st.protocol = CASE
+                WHEN pm.message_id LIKE 'sms:%' THEN 'SMS'
+                WHEN pm.message_id LIKE 'mms:%' THEN 'MMS'
+            END
+            AND st.suppressed_provider_id = CAST(SUBSTR(pm.message_id, 5) AS INTEGER)
+            AND (
+                (st.protocol = 'SMS' AND pm.message_id = 'sms:' || st.suppressed_provider_id)
+                OR (st.protocol = 'MMS' AND pm.message_id = 'mms:' || st.suppressed_provider_id)
+            )
+      )
+    ORDER BY pm.pinned_at_epoch_millis DESC, pm.message_id ASC
 """
 
 /**
