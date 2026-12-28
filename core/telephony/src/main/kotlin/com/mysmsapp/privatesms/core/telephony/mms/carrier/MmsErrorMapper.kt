@@ -8,18 +8,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeFailureReason
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsResponseStatus
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsRetrieveStatus
 
-enum class MmsRecoveryAction {
-    RETRY_TRANSFER,
-    ENABLE_SIM_MOBILE_DATA,
-    CHECK_APN_SETTINGS,
-    SELECT_ACTIVE_SIM,
-    REDUCE_ATTACHMENT_SIZE,
-    REDUCE_RECIPIENT_COUNT,
-    RESTORE_DEFAULT_SMS_ROLE,
-    FALLBACK_TO_SMS_OR_SHARE,
-    DISMISS_CORRUPT_PAYLOAD,
-}
-
 enum class MmsErrorCode {
     DEFAULT_SMS_ROLE_REQUIRED,
     PAYLOAD_TOO_LARGE,
@@ -50,8 +38,6 @@ data class MmsUiErrorState(
     val title: String,
     val userMessage: String,
     val canRetry: Boolean,
-    val recommendedAction: MmsRecoveryAction,
-    val platformErrorCode: Int? = null,
     val httpStatusCode: Int? = null,
     @StringRes val titleResId: Int = 0,
     @StringRes val messageResId: Int = 0,
@@ -110,8 +96,6 @@ object MmsErrorMapper {
                         "Turn on Mobile Data for the selected SIM slot " +
                             "(carrier MMS cannot route over Wi-Fi alone) and tap Retry.",
                     canRetry = true,
-                    recommendedAction = MmsRecoveryAction.ENABLE_SIM_MOBILE_DATA,
-                    platformErrorCode = resultCode,
                     titleResId = R.string.mms_error_no_cellular_data_title,
                     messageResId = R.string.mms_error_no_cellular_data_message,
                 )
@@ -121,8 +105,6 @@ object MmsErrorMapper {
                     title = "Mobile data is turned off",
                     userMessage = "Enable Mobile Data on this SIM card to send or download multimedia messages, then tap Retry.",
                     canRetry = true,
-                    recommendedAction = MmsRecoveryAction.ENABLE_SIM_MOBILE_DATA,
-                    platformErrorCode = resultCode,
                     titleResId = R.string.mms_error_mobile_data_disabled_title,
                     messageResId = R.string.mms_error_mobile_data_disabled_message,
                 )
@@ -136,8 +118,6 @@ object MmsErrorMapper {
                         "Check your SIM mobile network settings so multimedia messaging " +
                             "is configured for your carrier.",
                     canRetry = true,
-                    recommendedAction = MmsRecoveryAction.CHECK_APN_SETTINGS,
-                    platformErrorCode = resultCode,
                     titleResId = R.string.mms_error_invalid_apn_title,
                     messageResId = R.string.mms_error_invalid_apn_message,
                 )
@@ -147,14 +127,12 @@ object MmsErrorMapper {
                     title = "Could not reach your carrier",
                     userMessage = "Check your signal, mobile data, and SIM network settings, then tap Retry.",
                     canRetry = true,
-                    recommendedAction = MmsRecoveryAction.ENABLE_SIM_MOBILE_DATA,
-                    platformErrorCode = resultCode,
                     titleResId = R.string.mms_error_unable_to_connect_title,
                     messageResId = R.string.mms_error_unable_to_connect_message,
                 )
             MMS_ERROR_INVALID_SUBSCRIPTION_ID,
             MMS_ERROR_INACTIVE_SUBSCRIPTION,
-            -> simSubscriptionInactive(platformErrorCode = resultCode)
+            -> simSubscriptionInactive()
             MMS_ERROR_MMS_DISABLED_BY_CARRIER ->
                 MmsUiErrorState(
                     code = MmsErrorCode.MMS_DISABLED_BY_CARRIER,
@@ -163,8 +141,6 @@ object MmsErrorMapper {
                         "Your mobile carrier has disabled multimedia messaging on this plan. " +
                             "Send a regular text or share the file directly instead.",
                     canRetry = false,
-                    recommendedAction = MmsRecoveryAction.FALLBACK_TO_SMS_OR_SHARE,
-                    platformErrorCode = resultCode,
                     titleResId = R.string.mms_error_disabled_by_carrier_title,
                     messageResId = R.string.mms_error_disabled_by_carrier_message,
                 )
@@ -176,12 +152,10 @@ object MmsErrorMapper {
                         "This attachment is larger than your carrier allows. " +
                             "Choose a smaller file and try again.",
                     canRetry = false,
-                    recommendedAction = MmsRecoveryAction.REDUCE_ATTACHMENT_SIZE,
-                    platformErrorCode = resultCode,
                     titleResId = R.string.mms_error_payload_too_large_title,
                     messageResId = R.string.mms_error_payload_too_large_message,
                 )
-            MMS_ERROR_HTTP_FAILURE -> mapHttpGatewayError(resultCode, httpStatusCode)
+            MMS_ERROR_HTTP_FAILURE -> mapHttpGatewayError(httpStatusCode)
             MMS_ERROR_IO_ERROR,
             MMS_ERROR_RETRY,
             ->
@@ -190,8 +164,6 @@ object MmsErrorMapper {
                     title = "Temporary connection issue",
                     userMessage = "The transfer was interrupted. Check your signal and mobile data, then tap Retry.",
                     canRetry = true,
-                    recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
-                    platformErrorCode = resultCode,
                     titleResId = R.string.mms_error_transient_retry_title,
                     messageResId = R.string.mms_error_transient_retry_message,
                 )
@@ -203,18 +175,13 @@ object MmsErrorMapper {
                         "Could not finish sending or downloading this multimedia message. " +
                             "Make sure mobile data is on and tap Retry.",
                     canRetry = true,
-                    recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
-                    platformErrorCode = resultCode,
                     httpStatusCode = httpStatusCode.takeIf { it > 0 },
                     titleResId = R.string.mms_error_unspecified_title,
                     messageResId = R.string.mms_error_unspecified_message,
                 )
         }
 
-    private fun mapHttpGatewayError(
-        resultCode: Int,
-        httpStatusCode: Int,
-    ): MmsUiErrorState =
+    private fun mapHttpGatewayError(httpStatusCode: Int): MmsUiErrorState =
         when (httpStatusCode) {
             413 ->
                 MmsUiErrorState(
@@ -224,8 +191,6 @@ object MmsErrorMapper {
                         "Your carrier rejected this multimedia message because it is too large. " +
                             "Remove or shrink attachments and try again.",
                     canRetry = false,
-                    recommendedAction = MmsRecoveryAction.REDUCE_ATTACHMENT_SIZE,
-                    platformErrorCode = resultCode,
                     httpStatusCode = httpStatusCode,
                     titleResId = R.string.mms_error_payload_too_large_title,
                     messageResId = R.string.mms_error_payload_too_large_http_message,
@@ -236,8 +201,6 @@ object MmsErrorMapper {
                     title = "Message is no longer available",
                     userMessage = "This multimedia message expired or was removed by your carrier before it finished downloading.",
                     canRetry = false,
-                    recommendedAction = MmsRecoveryAction.DISMISS_CORRUPT_PAYLOAD,
-                    platformErrorCode = resultCode,
                     httpStatusCode = httpStatusCode,
                     titleResId = R.string.mms_error_message_expired_title,
                     messageResId = R.string.mms_error_message_expired_message,
@@ -248,8 +211,6 @@ object MmsErrorMapper {
                     title = "Carrier blocked this multimedia message",
                     userMessage = "Your carrier did not allow this multimedia message. Check your SIM settings or plan support.",
                     canRetry = false,
-                    recommendedAction = MmsRecoveryAction.CHECK_APN_SETTINGS,
-                    platformErrorCode = resultCode,
                     httpStatusCode = httpStatusCode,
                     titleResId = R.string.mms_error_service_denied_title,
                     messageResId = R.string.mms_error_service_denied_message,
@@ -263,8 +224,6 @@ object MmsErrorMapper {
                             "${if (httpStatusCode > 0) " (code $httpStatusCode)" else ""}. " +
                             "Tap Retry when your mobile data connection is stable.",
                     canRetry = true,
-                    recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
-                    platformErrorCode = resultCode,
                     httpStatusCode = httpStatusCode.takeIf { it > 0 },
                     titleResId = R.string.mms_error_http_gateway_title,
                     messageResId =
@@ -284,7 +243,6 @@ object MmsErrorMapper {
                     title = "Attachment rejected by carrier",
                     userMessage = "Your carrier did not accept the attachment format or size. Try a smaller image or regular text.",
                     canRetry = false,
-                    recommendedAction = MmsRecoveryAction.REDUCE_ATTACHMENT_SIZE,
                     titleResId = R.string.mms_error_send_rejected_title,
                     messageResId = R.string.mms_error_send_rejected_message,
                 )
@@ -296,7 +254,6 @@ object MmsErrorMapper {
                     title = "Carrier blocked this multimedia message",
                     userMessage = "Your carrier did not allow multimedia messaging on this plan.",
                     canRetry = false,
-                    recommendedAction = MmsRecoveryAction.FALLBACK_TO_SMS_OR_SHARE,
                     titleResId = R.string.mms_error_service_denied_title,
                     messageResId = R.string.mms_error_send_denied_message,
                 )
@@ -316,12 +273,6 @@ object MmsErrorMapper {
                             "Your carrier could not send this multimedia message. Check the recipient number and SIM settings."
                         },
                     canRetry = status.isTransientFailure,
-                    recommendedAction =
-                        if (status.isTransientFailure) {
-                            MmsRecoveryAction.RETRY_TRANSFER
-                        } else {
-                            MmsRecoveryAction.CHECK_APN_SETTINGS
-                        },
                     titleResId = R.string.mms_error_send_failed_title,
                     messageResId =
                         if (status.isTransientFailure) {
@@ -340,7 +291,6 @@ object MmsErrorMapper {
                     title = "Message is no longer available",
                     userMessage = "Your carrier no longer holds this multimedia message.",
                     canRetry = false,
-                    recommendedAction = MmsRecoveryAction.DISMISS_CORRUPT_PAYLOAD,
                     titleResId = R.string.mms_error_message_expired_title,
                     messageResId = R.string.mms_error_retrieve_not_found_message,
                 )
@@ -350,7 +300,6 @@ object MmsErrorMapper {
                     title = "Carrier blocked this multimedia message",
                     userMessage = "Your carrier denied downloading this message. Check mobile data and SIM settings.",
                     canRetry = false,
-                    recommendedAction = MmsRecoveryAction.CHECK_APN_SETTINGS,
                     titleResId = R.string.mms_error_service_denied_title,
                     messageResId = R.string.mms_error_retrieve_denied_message,
                 )
@@ -362,7 +311,6 @@ object MmsErrorMapper {
                         "Could not download this multimedia message from your carrier. " +
                             "Make sure mobile data is on and tap Retry.",
                     canRetry = status.isTransientFailure,
-                    recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
                     titleResId = R.string.mms_error_retrieve_failed_title,
                     messageResId = R.string.mms_error_retrieve_failed_message,
                 )
@@ -381,7 +329,6 @@ object MmsErrorMapper {
                 "This message is $actualKiB KB, which exceeds your carrier limit of $capKiB KB. " +
                     "Remove or shrink an attachment and try again.",
             canRetry = false,
-            recommendedAction = MmsRecoveryAction.REDUCE_ATTACHMENT_SIZE,
             titleResId = R.string.mms_error_payload_too_large_title,
             messageResId = R.string.mms_error_payload_too_large_sized_message,
             messageFormatArgs = listOf(actualKiB, capKiB),
@@ -397,7 +344,6 @@ object MmsErrorMapper {
             title = "Too many recipients",
             userMessage = "This message has $recipientCount recipients, exceeding your carrier limit of $maxRecipients.",
             canRetry = false,
-            recommendedAction = MmsRecoveryAction.REDUCE_RECIPIENT_COUNT,
             titleResId = R.string.mms_error_recipient_limit_title,
             messageResId = R.string.mms_error_recipient_limit_message,
             messageFormatArgs = listOf(recipientCount, maxRecipients),
@@ -409,7 +355,6 @@ object MmsErrorMapper {
             title = "Group multimedia messages not supported",
             userMessage = "Your carrier does not support group multimedia threads. Send individual messages instead.",
             canRetry = false,
-            recommendedAction = MmsRecoveryAction.FALLBACK_TO_SMS_OR_SHARE,
             titleResId = R.string.mms_error_group_unsupported_title,
             messageResId = R.string.mms_error_group_unsupported_message,
         )
@@ -420,7 +365,6 @@ object MmsErrorMapper {
             title = "Default messaging app required",
             userMessage = "Set this app as your default SMS app to send, receive, and save multimedia messages.",
             canRetry = true,
-            recommendedAction = MmsRecoveryAction.RESTORE_DEFAULT_SMS_ROLE,
             titleResId = R.string.mms_error_default_sms_role_title,
             messageResId = R.string.mms_error_default_sms_role_message,
         )
@@ -431,7 +375,6 @@ object MmsErrorMapper {
             title = "Unable to retry message",
             userMessage = userMessage,
             canRetry = false,
-            recommendedAction = MmsRecoveryAction.DISMISS_CORRUPT_PAYLOAD,
             titleResId = R.string.mms_error_retry_unavailable_title,
         )
 
@@ -449,12 +392,6 @@ object MmsErrorMapper {
                     "This multimedia message could not be opened because the data from the carrier was damaged."
                 },
             canRetry = canRetryDownload,
-            recommendedAction =
-                if (canRetryDownload) {
-                    MmsRecoveryAction.RETRY_TRANSFER
-                } else {
-                    MmsRecoveryAction.DISMISS_CORRUPT_PAYLOAD
-                },
             titleResId = R.string.mms_error_corrupt_payload_title,
             messageResId =
                 if (canRetryDownload) {
@@ -526,14 +463,12 @@ object MmsErrorMapper {
         )
     }
 
-    fun simSubscriptionInactive(platformErrorCode: Int? = MMS_ERROR_INACTIVE_SUBSCRIPTION): MmsUiErrorState =
+    fun simSubscriptionInactive(): MmsUiErrorState =
         MmsUiErrorState(
             code = MmsErrorCode.SIM_SUBSCRIPTION_INACTIVE,
             title = "Selected SIM is unavailable",
             userMessage = "The selected SIM card is inactive or removed. Switch to an active SIM and try again.",
             canRetry = true,
-            recommendedAction = MmsRecoveryAction.SELECT_ACTIVE_SIM,
-            platformErrorCode = platformErrorCode,
             titleResId = R.string.mms_error_sim_inactive_title,
             messageResId = R.string.mms_error_sim_inactive_message,
         )

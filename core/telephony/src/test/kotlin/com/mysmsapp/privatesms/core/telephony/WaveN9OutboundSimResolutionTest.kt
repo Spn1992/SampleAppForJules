@@ -35,7 +35,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
 import com.mysmsapp.privatesms.core.telephony.mms.codec.DeliveryIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsCharset
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsResponseStatus
@@ -314,7 +313,6 @@ class WaveN9OutboundSimResolutionTest {
         assertTrue(rejectedSend is MmsSubmissionResult.Rejected)
         val sendError = (rejectedSend as MmsSubmissionResult.Rejected).error
         assertEquals(MmsErrorCode.SIM_SUBSCRIPTION_INACTIVE, sendError.code)
-        assertEquals(MmsRecoveryAction.SELECT_ACTIVE_SIM, sendError.recommendedAction)
         assertTrue(dualCarrierResolver.queriedSubIds.isEmpty())
         assertTrue(dualPersistence.persistedSubIds.isEmpty())
         assertTrue(dualGateway.sentSubIds.isEmpty())

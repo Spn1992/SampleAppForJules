@@ -33,7 +33,6 @@ import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.DefaultMmsTransferLifecycleHooks
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsDownloadFailedEvent
@@ -426,7 +425,6 @@ class CoreTelephonyLoopFindingsRegressionTest {
                             title = "Download failed",
                             userMessage = "Temporary network error",
                             canRetry = true,
-                            recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
                         ),
                     occurredAtEpochMs = now,
                 ),

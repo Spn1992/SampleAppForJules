@@ -30,7 +30,6 @@ import com.mysmsapp.privatesms.core.security.extractPlaintextSha256
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
@@ -756,7 +755,6 @@ class WaveN128ScheduledMmsBackupRoundTripTest {
                 title = "Unused",
                 userMessage = "unused",
                 canRetry = false,
-                recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
             )
     }
 }
