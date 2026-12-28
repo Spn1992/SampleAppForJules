@@ -42,6 +42,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlin.math.abs
 
@@ -128,6 +129,7 @@ internal fun PassbookRecurringBillsCard(
                     modifier = Modifier.weight(1f),
                 )
                 if (onAddManualRecurring != null) {
+                    val addLabel = stringResource(R.string.passbook_manual_recurring_add_action)
                     val addCd = stringResource(R.string.passbook_manual_recurring_add_cd)
                     TextButton(
                         onClick = onAddManualRecurring,
@@ -135,10 +137,13 @@ internal fun PassbookRecurringBillsCard(
                             Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag(PassbookManualRecurringTestTags.ADD_BUTTON)
-                                .semantics { contentDescription = addCd },
+                                .accessibleLabelWithContext(
+                                    visibleLabel = addLabel,
+                                    supplementalContext = addCd,
+                                ),
                     ) {
                         Text(
-                            text = stringResource(R.string.passbook_manual_recurring_add_action),
+                            text = addLabel,
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }

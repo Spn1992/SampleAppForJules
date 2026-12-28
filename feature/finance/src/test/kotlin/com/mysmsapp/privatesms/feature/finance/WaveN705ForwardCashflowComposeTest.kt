@@ -370,14 +370,21 @@ class WaveN705ForwardCashflowComposeTest {
 
         hideBalances = true
         composeRule.waitForIdle()
-        val maskedOverdueCd =
+        val maskedOverdueNode =
             composeRule
                 .onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_OVERDUE_ROW)
                 .fetchSemanticsNode()
-                .config
+        val maskedOverdueCd =
+            maskedOverdueNode.config
                 .getOrNull(SemanticsProperties.ContentDescription)
                 ?.joinToString(" ")
                 .orEmpty()
+        val maskedOverdueText =
+            maskedOverdueNode.config
+                .getOrNull(SemanticsProperties.Text)
+                ?.joinToString(" ") { it.text }
+                .orEmpty()
+        assertTrue("Expected empty Text semantics on masked overdue row", maskedOverdueText.isEmpty())
         assertTrue("Expected masked TalkBack description to mention Amount hidden", maskedOverdueCd.contains("Amount hidden"))
         assertTrue("Expected zero bullet characters in TalkBack description", !maskedOverdueCd.contains('•'))
     }

@@ -380,7 +380,7 @@ private fun CashflowForecastOverdueRow(
             Modifier
                 .fillMaxWidth()
                 .testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_OVERDUE_ROW)
-                .semantics(mergeDescendants = true) {
+                .clearAndSetSemantics {
                     contentDescription = rowCd
                 },
     ) {

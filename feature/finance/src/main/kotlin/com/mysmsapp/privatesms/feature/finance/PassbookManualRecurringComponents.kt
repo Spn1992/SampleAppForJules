@@ -30,12 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -43,6 +45,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.LocalDate
@@ -184,15 +187,18 @@ private fun DueRecurringOccurrenceRow(
             amountDisplay.spokenText,
             dueDateLabel,
         )
+    val confirmLabel = stringResource(R.string.passbook_manual_recurring_due_confirm)
+    val editLogLabel = stringResource(R.string.passbook_manual_recurring_due_edit_log)
+    val skipLabel = stringResource(R.string.passbook_manual_recurring_due_skip)
     Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .semantics(mergeDescendants = false) { contentDescription = rowCd },
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clearAndSetSemantics { contentDescription = rowCd },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -230,27 +236,36 @@ private fun DueRecurringOccurrenceRow(
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(PassbookManualRecurringTestTags.dueConfirmButton(due.occurrenceKey)),
+                        .accessibleLabelWithContext(
+                            visibleLabel = confirmLabel,
+                            supplementalContext = template.merchantName,
+                        ).testTag(PassbookManualRecurringTestTags.dueConfirmButton(due.occurrenceKey)),
             ) {
-                Text(stringResource(R.string.passbook_manual_recurring_due_confirm))
+                Text(confirmLabel)
             }
             PrivateSmsOutlinedButton(
                 onClick = onEditAndLog,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(PassbookManualRecurringTestTags.dueEditButton(due.occurrenceKey)),
+                        .accessibleLabelWithContext(
+                            visibleLabel = editLogLabel,
+                            supplementalContext = template.merchantName,
+                        ).testTag(PassbookManualRecurringTestTags.dueEditButton(due.occurrenceKey)),
             ) {
-                Text(stringResource(R.string.passbook_manual_recurring_due_edit_log))
+                Text(editLogLabel)
             }
             TextButton(
                 onClick = onSkip,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
-                        .testTag(PassbookManualRecurringTestTags.dueSkipButton(due.occurrenceKey)),
+                        .accessibleLabelWithContext(
+                            visibleLabel = skipLabel,
+                            supplementalContext = template.merchantName,
+                        ).testTag(PassbookManualRecurringTestTags.dueSkipButton(due.occurrenceKey)),
             ) {
-                Text(stringResource(R.string.passbook_manual_recurring_due_skip))
+                Text(skipLabel)
             }
         }
     }
@@ -861,50 +876,63 @@ internal fun RecurringManualIncomeSection(
                     PassbookCommitmentLifecycleState.CANCELLED ->
                         stringResource(R.string.passbook_recurring_lifecycle_cancelled)
                 }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = template.merchantName,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text =
-                            stringResource(
-                                R.string.passbook_manual_recurring_income_row_detail,
-                                cadenceLabel,
-                                statusLabel,
-                            ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                PassbookMaskedText(
-                    visualText = amountDisplay.visualText,
-                    spokenText = amountDisplay.spokenText,
-                    isMasked = hideBalances,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                if (onManageTemplate != null) {
-                    TextButton(
-                        onClick = { onManageTemplate(template) },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookManualRecurringTestTags.incomeManageButton(template.id)),
-                    ) {
+            val manageLabel = stringResource(R.string.passbook_recurring_manage_action)
+            AdaptiveKeyValueRow(
+                modifier = Modifier.padding(vertical = 4.dp),
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 4.dp,
+                labelContent = { labelModifier ->
+                    Column(modifier = labelModifier) {
                         Text(
-                            text = stringResource(R.string.passbook_recurring_manage_action),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = template.merchantName,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.passbook_manual_recurring_income_row_detail,
+                                    cadenceLabel,
+                                    statusLabel,
+                                ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-            }
+                },
+                valueContent = {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PassbookMaskedText(
+                            visualText = amountDisplay.visualText,
+                            spokenText = amountDisplay.spokenText,
+                            isMasked = hideBalances,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (onManageTemplate != null) {
+                            TextButton(
+                                onClick = { onManageTemplate(template) },
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .accessibleLabelWithContext(
+                                            visibleLabel = manageLabel,
+                                            supplementalContext = template.merchantName,
+                                        ).testTag(PassbookManualRecurringTestTags.incomeManageButton(template.id)),
+                            ) {
+                                Text(
+                                    text = manageLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
+                },
+            )
         }
     }
 }

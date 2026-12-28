@@ -76,6 +76,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -696,7 +698,7 @@ private fun PassbookActivitySortChip(
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val currentSortLabel = stringResource(activitySortOrder.labelResId)
     val sortChipLabel = stringResource(R.string.passbook_sort_chip_label, currentSortLabel)
-    val sortChipCd = stringResource(R.string.passbook_sort_chip_cd, currentSortLabel)
+    val sortChipContext = stringResource(R.string.passbook_sort_chip_cd)
     Box {
         PrivateSmsFilterChip(
             selected = activitySortOrder != PassbookActivitySortOrder.NEWEST_FIRST,
@@ -712,9 +714,11 @@ private fun PassbookActivitySortChip(
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
-                    .semantics {
-                        contentDescription = sortChipCd
-                    }.testTag("passbook_activity_sort_chip"),
+                    .accessibleLabelWithContext(
+                        visibleLabel = sortChipLabel,
+                        supplementalContext = sortChipContext,
+                    ).disclosureState(sortMenuExpanded)
+                    .testTag("passbook_activity_sort_chip"),
         )
         DropdownMenu(
             expanded = sortMenuExpanded,
@@ -1136,14 +1140,17 @@ private fun SettledActivityHeaderRow(
                 }
             }
             if (onImportCsvClick != null) {
+                val importLabel = stringResource(R.string.passbook_import_button)
                 val importCd = stringResource(R.string.passbook_import_button_cd)
                 TextButton(
                     onClick = onImportCsvClick,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .semantics { contentDescription = importCd }
-                            .testTag("passbook_import_csv_btn"),
+                            .accessibleLabelWithContext(
+                                visibleLabel = importLabel,
+                                supplementalContext = importCd,
+                            ).testTag("passbook_import_csv_btn"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.UploadFile,
@@ -1151,7 +1158,7 @@ private fun SettledActivityHeaderRow(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = stringResource(R.string.passbook_import_button),
+                        text = importLabel,
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 4.dp),
                     )
