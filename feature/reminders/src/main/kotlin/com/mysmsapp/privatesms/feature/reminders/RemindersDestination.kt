@@ -24,10 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -55,7 +53,6 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Train
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -63,7 +60,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -116,6 +112,8 @@ import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -123,6 +121,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessage
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -130,8 +129,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -140,6 +141,7 @@ import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
@@ -2135,7 +2137,13 @@ private fun ReminderCardHeader(
                 )
                 if (totalPaise != null && totalPaise > 0L) {
                     val fraction = (item.paidAmountPaise.toFloat() / totalPaise.toFloat()).coerceIn(0f, 1f)
-                    LinearProgressIndicator(
+                    val progressPercent = (fraction * 100f).roundToInt().coerceIn(0, 100)
+                    AccessibleProgressIndicator(
+                        contentDescription =
+                            stringResource(
+                                R.string.reminder_bill_payment_progress_cd_format,
+                                progressPercent,
+                            ),
                         progress = { fraction },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -3019,7 +3027,7 @@ internal fun reminderIconFor(item: ReminderCardUiModel): ImageVector {
 
 @Suppress("LongMethod")
 @Composable
-private fun BillPaymentLedgerDialog(
+internal fun BillPaymentLedgerDialog(
     item: ReminderCardUiModel,
     onLogPayment: (Long, String?) -> Unit,
     onDeletePayment: (String) -> Unit,
@@ -3038,18 +3046,29 @@ private fun BillPaymentLedgerDialog(
                 ?.takeIf { it > 0L }
         }
 
-    AlertDialog(
+    val showAmountError = amountInput.isNotBlank() && parsedPaise == null
+    val amountErrorMessage =
+        if (showAmountError) {
+            stringResource(R.string.reminder_bill_payment_amount_error)
+        } else {
+            null
+        }
+
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
+        title = "Bill payments · ${item.title}",
         modifier = Modifier.testTag(RemindersTestTags.PAYMENT_LEDGER_DIALOG),
-        title = {
-            Text(
-                text = "Bill payments · ${item.title}",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            )
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Close")
+            }
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val totalPaise = item.amountPaise
@@ -3063,7 +3082,7 @@ private fun BillPaymentLedgerDialog(
                     } else {
                         "Paid ${InrCurrencyFormatter.formatRupeesFromPaise(item.paidAmountPaise)}"
                     }
-                Text(
+                AccessibleInlineStatusText(
                     text = summaryLine,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3074,6 +3093,8 @@ private fun BillPaymentLedgerDialog(
                         value = amountInput,
                         onValueChange = { amountInput = it },
                         label = "Payment amount (₹)",
+                        isError = showAmountError,
+                        errorMessage = amountErrorMessage,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier =
@@ -3111,12 +3132,14 @@ private fun BillPaymentLedgerDialog(
 
                 if (item.payments.isNotEmpty()) {
                     HorizontalDivider()
-                    Text(
-                        text = "Payment history",
+                    SectionHeader(
+                        title = "Payment history",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     item.payments.forEach { payment ->
+                        val formattedAmount = InrCurrencyFormatter.formatRupeesFromPaise(payment.amountPaise)
+                        val sourceLabel = if (payment.isAutoReconciled) "Auto-reconciled" else "Manual"
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3127,11 +3150,10 @@ private fun BillPaymentLedgerDialog(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = InrCurrencyFormatter.formatRupeesFromPaise(payment.amountPaise),
+                                    text = formattedAmount,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                val sourceLabel = if (payment.isAutoReconciled) "Auto-reconciled" else "Manual"
                                 Text(
                                     text = "$sourceLabel · ${payment.formattedPaidAt}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -3149,26 +3171,20 @@ private fun BillPaymentLedgerDialog(
                                 onClick = { onDeletePayment(payment.paymentId) },
                                 modifier =
                                     Modifier
-                                        .size(48.dp)
-                                        .testTag(RemindersTestTags.deletePaymentButton(payment.paymentId)),
+                                        .contextualActionSemantics(
+                                            visibleLabel = "Delete payment",
+                                            context = "$formattedAmount, $sourceLabel, ${payment.formattedPaidAt}",
+                                        ).testTag(RemindersTestTags.deletePaymentButton(payment.paymentId)),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Delete payment",
+                                    contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error,
                                 )
                             }
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text("Close")
             }
         },
     )
