@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
@@ -116,6 +117,7 @@ internal object VaultOutboundMmsCustodyHelper {
         simSlot: Int?,
         timestampEpochMs: Long,
         textOnly: Boolean,
+        preRegisteredContactsStore: VaultPreRegisteredContactsStore? = null,
     ): Long {
         val encryptedPaths = mutableListOf<String>()
         try {
@@ -259,7 +261,7 @@ internal object VaultOutboundMmsCustodyHelper {
                     ),
                 )
             val vaultedThread =
-                if (threadId > 0L || normalizedAddress.isNotEmpty()) {
+                if (threadId > 0L) {
                     VaultedThreadEntity(
                         threadId = threadId,
                         normalizedAddressKey = normalizedAddress,
@@ -269,13 +271,22 @@ internal object VaultOutboundMmsCustodyHelper {
                     null
                 }
 
-            return vaultDao.insertVaultOutboundMmsAtomic(
-                meta = meta,
-                pdu = pdu,
-                addrs = addrs,
-                parts = partEntities,
-                vaultedThread = vaultedThread,
-            )
+            val insertedMetaId =
+                vaultDao.insertVaultOutboundMmsAtomic(
+                    meta = meta,
+                    pdu = pdu,
+                    addrs = addrs,
+                    parts = partEntities,
+                    vaultedThread = vaultedThread,
+                )
+            if (threadId <= 0L && preRegisteredContactsStore != null) {
+                preRegisteredContactsStore.registerContact(
+                    rawAddress = recipient,
+                    displayName = displayTitle.takeIf { it.isNotBlank() && it != recipient },
+                    nowMillis = timestampEpochMs,
+                )
+            }
+            return insertedMetaId
         } catch (ce: CancellationException) {
             cleanupEncryptedPaths(attachmentCrypto, encryptedPaths)
             throw ce

@@ -30,6 +30,8 @@ import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.logging.AppLogger
@@ -1115,6 +1117,8 @@ class OutboundSmsCustodyHandler(
     private val attachmentCryptoProvider: (() -> TinkStreamingAttachmentCrypto?)? = null,
     private val mmsCarrierConfigResolver: MmsCarrierConfigResolver? = null,
     private val mmsAttachmentPreparer: MmsAttachmentPreparer = MmsAttachmentPreparer(),
+    private val vaultMembershipResolverProvider: (() -> VaultMembershipResolver?)? = null,
+    private val preRegisteredVaultContactsStoreProvider: (() -> VaultPreRegisteredContactsStore?)? = null,
 ) {
     @Inject
     constructor(
@@ -1131,6 +1135,8 @@ class OutboundSmsCustodyHandler(
         attachmentCryptoLazy: dagger.Lazy<TinkStreamingAttachmentCrypto>,
         mmsCarrierConfigResolver: MmsCarrierConfigResolver,
         mmsAttachmentPreparer: MmsAttachmentPreparer,
+        vaultMembershipResolverLazy: dagger.Lazy<VaultMembershipResolver>,
+        preRegisteredVaultContactsStoreLazy: dagger.Lazy<VaultPreRegisteredContactsStore>,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -1146,6 +1152,8 @@ class OutboundSmsCustodyHandler(
         attachmentCryptoProvider = { attachmentCryptoLazy.get() },
         mmsCarrierConfigResolver = mmsCarrierConfigResolver,
         mmsAttachmentPreparer = mmsAttachmentPreparer,
+        vaultMembershipResolverProvider = { vaultMembershipResolverLazy.get() },
+        preRegisteredVaultContactsStoreProvider = { preRegisteredVaultContactsStoreLazy.get() },
     )
 
     constructor(
@@ -1741,6 +1749,10 @@ class OutboundSmsCustodyHandler(
         val resolvedTitle = displayTitle.trim().ifEmpty { cleanedRecipient }
         val preview = VaultOutboundMmsCustodyHelper.buildVaultMmsPreview(cleanedText, preparedAttachments)
 
+        val preRegisteredStore =
+            preRegisteredVaultContactsStoreProvider?.let { provider ->
+                runCatchingNonCancellation { provider.invoke() }.getOrNull()
+            }
         val messageMetaId =
             runCatchingNonCancellation {
                 VaultOutboundMmsCustodyHelper.encryptAndPersistOutboundMms(
@@ -1758,11 +1770,19 @@ class OutboundSmsCustodyHandler(
                     simSlot = resolvedSimSlot,
                     timestampEpochMs = timestampEpochMs,
                     textOnly = preparedAttachments.isEmpty(),
+                    preRegisteredContactsStore = preRegisteredStore,
                 )
             }.getOrElse { error ->
                 logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_FAILED, throwable = error)
                 return OutboundSmsResult.Failed(emptyList(), "Vault MMS storage failed")
             }
+        if (threadId <= 0L && preRegisteredStore != null) {
+            runCatchingNonCancellation {
+                VaultMembershipResolver
+                    .create(vaultDao, preRegisteredStore)
+                    .cleanupLegacyZeroThreadSentinelRules(nowMillis = timestampEpochMs)
+            }
+        }
 
         val vaultUri = VaultMmsUriContract.buildUri(messageMetaId)
         return when (
@@ -2053,7 +2073,7 @@ class OutboundSmsCustodyHandler(
         notifyDiscreetVaultFailureSuspend(threadId = threadId.takeIf { it > 0L })
     }
 
-    @Suppress("LongParameterList")
+    @Suppress("LongParameterList", "LongMethod")
     private suspend fun persistVaultOutboundSmsRow(
         vaultDao: VaultTrashDao,
         threadId: Long,
@@ -2068,60 +2088,93 @@ class OutboundSmsCustodyHandler(
         deliveryStatus: Int,
         errorCode: Int,
         timestampEpochMs: Long,
-    ): Long =
-        vaultDao.insertVaultOutboundSmsAtomic(
-            meta =
-                MessageMetaEntity(
-                    threadId = threadId,
-                    address = recipient,
-                    protocol = MessageProtocol.SMS,
-                    providerMessageId = null,
-                    storageState = MessageStorageState.VAULT_OWNED,
-                    timestampMillis = timestampEpochMs,
-                    isRead = true,
-                    displayTitle = displayTitle,
-                    previewSummary = preview,
-                    createdAtMillis = timestampEpochMs,
-                    updatedAtMillis = timestampEpochMs,
-                    subscriptionId = subId.takeIf { it >= 0 },
-                    simSlot = simSlot,
-                    normalizedAddress = normalizedAddress,
-                    isOutbound = true,
-                ),
-            smsEnvelope =
-                ArchivedSmsEnvelopeEntity(
-                    messageMetaId = 0L,
-                    originalProviderId = 0L,
-                    originalThreadId = threadId,
-                    address = recipient,
-                    body = body,
-                    dateMillis = timestampEpochMs,
-                    dateSentMillis = 0L,
-                    smsType = smsType,
-                    read = true,
-                    seen = true,
-                    status = deliveryStatus,
-                    subject = null,
-                    serviceCenter = null,
-                    protocolId = null,
-                    replyPathPresent = false,
-                    locked = false,
-                    subId = subId,
-                    errorCode = errorCode,
-                    creator = context.packageName,
-                    person = null,
-                ),
-            vaultedThread =
-                if (threadId > 0L) {
-                    VaultedThreadEntity(
+    ): Long {
+        val insertedMetaId =
+            vaultDao.insertVaultOutboundSmsAtomic(
+                meta =
+                    MessageMetaEntity(
                         threadId = threadId,
-                        normalizedAddressKey = normalizedAddress,
-                        lockedAtMillis = timestampEpochMs,
-                    )
-                } else {
-                    null
-                },
+                        address = recipient,
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = null,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        timestampMillis = timestampEpochMs,
+                        isRead = true,
+                        displayTitle = displayTitle,
+                        previewSummary = preview,
+                        createdAtMillis = timestampEpochMs,
+                        updatedAtMillis = timestampEpochMs,
+                        subscriptionId = subId.takeIf { it >= 0 },
+                        simSlot = simSlot,
+                        normalizedAddress = normalizedAddress,
+                        isOutbound = true,
+                    ),
+                smsEnvelope =
+                    ArchivedSmsEnvelopeEntity(
+                        messageMetaId = 0L,
+                        originalProviderId = 0L,
+                        originalThreadId = threadId,
+                        address = recipient,
+                        body = body,
+                        dateMillis = timestampEpochMs,
+                        dateSentMillis = 0L,
+                        smsType = smsType,
+                        read = true,
+                        seen = true,
+                        status = deliveryStatus,
+                        subject = null,
+                        serviceCenter = null,
+                        protocolId = null,
+                        replyPathPresent = false,
+                        locked = false,
+                        subId = subId,
+                        errorCode = errorCode,
+                        creator = context.packageName,
+                        person = null,
+                    ),
+                vaultedThread =
+                    if (threadId > 0L) {
+                        VaultedThreadEntity(
+                            threadId = threadId,
+                            normalizedAddressKey = normalizedAddress,
+                            lockedAtMillis = timestampEpochMs,
+                        )
+                    } else {
+                        null
+                    },
+            )
+        if (threadId <= 0L) {
+            recordDirectVaultRecipientIfNeeded(
+                vaultDao = vaultDao,
+                recipient = recipient,
+                displayTitle = displayTitle,
+                timestampEpochMs = timestampEpochMs,
+            )
+        }
+        return insertedMetaId
+    }
+
+    private suspend fun recordDirectVaultRecipientIfNeeded(
+        vaultDao: VaultTrashDao,
+        recipient: String,
+        displayTitle: String,
+        timestampEpochMs: Long,
+    ) {
+        val preRegisteredStore =
+            preRegisteredVaultContactsStoreProvider?.let { provider ->
+                runCatchingNonCancellation { provider.invoke() }.getOrNull()
+            } ?: return
+        preRegisteredStore.registerContact(
+            rawAddress = recipient,
+            displayName = displayTitle.takeIf { it.isNotBlank() && it != recipient },
+            nowMillis = timestampEpochMs,
         )
+        runCatchingNonCancellation {
+            VaultMembershipResolver
+                .create(vaultDao, preRegisteredStore)
+                .cleanupLegacyZeroThreadSentinelRules(nowMillis = timestampEpochMs)
+        }
+    }
 
     private sealed interface RecipientVaultCustodyDecision {
         data object Public : RecipientVaultCustodyDecision
@@ -2138,22 +2191,46 @@ class OutboundSmsCustodyHandler(
         recipient: String,
         threadId: Long?,
     ): RecipientVaultCustodyDecision {
-        val provider = vaultTrashDaoProvider ?: return RecipientVaultCustodyDecision.Public
+        val resolverProvider = vaultMembershipResolverProvider
+        val daoProvider = vaultTrashDaoProvider
+        if (resolverProvider == null && daoProvider == null) {
+            return RecipientVaultCustodyDecision.Public
+        }
         val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(recipient)
         return runCatchingNonCancellation {
-            val vaultDao = provider.invoke()
-            when {
-                vaultDao == null -> {
-                    logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED)
-                    RecipientVaultCustodyDecision.LookupFailed(
-                        reason = "Encrypted vault storage unavailable",
+            val isVaulted =
+                if (resolverProvider != null) {
+                    val resolver = resolverProvider.invoke()
+                    if (resolver == null) {
+                        logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED)
+                        return@runCatchingNonCancellation RecipientVaultCustodyDecision.LookupFailed(
+                            reason = "Encrypted vault storage unavailable",
+                        )
+                    }
+                    resolver.isThreadOrAddressVaultedStrict(
+                        threadId = threadId?.takeIf { it > 0L },
+                        address = normalizedAddress.ifEmpty { recipient },
                     )
+                } else {
+                    val vaultDao = daoProvider?.invoke()
+                    if (vaultDao == null) {
+                        logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED)
+                        return@runCatchingNonCancellation RecipientVaultCustodyDecision.LookupFailed(
+                            reason = "Encrypted vault storage unavailable",
+                        )
+                    }
+                    val preRegisteredStore = preRegisteredVaultContactsStoreProvider?.invoke()
+                    VaultMembershipResolver
+                        .create(vaultDao, preRegisteredStore)
+                        .isThreadOrAddressVaultedStrict(
+                            threadId = threadId?.takeIf { it > 0L },
+                            address = normalizedAddress.ifEmpty { recipient },
+                        )
                 }
-                vaultDao.isThreadOrNormalizedAddressVaulted(
-                    threadId = threadId?.takeIf { it > 0L },
-                    normalizedAddressKey = normalizedAddress,
-                ) -> RecipientVaultCustodyDecision.Vaulted
-                else -> RecipientVaultCustodyDecision.Public
+            if (isVaulted) {
+                RecipientVaultCustodyDecision.Vaulted
+            } else {
+                RecipientVaultCustodyDecision.Public
             }
         }.getOrElse { error ->
             logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = error)
@@ -3288,6 +3365,7 @@ internal suspend fun shouldQuarantineUnknownSenderSuspend(
     senderAddress: String?,
     trustedSenderDaoProvider: (() -> TrustedSenderDao?)? = null,
     vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+    vaultMembershipResolverProvider: (() -> VaultMembershipResolver?)? = null,
     inboxThreadSummaryDaoProvider: (() -> InboxThreadSummaryDao?)? = null,
     singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)? = null,
     quarantineMessageId: String? = null,
@@ -3308,6 +3386,7 @@ internal suspend fun shouldQuarantineUnknownSenderSuspend(
         isVaultSuppressed = {
             isVaultedOrSuppressedForQuarantineSuspend(
                 vaultTrashDaoProvider = vaultTrashDaoProvider,
+                vaultMembershipResolverProvider = vaultMembershipResolverProvider,
                 threadId = threadId,
                 normalizedSender = normalizedSender,
                 messageUri = messageUri,
@@ -3390,13 +3469,28 @@ private suspend fun hasOutboundParticipationForQuarantineSuspend(
 @Suppress("ReturnCount")
 private suspend fun isVaultedOrSuppressedForQuarantineSuspend(
     vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
+    vaultMembershipResolverProvider: (() -> VaultMembershipResolver?)? = null,
     threadId: Long?,
     normalizedSender: String,
     messageUri: Uri?,
 ): Boolean {
-    if (vaultTrashDaoProvider == null) return false
+    if (vaultMembershipResolverProvider == null && vaultTrashDaoProvider == null) return false
     return runCatchingNonCancellation {
-        val vaultDao = vaultTrashDaoProvider.invoke() ?: return@runCatchingNonCancellation false
+        if (vaultMembershipResolverProvider != null) {
+            val resolver = vaultMembershipResolverProvider.invoke() ?: return@runCatchingNonCancellation true
+            if (
+                resolver.isThreadOrAddressVaulted(
+                    threadId = threadId,
+                    address = normalizedSender,
+                    failClosed = true,
+                )
+            ) {
+                return@runCatchingNonCancellation true
+            }
+            val vaultDao = vaultTrashDaoProvider?.invoke() ?: return@runCatchingNonCancellation false
+            return@runCatchingNonCancellation isMessageUriSuppressedOrNonProviderSuspend(vaultDao, messageUri)
+        }
+        val vaultDao = vaultTrashDaoProvider?.invoke() ?: return@runCatchingNonCancellation false
         if (
             vaultDao.isThreadOrNormalizedAddressVaulted(
                 threadId = threadId,

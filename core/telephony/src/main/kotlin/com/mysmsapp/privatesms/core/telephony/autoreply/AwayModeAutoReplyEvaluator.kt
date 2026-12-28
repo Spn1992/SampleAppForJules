@@ -4,6 +4,7 @@ import android.content.Context
 import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderKind
@@ -61,6 +62,7 @@ class AwayModeAutoReplyEvaluator private constructor(
     private val activeSimProvider: ActiveSimProvider,
     private val blockRuleMatcherProvider: (() -> BlockRuleMatcher?)?,
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
+    private val vaultMembershipResolverProvider: (() -> VaultMembershipResolver?)? = null,
     private val isUserUnlocked: () -> Boolean,
     private val clockMillis: () -> Long,
     private val zoneIdProvider: () -> ZoneId,
@@ -78,6 +80,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         activeSimProvider: ActiveSimProvider,
         blockRuleMatcher: Lazy<BlockRuleMatcher>,
         vaultTrashDao: Lazy<VaultTrashDao>,
+        vaultMembershipResolver: Lazy<VaultMembershipResolver>,
     ) : this(
         preferencesStoreProvider = { preferencesStore.get() },
         statusNotifier = statusNotifier,
@@ -94,6 +97,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         activeSimProvider = activeSimProvider,
         blockRuleMatcherProvider = { blockRuleMatcher.get() },
         vaultTrashDaoProvider = { vaultTrashDao.get() },
+        vaultMembershipResolverProvider = { vaultMembershipResolver.get() },
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
         clockMillis = { System.currentTimeMillis() },
         zoneIdProvider = { ZoneId.systemDefault() },
@@ -108,6 +112,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         activeSimProvider: ActiveSimProvider = com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider,
         blockRuleMatcher: BlockRuleMatcher? = null,
         vaultTrashDao: VaultTrashDao? = null,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
         isUserUnlocked: () -> Boolean = { true },
         clockMillis: () -> Long = { System.currentTimeMillis() },
         zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
@@ -120,6 +125,7 @@ class AwayModeAutoReplyEvaluator private constructor(
         activeSimProvider = activeSimProvider,
         blockRuleMatcherProvider = blockRuleMatcher?.let { matcher -> { matcher } },
         vaultTrashDaoProvider = vaultTrashDao?.let { dao -> { dao } },
+        vaultMembershipResolverProvider = vaultMembershipResolver?.let { resolver -> { resolver } },
         isUserUnlocked = isUserUnlocked,
         clockMillis = clockMillis,
         zoneIdProvider = zoneIdProvider,
@@ -324,6 +330,17 @@ class AwayModeAutoReplyEvaluator private constructor(
         threadId: Long?,
         normalizedSender: String,
     ): Boolean {
+        val resolverProvider = vaultMembershipResolverProvider
+        if (resolverProvider != null) {
+            return runCatchingNonCancellation {
+                val resolver = resolverProvider() ?: return@runCatchingNonCancellation true
+                resolver.isThreadOrAddressVaulted(
+                    threadId = threadId,
+                    address = normalizedSender,
+                    failClosed = true,
+                )
+            }.getOrDefault(true)
+        }
         val provider = vaultTrashDaoProvider ?: return false
         return runCatchingNonCancellation {
             val dao = provider() ?: return@runCatchingNonCancellation false

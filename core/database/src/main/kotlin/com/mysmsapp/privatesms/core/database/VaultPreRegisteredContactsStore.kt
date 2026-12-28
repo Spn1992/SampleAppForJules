@@ -100,6 +100,15 @@ class VaultPreRegisteredContactsStore
             getContacts()
                 .mapTo(LinkedHashSet()) { it.normalizedAddress }
 
+        /**
+         * Strict variant of [getNormalizedAddresses] for fail-closed privacy and security guards.
+         * Throws if `app_metadata` cannot be read or contains malformed JSON.
+         */
+        suspend fun getNormalizedAddressesStrict(): Set<String> =
+            decodeNormalizedAddressesStrict(
+                appMetadataDao.getByKey(KEY_VAULT_PRE_REGISTERED_CONTACTS)?.metadataValue,
+            )
+
         suspend fun registerContact(
             rawAddress: String,
             displayName: String? = null,
@@ -214,6 +223,25 @@ class VaultPreRegisteredContactsStore
                     }
                 }
                 return byNormalized.values.sortedByDescending { it.createdAtMillis }
+            }
+
+            /**
+             * Strict decoder for security/privacy guards: throws on malformed non-blank JSON so
+             * callers can fail closed instead of silently treating corrupted metadata as empty.
+             */
+            fun decodeNormalizedAddressesStrict(rawJson: String?): Set<String> {
+                if (rawJson.isNullOrBlank()) return emptySet()
+                val parsed = JSONArray(rawJson)
+                val normalizedAddresses = LinkedHashSet<String>(parsed.length())
+                for (index in 0 until parsed.length()) {
+                    val obj = parsed.getJSONObject(index)
+                    val rawNormalized = obj.optString(FIELD_NORMALIZED_ADDRESS, "").trim()
+                    val canonical = SenderAddressNormalizer.DEFAULT.normalize(rawNormalized)
+                    if (canonical.isNotEmpty()) {
+                        normalizedAddresses += canonical
+                    }
+                }
+                return normalizedAddresses
             }
         }
     }
