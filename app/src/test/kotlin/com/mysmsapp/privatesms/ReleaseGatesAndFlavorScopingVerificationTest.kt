@@ -1023,6 +1023,10 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "instrumented-sideload-matrix must not run an extra AVD snapshot creation step",
         )
         assertTrue(matrixJob.contains("-no-snapshot "), "instrumented-sideload-matrix must launch emulator with -no-snapshot")
+        assertTrue(
+            Regex("""(?m)^\s*emulator-options:\s*(?:.*\s)?-no-metrics(?:\s|$)""").containsMatchIn(matrixJob),
+            "instrumented-sideload-matrix must launch emulator with -no-metrics",
+        )
 
         val actionsWriteJobs = ciJobs.filterValues { it.contains("actions: write") }.keys
         assertEquals(
