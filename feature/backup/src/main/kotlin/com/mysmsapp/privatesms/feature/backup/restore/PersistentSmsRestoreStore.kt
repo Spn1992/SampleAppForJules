@@ -193,6 +193,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor>
     private val passbookDaoProvider: () -> PassbookDao
     private val receiptVaultCryptoProvider: () -> PassbookReceiptVaultCrypto
+    private val cachedReceiptVaultCrypto: PassbookReceiptVaultCrypto by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        receiptVaultCryptoProvider()
+    }
 
     @Inject
     @Suppress("LongParameterList")
@@ -3712,80 +3715,165 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (attachments.isEmpty()) return 0
         return withRestoreIoContext {
+            val candidates = prepareValidatedReceiptAttachmentCandidates(attachments)
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookReceiptAttachmentDao()
-            val vaultCrypto = receiptVaultCryptoProvider()
-            var restored = 0
-            for (record in attachments) {
-                if (restoreSinglePassbookReceiptAttachment(record, dao, vaultCrypto, resolveSmsProviderId)) {
-                    restored++
-                }
+            val existingById = loadExistingReceiptAttachmentsById(dao, candidates)
+            val initiallyExistingIds = existingById.keys.toHashSet()
+            val pendingById = LinkedHashMap<String, PassbookReceiptAttachmentEntity>()
+            val restoredCountById = HashMap<String, Int>()
+            for (candidate in candidates) {
+                val entity =
+                    stagePassbookReceiptAttachment(
+                        candidate = candidate,
+                        existingById = existingById,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    ) ?: continue
+                existingById[entity.attachmentId] = entity
+                pendingById[entity.attachmentId] = entity
+                restoredCountById[entity.attachmentId] = (restoredCountById[entity.attachmentId] ?: 0) + 1
             }
-            restored
+            if (pendingById.isEmpty()) return@withRestoreIoContext 0
+            persistStagedPassbookReceiptAttachments(
+                dao = dao,
+                stagedEntities = pendingById.values.toList(),
+                restoredCountById = restoredCountById,
+                initiallyExistingIds = initiallyExistingIds,
+            )
         }
     }
 
-    @Suppress("ReturnCount")
-    private suspend fun restoreSinglePassbookReceiptAttachment(
-        record: PassbookReceiptAttachmentBackupRecord,
+    private data class ValidatedReceiptAttachmentCandidate(
+        val record: PassbookReceiptAttachmentBackupRecord,
+        val attachmentId: String,
+        val rawTransactionId: String,
+        val mimeType: String,
+        val displayName: String,
+    )
+
+    private fun prepareValidatedReceiptAttachmentCandidates(
+        attachments: List<PassbookReceiptAttachmentBackupRecord>,
+    ): List<ValidatedReceiptAttachmentCandidate> =
+        attachments.mapNotNull { record ->
+            val attachmentId = record.attachmentId.trim()
+            val rawTransactionId = record.transactionId.trim()
+            val mimeType = record.mimeType.trim().lowercase(Locale.ROOT)
+            val displayName =
+                record.displayName
+                    .trim()
+                    .ifEmpty { "receipt" }
+                    .take(120)
+            if (attachmentId.isEmpty() ||
+                rawTransactionId.isEmpty() ||
+                !PassbookReceiptVaultCrypto.isSupportedMimeType(mimeType)
+            ) {
+                null
+            } else {
+                ValidatedReceiptAttachmentCandidate(
+                    record = record,
+                    attachmentId = attachmentId,
+                    rawTransactionId = rawTransactionId,
+                    mimeType = mimeType,
+                    displayName = displayName,
+                )
+            }
+        }
+
+    private suspend fun loadExistingReceiptAttachmentsById(
         dao: com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentDao,
-        vaultCrypto: PassbookReceiptVaultCrypto,
+        candidates: List<ValidatedReceiptAttachmentCandidate>,
+    ): MutableMap<String, PassbookReceiptAttachmentEntity> {
+        val existingById = mutableMapOf<String, PassbookReceiptAttachmentEntity>()
+        val uniqueIds = candidates.map { it.attachmentId }.distinct()
+        for (idChunk in uniqueIds.chunked(DB_BATCH_CHUNK_SIZE)) {
+            for (existing in dao.getByIds(idChunk)) {
+                existingById[existing.attachmentId] = existing
+            }
+        }
+        return existingById
+    }
+
+    @Suppress("ReturnCount")
+    private fun stagePassbookReceiptAttachment(
+        candidate: ValidatedReceiptAttachmentCandidate,
+        existingById: Map<String, PassbookReceiptAttachmentEntity>,
         resolveSmsProviderId: (String) -> Long?,
-    ): Boolean {
-        val attachmentId = record.attachmentId.trim()
-        val rawTransactionId = record.transactionId.trim()
-        val mimeType = record.mimeType.trim().lowercase(Locale.ROOT)
-        val displayName =
-            record.displayName
-                .trim()
-                .ifEmpty { "receipt" }
-                .take(120)
-        if (attachmentId.isEmpty() ||
-            rawTransactionId.isEmpty() ||
-            !PassbookReceiptVaultCrypto.isSupportedMimeType(mimeType)
-        ) {
-            return false
-        }
-        val existing = dao.getById(attachmentId)
+    ): PassbookReceiptAttachmentEntity? {
+        val record = candidate.record
+        val existing = existingById[candidate.attachmentId]
         if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
-            return false
+            return null
         }
-        val decodedBytes = decodeAndVerifyReceiptBackupBytes(record) ?: return false
+        val decodedBytes = decodeAndVerifyReceiptBackupBytes(record) ?: return null
         val relinkedTransactionId =
             resolveRelinkedTransactionId(
-                originalTransactionId = rawTransactionId,
+                originalTransactionId = candidate.rawTransactionId,
                 fingerprint = record.sourceSmsFingerprint,
                 protocol = record.sourceSmsProtocol,
                 resolveSmsProviderId = resolveSmsProviderId,
-            ) ?: rawTransactionId
+            ) ?: candidate.rawTransactionId
         val encrypted =
             runCatching {
-                vaultCrypto.encryptAndStore(
-                    attachmentId = attachmentId,
-                    mimeType = mimeType,
+                cachedReceiptVaultCrypto.encryptAndStore(
+                    attachmentId = candidate.attachmentId,
+                    mimeType = candidate.mimeType,
                     plaintextBytes = decodedBytes,
                 )
-            }.getOrNull() ?: return false
-        val entity =
-            PassbookReceiptAttachmentEntity(
-                attachmentId = attachmentId,
-                transactionId = relinkedTransactionId,
-                displayName = displayName,
-                mimeType = mimeType,
-                relativeFilePath = encrypted.relativeFilePath,
-                plaintextByteSize = encrypted.plaintextByteSize,
-                encryptedByteSize = encrypted.encryptedByteSize,
-                sha256Hex = encrypted.sha256Hex,
-                imageWidth = record.imageWidth,
-                imageHeight = record.imageHeight,
-                pageCount = record.pageCount,
-                createdAtEpochMillis = record.createdAtEpochMillis,
-                updatedAtEpochMillis = record.updatedAtEpochMillis,
-            )
-        val persisted = runCatching { dao.upsert(entity) }.isSuccess
-        if (!persisted) {
-            vaultCrypto.deleteReceiptFile(encrypted.relativeFilePath)
+            }.getOrNull() ?: return null
+        return PassbookReceiptAttachmentEntity(
+            attachmentId = candidate.attachmentId,
+            transactionId = relinkedTransactionId,
+            displayName = candidate.displayName,
+            mimeType = candidate.mimeType,
+            relativeFilePath = encrypted.relativeFilePath,
+            plaintextByteSize = encrypted.plaintextByteSize,
+            encryptedByteSize = encrypted.encryptedByteSize,
+            sha256Hex = encrypted.sha256Hex,
+            imageWidth = record.imageWidth,
+            imageHeight = record.imageHeight,
+            pageCount = record.pageCount,
+            createdAtEpochMillis = record.createdAtEpochMillis,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+        )
+    }
+
+    private suspend fun persistStagedPassbookReceiptAttachments(
+        dao: com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentDao,
+        stagedEntities: List<PassbookReceiptAttachmentEntity>,
+        restoredCountById: Map<String, Int>,
+        initiallyExistingIds: Set<String>,
+    ): Int {
+        var restored = 0
+        for (chunk in stagedEntities.chunked(DB_BATCH_CHUNK_SIZE)) {
+            restored +=
+                persistReceiptAttachmentChunk(
+                    dao = dao,
+                    chunk = chunk,
+                    restoredCountById = restoredCountById,
+                    initiallyExistingIds = initiallyExistingIds,
+                )
         }
-        return persisted
+        return restored
+    }
+
+    private suspend fun persistReceiptAttachmentChunk(
+        dao: com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentDao,
+        chunk: List<PassbookReceiptAttachmentEntity>,
+        restoredCountById: Map<String, Int>,
+        initiallyExistingIds: Set<String>,
+    ): Int {
+        if (runCatching { dao.upsertAll(chunk) }.isSuccess) {
+            return chunk.sumOf { restoredCountById.getValue(it.attachmentId) }
+        }
+        var restored = 0
+        for (entity in chunk) {
+            if (runCatching { dao.upsert(entity) }.isSuccess) {
+                restored += restoredCountById.getValue(entity.attachmentId)
+            } else if (entity.attachmentId !in initiallyExistingIds) {
+                cachedReceiptVaultCrypto.deleteReceiptFile(entity.relativeFilePath)
+            }
+        }
+        return restored
     }
 
     private fun decodeAndVerifyReceiptBackupBytes(record: PassbookReceiptAttachmentBackupRecord): ByteArray? {

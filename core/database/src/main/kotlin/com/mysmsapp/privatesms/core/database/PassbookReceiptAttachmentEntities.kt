@@ -22,7 +22,8 @@ import kotlinx.coroutines.flow.Flow
 @Entity(
     tableName = "passbook_receipt_attachments",
     indices = [
-        Index(value = ["transaction_id", "created_at_epoch_millis"]),
+        Index(value = ["transaction_id", "created_at_epoch_millis", "attachment_id"]),
+        Index(value = ["created_at_epoch_millis", "attachment_id"]),
         Index(value = ["sha256_hex"]),
     ],
 )
