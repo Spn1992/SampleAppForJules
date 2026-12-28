@@ -109,6 +109,11 @@ sealed interface BackupRetryOperation {
         val treeUri: String? = null,
     ) : BackupRetryOperation
 
+    data class SafDeleteArchive(
+        val archive: SafArchiveEntry,
+        val treeUri: String? = null,
+    ) : BackupRetryOperation
+
     data object DriveRestore : BackupRetryOperation
 
     data object PlaintextExport : BackupRetryOperation
@@ -181,6 +186,7 @@ data class BackupSettingsUiState(
     val conversationSearchQuery: String = "",
     val showCustomDateRangeDialog: Boolean = false,
     val isDeletingDriveBackups: Boolean = false,
+    val isDeletingSafBackups: Boolean = false,
     val showDeleteAllDriveDialog: Boolean = false,
     val isImportingXml: Boolean = false,
     val pendingXmlImportPickerLaunch: Boolean = false,

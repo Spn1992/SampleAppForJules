@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
@@ -37,6 +38,8 @@ import com.mysmsapp.privatesms.feature.backup.restore.XmlImportOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.XmlPreviewOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.saf.SafDeleteArchiveResult
+import com.mysmsapp.privatesms.feature.backup.saf.SafStorageErrorMessages
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
@@ -1009,6 +1012,180 @@ class BackupSettingsViewModel
                             statusMessage = result.message,
                             statusKind = BackupStatusKind.ERROR,
                             failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
+                        )
+                    }
+                }
+            }
+        }
+
+        private fun resolveSafDeleteTreeUri(): String? = _uiState.value.safRestorePickerTreeUri ?: _uiState.value.safFolder?.treeUri
+
+        private fun reportSafDeleteAuthRequired(
+            archive: SafArchiveEntry,
+            treeUri: String?,
+        ) {
+            val authError =
+                resources.resolveString(
+                    R.string.backup_auth_required_saf_delete_error,
+                    AUTH_REQUIRED_SAF_DELETE_ERROR,
+                )
+            _uiState.update {
+                it.copy(
+                    safArchivePickerError = authError,
+                    statusMessage = authError,
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.SafDeleteArchive(archive = archive, treeUri = treeUri),
+                )
+            }
+        }
+
+        fun onDeleteSafArchiveAuthenticated(
+            archive: SafArchiveEntry,
+            financeVerified: Boolean = false,
+        ) {
+            if (_uiState.value.isDeletingSafBackups) {
+                authGate.revokeSafDelete()
+                return
+            }
+            if (isFinanceLockLocked() && !financeVerified) {
+                authGate.revokeSafDelete()
+                reportSafDeleteAuthRequired(archive = archive, treeUri = resolveSafDeleteTreeUri())
+                return
+            }
+            authGate.authorizeSafDelete()
+            onDeleteSafArchive(archive)
+        }
+
+        fun onDeleteSafArchive(archive: SafArchiveEntry) {
+            if (_uiState.value.isDeletingSafBackups) return
+            val treeUri = resolveSafDeleteTreeUri()
+            if (!authGate.consumeSafDelete()) {
+                reportSafDeleteAuthRequired(archive = archive, treeUri = treeUri)
+                return
+            }
+            val storage = safStorage
+            if (storage == null || treeUri == null) {
+                val message =
+                    resources.resolveString(
+                        R.string.backup_saf_not_configured,
+                        "Backup folder storage is not set up",
+                    )
+                _uiState.update {
+                    it.copy(
+                        safArchivePickerError = message,
+                        statusMessage = message,
+                        statusKind = BackupStatusKind.ERROR,
+                        failedOperation = BackupRetryOperation.SafDeleteArchive(archive = archive, treeUri = treeUri),
+                    )
+                }
+                return
+            }
+            _uiState.update {
+                it.copy(
+                    isDeletingSafBackups = true,
+                    isLoadingSafArchives = true,
+                    safArchivePickerError = null,
+                    statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
+                    failedOperation = null,
+                )
+            }
+            viewModelScope.launch {
+                val outcome =
+                    executeSingleSafArchiveDelete(
+                        storage = storage,
+                        treeUri = treeUri,
+                        archive = archive,
+                    )
+                applySingleSafDeleteOutcome(archive = archive, treeUri = treeUri, outcome = outcome)
+            }
+        }
+
+        @Suppress("TooGenericExceptionCaught")
+        private suspend fun executeSingleSafArchiveDelete(
+            storage: SafBackupStorage,
+            treeUri: String,
+            archive: SafArchiveEntry,
+        ): SafSingleDeleteOutcome =
+            withContext(effectiveIoDispatcher) {
+                currentCoroutineContext().ensureActive()
+                val passphrase =
+                    try {
+                        configRepository.getPassphraseChars().takeIf { it.isNotEmpty() }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                val recoveryKey =
+                    try {
+                        RecoveryKey.parse(configRepository.getPrintableRecoveryKey())
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                try {
+                    val result =
+                        storage.deleteArchiveWithSafeBlobPruning(
+                            treeUri = treeUri,
+                            archive = archive,
+                            passphrase = passphrase,
+                            recoveryKey = recoveryKey,
+                        )
+                    SafSingleDeleteOutcome.Success(result)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: SecurityException) {
+                    SafSingleDeleteOutcome.Failed(
+                        message = BackupStatusMessageFormatter.safDeletePermissionExpired(resources),
+                        clearArchives = true,
+                    )
+                } catch (e: Exception) {
+                    val fallback =
+                        resources.resolveString(
+                            R.string.backup_saf_delete_single_error,
+                            "Could not delete ${archive.name} from the backup folder. Please try again.",
+                            archive.name,
+                        )
+                    SafSingleDeleteOutcome.Failed(
+                        message = sanitizeBackupErrorMessage(e.message, fallback),
+                        clearArchives = false,
+                    )
+                } finally {
+                    passphrase?.let(SecretMemory::zeroize)
+                }
+            }
+
+        private fun applySingleSafDeleteOutcome(
+            archive: SafArchiveEntry,
+            treeUri: String,
+            outcome: SafSingleDeleteOutcome,
+        ) {
+            when (outcome) {
+                is SafSingleDeleteOutcome.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isDeletingSafBackups = false,
+                            isLoadingSafArchives = false,
+                            safLocalArchives = outcome.result.remainingArchives,
+                            safArchivePickerError = null,
+                            statusMessage = BackupStatusMessageFormatter.singleSafDeleteSuccess(outcome.result, resources),
+                            statusKind = BackupStatusKind.SUCCESS,
+                            failedOperation = null,
+                        )
+                    }
+                }
+                is SafSingleDeleteOutcome.Failed -> {
+                    _uiState.update {
+                        it.copy(
+                            isDeletingSafBackups = false,
+                            isLoadingSafArchives = false,
+                            safLocalArchives = if (outcome.clearArchives) emptyList() else it.safLocalArchives,
+                            safArchivePickerError = outcome.message,
+                            statusMessage = outcome.message,
+                            statusKind = BackupStatusKind.ERROR,
+                            failedOperation = BackupRetryOperation.SafDeleteArchive(archive = archive, treeUri = treeUri),
                         )
                     }
                 }
@@ -3567,6 +3744,8 @@ class BackupSettingsViewModel
                 "Unlock Private Vault before exporting Vault and Recycle Bin messages."
             const val AUTH_REQUIRED_DRIVE_DELETE_ERROR =
                 "Verify your identity before deleting cloud backups from Google Drive."
+            const val AUTH_REQUIRED_SAF_DELETE_ERROR =
+                "Verify your identity before deleting local backups from your backup folder."
             const val CREDENTIAL_RECOVERY_NOTICE_TEXT =
                 "Local backup keys were reset after a device security storage error. " +
                     "Save your new printable recovery key and reconnect Google Drive if cloud sync is enabled."
@@ -3637,6 +3816,9 @@ private class BackupSensitiveActionAuthGate {
     @Volatile
     private var driveDeleteAuthorized: Boolean = false
 
+    @Volatile
+    private var safDeleteAuthorized: Boolean = false
+
     fun setPassphraseChangeAuthorized(authorized: Boolean) {
         isPassphraseChangeAuthorized = authorized
     }
@@ -3700,10 +3882,25 @@ private class BackupSensitiveActionAuthGate {
         driveDeleteAuthorized = false
     }
 
+    fun authorizeSafDelete() {
+        safDeleteAuthorized = true
+    }
+
+    fun consumeSafDelete(): Boolean {
+        if (!safDeleteAuthorized) return false
+        safDeleteAuthorized = false
+        return true
+    }
+
+    fun revokeSafDelete() {
+        safDeleteAuthorized = false
+    }
+
     fun revokeAll(preservePlaintextExport: Boolean = false) {
         isPassphraseChangeAuthorized = false
         savedDeviceKeyRestoreAuthorized = false
         driveDeleteAuthorized = false
+        safDeleteAuthorized = false
         if (!preservePlaintextExport) {
             isPlaintextExportAuthorized = false
             isFinanceVerifiedForPlaintextExport = false
@@ -3724,7 +3921,57 @@ private fun Resources?.resolveString(
         if (args.isEmpty()) res.getString(resId) else res.getString(resId, *args)
     } ?: fallback
 
+private sealed interface SafSingleDeleteOutcome {
+    data class Success(
+        val result: SafDeleteArchiveResult,
+    ) : SafSingleDeleteOutcome
+
+    data class Failed(
+        val message: String,
+        val clearArchives: Boolean,
+    ) : SafSingleDeleteOutcome
+}
+
 private object BackupStatusMessageFormatter {
+    fun singleSafDeleteSuccess(
+        result: SafDeleteArchiveResult,
+        resources: Resources?,
+    ): String =
+        when {
+            result.prunedBlobCount > 0 -> {
+                val prunedDetail =
+                    resources?.getQuantityString(
+                        R.plurals.backup_saf_delete_pruned_blobs,
+                        result.prunedBlobCount,
+                        result.prunedBlobCount,
+                    ) ?: " · Removed ${result.prunedBlobCount} unused media " +
+                        ChoiceFormat("0#attachments|1#attachment|2#attachments").format(result.prunedBlobCount)
+                resources.resolveString(
+                    R.string.backup_saf_delete_single_success_with_detail,
+                    "Deleted ${result.deletedArchive.name} from backup folder$prunedDetail",
+                    result.deletedArchive.name,
+                    prunedDetail,
+                )
+            }
+            result.skippedBlobPruningReason != null -> {
+                val skippedDetail = " · ${result.skippedBlobPruningReason}"
+                resources.resolveString(
+                    R.string.backup_saf_delete_single_success_with_detail,
+                    "Deleted ${result.deletedArchive.name} from backup folder$skippedDetail",
+                    result.deletedArchive.name,
+                    skippedDetail,
+                )
+            }
+            else ->
+                resources.resolveString(
+                    R.string.backup_saf_delete_single_success,
+                    "Deleted ${result.deletedArchive.name} from backup folder",
+                    result.deletedArchive.name,
+                )
+        }
+
+    fun safDeletePermissionExpired(resources: Resources?): String = SafStorageErrorMessages.folderAccessExpired(resources)
+
     fun singleDriveDeleteSuccess(
         result: DriveSingleDeleteResult.Success,
         resources: Resources?,

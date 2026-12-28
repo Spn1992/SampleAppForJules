@@ -431,6 +431,13 @@ data class SafArchiveVerificationResult(
     val verifiedBlobCount: Int = 0,
 )
 
+data class SafDeleteArchiveResult(
+    val deletedArchive: SafArchiveEntry,
+    val remainingArchives: List<SafArchiveEntry>,
+    val prunedBlobCount: Int,
+    val skippedBlobPruningReason: String? = null,
+)
+
 /**
  * Result of a single pre-backup scan over retained SAF archives, reused across both
  * incremental blob-key seeding and post-rotation mark-and-sweep GC.
@@ -478,6 +485,105 @@ class SafBackupStorage(
     fun listBlobs(treeUri: String): Set<String> = gateway.listBlobs(treeUri)
 
     fun openBlobIndex(treeUri: String): SafBlobIndex = gateway.openBlobIndex(treeUri)
+
+    /**
+     * Deletes a single `.psmsbak` archive in [treeUri] and safely prunes unreferenced sidecar blobs
+     * ONLY when zero archives remain or all remaining archives verify cleanly.
+     *
+     * Copies and zeroizes [passphrase] in a `finally` block. If saved credentials are missing or
+     * any remaining archive fails verification, the selected archive remains deleted, sidecar blob
+     * pruning is skipped, and [SafDeleteArchiveResult.skippedBlobPruningReason] explains that local
+     * attachments were kept safely.
+     */
+    fun deleteArchiveWithSafeBlobPruning(
+        treeUri: String,
+        archive: SafArchiveEntry,
+        passphrase: CharArray? = null,
+        recoveryKey: RecoveryKey? = null,
+    ): SafDeleteArchiveResult {
+        if (!gateway.hasWritePermission(treeUri)) {
+            logger.error("saf_backup_delete_permission_missing")
+            throw SecurityException(SafStorageErrorMessages.folderAccessExpired(resources))
+        }
+        val deleted = gateway.deleteArchive(treeUri, archive.uriString)
+        if (!deleted) {
+            logger.error("saf_backup_delete_failed")
+            throw IOException(
+                resources?.getString(R.string.backup_saf_delete_single_error, archive.name)
+                    ?: "Could not delete ${archive.name} from the backup folder. Please try again.",
+            )
+        }
+        val remainingArchives = gateway.listArchives(treeUri)
+        val passphraseCopy = passphrase?.copyOf()
+        val (prunedCount, skippedReason) =
+            try {
+                pruneSidecarBlobsAfterSingleDelete(
+                    treeUri = treeUri,
+                    remainingArchives = remainingArchives,
+                    passphrase = passphraseCopy,
+                    recoveryKey = recoveryKey,
+                )
+            } finally {
+                passphraseCopy?.let(SecretMemory::zeroize)
+            }
+        logger.info(
+            event = "saf_backup_archive_deleted",
+            attributes =
+                mapOf(
+                    "remainingArchiveCount" to remainingArchives.size.toString(),
+                    "prunedBlobCount" to prunedCount.toString(),
+                    "skippedPruning" to (skippedReason != null).toString(),
+                ),
+        )
+        return SafDeleteArchiveResult(
+            deletedArchive = archive,
+            remainingArchives = remainingArchives,
+            prunedBlobCount = prunedCount,
+            skippedBlobPruningReason = skippedReason,
+        )
+    }
+
+    private fun pruneSidecarBlobsAfterSingleDelete(
+        treeUri: String,
+        remainingArchives: List<SafArchiveEntry>,
+        passphrase: CharArray?,
+        recoveryKey: RecoveryKey?,
+    ): Pair<Int, String?> {
+        if (remainingArchives.isEmpty()) {
+            val (pruned, _) =
+                markAndSweepSidecarBlobs(
+                    treeUri = treeUri,
+                    retainedArchives = emptyList(),
+                    finalizedArchiveUri = "",
+                    passphrase = null,
+                    recoveryKey = null,
+                )
+            return pruned to null
+        }
+        if (passphrase == null && recoveryKey == null) {
+            logger.warn("saf_blob_gc_skipped_missing_credentials")
+            val reason =
+                resources?.getString(R.string.backup_saf_delete_verify_remaining_skipped)
+                    ?: "Could not verify remaining local backups; local attachments were kept safely."
+            return 0 to reason
+        }
+        val existingBlobs = gateway.listBlobs(treeUri)
+        val (pruned, confirmedRefs) =
+            markAndSweepSidecarBlobs(
+                treeUri = treeUri,
+                retainedArchives = remainingArchives,
+                finalizedArchiveUri = "",
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+            )
+        if (existingBlobs.isNotEmpty() && confirmedRefs == null) {
+            val reason =
+                resources?.getString(R.string.backup_saf_delete_some_remaining_skipped)
+                    ?: "Some remaining local backups could not be verified; local attachments were kept safely."
+            return 0 to reason
+        }
+        return pruned to null
+    }
 
     /**
      * Locates the latest `.psmsbak` archive in [treeUri] and verifies its authenticated decryption
@@ -681,7 +787,15 @@ class SafBackupStorage(
                 break
             }
             try {
-                val extracted = extractManifestBlobsFromArchive(treeUri, archive, passphrase, recoveryKey)
+                val extracted =
+                    extractManifestBlobsFromArchive(
+                        gateway = gateway,
+                        streamingEngine = streamingEngine,
+                        treeUri = treeUri,
+                        archive = archive,
+                        passphrase = passphrase,
+                        recoveryKey = recoveryKey,
+                    )
                 referencedShasByArchiveUri[archive.uriString] = extracted.referencedBlobStorageIds
                 recordKnownBlobRefs(existingOnDisk, extracted.blobReferencesBySha, knownRefs)
             } catch (_: Exception) {
@@ -912,8 +1026,8 @@ class SafBackupStorage(
         treeUri: String,
         retainedArchives: List<SafArchiveEntry>,
         finalizedArchiveUri: String,
-        passphrase: CharArray,
-        recoveryKey: RecoveryKey,
+        passphrase: CharArray?,
+        recoveryKey: RecoveryKey?,
         blobIndex: SafBlobIndex? = null,
         preScannedArchiveBlobs: RetainedArchiveBlobScan? = null,
         newArchiveReferencedBlobShas: Set<String>? = null,
@@ -956,8 +1070,8 @@ class SafBackupStorage(
         treeUri: String,
         retainedArchives: List<SafArchiveEntry>,
         finalizedArchiveUri: String,
-        passphrase: CharArray,
-        recoveryKey: RecoveryKey,
+        passphrase: CharArray?,
+        recoveryKey: RecoveryKey?,
         preScannedArchiveBlobs: RetainedArchiveBlobScan?,
         newArchiveReferencedBlobShas: Set<String>?,
     ): Set<String>? {
@@ -988,8 +1102,8 @@ class SafBackupStorage(
         treeUri: String,
         archive: SafArchiveEntry,
         finalizedArchiveUri: String,
-        passphrase: CharArray,
-        recoveryKey: RecoveryKey,
+        passphrase: CharArray?,
+        recoveryKey: RecoveryKey?,
         preScannedArchiveBlobs: RetainedArchiveBlobScan?,
         newArchiveReferencedBlobShas: Set<String>?,
     ): Set<String>? {
@@ -1005,50 +1119,79 @@ class SafBackupStorage(
             }
         }
         return try {
-            extractManifestBlobsFromArchive(treeUri, archive, passphrase, recoveryKey).referencedBlobStorageIds
+            extractManifestBlobsFromArchive(
+                gateway = gateway,
+                streamingEngine = streamingEngine,
+                treeUri = treeUri,
+                archive = archive,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+            ).referencedBlobStorageIds
         } catch (_: Exception) {
             null
         }
     }
+}
 
-    private fun extractManifestBlobsFromArchive(
-        treeUri: String,
-        archive: SafArchiveEntry,
-        passphrase: CharArray,
-        recoveryKey: RecoveryKey,
-    ): ExtractedManifestBlobs =
-        gateway.openArchiveInputStream(treeUri, archive.uriString).use { raw ->
-            val pushback = PushbackInputStream(raw, 8)
-            val prefix = ByteArray(8)
-            val read = pushback.read(prefix)
-            if (read > 0) pushback.unread(prefix, 0, read)
+@Suppress("LongParameterList")
+private fun extractManifestBlobsFromArchive(
+    gateway: SafTreeGateway,
+    streamingEngine: StreamingBackupEngine,
+    treeUri: String,
+    archive: SafArchiveEntry,
+    passphrase: CharArray?,
+    recoveryKey: RecoveryKey?,
+): ExtractedManifestBlobs =
+    gateway.openArchiveInputStream(treeUri, archive.uriString).use { raw ->
+        val pushback = PushbackInputStream(raw, 8)
+        val prefix = ByteArray(8)
+        val read = pushback.read(prefix)
+        if (read > 0) pushback.unread(prefix, 0, read)
 
-            when {
-                read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix) ->
-                    extractStreamingManifestBlobsPreferSlot2(treeUri, archive.uriString, pushback, passphrase, recoveryKey)
-                read == 8 && PsmsbakArchiveCodec.hasLegacyMagic(prefix) -> {
-                    // Legacy PSMSBAK1 archives carry no sidecar blobs; verify readability before continuing.
-                    val bytes = pushback.readBytesBounded(MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES)
-                    PsmsbakArchiveCodec.decryptAndVerify(
-                        archiveBytes = bytes,
-                        credential = CoreBackupUnlockCredential.Passphrase(passphrase),
-                    )
-                    ExtractedManifestBlobs(emptySet(), emptyMap())
-                }
-                else -> throw GeneralSecurityException("Unrecognized retained archive header: ${archive.name}")
+        when {
+            read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix) ->
+                extractStreamingManifestBlobsPreferSlot2(
+                    gateway = gateway,
+                    streamingEngine = streamingEngine,
+                    treeUri = treeUri,
+                    archiveUri = archive.uriString,
+                    pushback = pushback,
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                )
+            read == 8 && PsmsbakArchiveCodec.hasLegacyMagic(prefix) -> {
+                // Legacy PSMSBAK1 archives carry no sidecar blobs; verify readability before continuing.
+                val bytes = pushback.readBytesBounded(MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES)
+                val credential =
+                    when {
+                        passphrase != null -> CoreBackupUnlockCredential.Passphrase(passphrase)
+                        recoveryKey != null -> CoreBackupUnlockCredential.RecoveryKey(recoveryKey.printableCode)
+                        else -> throw GeneralSecurityException("No backup credentials available to verify retained archive")
+                    }
+                PsmsbakArchiveCodec.decryptAndVerify(
+                    archiveBytes = bytes,
+                    credential = credential,
+                )
+                ExtractedManifestBlobs(emptySet(), emptyMap())
             }
+            else -> throw GeneralSecurityException("Unrecognized retained archive header: ${archive.name}")
         }
+    }
 
-    private fun extractStreamingManifestBlobsPreferSlot2(
-        treeUri: String,
-        archiveUri: String,
-        pushback: PushbackInputStream,
-        passphrase: CharArray,
-        recoveryKey: RecoveryKey,
-    ): ExtractedManifestBlobs =
+@Suppress("LongParameterList")
+private fun extractStreamingManifestBlobsPreferSlot2(
+    gateway: SafTreeGateway,
+    streamingEngine: StreamingBackupEngine,
+    treeUri: String,
+    archiveUri: String,
+    pushback: PushbackInputStream,
+    passphrase: CharArray?,
+    recoveryKey: RecoveryKey?,
+): ExtractedManifestBlobs {
+    if (recoveryKey != null) {
         try {
             // Prefer Slot 2 (HKDF-SHA256) to avoid 64 MiB Argon2id derivations on retained archives.
-            streamingEngine.readAuthenticatedStream(
+            return streamingEngine.readAuthenticatedStream(
                 encryptedInputStream = pushback,
                 credential = StreamingUnlockCredential.PrintableRecoveryKey(recoveryKey),
             ) { decrypted, _ ->
@@ -1056,20 +1199,23 @@ class SafBackupStorage(
             }
         } catch (_: GeneralSecurityException) {
             // Fall back to Slot 1 (Argon2id) only if Slot 2 unwrapping fails (e.g. rotated recovery key).
-            val passphraseCopy = passphrase.copyOf()
-            try {
-                gateway.openArchiveInputStream(treeUri, archiveUri).use { retryRaw ->
-                    streamingEngine.readAuthenticatedStream(
-                        encryptedInputStream = retryRaw,
-                        credential = StreamingUnlockCredential.Passphrase(passphraseCopy),
-                    ) { decrypted, _ ->
-                        BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
-                    }
-                }
-            } finally {
-                SecretMemory.zeroize(passphraseCopy)
+        }
+    }
+    val fallbackPassphrase =
+        passphrase ?: throw GeneralSecurityException("No backup credentials available to verify retained archive")
+    val passphraseCopy = fallbackPassphrase.copyOf()
+    return try {
+        gateway.openArchiveInputStream(treeUri, archiveUri).use { retryRaw ->
+            streamingEngine.readAuthenticatedStream(
+                encryptedInputStream = retryRaw,
+                credential = StreamingUnlockCredential.Passphrase(passphraseCopy),
+            ) { decrypted, _ ->
+                BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
             }
         }
+    } finally {
+        SecretMemory.zeroize(passphraseCopy)
+    }
 }
 
 internal fun parseBlobShaFromName(fileName: String?): String? = SidecarBlobCipher.parseBlobStorageIdFromFileName(fileName)

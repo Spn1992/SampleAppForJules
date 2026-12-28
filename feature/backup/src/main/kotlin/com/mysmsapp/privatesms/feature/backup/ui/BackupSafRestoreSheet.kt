@@ -1,14 +1,23 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import java.time.ZoneId
@@ -38,11 +47,13 @@ internal fun SafRestorePickerBottomSheet(
     onContinueWithArchive: (SafArchiveEntry) -> Unit,
     onRetry: () -> Unit,
     onChooseAnotherFolder: () -> Unit,
+    onDeleteArchive: ((SafArchiveEntry) -> Unit)? = null,
     onViewArchive: ((SafArchiveEntry) -> Unit)? = null,
 ) {
     var selectedUriString by remember(archives) {
         mutableStateOf(archives.firstOrNull()?.uriString)
     }
+    var pendingDeleteArchive by remember { mutableStateOf<SafArchiveEntry?>(null) }
     val selectedArchive = archives.firstOrNull { it.uriString == selectedUriString } ?: archives.firstOrNull()
     val locale = LocalLocale.current.platformLocale
 
@@ -90,8 +101,45 @@ internal fun SafRestorePickerBottomSheet(
                 selected = archive.uriString == selectedArchive?.uriString,
                 rowTestTag = "saf_archive_row_${archive.name}",
                 onClick = { selectedUriString = archive.uriString },
+                trailingContent =
+                    if (onDeleteArchive != null) {
+                        {
+                            IconButton(
+                                onClick = { pendingDeleteArchive = archive },
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("saf_archive_delete_btn_${archive.name}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = stringResource(R.string.backup_saf_delete_single_cd, archive.name),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
             )
         }
+    }
+
+    val archiveToDelete = pendingDeleteArchive
+    if (archiveToDelete != null && onDeleteArchive != null) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.backup_saf_delete_single_title),
+            impactSummary = stringResource(R.string.backup_saf_delete_single_body, archiveToDelete.name),
+            confirmLabel = stringResource(R.string.backup_delete),
+            cancelLabel = stringResource(R.string.backup_cancel),
+            onConfirm = {
+                pendingDeleteArchive = null
+                onDeleteArchive(archiveToDelete)
+            },
+            onDismiss = { pendingDeleteArchive = null },
+            dialogTestTag = "saf_delete_single_confirm_dialog",
+            confirmTestTag = "saf_delete_single_confirm_btn",
+        )
     }
 }
 

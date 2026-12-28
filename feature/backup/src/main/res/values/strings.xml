@@ -111,6 +111,9 @@
     <string name="backup_saf_restore_picker_loading">Loading backups from folder…</string>
     <string name="backup_saf_restore_picker_empty">No encrypted backups found in this folder.</string>
     <string name="backup_saf_restore_choose_other_folder_btn">Choose another folder</string>
+    <string name="backup_saf_delete_single_title">Delete local backup?</string>
+    <string name="backup_saf_delete_single_body">Permanently delete %1$s from your backup folder? Unused local media attachments will only be removed if all remaining local backups verify cleanly.</string>
+    <string name="backup_saf_delete_single_cd">Delete %1$s from backup folder</string>
     <string name="backup_drive_delete_single_title">Delete cloud backup?</string>
     <string name="backup_drive_delete_single_body">Permanently delete %1$s from Google Drive? Unused cloud media attachments will only be removed if all remaining cloud backups verify cleanly.</string>
     <string name="backup_drive_delete_single_cd">Delete %1$s from Google Drive</string>
@@ -186,6 +189,9 @@
     <string name="backup_auth_delete_drive_archive_title">Delete cloud backup</string>
     <string name="backup_auth_delete_drive_archive_subtitle">Authenticate to permanently delete this cloud backup from Google Drive</string>
     <string name="backup_auth_delete_drive_archive_action">delete a Google Drive backup</string>
+    <string name="backup_auth_delete_saf_archive_title">Delete local backup</string>
+    <string name="backup_auth_delete_saf_archive_subtitle">Authenticate to permanently delete this backup from your backup folder</string>
+    <string name="backup_auth_delete_saf_archive_action">delete a local backup</string>
     <string name="backup_auth_delete_all_drive_title">Delete all cloud backups</string>
     <string name="backup_auth_delete_all_drive_subtitle">Authenticate to permanently delete all encrypted backups from Google Drive</string>
     <string name="backup_auth_delete_all_drive_action">delete all Google Drive backups</string>
@@ -264,6 +270,10 @@
         <item quantity="other">Warning: %1$d media attachments missing (make sure the attachments folder is copied alongside the backup file)</item>
     </plurals>
     <plurals name="backup_drive_delete_pruned_blobs">
+        <item quantity="one"> · Removed %1$d unused media attachment</item>
+        <item quantity="other"> · Removed %1$d unused media attachments</item>
+    </plurals>
+    <plurals name="backup_saf_delete_pruned_blobs">
         <item quantity="one"> · Removed %1$d unused media attachment</item>
         <item quantity="other"> · Removed %1$d unused media attachments</item>
     </plurals>
@@ -494,6 +504,7 @@
     <string name="backup_auth_required_saved_key_error">Verify your identity before unlocking with this device\'s saved backup key.</string>
     <string name="backup_auth_required_plaintext_export_error">Verify your identity before exporting unencrypted messages.</string>
     <string name="backup_auth_required_drive_delete_error">Verify your identity before deleting cloud backups from Google Drive.</string>
+    <string name="backup_auth_required_saf_delete_error">Verify your identity before deleting local backups from your backup folder.</string>
     <string name="backup_xml_open_file_error">Could not open selected backup file</string>
     <string name="backup_plaintext_open_destination_error">Could not open destination file</string>
     <string name="backup_credentials_load_error">Local backup credentials could not be loaded</string>
@@ -519,6 +530,11 @@
     <string name="backup_drive_delete_single_error">Could not delete %1$s from Google Drive. Please try again.</string>
     <string name="backup_drive_delete_verify_remaining_skipped">Could not verify remaining cloud backups; cloud attachments were kept safely.</string>
     <string name="backup_drive_delete_some_remaining_skipped">Some remaining cloud backups could not be verified; cloud attachments were kept safely.</string>
+    <string name="backup_saf_delete_single_success">Deleted %1$s from backup folder</string>
+    <string name="backup_saf_delete_single_success_with_detail">Deleted %1$s from backup folder%2$s</string>
+    <string name="backup_saf_delete_single_error">Could not delete %1$s from the backup folder. Please try again.</string>
+    <string name="backup_saf_delete_verify_remaining_skipped">Could not verify remaining local backups; local attachments were kept safely.</string>
+    <string name="backup_saf_delete_some_remaining_skipped">Some remaining local backups could not be verified; local attachments were kept safely.</string>
     <string name="backup_drive_delete_all_progress">Deleting all cloud backups…</string>
     <string name="backup_drive_delete_all_error">Could not delete cloud backups from Google Drive. Please try again.</string>
     <string name="backup_xml_import_reading">Reading backup…</string>
