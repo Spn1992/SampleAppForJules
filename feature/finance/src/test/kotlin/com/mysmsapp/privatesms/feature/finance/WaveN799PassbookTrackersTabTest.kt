@@ -69,7 +69,9 @@ class WaveN799PassbookTrackersTabTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(PassbookTabTestTags.TRACKERS_TAB).assertIsSelected()
-        composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).assertDoesNotExist()
+        composeRule.onNodeWithTag("passbook_period_header_card").assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookTabTestTags.TRACKERS_SCOPE_CAPTION).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE, useUnmergedTree = true).assertIsDisplayed()
         assertEquals(countsBefore, analyticsCounts(cache))
 

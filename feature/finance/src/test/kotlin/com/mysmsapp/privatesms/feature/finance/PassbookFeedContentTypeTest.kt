@@ -56,6 +56,7 @@ class PassbookFeedContentTypeTest {
                     hasAuthFeedback = true,
                     isExportingCsv = true,
                     hasCsvFeedback = true,
+                    showPeriodHeader = true,
                     showAccountFilterIndicator = true,
                 ),
             slots =
@@ -85,6 +86,44 @@ class PassbookFeedContentTypeTest {
                 RecordedSlot("passbook_tab_bar", PassbookListContentType.TAB_BAR),
                 RecordedSlot("passbook_period_header", PassbookListContentType.PERIOD_HEADER),
                 RecordedSlot("passbook_account_filter_indicator", PassbookListContentType.ACCOUNT_FILTER_INDICATOR),
+            ),
+            scope.slots,
+        )
+    }
+
+    @Test
+    fun passbookTopHeaderAndBanners_omitsPeriodHeaderAndAccountIndicatorWhenDisabled() {
+        val scope = RecordingLazyListScope()
+        scope.passbookTopHeaderAndBannerItems(
+            flags =
+                PassbookTopBannerFlags(
+                    hasLoadError = false,
+                    isFinanceLockEnabled = false,
+                    hasIntrusionAlert = false,
+                    hasAuthFeedback = false,
+                    isExportingCsv = false,
+                    hasCsvFeedback = false,
+                    showPeriodHeader = false,
+                    showAccountFilterIndicator = false,
+                ),
+            slots =
+                PassbookTopBannerSlots(
+                    header = {},
+                    loadErrorBanner = {},
+                    financeLockBanner = {},
+                    intrusionAlertBanner = {},
+                    authFeedbackBanner = {},
+                    csvExportingBanner = {},
+                    csvExportFeedbackBanner = {},
+                    tabBar = {},
+                    periodHeader = {},
+                    accountFilterIndicator = {},
+                ),
+        )
+        assertEquals(
+            listOf(
+                RecordedSlot("passbook_header", PassbookListContentType.HEADER),
+                RecordedSlot("passbook_tab_bar", PassbookListContentType.TAB_BAR),
             ),
             scope.slots,
         )
@@ -176,6 +215,7 @@ class PassbookFeedContentTypeTest {
         scope.passbookTrackersTabItems(
             slots =
                 PassbookTrackersTabSlots(
+                    scopeCaption = {},
                     netWorthSummaryCard = {},
                     netWorthTrendCard = {},
                     iouLedgerCard = {},
@@ -184,7 +224,7 @@ class PassbookFeedContentTypeTest {
         )
         scope.slots.forEach { assertNotNull("Null contentType for ${it.key}", it.contentType) }
         assertEquals(
-            4,
+            5,
             scope.slots
                 .map { it.contentType }
                 .toSet()
@@ -192,6 +232,7 @@ class PassbookFeedContentTypeTest {
         )
         assertEquals(
             listOf(
+                RecordedSlot("trackers_scope_caption", PassbookListContentType.TRACKERS_SCOPE_CAPTION),
                 RecordedSlot("net_worth_summary_card", PassbookListContentType.NET_WORTH_SUMMARY_CARD),
                 RecordedSlot("net_worth_trend_card", PassbookListContentType.NET_WORTH_TREND_CARD),
                 RecordedSlot("iou_ledger_card", PassbookListContentType.IOU_LEDGER_CARD),
