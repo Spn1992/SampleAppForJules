@@ -623,7 +623,7 @@ fun BackupSettingsRoute(
     LaunchedEffect(pendingXmlImportPickerLaunch) {
         if (pendingXmlImportPickerLaunch) {
             viewModel.onXmlImportPickerLaunched()
-            openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+            openXmlImportLauncher.launch(arrayOf("application/json", "text/xml", "application/xml", "*/*"))
         }
     }
 
