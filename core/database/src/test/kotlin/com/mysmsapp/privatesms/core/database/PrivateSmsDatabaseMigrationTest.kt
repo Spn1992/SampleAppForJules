@@ -1322,7 +1322,7 @@ class PrivateSmsDatabaseMigrationTest {
                     """.trimIndent(),
                 )
 
-                // 1. getFinancialEligibleMessagesSnapshot
+                // 1. getFinancialEligibleMessagesSnapshot & getFinancialEligibleMessagesByIds
                 val eligiblePlan =
                     explainQueryPlan(
                         sqliteDb,
@@ -1330,7 +1330,6 @@ class PrivateSmsDatabaseMigrationTest {
                         SELECT m.* FROM classification_audit_records AS a
                         CROSS JOIN sms_message_meta AS m ON m.smsId = a.messageId
                         WHERE a.passbookEligible = 1 AND a.phishingFlagged = 0
-                        ORDER BY m.timestampEpochMillis DESC
                         """.trimIndent(),
                     )
                 assertTrue(
@@ -1338,6 +1337,39 @@ class PrivateSmsDatabaseMigrationTest {
                     eligiblePlan.contains("index_classification_audit_records_passbookEligible_phishingFlagged_messageId"),
                 )
                 assertFalse("Must not full-scan sms_message_meta, got: $eligiblePlan", eligiblePlan.contains("SCAN sms_message_meta"))
+                assertFalse(
+                    "Must not USE TEMP B-TREE FOR ORDER BY on getFinancialEligibleMessagesSnapshot, got: $eligiblePlan",
+                    eligiblePlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+
+                val eligibleByIdsPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        SELECT m.* FROM sms_message_meta AS m
+                        INNER JOIN classification_audit_records AS a
+                            ON a.messageId = m.smsId
+                        WHERE m.smsId IN ('sms-pre-1', 'sms-pre-2')
+                          AND a.passbookEligible = 1
+                          AND a.phishingFlagged = 0
+                          AND m.smsId NOT IN (
+                              SELECT CASE protocol
+                                  WHEN 'SMS' THEN 'sms:' || suppressed_provider_id
+                                  WHEN 'MMS' THEN 'mms:' || suppressed_provider_id
+                              END
+                              FROM suppression_tombstone
+                              WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                          )
+                        """.trimIndent(),
+                    )
+                assertFalse(
+                    "Must not full-scan sms_message_meta on getFinancialEligibleMessagesByIds, got: $eligibleByIdsPlan",
+                    eligibleByIdsPlan.contains("SCAN sms_message_meta"),
+                )
+                assertFalse(
+                    "Must not USE TEMP B-TREE FOR ORDER BY on getFinancialEligibleMessagesByIds, got: $eligibleByIdsPlan",
+                    eligibleByIdsPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
 
                 // 2. deleteRemindersByDirectSourceSmsIds
                 val remDirectPlan =

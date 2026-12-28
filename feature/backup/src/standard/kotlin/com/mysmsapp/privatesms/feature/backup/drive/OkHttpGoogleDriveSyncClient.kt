@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.BackupRetentionMode
+import com.mysmsapp.privatesms.core.model.BackupRetentionPolicy
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
@@ -155,7 +157,12 @@ class OkHttpGoogleDriveSyncClient(
                         accessToken = accessToken,
                         scopeMode = scopeMode,
                         parentFolderId = parentFolderId,
-                        keepLastN = keepLastN,
+                        retentionPolicy =
+                            BackupRetentionPolicy(
+                                mode = BackupRetentionMode.COUNT,
+                                keepLastN = keepLastN,
+                            ),
+                        nowEpochMs = System.currentTimeMillis(),
                     )
 
                 logger.info(
@@ -180,6 +187,78 @@ class OkHttpGoogleDriveSyncClient(
                 )
             }
         }
+
+    override suspend fun uploadEncryptedArchiveStream(request: DriveArchiveUploadRequest): DriveUploadOutcome =
+        withContext(Dispatchers.IO) {
+            validateAllowedScope(request.scopeMode)
+            verifyEncryptedMagicPrefix(request.openArchiveStream)
+            try {
+                uploadEncryptedArchiveWithRetention(request)
+            } catch (_: IOException) {
+                logger.warn("drive_network_unavailable")
+                DriveUploadOutcome.Failure(
+                    errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    diagnosticCode = "io_exception",
+                )
+            }
+        }
+
+    private suspend fun uploadEncryptedArchiveWithRetention(request: DriveArchiveUploadRequest): DriveUploadOutcome {
+        val parentFolderId =
+            when (val folderRes = resolveBackupRootFolder(request.accessToken, request.scopeMode)) {
+                is FolderResolution.Ok -> folderRes.folderId
+                is FolderResolution.NotFound ->
+                    return DriveUploadOutcome.Failure(
+                        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                        diagnosticCode = "drive_folder_not_found",
+                    )
+                is FolderResolution.Error -> return folderRes.failure
+            }
+        val metadata =
+            DriveCreateFileMetadata(
+                name = request.fileName,
+                mimeType = OCTET_STREAM_MIME,
+                parents = listOf(parentFolderId),
+            )
+        val uploadedFile =
+            when (
+                val uploadResult =
+                    resumableUploader.upload(
+                        accessToken = request.accessToken,
+                        metadataJson = json.encodeToString(metadata),
+                        totalSizeBytes = request.archiveSizeBytes,
+                        openStream = request.openArchiveStream,
+                        onAuthOrNotFound = { evictFolderCache(request.accessToken, request.scopeMode) },
+                        diagnosticPrefix = "http",
+                        logFailureEvent = "drive_upload_failed",
+                        parseCompleted = { body -> json.decodeFromString<DriveFileItem>(body) },
+                    )
+            ) {
+                is ResumableUploadResult.Success -> uploadResult.value
+                is ResumableUploadResult.Failure -> return uploadResult.failure
+            }
+        val rotated =
+            rotateRemoteArchives(
+                accessToken = request.accessToken,
+                scopeMode = request.scopeMode,
+                parentFolderId = parentFolderId,
+                retentionPolicy = request.retentionPolicy,
+                nowEpochMs = request.nowEpochMs,
+            )
+        logger.info(
+            event = "drive_upload_completed",
+            attributes =
+                mapOf(
+                    "sizeBytes" to request.archiveSizeBytes.toString(),
+                    "rotatedCount" to rotated.toString(),
+                ),
+        )
+        return DriveUploadOutcome.Success(
+            fileId = uploadedFile.id,
+            folderId = parentFolderId.takeIf { request.scopeMode == DriveSyncScopeMode.DRIVE_FILE_VISIBLE },
+            rotatedOutCount = rotated,
+        )
+    }
 
     override suspend fun listRemoteArchives(
         accessToken: String,
@@ -1400,13 +1479,14 @@ class OkHttpGoogleDriveSyncClient(
         return digest.take(TOKEN_FINGERPRINT_BYTES).joinToString("") { "%02x".format(it) }
     }
 
-    private suspend fun rotateRemoteArchives(
+    internal suspend fun rotateRemoteArchives(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         parentFolderId: String,
-        keepLastN: Int,
+        retentionPolicy: BackupRetentionPolicy,
+        nowEpochMs: Long = System.currentTimeMillis(),
     ): Int {
-        if (keepLastN < 1) return 0
+        if (retentionPolicy.mode == BackupRetentionMode.COUNT && retentionPolicy.keepLastN < 1) return 0
         val archives =
             try {
                 when (val outcome = listArchiveFilesInFolder(accessToken, scopeMode, parentFolderId)) {
@@ -1419,12 +1499,36 @@ class OkHttpGoogleDriveSyncClient(
                 return 0
             }
 
-        if (archives.size <= keepLastN) return 0
+        val toDelete = selectRemoteArchivesForDeletion(archives, retentionPolicy, nowEpochMs)
+        if (toDelete.isEmpty()) return 0
         return deleteFilesConcurrently(
             accessToken = accessToken,
             scopeMode = scopeMode,
-            fileIds = archives.drop(keepLastN).map { it.fileId },
+            fileIds = toDelete.map { it.fileId },
         )
+    }
+
+    internal fun selectRemoteArchivesForDeletion(
+        archives: List<DriveRemoteArchive>,
+        retentionPolicy: BackupRetentionPolicy,
+        nowEpochMs: Long,
+    ): List<DriveRemoteArchive> {
+        if (archives.size <= BackupRetentionPolicy.MIN_RETAINED_ARCHIVES) return emptyList()
+        return when (retentionPolicy.mode) {
+            BackupRetentionMode.COUNT -> {
+                val keepCount = retentionPolicy.keepLastN.coerceAtLeast(BackupRetentionPolicy.MIN_RETAINED_ARCHIVES)
+                if (archives.size <= keepCount) emptyList() else archives.drop(keepCount)
+            }
+            BackupRetentionMode.DAYS -> {
+                val maxAgeDays = retentionPolicy.maxAgeDays.coerceAtLeast(1)
+                val cutoffEpochMs = nowEpochMs - (maxAgeDays.toLong() * BackupRetentionPolicy.MILLIS_PER_DAY)
+                val newestFirst = archives.sortedByDescending { it.createdTimeEpochMs ?: Long.MIN_VALUE }
+                newestFirst.drop(BackupRetentionPolicy.MIN_RETAINED_ARCHIVES).filter { archive ->
+                    val created = archive.createdTimeEpochMs
+                    created != null && created < cutoffEpochMs
+                }
+            }
+        }
     }
 
     private fun driveSpaceFor(scopeMode: DriveSyncScopeMode): String =

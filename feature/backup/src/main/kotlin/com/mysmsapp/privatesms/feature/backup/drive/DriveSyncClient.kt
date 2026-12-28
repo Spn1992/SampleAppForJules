@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
+import com.mysmsapp.privatesms.core.model.BackupRetentionPolicy
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
@@ -25,6 +26,16 @@ data class DriveRemoteArchive(
     val sizeBytes: Long? = null,
     val createdTimeEpochMs: Long? = null,
     val scopeMode: DriveSyncScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+)
+
+data class DriveArchiveUploadRequest(
+    val accessToken: String,
+    val scopeMode: DriveSyncScopeMode,
+    val fileName: String,
+    val archiveSizeBytes: Long,
+    val openArchiveStream: () -> InputStream,
+    val retentionPolicy: BackupRetentionPolicy = BackupRetentionPolicy(),
+    val nowEpochMs: Long = System.currentTimeMillis(),
 )
 
 sealed interface DriveArchiveListOutcome {
@@ -84,6 +95,16 @@ interface DriveSyncClient {
         openArchiveStream: () -> InputStream,
         keepLastN: Int,
     ): DriveUploadOutcome
+
+    suspend fun uploadEncryptedArchiveStream(request: DriveArchiveUploadRequest): DriveUploadOutcome =
+        uploadEncryptedArchiveStream(
+            accessToken = request.accessToken,
+            scopeMode = request.scopeMode,
+            fileName = request.fileName,
+            archiveSizeBytes = request.archiveSizeBytes,
+            openArchiveStream = request.openArchiveStream,
+            keepLastN = request.retentionPolicy.keepLastN,
+        )
 
     suspend fun listRemoteArchives(
         accessToken: String,
