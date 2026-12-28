@@ -648,6 +648,8 @@
         <item quantity="other">%1$s, %2$d active filters</item>
     </plurals>
     <string name="passbook_account_filter_indicator">Account: %1$s</string>
+    <string name="passbook_trackers_scope_caption">All accounts · Current &amp; all-time balances</string>
+    <string name="passbook_trackers_scope_caption_cd">Trackers show current and all-time balances across all accounts</string>
 
     <!-- Liquid Position Summary Card -->
     <string name="passbook_liquid_position_title">Liquid Position</string>

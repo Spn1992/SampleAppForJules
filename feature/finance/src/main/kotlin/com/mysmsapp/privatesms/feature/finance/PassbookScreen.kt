@@ -1610,8 +1610,11 @@ fun PassbookScreen(
                                 hasAuthFeedback = !authFeedbackMessage.isNullOrBlank(),
                                 isExportingCsv = state.isExportingCsv,
                                 hasCsvFeedback = !effectiveCsvFeedback.isNullOrBlank(),
+                                showPeriodHeader = effectiveSelectedTab != PassbookTab.TRACKERS,
                                 showAccountFilterIndicator =
-                                    selectedAccountDisplayName != null && effectiveSelectedTab != PassbookTab.ACTIVITY,
+                                    selectedAccountDisplayName != null &&
+                                        effectiveSelectedTab != PassbookTab.ACTIVITY &&
+                                        effectiveSelectedTab != PassbookTab.TRACKERS,
                             ),
                         slots =
                             PassbookTopBannerSlots(
@@ -2297,6 +2300,14 @@ fun PassbookScreen(
                             passbookTrackersTabItems(
                                 slots =
                                     PassbookTrackersTabSlots(
+                                        scopeCaption = {
+                                            PassbookTrackersScopeCaption(
+                                                modifier =
+                                                    Modifier
+                                                        .padding(horizontal = 16.dp)
+                                                        .padding(bottom = 10.dp),
+                                            )
+                                        },
                                         netWorthSummaryCard = {
                                             PassbookNetWorthSummaryCard(
                                                 summary = effectiveState.netWorthSummary,
