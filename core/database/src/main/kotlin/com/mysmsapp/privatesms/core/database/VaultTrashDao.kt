@@ -375,7 +375,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT
             message_meta_id,
             thread_id,
-            address,
             protocol,
             storage_state,
             origin_before_trash,
@@ -388,7 +387,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
             SELECT
                 message_meta_id,
                 thread_id,
-                address,
                 protocol,
                 storage_state,
                 origin_before_trash,
@@ -405,7 +403,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         SELECT
             message_meta_id,
             thread_id,
-            address,
             protocol,
             storage_state,
             origin_before_trash,
@@ -418,7 +415,6 @@ interface VaultTrashDao : VaultedThreadLookupDao {
             SELECT
                 message_meta_id,
                 thread_id,
-                address,
                 protocol,
                 storage_state,
                 origin_before_trash,
@@ -1881,8 +1877,6 @@ data class HiddenMessageInventoryProjection(
     val messageMetaId: Long,
     @ColumnInfo(name = "thread_id")
     val threadId: Long,
-    @ColumnInfo(name = "address")
-    val address: String,
     @ColumnInfo(name = "protocol")
     val protocol: MessageProtocol,
     @ColumnInfo(name = "storage_state")

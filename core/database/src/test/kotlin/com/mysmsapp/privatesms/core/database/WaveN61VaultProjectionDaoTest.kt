@@ -205,7 +205,6 @@ class WaveN61VaultProjectionDaoTest {
                 HiddenMessageInventoryProjection(
                     messageMetaId = vaultId,
                     threadId = 2L,
-                    address = "+919800000002",
                     protocol = MessageProtocol.MMS,
                     storageState = MessageStorageState.VAULT_OWNED,
                     originBeforeTrash = null,
@@ -221,7 +220,6 @@ class WaveN61VaultProjectionDaoTest {
                 HiddenMessageInventoryProjection(
                     messageMetaId = trashId,
                     threadId = 3L,
-                    address = "+919800000003",
                     protocol = MessageProtocol.SMS,
                     storageState = MessageStorageState.TRASH_OWNED,
                     originBeforeTrash = MessageStorageState.VAULT_OWNED,

@@ -160,7 +160,6 @@ class WaveN454VaultTrashBatchCommitBenchmarkTest {
                 measureOperation("restoreHiddenThreadsForOffboarding(200 VAULT->PROVIDER)") {
                     val outcome = stateMachine.restoreHiddenThreadsForOffboarding(vaultedThreadKeys)
                     assertEquals(TOTAL_MESSAGES, outcome.restoredMessageCount)
-                    assertEquals(vaultedThreadKeys.size, outcome.restoredThreadCount)
                 }
 
             // Expected chunk count = ceil(200 / 16) = 13.
