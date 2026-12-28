@@ -49,6 +49,7 @@ import java.util.Locale
 private const val MILLIS_PER_DAY = 86_400_000L
 private const val SNIPPET_LEADING_CONTEXT_CHARS = 40
 internal const val MAX_THREAD_SEARCH_SNIPPET_CHARS = 160
+private val THREAD_SEARCH_WHITESPACE_REGEX = Regex("\\s+")
 
 @Immutable
 sealed interface ThreadSearchSenderFilter {
@@ -145,7 +146,7 @@ internal fun buildBoundedThreadSearchSnippet(
     query: String,
     maxChars: Int = MAX_THREAD_SEARCH_SNIPPET_CHARS,
 ): String {
-    val collapsed = body.replace(Regex("\\s+"), " ").trim()
+    val collapsed = body.replace(THREAD_SEARCH_WHITESPACE_REGEX, " ").trim()
     if (collapsed.isEmpty()) return ""
     val effectiveMax = maxChars.coerceAtLeast(16)
     if (collapsed.length <= effectiveMax) return collapsed

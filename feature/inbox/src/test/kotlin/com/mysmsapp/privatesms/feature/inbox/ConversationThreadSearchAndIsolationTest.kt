@@ -208,6 +208,8 @@ class ConversationThreadSearchAndIsolationTest {
                     contactsResolver = contactsResolver,
                     ioDispatcher = Dispatchers.Unconfined,
                     draftSaveDebounceMs = 0L,
+                    threadSearchDebounceMs = 0L,
+                    defaultDispatcher = Dispatchers.Unconfined,
                 )
 
             vm.bindConversation(senderAddress = "+919820144120", threadId = 10L)
@@ -251,11 +253,9 @@ class ConversationThreadSearchAndIsolationTest {
             vm.onOpenScheduleSheet(nowEpochMillis = 1_700_000_000_000L)
             assertTrue(vm.uiState.value.showScheduleSheet)
             vm.onConfirmScheduleReply(nowEpochMillis = 1_700_000_000_000L)
-            assertEquals(
-                "Message scheduling isn't available right now.",
-                vm.uiState.value.mmsStatusMessage,
-            )
-            assertFalse(vm.uiState.value.showScheduleSheet)
+            val afterConfirm = vm.uiState.value
+            assertEquals("Message scheduling isn't available right now.", afterConfirm.mmsStatusMessage)
+            assertFalse(afterConfirm.showScheduleSheet)
         }
 
     @Test
@@ -296,6 +296,133 @@ class ConversationThreadSearchAndIsolationTest {
         composeRule.onNodeWithTag("conversation_thread_search_close").performClick()
         composeRule.onNodeWithTag("conversation_search_button").assertIsDisplayed()
     }
+
+    @Test
+    fun `rememberThreadSearchScreenController skips computeThreadSearchHits when useExternal is true`() {
+        val messages = listOf(sampleEvaluated("m1", "First invoice due tomorrow"), sampleEvaluated("m2", "Lunch at 1pm"))
+        val externalResults =
+            listOf(ThreadSearchResultItem(messageId = "m1", timestampEpochMs = 1_700_000_000_000L, snippet = "First invoice due tomorrow"))
+        var computeCalls = 0
+        var populatedController: ThreadSearchScreenController? = null
+        var emptyController: ThreadSearchScreenController? = null
+
+        composeRule.setContent {
+            populatedController =
+                rememberTestThreadSearchController(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = TraiHeaderParser.parse("+919820144510"),
+                            messages = messages,
+                            selectedMessageId = null,
+                            isThreadSearchOpen = true,
+                            threadSearchQuery = "invoice",
+                            threadSearchMatchIds = listOf("m1"),
+                            threadSearchResults = externalResults,
+                            activeThreadSearchMatchIndex = 0,
+                        ),
+                    useExternal = true,
+                    onCompute = { computeCalls++ },
+                )
+            emptyController =
+                rememberTestThreadSearchController(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = TraiHeaderParser.parse("+919820144510"),
+                            messages = messages,
+                            selectedMessageId = null,
+                            isThreadSearchOpen = true,
+                            threadSearchQuery = "invoice",
+                            threadSearchMatchIds = emptyList(),
+                            threadSearchResults = emptyList(),
+                            activeThreadSearchMatchIndex = -1,
+                        ),
+                    useExternal = true,
+                    onCompute = { computeCalls++ },
+                )
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(0, computeCalls)
+        assertEquals(externalResults, populatedController?.results)
+        assertTrue(emptyController?.results?.isEmpty() == true)
+    }
+
+    @Test
+    fun `rememberThreadSearchScreenController preserves legacy external fallback and local-only search`() {
+        val messages =
+            listOf(
+                sampleEvaluated("m1", "First invoice due tomorrow"),
+                sampleEvaluated("m2", "Lunch at 1pm"),
+                sampleEvaluated("m3", "Second invoice paid"),
+            )
+        var legacyComputeCalls = 0
+        var legacyController: ThreadSearchScreenController? = null
+        var localComputeCalls = 0
+        var localController: ThreadSearchScreenController? = null
+
+        composeRule.setContent {
+            legacyController =
+                rememberTestThreadSearchController(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = TraiHeaderParser.parse("+919820144510"),
+                            messages = messages,
+                            selectedMessageId = null,
+                            isThreadSearchOpen = true,
+                            threadSearchQuery = "invoice",
+                            threadSearchMatchIds = listOf("m1", "m3"),
+                            threadSearchResults = emptyList(),
+                            activeThreadSearchMatchIndex = 1,
+                        ),
+                    useExternal = true,
+                    onCompute = { legacyComputeCalls++ },
+                )
+            localController =
+                rememberTestThreadSearchController(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = TraiHeaderParser.parse("+919820144510"),
+                            messages = messages,
+                            selectedMessageId = null,
+                        ),
+                    useExternal = false,
+                    onCompute = { localComputeCalls++ },
+                )
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, legacyComputeCalls)
+        assertEquals(listOf("m1", "m3"), legacyController?.results?.map { it.messageId })
+        assertEquals(0, localComputeCalls)
+
+        composeRule.runOnIdle {
+            localController?.onOpen?.invoke()
+            localController?.onQueryChange?.invoke("invoice")
+        }
+        composeRule.waitForIdle()
+        assertTrue(localComputeCalls >= 1)
+        assertEquals(listOf("m1", "m3"), localController?.results?.map { it.messageId })
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun rememberTestThreadSearchController(
+        state: ConversationMoveUiState,
+        useExternal: Boolean,
+        onCompute: () -> Unit,
+    ): ThreadSearchScreenController =
+        rememberThreadSearchScreenController(
+            state = state,
+            onOpenThreadSearch = if (useExternal) ({}) else null,
+            onCloseThreadSearch = if (useExternal) ({}) else null,
+            onThreadSearchQueryChange = if (useExternal) ({}) else null,
+            onNavigateToPreviousThreadMatch = if (useExternal) ({}) else null,
+            onNavigateToNextThreadMatch = if (useExternal) ({}) else null,
+            onIncrementHighlightJumpNonce = {},
+            computeHits = { msgs, q, outbound, bounds ->
+                onCompute()
+                computeThreadSearchHits(msgs, q, outbound, bounds)
+            },
+        )
 
     @Test
     fun `typing in ConversationReplyBar via replyDraftStateFlow does not recompose screen root`() {

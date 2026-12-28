@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 
 @Suppress("LongParameterList")
 internal class ThreadSearchScreenController(
@@ -42,6 +43,12 @@ internal fun rememberThreadSearchScreenController(
     onNavigateToPreviousThreadMatch: (() -> Unit)?,
     onNavigateToNextThreadMatch: (() -> Unit)?,
     onIncrementHighlightJumpNonce: () -> Unit,
+    computeHits: (
+        messages: List<EvaluatedSmsMessage>,
+        query: String,
+        outboundMessageIds: Set<String>,
+        filterBounds: ThreadSearchFilterBounds,
+    ) -> List<ThreadSearchResultItem> = ::computeThreadSearchHits,
 ): ThreadSearchScreenController {
     val threadKey = state.threadHeader.rawSender
     var localOpen by remember(threadKey) { mutableStateOf(false) }
@@ -66,20 +73,25 @@ internal fun rememberThreadSearchScreenController(
         } else {
             localListView
         }
+    val needsLegacyExternalHitsFallback =
+        useExternal && state.threadSearchMatchIds.isNotEmpty() && state.threadSearchResults.isEmpty()
     val localHits =
         remember(
+            useExternal,
+            needsLegacyExternalHitsFallback,
             state.messages,
             state.outboundMetaByMessageId,
             effectiveQuery,
             effectiveOpen,
             effectiveFilter,
+            computeHits,
         ) {
-            if (effectiveOpen) {
-                computeThreadSearchHits(
-                    messages = state.messages,
-                    query = effectiveQuery,
-                    outboundMessageIds = state.outboundMetaByMessageId.keys,
-                    filterBounds = effectiveFilter.toQueryBounds(),
+            if (effectiveOpen && (!useExternal || needsLegacyExternalHitsFallback)) {
+                computeHits(
+                    state.messages,
+                    effectiveQuery,
+                    state.outboundMetaByMessageId.keys,
+                    effectiveFilter.toQueryBounds(),
                 )
             } else {
                 emptyList()
