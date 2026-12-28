@@ -24,7 +24,15 @@ data class CardBillDueSummary(
     val dueEpochMillis: Long,
     val providerName: String,
     val maskedLast4: String,
-)
+    val paidAmountPaise: Long = 0L,
+    val originalTotalDuePaise: Long? = totalDuePaise,
+) {
+    val remainingDuePaise: Long?
+        get() =
+            originalTotalDuePaise?.let { original ->
+                (original - paidAmountPaise.coerceAtLeast(0L)).coerceAtLeast(0L)
+            } ?: totalDuePaise
+}
 
 /**
  * Matches active/suggested credit card bill reminders (`ReminderType.BILL`) to Passbook credit card
@@ -47,45 +55,34 @@ object PassbookCardBillDueMatcher {
         val creditCards = accounts.filter(::isCreditCardAccount)
         if (creditCards.isEmpty() || reminders.isEmpty()) return emptyMap()
 
-        val eligibleReminders =
+        val eligibleBundles =
             reminders
                 .asSequence()
-                .map { it.reminder }
-                .filter(::isEligibleBillReminder)
+                .filter { isEligibleBillReminder(it.reminder) }
                 .toList()
-        if (eligibleReminders.isEmpty()) return emptyMap()
+        if (eligibleBundles.isEmpty()) return emptyMap()
 
         val transactionsBySourceSmsId = transactions.associateBy { it.sourceSmsId }
-        val candidatesByAccountId = LinkedHashMap<String, MutableList<ReminderEntity>>()
+        val candidatesByAccountId = LinkedHashMap<String, MutableList<ReminderWithSchedules>>()
 
-        eligibleReminders.forEach { reminder ->
-            val matchedCard = findMatchingCard(reminder, creditCards) ?: return@forEach
-            candidatesByAccountId.getOrPut(matchedCard.accountId) { mutableListOf() }.add(reminder)
+        eligibleBundles.forEach { bundle ->
+            val matchedCard = findMatchingCard(bundle.reminder, creditCards) ?: return@forEach
+            candidatesByAccountId.getOrPut(matchedCard.accountId) { mutableListOf() }.add(bundle)
         }
 
         val result = LinkedHashMap<String, CardBillDueSummary>(candidatesByAccountId.size)
         creditCards.forEach { card ->
             val matched = candidatesByAccountId[card.accountId] ?: return@forEach
-            val chosen =
-                matched.minWithOrNull(compareBy<ReminderEntity> { it.eventEpochMillis }.thenBy { it.reminderId })
-                    ?: return@forEach
-            val linkedTxn =
-                chosen.sourceMessageId?.let { msgId ->
-                    transactionsBySourceSmsId[msgId.toString()] ?: transactionsBySourceSmsId["sms:$msgId"]
-                }
-            val minimumDue =
-                extractMinimumDuePaise(chosen.title)
-                    ?: extractMinimumDuePaise(chosen.referenceCode.orEmpty())
-                    ?: linkedTxn?.let { extractMinimumDuePaise(it.merchantRaw) }
+            val chosenBundle =
+                matched.minWithOrNull(
+                    compareBy<ReminderWithSchedules> { it.reminder.eventEpochMillis }
+                        .thenBy { it.reminder.reminderId },
+                ) ?: return@forEach
             result[card.accountId] =
-                CardBillDueSummary(
-                    accountId = card.accountId,
-                    reminderId = chosen.reminderId,
-                    totalDuePaise = chosen.amountPaise?.takeIf { it > 0L },
-                    minimumDuePaise = minimumDue,
-                    dueEpochMillis = chosen.eventEpochMillis,
-                    providerName = chosen.providerName.orEmpty().ifBlank { card.institution },
-                    maskedLast4 = card.last4,
+                buildCardBillDueSummary(
+                    card = card,
+                    chosenBundle = chosenBundle,
+                    transactionsBySourceSmsId = transactionsBySourceSmsId,
                 )
         }
         return result
@@ -194,4 +191,35 @@ object PassbookCardBillDueMatcher {
         }
         return cleaned
     }
+}
+
+private fun buildCardBillDueSummary(
+    card: FinancialAccountRef,
+    chosenBundle: ReminderWithSchedules,
+    transactionsBySourceSmsId: Map<String, FinancialTransaction>,
+): CardBillDueSummary {
+    val chosen = chosenBundle.reminder
+    val linkedTxn =
+        chosen.sourceMessageId?.let { msgId ->
+            transactionsBySourceSmsId[msgId.toString()] ?: transactionsBySourceSmsId["sms:$msgId"]
+        }
+    val minimumDue =
+        PassbookCardBillDueMatcher.extractMinimumDuePaise(chosen.title)
+            ?: PassbookCardBillDueMatcher.extractMinimumDuePaise(chosen.referenceCode.orEmpty())
+            ?: linkedTxn?.let { PassbookCardBillDueMatcher.extractMinimumDuePaise(it.merchantRaw) }
+    val originalTotalDue = chosen.amountPaise?.takeIf { it > 0L }
+    val paidAmountPaise = chosenBundle.paidAmountPaise
+    val remainingDuePaise = originalTotalDue?.let { (it - paidAmountPaise).coerceAtLeast(0L) }
+    val remainingMinimumDue = minimumDue?.let { (it - paidAmountPaise).coerceAtLeast(0L) }?.takeIf { it > 0L }
+    return CardBillDueSummary(
+        accountId = card.accountId,
+        reminderId = chosen.reminderId,
+        totalDuePaise = remainingDuePaise,
+        minimumDuePaise = remainingMinimumDue,
+        dueEpochMillis = chosen.eventEpochMillis,
+        providerName = chosen.providerName.orEmpty().ifBlank { card.institution },
+        maskedLast4 = card.last4,
+        paidAmountPaise = paidAmountPaise,
+        originalTotalDuePaise = originalTotalDue,
+    )
 }

@@ -454,7 +454,7 @@ object PassbookForwardCashflowCalculator {
     ) {
         input.cardBillDueByAccountId.values
             .asSequence()
-            .filter { it.dueEpochMillis > 0L && (it.totalDuePaise ?: 0L) > 0L }
+            .filter { it.dueEpochMillis > 0L && (it.remainingDuePaise ?: 0L) > 0L }
             .filter { it.accountId !in input.hiddenAccountIds }
             .filter { input.selectedAccountId == null || it.accountId == input.selectedAccountId }
             .forEach { cardDue ->
@@ -466,7 +466,7 @@ object PassbookForwardCashflowCalculator {
                         source = PassbookCalendarBillSource.CARD_BILL_DUE,
                         dueDate = dueDate,
                         title = cardDue.providerName,
-                        amountPaise = cardDue.totalDuePaise ?: 0L,
+                        amountPaise = cardDue.remainingDuePaise ?: 0L,
                         accountId = cardDue.accountId,
                         accountLast4 = cardDue.maskedLast4,
                         isOverdue = dueDate.isBefore(today),

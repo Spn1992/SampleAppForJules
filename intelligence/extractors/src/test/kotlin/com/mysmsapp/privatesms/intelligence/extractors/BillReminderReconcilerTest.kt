@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -151,7 +152,7 @@ class BillReminderReconcilerTest {
     }
 
     @Test
-    fun `skips partial payments and bills with missing amountPaise`() {
+    fun `matches partial payments for bills with amountPaise and skips bills with missing amountPaise`() {
         val bill =
             OpenBillReminderCandidate(
                 reminderId = "cc-partial-1",
@@ -182,6 +183,98 @@ class BillReminderReconcilerTest {
             )
 
         val matches = reconciler.reconcile(listOf(bill, billWithoutAmount), listOf(partialPayment))
+
+        assertEquals(1, matches.size)
+        val match = matches.single()
+        assertEquals("cc-partial-1", match.reminderId)
+        assertEquals("txn-partial-1", match.matchedTransactionId)
+        assertEquals(500_000L, match.matchedAmountPaise)
+        assertTrue(match.isPartialPayment)
+    }
+
+    @Test
+    fun `matches sequential partial payments until cumulative payments settle the remaining balance`() {
+        val bill =
+            OpenBillReminderCandidate(
+                reminderId = "cc-split-1",
+                status = ReminderStatus.ACTIVE,
+                title = "HDFC Bank Credit Card Bill",
+                providerName = "HDFC Bank",
+                referenceCode = "Card XX4821",
+                amountPaise = 500_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val firstPartial =
+            settledPayment(
+                id = "txn-split-1",
+                state = FinancialTransactionState.INTERNAL_TRANSFER,
+                direction = TransactionDirection.NEUTRAL,
+                counterpartyLast4 = "4821",
+                merchantRaw = "HDFC Card Bill Settlement",
+                merchantNormalized = "hdfccardbillsettlement",
+                merchantDisplayName = "HDFC Card Bill Settlement",
+                amountPaise = 200_000L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+        val secondSettling =
+            firstPartial.copy(
+                id = "txn-split-2",
+                amountPaise = 300_000L,
+                occurredAtEpochMillis = billSmsTs + 2L * dayMs,
+            )
+        val excessAfterSettled =
+            firstPartial.copy(
+                id = "txn-split-3",
+                amountPaise = 50_000L,
+                occurredAtEpochMillis = billSmsTs + 3L * dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(bill), listOf(firstPartial, secondSettling, excessAfterSettled))
+
+        assertEquals(2, matches.size)
+        assertEquals("txn-split-1", matches[0].matchedTransactionId)
+        assertEquals(200_000L, matches[0].matchedAmountPaise)
+        assertTrue(matches[0].isPartialPayment)
+        assertEquals("txn-split-2", matches[1].matchedTransactionId)
+        assertEquals(300_000L, matches[1].matchedAmountPaise)
+        assertFalse(matches[1].isPartialPayment)
+    }
+
+    @Test
+    fun `skips already reconciled transaction IDs and payments exceeding remaining balance`() {
+        val bill =
+            OpenBillReminderCandidate(
+                reminderId = "cc-dedup-1",
+                status = ReminderStatus.ACTIVE,
+                title = "HDFC Bank Credit Card Bill",
+                providerName = "HDFC Bank",
+                referenceCode = "Card XX4821",
+                amountPaise = 500_000L,
+                paidAmountPaise = 300_000L,
+                reconciledTransactionIds = setOf("txn-already-logged"),
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val duplicateTxn =
+            settledPayment(
+                id = "txn-already-logged",
+                state = FinancialTransactionState.INTERNAL_TRANSFER,
+                direction = TransactionDirection.NEUTRAL,
+                counterpartyLast4 = "4821",
+                merchantRaw = "HDFC Card Bill Settlement",
+                merchantNormalized = "hdfccardbillsettlement",
+                merchantDisplayName = "HDFC Card Bill Settlement",
+                amountPaise = 200_000L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+        val exceedsRemainingTxn =
+            duplicateTxn.copy(
+                id = "txn-too-large",
+                amountPaise = 250_000L,
+            )
+
+        val matches = reconciler.reconcile(listOf(bill), listOf(duplicateTxn, exceedsRemainingTxn))
 
         assertTrue(matches.isEmpty())
     }

@@ -602,13 +602,13 @@ private fun CreditCardCarouselCard(
             account.totalCreditLimitPaise,
             account.availableCreditLimitPaise,
             effectiveTotalSpendPaise,
-            billDue?.totalDuePaise,
+            billDue?.remainingDuePaise,
         ) {
             CreditCardUtilizationCalculator.compute(
                 totalCreditLimitPaise = account.totalCreditLimitPaise,
                 availableCreditLimitPaise = account.availableCreditLimitPaise,
                 cycleTotalSpendPaise = effectiveTotalSpendPaise,
-                billDuePaise = billDue?.totalDuePaise,
+                billDuePaise = billDue?.remainingDuePaise,
             )
         }
     val billingCycleWindowText =
@@ -878,14 +878,26 @@ private fun CardBillDueSection(
         modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardBillSummary(accountId)),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        billDue.totalDuePaise?.let { totalDue ->
-            val totalDueDisplay = passbookMaskedAmountDisplay(totalDue, hideBalances)
+        billDue.remainingDuePaise?.let { remainingDue ->
+            val totalDueDisplay = passbookMaskedAmountDisplay(remainingDue, hideBalances)
             PassbookMaskedText(
                 visualText = stringResource(R.string.passbook_card_bill_total_due, totalDueDisplay.visualText),
                 spokenText = stringResource(R.string.passbook_card_bill_total_due, totalDueDisplay.spokenText),
                 isMasked = hideBalances,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        val originalDue = billDue.originalTotalDuePaise
+        if (billDue.paidAmountPaise > 0L && originalDue != null && originalDue > 0L) {
+            val paidDisplay = passbookMaskedAmountDisplay(billDue.paidAmountPaise, hideBalances)
+            val originalDisplay = passbookMaskedAmountDisplay(originalDue, hideBalances)
+            PassbookMaskedText(
+                visualText = "Paid ${paidDisplay.visualText} of ${originalDisplay.visualText}",
+                spokenText = "Paid ${paidDisplay.spokenText} of ${originalDisplay.spokenText}",
+                isMasked = hideBalances,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
         billDue.minimumDuePaise?.let { minDue ->
