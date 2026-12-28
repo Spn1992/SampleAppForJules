@@ -44,8 +44,10 @@ import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -120,6 +123,8 @@ internal fun resolveEffectiveSwipeAction(
         SwipeActionUiOption.ARCHIVE -> InboxSwipeAction.ARCHIVE
         SwipeActionUiOption.MOVE_TO -> InboxSwipeAction.MOVE_TO
         SwipeActionUiOption.STAR -> InboxSwipeAction.STAR
+        SwipeActionUiOption.MUTE -> InboxSwipeAction.MUTE
+        SwipeActionUiOption.SNOOZE -> InboxSwipeAction.SNOOZE
         SwipeActionUiOption.MOVE_TO_TRASH -> InboxSwipeAction.MOVE_TO_TRASH
     }
 
@@ -443,18 +448,29 @@ internal fun localizedSwipeActionLabelForThread(
     action: InboxSwipeAction,
     thread: InboxThreadSummary,
 ): String =
+    stringResource(
+        when (action) {
+            InboxSwipeAction.OFF -> R.string.inbox_action_swipe_off
+            InboxSwipeAction.MOVE_TO -> R.string.inbox_action_move_to
+            InboxSwipeAction.SNOOZE -> R.string.inbox_action_snooze
+            InboxSwipeAction.MOVE_TO_TRASH -> R.string.inbox_action_move_to_trash
+            else -> toggleSwipeActionLabelRes(action, thread)
+        },
+    )
+
+private fun toggleSwipeActionLabelRes(
+    action: InboxSwipeAction,
+    thread: InboxThreadSummary,
+): Int =
     when (action) {
-        InboxSwipeAction.OFF -> stringResource(R.string.inbox_action_swipe_off)
-        InboxSwipeAction.PIN ->
-            stringResource(if (thread.isPinned) R.string.inbox_action_unpin else R.string.inbox_action_pin)
+        InboxSwipeAction.PIN -> if (thread.isPinned) R.string.inbox_action_unpin else R.string.inbox_action_pin
         InboxSwipeAction.MARK_READ_UNREAD ->
-            stringResource(if (thread.isUnread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread)
+            if (thread.isUnread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread
         InboxSwipeAction.ARCHIVE ->
-            stringResource(if (thread.isArchived) R.string.inbox_action_unarchive else R.string.inbox_action_archive)
-        InboxSwipeAction.MOVE_TO -> stringResource(R.string.inbox_action_move_to)
-        InboxSwipeAction.STAR ->
-            stringResource(if (thread.isStarred) R.string.inbox_action_unstar else R.string.inbox_action_star)
-        InboxSwipeAction.MOVE_TO_TRASH -> stringResource(R.string.inbox_action_move_to_trash)
+            if (thread.isArchived) R.string.inbox_action_unarchive else R.string.inbox_action_archive
+        InboxSwipeAction.STAR -> if (thread.isStarred) R.string.inbox_action_unstar else R.string.inbox_action_star
+        InboxSwipeAction.MUTE -> if (thread.isMuted) R.string.inbox_action_unmute else R.string.inbox_action_mute
+        else -> R.string.inbox_action_swipe_off
     }
 
 private fun swipeActionIconForThread(
@@ -471,6 +487,9 @@ private fun swipeActionIconForThread(
         InboxSwipeAction.MOVE_TO -> Icons.AutoMirrored.Outlined.DriveFileMove
         InboxSwipeAction.STAR ->
             if (thread.isStarred) Icons.Outlined.StarOutline else Icons.Filled.Star
+        InboxSwipeAction.MUTE ->
+            if (thread.isMuted) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff
+        InboxSwipeAction.SNOOZE -> Icons.Outlined.Snooze
         InboxSwipeAction.MOVE_TO_TRASH -> Icons.Outlined.Delete
     }
 
@@ -544,6 +563,22 @@ internal fun InboxSwipeableThreadRow(
     )
 }
 
+private fun swipeActionBackgroundColors(
+    action: InboxSwipeAction,
+    scheme: ColorScheme,
+): Pair<Color, Color>? =
+    when (action) {
+        InboxSwipeAction.OFF -> null
+        InboxSwipeAction.PIN -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+        InboxSwipeAction.MARK_READ_UNREAD -> scheme.primaryContainer to scheme.onPrimaryContainer
+        InboxSwipeAction.ARCHIVE -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        InboxSwipeAction.MOVE_TO -> scheme.primary to scheme.onPrimary
+        InboxSwipeAction.STAR -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+        InboxSwipeAction.MUTE -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        InboxSwipeAction.SNOOZE -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+        InboxSwipeAction.MOVE_TO_TRASH -> scheme.errorContainer to scheme.onErrorContainer
+    }
+
 @Composable
 internal fun InboxSwipeActionBackground(
     direction: SwipeToDismissBoxValue,
@@ -558,17 +593,7 @@ internal fun InboxSwipeActionBackground(
             SwipeToDismissBoxValue.Settled -> null
         } ?: return
     if (activeAction == InboxSwipeAction.OFF) return
-    val scheme = MaterialTheme.colorScheme
-    val (bgColor, fgColor) =
-        when (activeAction) {
-            InboxSwipeAction.OFF -> return
-            InboxSwipeAction.PIN -> scheme.tertiaryContainer to scheme.onTertiaryContainer
-            InboxSwipeAction.MARK_READ_UNREAD -> scheme.primaryContainer to scheme.onPrimaryContainer
-            InboxSwipeAction.ARCHIVE -> scheme.secondaryContainer to scheme.onSecondaryContainer
-            InboxSwipeAction.MOVE_TO -> scheme.primary to scheme.onPrimary
-            InboxSwipeAction.STAR -> scheme.tertiaryContainer to scheme.onTertiaryContainer
-            InboxSwipeAction.MOVE_TO_TRASH -> scheme.errorContainer to scheme.onErrorContainer
-        }
+    val (bgColor, fgColor) = swipeActionBackgroundColors(activeAction, MaterialTheme.colorScheme) ?: return
     val alignment =
         if (direction == SwipeToDismissBoxValue.EndToStart) {
             Alignment.CenterEnd
@@ -942,6 +967,7 @@ internal data class InboxThreadMenuActions(
     val onToggleRead: () -> Unit = {},
     val onToggleArchive: () -> Unit = {},
     val onToggleMute: () -> Unit = {},
+    val onSnooze: () -> Unit = {},
     val onMoveTo: () -> Unit = {},
     val onLockToVault: () -> Unit = {},
     val onMoveToTrash: () -> Unit = {},
@@ -1106,6 +1132,21 @@ internal fun InboxThreadOverflowMenu(
                     actions.onToggleMute()
                 },
                 modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "mute")),
+            )
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.inbox_action_snooze)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Snooze,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    actions.onSnooze()
+                },
+                modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "snooze")),
             )
             DropdownMenuItem(
                 text = { Text(text = stringResource(R.string.inbox_action_move_to)) },

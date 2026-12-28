@@ -16,6 +16,8 @@ fun SwipeActionUiOption.labelRes(): Int =
         SwipeActionUiOption.ARCHIVE -> InboxSwipeAction.ARCHIVE.labelRes()
         SwipeActionUiOption.MOVE_TO -> InboxSwipeAction.MOVE_TO.labelRes()
         SwipeActionUiOption.STAR -> InboxSwipeAction.STAR.labelRes()
+        SwipeActionUiOption.MUTE -> InboxSwipeAction.MUTE.labelRes()
+        SwipeActionUiOption.SNOOZE -> InboxSwipeAction.SNOOZE.labelRes()
         SwipeActionUiOption.MOVE_TO_TRASH -> InboxSwipeAction.MOVE_TO_TRASH.labelRes()
     }
 

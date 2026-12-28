@@ -36,6 +36,8 @@ enum class InboxSwipeAction {
     ARCHIVE,
     MOVE_TO,
     STAR,
+    MUTE,
+    SNOOZE,
     MOVE_TO_TRASH,
     ;
 

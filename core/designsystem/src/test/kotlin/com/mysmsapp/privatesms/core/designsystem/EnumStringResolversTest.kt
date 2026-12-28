@@ -59,6 +59,8 @@ class EnumStringResolversTest {
         assertEquals("Archive", resolved[InboxSwipeAction.ARCHIVE])
         assertEquals("Move to", resolved[InboxSwipeAction.MOVE_TO])
         assertEquals("Star", resolved[InboxSwipeAction.STAR])
+        assertEquals("Mute / Unmute", resolved[InboxSwipeAction.MUTE])
+        assertEquals("Snooze", resolved[InboxSwipeAction.SNOOZE])
         assertEquals("Move to Trash", resolved[InboxSwipeAction.MOVE_TO_TRASH])
     }
 

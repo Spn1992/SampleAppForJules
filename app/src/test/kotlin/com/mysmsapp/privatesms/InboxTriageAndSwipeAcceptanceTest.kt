@@ -525,6 +525,33 @@ class InboxTriageAndSwipeAcceptanceTest {
         assertEquals(2, triggeredActions.size)
     }
 
+    @Test
+    fun `InboxSwipeableThreadRow triggers MUTE and SNOOZE swipe actions without ROLE_SMS`() {
+        val thread = sampleSwipeThread()
+        val triggeredActions = mutableListOf<InboxSwipeAction>()
+        composeRule.setContent {
+            MySmsTheme {
+                InboxSwipeableThreadRow(
+                    thread = thread,
+                    isSelectionMode = false,
+                    isSmsRoleHeld = false,
+                    leftSwipeAction = InboxSwipeAction.MUTE,
+                    rightSwipeAction = InboxSwipeAction.SNOOZE,
+                    onTriggerSwipeAction = { _, action -> triggeredActions += action },
+                ) {
+                    Box(Modifier.fillMaxWidth().height(72.dp).testTag("swipeable_mute_snooze")) {
+                        Text(thread.displayTitle)
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithTag("swipeable_mute_snooze").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("swipeable_mute_snooze").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        assertEquals(listOf(InboxSwipeAction.MUTE, InboxSwipeAction.SNOOZE), triggeredActions)
+    }
+
     private fun sampleSwipeThread(): InboxThreadSummary =
         InboxThreadSummary(
             threadKey = "thread:301",

@@ -123,6 +123,28 @@ class WaveN74SettingsEnumLocalizationTest {
         }
 
     @Test
+    fun settingsViewModel_muteAndSnoozeSwipeConfirmationSnackbarsResolveEnumLabelsFromResources() =
+        runTest {
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            assertSnackbar(
+                viewModel,
+                R.string.settings_status_left_swipe_set_format,
+                SwipeActionUiOption.MUTE.labelRes(),
+            ) {
+                onSelectLeftSwipeOption(SwipeActionUiOption.MUTE)
+            }
+            assertSnackbar(
+                viewModel,
+                R.string.settings_status_right_swipe_set_format,
+                SwipeActionUiOption.SNOOZE.labelRes(),
+            ) {
+                onSelectRightSwipeOption(SwipeActionUiOption.SNOOZE)
+            }
+        }
+
+    @Test
     fun settingsViewModel_tabAndRetentionConfirmationSnackbarsResolveEnumLabelsFromResources() =
         runTest {
             val viewModel = createViewModel()

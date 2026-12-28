@@ -189,11 +189,15 @@ class CoreModelsTest {
     }
 
     @Test
-    fun `InboxSwipeAction supports OFF and PIN storage round-trips and role requirements`() {
+    fun `InboxSwipeAction supports OFF, PIN, MUTE, and SNOOZE storage round-trips and role requirements`() {
         assertFalse(InboxSwipeAction.OFF.requiresDefaultSmsRole)
         assertFalse(InboxSwipeAction.PIN.requiresDefaultSmsRole)
+        assertFalse(InboxSwipeAction.MUTE.requiresDefaultSmsRole)
+        assertFalse(InboxSwipeAction.SNOOZE.requiresDefaultSmsRole)
         assertTrue(InboxSwipeAction.MARK_READ_UNREAD.requiresDefaultSmsRole)
         assertTrue(InboxSwipeAction.MOVE_TO_TRASH.requiresDefaultSmsRole)
+        assertEquals(InboxSwipeAction.MARK_READ_UNREAD, InboxSwipeAction.DEFAULT_LEFT)
+        assertEquals(InboxSwipeAction.MOVE_TO, InboxSwipeAction.DEFAULT_RIGHT)
 
         assertEquals(
             InboxSwipeAction.OFF,
@@ -202,6 +206,14 @@ class CoreModelsTest {
         assertEquals(
             InboxSwipeAction.PIN,
             InboxSwipeAction.fromStorageName("PIN", InboxSwipeAction.DEFAULT_RIGHT),
+        )
+        assertEquals(
+            InboxSwipeAction.MUTE,
+            InboxSwipeAction.fromStorageName("mute", InboxSwipeAction.DEFAULT_LEFT),
+        )
+        assertEquals(
+            InboxSwipeAction.SNOOZE,
+            InboxSwipeAction.fromStorageName("SNOOZE", InboxSwipeAction.DEFAULT_RIGHT),
         )
         assertEquals(
             InboxSwipeAction.DEFAULT_LEFT,

@@ -66,6 +66,14 @@ enum class SwipeActionUiOption(
         storageValue = InboxSwipeAction.STAR.name,
         coreAction = InboxSwipeAction.STAR,
     ),
+    MUTE(
+        storageValue = InboxSwipeAction.MUTE.name,
+        coreAction = InboxSwipeAction.MUTE,
+    ),
+    SNOOZE(
+        storageValue = InboxSwipeAction.SNOOZE.name,
+        coreAction = InboxSwipeAction.SNOOZE,
+    ),
     MOVE_TO_TRASH(
         storageValue = InboxSwipeAction.MOVE_TO_TRASH.name,
         coreAction = InboxSwipeAction.MOVE_TO_TRASH,
