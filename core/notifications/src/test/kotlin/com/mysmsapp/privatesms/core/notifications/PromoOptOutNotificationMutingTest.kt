@@ -139,4 +139,63 @@ class PromoOptOutNotificationMutingTest {
         assertEquals(1, restoredPromoNotifications.size)
         assertEquals(NotificationChannelRouter.CHANNEL_PROMOTIONS, restoredPromoNotifications.first().channelId)
     }
+
+    @Test
+    fun `opted-out TRAI sender mutes rotated promotional prefix while allowing transactional and service alerts`() {
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val shadowManager = shadowOf(manager)
+        val dispatcher =
+            AndroidSmsNotificationDispatcher(
+                context = context,
+                privacyFilter = privacyFilter,
+                routingStores = routingStores,
+            )
+
+        runBlocking {
+            promoOptOutStore.recordOptOut(
+                senderAddress = "VM-SWIGGY-P",
+                mode = PromoOptOutMode.LOCAL_PROMO_MUTE,
+                nowMillis = 1_766_000_000_000L,
+            )
+        }
+
+        // Rotated operator prefix AD-SWIGGY-P promo is suppressed
+        dispatcher.notifyIncomingSms(
+            messageUri = Uri.parse("content://sms/inbox/601"),
+            sender = "AD-SWIGGY-P",
+            body = "Flat 50% OFF on Swiggy tonight!",
+            subId = 1,
+            threadId = 60L,
+            senderDisplayName = "Swiggy",
+            category = SmsCategory.PROMOTIONS,
+        )
+        assertTrue(
+            "Expected rotated promotional notification from AD-SWIGGY-P to be muted",
+            shadowManager.allNotifications.isEmpty(),
+        )
+
+        // Transactional alert from AD-SWIGGY-T is NOT suppressed
+        dispatcher.notifyIncomingSms(
+            messageUri = Uri.parse("content://sms/inbox/602"),
+            sender = "AD-SWIGGY-T",
+            body = "Your Swiggy OTP is 492011.",
+            subId = 1,
+            threadId = 61L,
+            senderDisplayName = "Swiggy",
+            category = SmsCategory.TRANSACTIONS,
+        )
+        // Service update from AD-SWIGGY-S is NOT suppressed
+        dispatcher.notifyIncomingSms(
+            messageUri = Uri.parse("content://sms/inbox/603"),
+            sender = "AD-SWIGGY-S",
+            body = "Your Swiggy delivery partner has arrived.",
+            subId = 1,
+            threadId = 62L,
+            senderDisplayName = "Swiggy",
+            category = SmsCategory.GENERAL,
+        )
+        val postedNonSummary =
+            shadowManager.allNotifications.filter { (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0 }
+        assertEquals(2, postedNonSummary.size)
+    }
 }

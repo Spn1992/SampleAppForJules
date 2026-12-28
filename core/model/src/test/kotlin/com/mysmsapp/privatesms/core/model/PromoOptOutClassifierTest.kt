@@ -75,9 +75,26 @@ class PromoOptOutClassifierTest {
     }
 
     @Test
-    fun `normalizeSenderKey trims and uppercases sender identifiers`() {
-        assertEquals("VM-SWIGGY-P", PromoOptOutClassifier.normalizeSenderKey("  vm-swiggy-p "))
+    fun `normalizeSenderKey canonicalizes TRAI DLT headers to principal entity code and preserves non-DLT senders`() {
+        // Suffixed TRAI DLT headers across operator prefixes and separators
+        assertEquals("SWIGGY", PromoOptOutClassifier.normalizeSenderKey("  vm-swiggy-p "))
+        assertEquals("SWIGGY", PromoOptOutClassifier.normalizeSenderKey("AD-SWIGGY-P"))
+        assertEquals("SWIGGY", PromoOptOutClassifier.normalizeSenderKey("VM SWIGGY-P"))
+        assertEquals("SWIGGY", PromoOptOutClassifier.normalizeSenderKey("VMSWIGGY-P"))
+        assertEquals("HDFCBK", PromoOptOutClassifier.normalizeSenderKey("AX-HDFCBK-S"))
+        assertEquals("123456", PromoOptOutClassifier.normalizeSenderKey("JD-123456-P"))
+
+        // Legacy prefixed and plain alphanumeric TRAI DLT headers
+        assertEquals("SWIGGY", PromoOptOutClassifier.normalizeSenderKey("VM-SWIGGY"))
+        assertEquals("SWIGGY", PromoOptOutClassifier.normalizeSenderKey("swiggy"))
+
+        // Non-DLT senders keep SenderAddressNormalizer behavior
         assertEquals("+15551234567", PromoOptOutClassifier.normalizeSenderKey(" +15551234567 "))
+        assertEquals("+919876543210", PromoOptOutClassifier.normalizeSenderKey("9876543210"))
+        assertEquals("56161", PromoOptOutClassifier.normalizeSenderKey(" 56161 "))
+        assertEquals("promo@example.com", PromoOptOutClassifier.normalizeSenderKey("Promo@Example.COM"))
+        assertEquals("PROMO-CO", PromoOptOutClassifier.normalizeSenderKey("promo-co"))
+        assertEquals("VM-SWIGGY-X", PromoOptOutClassifier.normalizeSenderKey("vm-swiggy-x"))
         assertEquals("", PromoOptOutClassifier.normalizeSenderKey("   "))
     }
 }

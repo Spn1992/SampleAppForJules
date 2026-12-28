@@ -84,6 +84,7 @@ object PromoOptOutClassifier {
         val trimmed = rawSender.trim()
         if (trimmed.isEmpty()) return ""
         val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
-        return normalized.ifEmpty { trimmed.uppercase(Locale.ROOT) }
+        val candidate = normalized.ifEmpty { trimmed.uppercase(Locale.ROOT) }
+        return TraiDltHeaderParser.extractPrincipalEntityCode(candidate) ?: candidate
     }
 }

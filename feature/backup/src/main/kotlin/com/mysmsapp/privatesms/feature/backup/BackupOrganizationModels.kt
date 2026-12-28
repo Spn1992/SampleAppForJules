@@ -4,6 +4,8 @@ import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
+import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
+import com.mysmsapp.privatesms.core.model.PromoOptOutMode
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
@@ -14,12 +16,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
 
@@ -30,6 +35,7 @@ import kotlin.math.roundToInt
  */
 object BackupSettingsAllowlist {
     const val SIM_SIGNATURE_KEY_PREFIX: String = "sms_signature_sim_"
+    const val PROMO_OPT_OUT_KEY_PREFIX: String = "promo_opt_out:"
     const val GROUP_CUSTOM_NAME_KEY_PREFIX: String = "group_custom_name:"
     const val CHAT_THEME_COLOR_KEY_PREFIX: String = "chat_theme_color:"
     const val CHAT_WALLPAPER_KEY_PREFIX: String = "chat_wallpaper:"
@@ -156,13 +162,28 @@ object BackupSettingsAllowlist {
 
     fun isAllowedKey(key: String): Boolean =
         key in ALLOWED_KEYS ||
-            (key.startsWith(SIM_SIGNATURE_KEY_PREFIX) && key.substring(SIM_SIGNATURE_KEY_PREFIX.length).toIntOrNull() != null)
+            (key.startsWith(SIM_SIGNATURE_KEY_PREFIX) && key.substring(SIM_SIGNATURE_KEY_PREFIX.length).toIntOrNull() != null) ||
+            isAllowedPromoOptOutKey(key)
+
+    fun canonicalizeKey(key: String): String {
+        if (!key.startsWith(PROMO_OPT_OUT_KEY_PREFIX)) return key
+        val rawSenderKey = key.substring(PROMO_OPT_OUT_KEY_PREFIX.length)
+        val canonicalSenderKey = PromoOptOutClassifier.normalizeSenderKey(rawSenderKey)
+        return if (canonicalSenderKey.isNotEmpty()) {
+            "$PROMO_OPT_OUT_KEY_PREFIX$canonicalSenderKey"
+        } else {
+            key
+        }
+    }
 
     fun normalizeAllowedValue(
         key: String,
         value: String,
     ): String? {
         if (!isAllowedKey(key)) return null
+        if (key.startsWith(PROMO_OPT_OUT_KEY_PREFIX)) {
+            return normalizePromoOptOutAllowedValue(value)
+        }
         if (key in PASSBOOK_COMPLEX_VALUE_KEYS) {
             return normalizePassbookAllowedValue(key = key, value = value)
         }
@@ -315,13 +336,114 @@ object BackupSettingsAllowlist {
             SmsSignatureResolver.parseConversationOverride(value),
         )
 
-    fun filterAllowed(entries: Map<String, String>): Map<String, String> =
-        buildMap(entries.size) {
-            for ((key, value) in entries) {
-                val normalized = normalizeAllowedValue(key, value) ?: continue
-                put(key, normalized)
+    fun filterAllowed(entries: Map<String, String>): Map<String, String> {
+        val result = LinkedHashMap<String, String>(entries.size)
+        val promoSourceIsCanonical = HashMap<String, Boolean>()
+        val promoTimestampByKey = HashMap<String, Long>()
+        for ((key, value) in entries) {
+            val normalized = normalizeAllowedValue(key, value) ?: continue
+            val canonicalKey = canonicalizeKey(key)
+            if (!canonicalKey.startsWith(PROMO_OPT_OUT_KEY_PREFIX)) {
+                result[canonicalKey] = normalized
+                continue
+            }
+            val isExactCanonical = key == canonicalKey
+            val timestamp = parsePromoOptOutPayload(normalized)?.optedOutAtEpochMillis ?: -1L
+            val existing = result[canonicalKey]
+            val existingIsCanonical = promoSourceIsCanonical[canonicalKey] == true
+            val existingTimestamp = promoTimestampByKey[canonicalKey] ?: -1L
+            val shouldReplace =
+                existing == null ||
+                    (isExactCanonical && !existingIsCanonical) ||
+                    (isExactCanonical == existingIsCanonical && timestamp > existingTimestamp)
+            if (shouldReplace) {
+                result[canonicalKey] = normalized
+                promoSourceIsCanonical[canonicalKey] = isExactCanonical
+                promoTimestampByKey[canonicalKey] = timestamp
             }
         }
+        return result
+    }
+}
+
+private const val MAX_PROMO_OPT_OUT_SENDER_KEY_LENGTH: Int = 64
+private const val MAX_PROMO_OPT_OUT_RAW_SENDER_LENGTH: Int = 128
+private const val MAX_PROMO_OPT_OUT_PAYLOAD_LENGTH: Int = 512
+private val PROMO_OPT_OUT_ALLOWED_FIELDS: Set<String> =
+    setOf("rawSender", "mode", "optedOutAtEpochMillis")
+
+private data class ParsedPromoOptOutPayload(
+    val rawSender: String,
+    val mode: PromoOptOutMode,
+    val optedOutAtEpochMillis: Long,
+)
+
+private fun isAllowedPromoOptOutKey(key: String): Boolean {
+    if (!key.startsWith(BackupSettingsAllowlist.PROMO_OPT_OUT_KEY_PREFIX)) return false
+    val rawSenderKey = key.substring(BackupSettingsAllowlist.PROMO_OPT_OUT_KEY_PREFIX.length)
+    val isSafeSuffix =
+        rawSenderKey.isNotEmpty() &&
+            rawSenderKey == rawSenderKey.trim() &&
+            rawSenderKey.length <= MAX_PROMO_OPT_OUT_SENDER_KEY_LENGTH &&
+            rawSenderKey.none { it.isISOControl() }
+    return isSafeSuffix && PromoOptOutClassifier.normalizeSenderKey(rawSenderKey).isNotEmpty()
+}
+
+private fun normalizePromoOptOutAllowedValue(value: String): String? {
+    val trimmed = value.trim()
+    if (trimmed.isEmpty() || trimmed.length > MAX_PROMO_OPT_OUT_PAYLOAD_LENGTH) return null
+    val parsed = parsePromoOptOutPayload(trimmed) ?: return null
+    return buildJsonObject {
+        put("rawSender", parsed.rawSender)
+        put("mode", parsed.mode.name)
+        put("optedOutAtEpochMillis", parsed.optedOutAtEpochMillis)
+    }.toString()
+}
+
+@Suppress("TooGenericExceptionCaught")
+private fun parsePromoOptOutPayload(trimmed: String): ParsedPromoOptOutPayload? {
+    val obj =
+        try {
+            Json.parseToJsonElement(trimmed) as? JsonObject
+        } catch (_: Exception) {
+            null
+        } ?: return null
+    if (obj.keys.any { it !in PROMO_OPT_OUT_ALLOWED_FIELDS }) return null
+
+    val rawSender = parsePromoOptOutRawSender(obj) ?: return null
+    val mode = parsePromoOptOutMode(obj) ?: return null
+    val optedOutAtEpochMillis = parsePromoOptOutTimestamp(obj) ?: return null
+
+    return ParsedPromoOptOutPayload(
+        rawSender = rawSender,
+        mode = mode,
+        optedOutAtEpochMillis = optedOutAtEpochMillis,
+    )
+}
+
+private fun parsePromoOptOutRawSender(obj: JsonObject): String? {
+    val primitive = obj["rawSender"] as? JsonPrimitive ?: return null
+    if (!primitive.isString) return null
+    val rawSender = primitive.content.trim()
+    val isValid =
+        rawSender.isNotEmpty() &&
+            rawSender.length <= MAX_PROMO_OPT_OUT_RAW_SENDER_LENGTH &&
+            rawSender.none { it.isISOControl() }
+    return rawSender.takeIf { isValid }
+}
+
+private fun parsePromoOptOutMode(obj: JsonObject): PromoOptOutMode? {
+    val primitive = obj["mode"] as? JsonPrimitive ?: return null
+    if (!primitive.isString) return null
+    val modeName = primitive.content.trim()
+    return PromoOptOutMode.entries.firstOrNull { it.name == modeName }
+}
+
+private fun parsePromoOptOutTimestamp(obj: JsonObject): Long? {
+    val primitive = obj["optedOutAtEpochMillis"] as? JsonPrimitive ?: return null
+    if (primitive.isString) return null
+    val timestamp = primitive.longOrNull ?: return null
+    return timestamp.takeIf { it >= 0L }
 }
 
 @Serializable
