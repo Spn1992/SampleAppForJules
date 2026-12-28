@@ -117,7 +117,6 @@ data class BatchRestoreResult(
 data class BatchDeleteResult(
     val affectedCount: Int,
     val movedToRecycleBinCount: Int,
-    val permanentlyDeletedCount: Int,
     val orphanedCount: Int = 0,
 )
 
@@ -944,7 +943,6 @@ class BlockingRepository internal constructor(
             return BatchDeleteResult(
                 affectedCount = 0,
                 movedToRecycleBinCount = 0,
-                permanentlyDeletedCount = 0,
                 orphanedCount = 0,
             )
         }
@@ -1019,7 +1017,6 @@ class BlockingRepository internal constructor(
         return BatchDeleteResult(
             affectedCount = uniqueIds.size,
             movedToRecycleBinCount = movedCount,
-            permanentlyDeletedCount = 0,
             orphanedCount = partition.orphanedCount,
         )
     }
@@ -1048,7 +1045,6 @@ class BlockingRepository internal constructor(
         return BatchDeleteResult(
             affectedCount = uniqueIds.size,
             movedToRecycleBinCount = 0,
-            permanentlyDeletedCount = partition.trackedMetaCount,
             orphanedCount = partition.orphanedCount,
         )
     }

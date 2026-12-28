@@ -515,7 +515,6 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                 BatchDeleteResult(
                     affectedCount = 1,
                     movedToRecycleBinCount = 0,
-                    permanentlyDeletedCount = 0,
                     orphanedCount = 1,
                 ),
                 result,

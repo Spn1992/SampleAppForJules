@@ -409,7 +409,6 @@ class WaveN604BlockingDiscardGuardsAndPlainCopyTest {
     private fun samplePreviewMatches(): DraftRulePreviewState.Matches =
         DraftRulePreviewState.Matches(
             totalMatchCount = 1,
-            scannedMessageCount = 5,
             legitimateMatchCount = 0,
             sampleMessages =
                 listOf(

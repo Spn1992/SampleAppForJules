@@ -31,7 +31,6 @@ data class SpamProtectionStats(
     val totalQuarantinedCount: Int = 0,
     val ruleBlockedCount: Int = 0,
     val spamDetectedCount: Int = 0,
-    val unknownSenderCount: Int = 0,
     val activeRulesCount: Int = 0,
     val ruleHitCounts: Map<String, Int> = emptyMap(),
 )
@@ -42,7 +41,6 @@ internal fun computeSpamProtectionStats(
 ): SpamProtectionStats {
     var ruleBlocked = 0
     var spamDetected = 0
-    var unknownSender = 0
     val hitCounts = HashMap<String, Int>()
 
     for (message in quarantinedMessages) {
@@ -53,7 +51,7 @@ internal fun computeSpamProtectionStats(
             }
 
             QuarantineReason.Spam -> spamDetected++
-            QuarantineReason.UnknownSender -> unknownSender++
+            QuarantineReason.UnknownSender -> Unit
         }
     }
 
@@ -61,7 +59,6 @@ internal fun computeSpamProtectionStats(
         totalQuarantinedCount = quarantinedMessages.size,
         ruleBlockedCount = ruleBlocked,
         spamDetectedCount = spamDetected,
-        unknownSenderCount = unknownSender,
         activeRulesCount = rules.count { it.isEnabled },
         ruleHitCounts = hitCounts,
     )

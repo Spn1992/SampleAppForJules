@@ -67,7 +67,6 @@ sealed interface DraftRulePreviewState {
     data class Matches(
         val totalMatchCount: Int,
         val sampleMessages: List<DraftRulePreviewMessage>,
-        val scannedMessageCount: Int,
         val legitimateMatchCount: Int = sampleMessages.count { it.isLikelyLegitimate },
     ) : DraftRulePreviewState {
         val hasLegitimateMatches: Boolean
@@ -243,7 +242,6 @@ internal object DraftRulePreviewEvaluator {
         return DraftRulePreviewState.Matches(
             totalMatchCount = matched.size,
             sampleMessages = matched.take(MAX_PREVIEW_SAMPLES),
-            scannedMessageCount = messages.size,
             legitimateMatchCount = legitimateMatchCount,
         )
     }

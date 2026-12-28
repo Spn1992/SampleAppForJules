@@ -187,7 +187,6 @@ class WaveV11BlockingReflowTest {
                                                 category = SmsCategory.PROMOTIONS.name,
                                             ),
                                         ),
-                                    scannedMessageCount = 10,
                                 ),
                         )
                     }
