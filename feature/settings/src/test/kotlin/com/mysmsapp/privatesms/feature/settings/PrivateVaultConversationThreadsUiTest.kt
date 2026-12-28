@@ -40,6 +40,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -94,6 +95,7 @@ class PrivateVaultConversationThreadsUiTest {
     @After
     fun tearDown() {
         onPrivateVaultConversationBubbleComposedForTest = null
+        onGroupVaultMessagesByThreadInvokedForTest = null
     }
 
     private val inboundAlice =
@@ -1513,6 +1515,230 @@ class PrivateVaultConversationThreadsUiTest {
             onOpenMessageDetails = {},
             onNavigateBack = {},
         )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun groupVaultMessagesByThread_preservesThreadOrderingCanonicalKeysAndReplyAddressParity() {
+        val aliceZeroThreadId =
+            inboundAlice.copy(
+                messageMetaId = 901L,
+                threadId = 0L,
+                address = " +1 (555) 111-2222 ",
+                timestampMillis = 1_750_000_005_000L,
+            )
+        val aliceSms =
+            inboundAlice.copy(
+                messageMetaId = 902L,
+                threadId = 90L,
+                address = "+15551112222",
+                timestampMillis = 1_750_000_010_000L,
+            )
+        val aliceLaterMms =
+            mmsBob.copy(
+                messageMetaId = 903L,
+                threadId = 90L,
+                address = "+15559998888",
+                displayTitle = "Alice Vance",
+                timestampMillis = 1_750_000_020_000L,
+            )
+        val mmsOnlyEarly =
+            mmsBob.copy(
+                messageMetaId = 911L,
+                threadId = 91L,
+                address = "+15553334444",
+                timestampMillis = 1_750_000_015_000L,
+            )
+        val mmsOnlyLatest =
+            mmsBob.copy(
+                messageMetaId = 912L,
+                threadId = 91L,
+                address = " +15557778888 ",
+                timestampMillis = 1_750_000_020_000L,
+            )
+        val addrFallback =
+            inboundAlice.copy(
+                messageMetaId = 921L,
+                threadId = 0L,
+                address = "  vm-hdfcbk-t  ",
+                displayTitle = "HDFC Bank",
+                timestampMillis = 1_750_000_030_000L,
+            )
+        val metaFallback =
+            mmsBob.copy(
+                messageMetaId = 931L,
+                threadId = 0L,
+                address = "   ",
+                displayTitle = "Unknown",
+                timestampMillis = 1_750_000_001_000L,
+            )
+
+        val grouped =
+            groupVaultMessagesByThread(
+                listOf(
+                    aliceLaterMms,
+                    metaFallback,
+                    mmsOnlyLatest,
+                    aliceZeroThreadId,
+                    addrFallback,
+                    mmsOnlyEarly,
+                    aliceSms,
+                ),
+            )
+
+        // Thread ordering: latest timestamp descending, tie-break by latest messageMetaId descending
+        assertEquals(
+            listOf("addr:VM-HDFCBK-T", "thread:91", "thread:90", "meta:931"),
+            grouped.map { it.threadKey },
+        )
+
+        val aliceSummary = grouped.first { it.threadKey == "thread:90" }
+        assertEquals(listOf(901L, 902L, 903L), aliceSummary.messageIds)
+        assertEquals("+15551112222", aliceSummary.replyAddress)
+
+        val mmsSummary = grouped.first { it.threadKey == "thread:91" }
+        assertEquals(listOf(911L, 912L), mmsSummary.messageIds)
+        assertEquals("+15557778888", mmsSummary.replyAddress)
+
+        val addrSummary = grouped.first { it.threadKey == "addr:VM-HDFCBK-T" }
+        assertEquals("VM-HDFCBK-T", addrSummary.normalizedAddress)
+        assertEquals("vm-hdfcbk-t", addrSummary.replyAddress)
+
+        val metaSummary = grouped.first { it.threadKey == "meta:931" }
+        assertNull(metaSummary.replyAddress)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun privateVaultHome_runsSingleGroupingPassOnBlankSearchAndClearsImmediatelyOnLockAndDecoy() {
+        val groupingCalls = AtomicInteger(0)
+        onGroupVaultMessagesByThreadInvokedForTest = { groupingCalls.incrementAndGet() }
+
+        val messages = listOf(inboundAlice, outboundAlice, mmsBob)
+        var unlocked by mutableStateOf(true)
+        var decoy by mutableStateOf(false)
+        var filteredOverride by mutableStateOf<List<MessageMetaRecord>?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = unlocked,
+                    isDecoyMode = decoy,
+                    vaultMessages = messages,
+                    filteredVaultMessages = filteredOverride,
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_102").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed()
+        assertEquals(
+            "Expected exactly one grouping pass on blank search",
+            1,
+            groupingCalls.get(),
+        )
+
+        // Passing the same list reference as filteredVaultMessages (pending search) reuses allGroupedThreads
+        filteredOverride = messages
+        composeRule.waitForIdle()
+        assertEquals(
+            "Reusing identical filteredVaultMessages reference must not trigger a second grouping pass",
+            1,
+            groupingCalls.get(),
+        )
+
+        // Locking clears grouped state immediately without triggering extra grouping passes
+        unlocked = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_item_102").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_item_201").assertDoesNotExist()
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").assertIsDisplayed()
+        assertEquals(1, groupingCalls.get())
+
+        // Re-unlocking then entering decoy mode clears grouped state immediately
+        unlocked = true
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_102").fetchSemanticsNodes().isNotEmpty()
+        }
+        val callsBeforeDecoy = groupingCalls.get()
+        decoy = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_item_102").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_empty_state").assertIsDisplayed()
+        assertEquals(callsBeforeDecoy, groupingCalls.get())
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun activeThread_staysStableDuringInFlightGroupingAndClosesOnlyWhenRemovedAfterCompletion() {
+        var vaultMessages by mutableStateOf(listOf(inboundAlice, outboundAlice, mmsBob))
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = vaultMessages,
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_102").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vault_item_102").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+
+        // Pause the next offloaded grouping pass while vaultMessages updates
+        val groupingStarted = CountDownLatch(1)
+        val allowGroupingToFinish = CountDownLatch(1)
+        onGroupVaultMessagesByThreadInvokedForTest = { incoming ->
+            if (incoming.size == 4) {
+                groupingStarted.countDown()
+                allowGroupingToFinish.await(5, TimeUnit.SECONDS)
+            }
+        }
+
+        val arrivalAlice =
+            inboundAlice.copy(
+                messageMetaId = 103L,
+                timestampMillis = 1_750_000_120_000L,
+                previewSummary = "Arrived while grouping",
+            )
+        vaultMessages = vaultMessages + arrivalAlice
+        composeRule.waitForIdle()
+        assertTrue(
+            "Expected background grouping pass to start",
+            groupingStarted.await(5, TimeUnit.SECONDS),
+        )
+        composeRule.waitForIdle()
+
+        // Conversation must remain open while the grouping pass is still in-flight
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+
+        allowGroupingToFinish.countDown()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_thread_msg_103").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+
+        // Once the active thread is genuinely removed and grouping completes, conversation closes
+        onGroupVaultMessagesByThreadInvokedForTest = null
+        vaultMessages = listOf(mmsBob)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("private_vault_conversation_screen").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed()
     }
 
     private fun SemanticsNodeInteraction.textColor(): Color {

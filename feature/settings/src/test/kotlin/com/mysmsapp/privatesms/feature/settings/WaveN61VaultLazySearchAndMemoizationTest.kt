@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,7 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsPduHeader
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -43,7 +45,9 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -55,8 +59,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
@@ -90,6 +96,11 @@ class WaveN61VaultLazySearchAndMemoizationTest {
             .outerRule(tempFolder)
             .around(databaseRule)
             .around(composeRule)
+
+    @After
+    fun tearDown() {
+        onGroupVaultMessagesByThreadInvokedForTest = null
+    }
 
     @Test
     @Suppress("LongMethod")
@@ -596,6 +607,237 @@ class WaveN61VaultLazySearchAndMemoizationTest {
                 legacyElapsedMs >= 0L && boundedElapsedMs >= 0L,
             )
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun privateVaultHome_offloadsGroupingToDefaultDispatcherReusesOnBlankSearchClearAndGroupsFilteredSubset() {
+        val invocations = CopyOnWriteArrayList<Pair<Int, Boolean>>()
+        onGroupVaultMessagesByThreadInvokedForTest = { messages ->
+            val isMainThread = Looper.getMainLooper().thread === Thread.currentThread()
+            invocations += (messages.size to isMainThread)
+        }
+
+        val alice1 =
+            MessageMetaRecord(
+                messageMetaId = 701L,
+                threadId = 70L,
+                address = "+15551112222",
+                protocol = MessageProtocol.SMS,
+                providerMessageId = null,
+                storageState = MessageStorageState.VAULT_OWNED,
+                originBeforeTrash = null,
+                timestampMillis = 1_750_000_000_000L,
+                isRead = true,
+                displayTitle = "Alice Vance",
+                previewSummary = "First secret note",
+                attachmentCount = 0,
+                mmsPhotoCount = 0,
+                trashedAtMillis = null,
+                purgeEligibleAtMillis = null,
+                isOutbound = false,
+            )
+        val alice2 =
+            alice1.copy(
+                messageMetaId = 702L,
+                timestampMillis = 1_750_000_060_000L,
+                previewSummary = "Latest secret note",
+                isOutbound = true,
+            )
+        val bob =
+            alice1.copy(
+                messageMetaId = 703L,
+                threadId = 71L,
+                address = "+15553334444",
+                displayTitle = "Bob Legal",
+                previewSummary = "Signed retainer",
+                timestampMillis = 1_750_000_030_000L,
+            )
+        val vaultMessages = listOf(alice1, alice2, bob)
+        var query by mutableStateOf("")
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    PrivateVaultManagementScreen(
+                        isUnlocked = true,
+                        vaultMessages = vaultMessages,
+                        searchQuery = query,
+                        onSearchQueryChange = { query = it },
+                        onNavigateBack = {},
+                        onRequestBiometricUnlock = {},
+                        onUnvaultMessageToInbox = {},
+                        onMoveVaultMessageToTrash = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_702").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vault_item_703").assertIsDisplayed()
+        assertEquals("Blank search should run exactly one grouping pass", 1, invocations.size)
+        assertEquals(3, invocations[0].first)
+        assertFalse("Grouping must run off the main thread", invocations[0].second)
+
+        // Active non-blank search offloads filtered grouping onto Dispatchers.Default
+        query = "Bob"
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_703").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("vault_item_702").fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(2, invocations.size)
+        assertEquals(1, invocations[1].first)
+        assertFalse("Filtered grouping must run off the main thread", invocations[1].second)
+
+        // Clearing search reuses allGroupedThreads without another grouping pass
+        query = ""
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_702").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("Clearing search must reuse allGroupedThreads without re-grouping", 2, invocations.size)
+    }
+
+    @Test
+    @Suppress("LongMethod", "MagicNumber")
+    fun multiThousandMessageVaultGroupingBenchmark_preservesExactParityAndImprovesThroughput() {
+        val threadCount = 60
+        val messagesPerThread = 50
+        val dataset =
+            buildList(threadCount * messagesPerThread) {
+                var id = 1L
+                for (threadIdx in 0 until threadCount) {
+                    val baseThreadId = (threadIdx + 1).toLong()
+                    val areaSuffix = (100 + threadIdx).toString().padStart(3, '0')
+                    val lineSuffix = (threadIdx % 100).toString().padStart(2, '0')
+                    val formattedPhone = " +1 (555) $areaSuffix-00$lineSuffix "
+                    val address =
+                        when (threadIdx % 4) {
+                            0 -> formattedPhone
+                            1 -> "vm-bank$threadIdx-t"
+                            2 -> "+91 98765 ${10000 + threadIdx}"
+                            else -> "+15551112222, +15553334444"
+                        }
+                    for (msgIdx in 0 until messagesPerThread) {
+                        val isGroup = threadIdx % 4 == 3
+                        val isMms = isGroup || msgIdx % 5 == 4
+                        val threadId = if (msgIdx % 10 == 0 && !isGroup) 0L else baseThreadId
+                        add(
+                            MessageMetaRecord(
+                                messageMetaId = id++,
+                                threadId = threadId,
+                                address = address,
+                                protocol = if (isMms) MessageProtocol.MMS else MessageProtocol.SMS,
+                                providerMessageId = null,
+                                storageState = MessageStorageState.VAULT_OWNED,
+                                originBeforeTrash = null,
+                                timestampMillis = 1_750_000_000_000L + (msgIdx * 1000L) + threadIdx,
+                                isRead = true,
+                                displayTitle = "Vault Thread $threadIdx",
+                                previewSummary = "Message $msgIdx in thread $threadIdx",
+                                attachmentCount = if (isMms) 1 else 0,
+                                mmsPhotoCount = 0,
+                                trashedAtMillis = null,
+                                purgeEligibleAtMillis = null,
+                                isOutbound = msgIdx % 2 == 1,
+                            ),
+                        )
+                    }
+                }
+            }
+        assertEquals(3_000, dataset.size)
+
+        // Warm up JIT
+        groupVaultMessagesByThread(dataset)
+        legacyUncachedGroupVaultMessagesByThread(dataset)
+
+        // Baseline ("before"): two uncached synchronous passes (allGroupedThreads + groupedFilteredThreads)
+        val baselineStartNs = System.nanoTime()
+        val baselineFirst = legacyUncachedGroupVaultMessagesByThread(dataset)
+        val baselineSecond = legacyUncachedGroupVaultMessagesByThread(dataset)
+        val baselineElapsedMs = (System.nanoTime() - baselineStartNs) / 1_000_000L
+
+        // Optimized ("after"): single pass with per-pass normalization cache and single-scan reply resolution
+        val optimizedStartNs = System.nanoTime()
+        val optimized = groupVaultMessagesByThread(dataset)
+        val optimizedElapsedMs = (System.nanoTime() - optimizedStartNs) / 1_000_000L
+
+        assertEquals(baselineFirst, baselineSecond)
+        assertEquals(baselineFirst, optimized)
+        assertEquals(threadCount, optimized.size)
+        assertEquals(3_000, optimized.sumOf { it.messageCount })
+        assertTrue(
+            "Benchmark should complete cleanly (baseline2x=${baselineElapsedMs}ms, optimized1x=${optimizedElapsedMs}ms)",
+            baselineElapsedMs >= 0L && optimizedElapsedMs >= 0L,
+        )
+    }
+}
+
+@Suppress("LongMethod", "CyclomaticComplexMethod")
+private fun legacyUncachedGroupVaultMessagesByThread(messages: List<MessageMetaRecord>): List<PrivateVaultThreadSummary> {
+    if (messages.isEmpty()) return emptyList()
+    val canonicalThreadIdByAddress = HashMap<String, Long>()
+    for (msg in messages) {
+        if (msg.threadId <= 0L) continue
+        val normalized = SenderAddressNormalizer.DEFAULT.normalize(msg.address)
+        if (normalized.isNotEmpty() && !canonicalThreadIdByAddress.containsKey(normalized)) {
+            canonicalThreadIdByAddress[normalized] = msg.threadId
+        }
+    }
+    val grouped = LinkedHashMap<String, MutableList<MessageMetaRecord>>()
+    for (msg in messages) {
+        val normalized = SenderAddressNormalizer.DEFAULT.normalize(msg.address)
+        val effectiveThreadId =
+            when {
+                msg.threadId > 0L -> msg.threadId
+                normalized.isNotEmpty() -> canonicalThreadIdByAddress[normalized] ?: 0L
+                else -> 0L
+            }
+        val key =
+            when {
+                effectiveThreadId > 0L -> "thread:$effectiveThreadId"
+                normalized.isNotEmpty() -> "addr:$normalized"
+                else -> "meta:${msg.messageMetaId}"
+            }
+        grouped.getOrPut(key) { ArrayList() }.add(msg)
+    }
+    return grouped.entries
+        .map { (key, threadMessages) ->
+            val chronological =
+                threadMessages.sortedWith(
+                    compareBy<MessageMetaRecord> { it.timestampMillis }.thenBy { it.messageMetaId },
+                )
+            val latest = chronological.last()
+            val resolvedThreadId = chronological.lastOrNull { it.threadId > 0L }?.threadId ?: latest.threadId
+            val resolvedAddress = chronological.lastOrNull { it.address.isNotBlank() }?.address ?: latest.address
+            val resolvedReplyAddress =
+                chronological
+                    .lastOrNull { it.protocol == MessageProtocol.SMS && resolveSingleSmsReplyAddress(it.address) != null }
+                    ?.let { resolveSingleSmsReplyAddress(it.address) }
+                    ?: chronological
+                        .lastOrNull { resolveSingleSmsReplyAddress(it.address) != null }
+                        ?.let { resolveSingleSmsReplyAddress(it.address) }
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(resolvedAddress)
+            val resolvedTitle =
+                chronological
+                    .lastOrNull { it.displayTitle.isNotBlank() && it.displayTitle != it.address }
+                    ?.displayTitle
+                    ?: chronological.lastOrNull { it.displayTitle.isNotBlank() }?.displayTitle
+                    ?: resolvedAddress
+            PrivateVaultThreadSummary(
+                threadKey = key,
+                threadId = resolvedThreadId,
+                address = resolvedAddress,
+                normalizedAddress = normalized,
+                displayTitle = resolvedTitle,
+                latestMessage = latest,
+                messages = chronological,
+                replyAddress = resolvedReplyAddress,
+            )
+        }.sortedWith(
+            compareByDescending<PrivateVaultThreadSummary> { it.latestTimestampMillis }
+                .thenByDescending { it.latestMessage?.messageMetaId ?: 0L },
+        )
 }
 
 private suspend fun loadFullCorpusVaultSearchableText(

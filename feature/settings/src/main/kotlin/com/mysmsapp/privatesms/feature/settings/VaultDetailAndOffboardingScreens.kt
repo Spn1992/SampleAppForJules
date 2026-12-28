@@ -604,10 +604,31 @@ fun PrivateVaultManagementScreen(
 
     val visibleVaultMessages = if (isRealUnlocked) vaultMessages else emptyList()
     val visiblePreRegisteredContacts = if (isRealUnlocked) preRegisteredContacts else emptyList()
-    val allGroupedThreads =
-        remember(visibleVaultMessages) {
-            groupVaultMessagesByThread(visibleVaultMessages)
+    val allGroupedThreadsState by
+        produceState(
+            initialValue = GroupedVaultThreadsState(),
+            visibleVaultMessages,
+        ) {
+            if (visibleVaultMessages.isEmpty()) {
+                value = GroupedVaultThreadsState(source = visibleVaultMessages, threads = emptyList())
+            } else {
+                val computed =
+                    withContext(Dispatchers.Default) {
+                        groupVaultMessagesByThread(visibleVaultMessages)
+                    }
+                withContext(Dispatchers.Main.immediate) {
+                    value = GroupedVaultThreadsState(source = visibleVaultMessages, threads = computed)
+                }
+            }
         }
+    val allGroupedThreads =
+        if (visibleVaultMessages.isEmpty()) {
+            emptyList()
+        } else {
+            allGroupedThreadsState.threads
+        }
+    val isAllThreadsGroupingInFlight =
+        visibleVaultMessages.isNotEmpty() && allGroupedThreadsState.source !== visibleVaultMessages
     val activePreRegisteredAddresses =
         remember(visiblePreRegisteredContacts) {
             visiblePreRegisteredContacts.mapTo(HashSet()) { it.normalizedAddress }.apply { remove("") }
@@ -635,8 +656,8 @@ fun PrivateVaultManagementScreen(
             null
         }
 
-    LaunchedEffect(activeThreadKey, activeThread) {
-        if (activeThreadKey != null && activeThread == null) {
+    LaunchedEffect(activeThreadKey, activeThread, isAllThreadsGroupingInFlight) {
+        if (activeThreadKey != null && activeThread == null && !isAllThreadsGroupingInFlight) {
             activeThreadKey = null
             activeDraftContact = null
         }
@@ -668,10 +689,37 @@ fun PrivateVaultManagementScreen(
                 }
             }
         }
-    val filteredMessages = filteredVaultMessages ?: fallbackFilteredMessages
+    val filteredMessages =
+        when {
+            !isRealUnlocked -> emptyList()
+            filteredVaultMessages != null -> filteredVaultMessages
+            effectiveSearchQuery.isBlank() -> visibleVaultMessages
+            else -> fallbackFilteredMessages
+        }
+    val reuseAllGroupedThreads = filteredMessages === visibleVaultMessages
+    val groupedFilteredThreadsState by
+        produceState(
+            initialValue = GroupedVaultThreadsState(),
+            filteredMessages,
+            reuseAllGroupedThreads,
+        ) {
+            if (reuseAllGroupedThreads || filteredMessages.isEmpty()) {
+                value = GroupedVaultThreadsState(source = filteredMessages, threads = emptyList())
+            } else {
+                val computed =
+                    withContext(Dispatchers.Default) {
+                        groupVaultMessagesByThread(filteredMessages)
+                    }
+                withContext(Dispatchers.Main.immediate) {
+                    value = GroupedVaultThreadsState(source = filteredMessages, threads = computed)
+                }
+            }
+        }
     val groupedFilteredThreads =
-        remember(filteredMessages) {
-            groupVaultMessagesByThread(filteredMessages)
+        when {
+            reuseAllGroupedThreads -> allGroupedThreads
+            filteredMessages.isEmpty() -> emptyList()
+            else -> groupedFilteredThreadsState.threads
         }
     val canShowSelectAction =
         isRealUnlocked &&
@@ -2797,6 +2845,11 @@ private fun RecycleBinMessageRowSelectionSlot(
         )
     }
 }
+
+private data class GroupedVaultThreadsState(
+    val source: List<MessageMetaRecord> = emptyList(),
+    val threads: List<PrivateVaultThreadSummary> = emptyList(),
+)
 
 internal enum class VaultAndBinListContentType {
     PIN_SETUP_HEADER,
