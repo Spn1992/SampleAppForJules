@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -32,10 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -268,46 +265,17 @@ private fun QuickSetupBottomBar(
             R.string.onboarding_quick_setup_skip_cta
         }
 
-    Surface(color = MaterialTheme.colorScheme.surface) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PrivateSmsPrimaryButton(
-                onClick = onFinishClick,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(OnboardingTestTags.QUICK_SETUP_FINISH_BUTTON),
-                shape = CircleShape,
-                colorPair = LocalPrivateSmsExtendedColors.current.primaryAction,
-            ) {
-                Text(
-                    text = stringResource(finishLabelRes),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-
-            TextButton(
-                onClick = onSkipClick,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(OnboardingTestTags.QUICK_SETUP_SKIP_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = stringResource(skipLabelRes),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
+    OnboardingStepBottomBar(
+        primaryLabel = stringResource(finishLabelRes),
+        primaryTestTag = OnboardingTestTags.QUICK_SETUP_FINISH_BUTTON,
+        onPrimaryClick = onFinishClick,
+    ) {
+        OnboardingSecondaryTextButton(
+            label = stringResource(skipLabelRes),
+            testTag = OnboardingTestTags.QUICK_SETUP_SKIP_BUTTON,
+            onClick = onSkipClick,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
