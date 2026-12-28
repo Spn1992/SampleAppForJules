@@ -47,6 +47,7 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -396,8 +397,233 @@ class WaveAj1SettingsWiringTest {
         composeRule.onNodeWithText("Keystore alias missing.").performScrollTo().assertIsDisplayed()
     }
 
+    @Test
+    fun `database encryption maintenance handles unexpected gateway exceptions with operation-specific errors`() =
+        runTest(testDispatcher) {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val metadataDao = FakeAj1AppMetadataDao()
+            val gateway =
+                object : SettingsDatabaseEncryptionGateway {
+                    override suspend fun inspectStatus(): DatabaseEncryptionUiState =
+                        DatabaseEncryptionUiState(
+                            statusLabel = "SQLCipher AES-256 active (Keystore v1)",
+                            wrappingKeyVersion = 1,
+                            wrappingKeyAlias = DatabaseMasterKeyPolicy.wrappingKeyAliasForVersion(1),
+                        )
+
+                    override suspend fun rotateWrappingKey(): DatabaseEncryptionOperationOutcome =
+                        throw IllegalStateException("Keystore unavailable")
+
+                    override suspend fun rekeyDatabase(): DatabaseEncryptionOperationOutcome = throw IllegalStateException("SQLCipher busy")
+                }
+
+            val viewModel =
+                createSettingsViewModel(
+                    encryptionGateway = gateway,
+                    otpClipboardAutoClearPreferencesStore = OtpClipboardAutoClearPreferencesStore(metadataDao),
+                    smsSignaturePreferencesStore = SmsSignaturePreferencesStore(metadataDao),
+                    activeSimProvider = FakeAj1EmptySimProvider(),
+                )
+            advanceUntilIdle()
+
+            viewModel.onRotateWrappingKeyClicked()
+            advanceUntilIdle()
+            val rotateExpected = context.getString(R.string.settings_db_encryption_rotate_failed_unexpected)
+            assertEquals(DatabaseKeyOperationStatus.ERROR, viewModel.uiState.value.databaseEncryptionState.operationStatus)
+            assertEquals(rotateExpected, viewModel.uiState.value.databaseEncryptionState.operationMessage)
+            assertEquals(
+                rotateExpected,
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
+
+            viewModel.onRekeySqlCipherDatabaseClicked()
+            advanceUntilIdle()
+            val rekeyExpected = context.getString(R.string.settings_db_encryption_rekey_failed_unexpected)
+            assertEquals(DatabaseKeyOperationStatus.ERROR, viewModel.uiState.value.databaseEncryptionState.operationStatus)
+            assertEquals(rekeyExpected, viewModel.uiState.value.databaseEncryptionState.operationMessage)
+            assertEquals(
+                rekeyExpected,
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
+        }
+
+    @Test
+    fun `database encryption maintenance falls back to current state when status refresh fails`() =
+        runTest(testDispatcher) {
+            val metadataDao = FakeAj1AppMetadataDao()
+            var inspectCalls = 0
+            val gateway =
+                object : SettingsDatabaseEncryptionGateway {
+                    override suspend fun inspectStatus(): DatabaseEncryptionUiState {
+                        inspectCalls += 1
+                        if (inspectCalls == 1) {
+                            return DatabaseEncryptionUiState(
+                                statusLabel = "SQLCipher AES-256 active (Keystore v1)",
+                                wrappingKeyVersion = 1,
+                                wrappingKeyAlias = DatabaseMasterKeyPolicy.wrappingKeyAliasForVersion(1),
+                            )
+                        }
+                        throw IllegalStateException("Transient inspect failure")
+                    }
+
+                    override suspend fun rotateWrappingKey(): DatabaseEncryptionOperationOutcome =
+                        DatabaseEncryptionOperationOutcome(
+                            success = true,
+                            message = "Rotated device protection key from v1 to v2.",
+                        )
+
+                    override suspend fun rekeyDatabase(): DatabaseEncryptionOperationOutcome =
+                        DatabaseEncryptionOperationOutcome(
+                            success = true,
+                            message = "Encryption key refreshed (Key v1).",
+                        )
+                }
+
+            val viewModel =
+                createSettingsViewModel(
+                    encryptionGateway = gateway,
+                    otpClipboardAutoClearPreferencesStore = OtpClipboardAutoClearPreferencesStore(metadataDao),
+                    smsSignaturePreferencesStore = SmsSignaturePreferencesStore(metadataDao),
+                    activeSimProvider = FakeAj1EmptySimProvider(),
+                )
+            advanceUntilIdle()
+
+            viewModel.onRotateWrappingKeyClicked()
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value.databaseEncryptionState
+            assertEquals("SQLCipher AES-256 active (Keystore v1)", state.statusLabel)
+            assertEquals(1, state.wrappingKeyVersion)
+            assertEquals(DatabaseKeyOperationStatus.SUCCESS, state.operationStatus)
+            assertEquals("Rotated device protection key from v1 to v2.", state.operationMessage)
+            assertEquals(
+                "Rotated device protection key from v1 to v2.",
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
+        }
+
+    @Test
+    fun `database encryption maintenance returns early when in recovery mode or gateway is null`() =
+        runTest(testDispatcher) {
+            val metadataDao = FakeAj1AppMetadataDao()
+            var recoveryRotateCalls = 0
+            var recoveryRekeyCalls = 0
+            val recoveryGateway =
+                object : SettingsDatabaseEncryptionGateway {
+                    override suspend fun inspectStatus(): DatabaseEncryptionUiState =
+                        DatabaseEncryptionUiState(
+                            statusLabel = "Recovery required",
+                            isRecoveryMode = true,
+                            operationMessage = "Keystore alias missing.",
+                        )
+
+                    override suspend fun rotateWrappingKey(): DatabaseEncryptionOperationOutcome {
+                        recoveryRotateCalls += 1
+                        return DatabaseEncryptionOperationOutcome(success = true, message = "Rotated")
+                    }
+
+                    override suspend fun rekeyDatabase(): DatabaseEncryptionOperationOutcome {
+                        recoveryRekeyCalls += 1
+                        return DatabaseEncryptionOperationOutcome(success = true, message = "Rekeyed")
+                    }
+                }
+            val recoveryViewModel =
+                createSettingsViewModel(
+                    encryptionGateway = recoveryGateway,
+                    otpClipboardAutoClearPreferencesStore = OtpClipboardAutoClearPreferencesStore(metadataDao),
+                    smsSignaturePreferencesStore = SmsSignaturePreferencesStore(metadataDao),
+                    activeSimProvider = FakeAj1EmptySimProvider(),
+                )
+            advanceUntilIdle()
+
+            val recoveryStateBefore = recoveryViewModel.uiState.value.databaseEncryptionState
+            assertFalse(recoveryStateBefore.canRotateOrRekey)
+            recoveryViewModel.onRotateWrappingKeyClicked()
+            recoveryViewModel.onRekeySqlCipherDatabaseClicked()
+            advanceUntilIdle()
+
+            assertEquals(0, recoveryRotateCalls)
+            assertEquals(0, recoveryRekeyCalls)
+            assertEquals(recoveryStateBefore, recoveryViewModel.uiState.value.databaseEncryptionState)
+            assertNull(recoveryViewModel.uiState.value.snackbarEvent)
+
+            val nullGatewayViewModel =
+                createSettingsViewModel(
+                    encryptionGateway = null,
+                    otpClipboardAutoClearPreferencesStore = OtpClipboardAutoClearPreferencesStore(metadataDao),
+                    smsSignaturePreferencesStore = SmsSignaturePreferencesStore(metadataDao),
+                    activeSimProvider = FakeAj1EmptySimProvider(),
+                )
+            advanceUntilIdle()
+
+            val initialNullState = nullGatewayViewModel.uiState.value.databaseEncryptionState
+            nullGatewayViewModel.onRotateWrappingKeyClicked()
+            nullGatewayViewModel.onRekeySqlCipherDatabaseClicked()
+            advanceUntilIdle()
+
+            assertEquals(initialNullState, nullGatewayViewModel.uiState.value.databaseEncryptionState)
+            assertNull(nullGatewayViewModel.uiState.value.snackbarEvent)
+        }
+
+    @Test
+    fun `database encryption maintenance blocks concurrent click while operation is in progress`() =
+        runTest(testDispatcher) {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val metadataDao = FakeAj1AppMetadataDao()
+            val rotateGate = CompletableDeferred<DatabaseEncryptionOperationOutcome>()
+            var busyRotateCalls = 0
+            var busyRekeyCalls = 0
+            val busyGateway =
+                object : SettingsDatabaseEncryptionGateway {
+                    override suspend fun inspectStatus(): DatabaseEncryptionUiState =
+                        DatabaseEncryptionUiState(
+                            statusLabel = "SQLCipher AES-256 active (Keystore v1)",
+                            wrappingKeyVersion = 1,
+                        )
+
+                    override suspend fun rotateWrappingKey(): DatabaseEncryptionOperationOutcome {
+                        busyRotateCalls += 1
+                        return rotateGate.await()
+                    }
+
+                    override suspend fun rekeyDatabase(): DatabaseEncryptionOperationOutcome {
+                        busyRekeyCalls += 1
+                        return DatabaseEncryptionOperationOutcome(success = true, message = "Rekeyed")
+                    }
+                }
+            val busyViewModel =
+                createSettingsViewModel(
+                    encryptionGateway = busyGateway,
+                    otpClipboardAutoClearPreferencesStore = OtpClipboardAutoClearPreferencesStore(metadataDao),
+                    smsSignaturePreferencesStore = SmsSignaturePreferencesStore(metadataDao),
+                    activeSimProvider = FakeAj1EmptySimProvider(),
+                )
+            advanceUntilIdle()
+
+            busyViewModel.onRotateWrappingKeyClicked()
+            assertEquals(
+                DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY,
+                busyViewModel.uiState.value.databaseEncryptionState.operationStatus,
+            )
+            assertEquals(
+                context.getString(R.string.settings_db_encryption_rotating_progress),
+                busyViewModel.uiState.value.databaseEncryptionState.operationMessage,
+            )
+
+            busyViewModel.onRekeySqlCipherDatabaseClicked()
+            rotateGate.complete(DatabaseEncryptionOperationOutcome(success = true, message = "Rotated v1 to v2"))
+            advanceUntilIdle()
+
+            assertEquals(1, busyRotateCalls)
+            assertEquals(0, busyRekeyCalls)
+            assertEquals(DatabaseKeyOperationStatus.SUCCESS, busyViewModel.uiState.value.databaseEncryptionState.operationStatus)
+        }
+
     private fun createSettingsViewModel(
-        encryptionGateway: SettingsDatabaseEncryptionGateway,
+        encryptionGateway: SettingsDatabaseEncryptionGateway?,
         otpClipboardAutoClearPreferencesStore: OtpClipboardAutoClearPreferencesStore,
         smsSignaturePreferencesStore: SmsSignaturePreferencesStore,
         activeSimProvider: ActiveSimProvider,
@@ -586,6 +812,14 @@ private class FakeAj1RoleController : SmsRoleController {
     override fun createRequestSmsRoleIntent(): Intent = Intent("test.ROLE_SMS")
 
     override fun createAppInfoSettingsIntent(): Intent = Intent("test.APP_INFO")
+}
+
+private class FakeAj1EmptySimProvider : ActiveSimProvider {
+    override fun hasReadPhoneStatePermission(): Boolean = false
+
+    override fun getActiveSims(): List<ActiveSimSlot> = emptyList()
+
+    override fun getDefaultSmsSubscriptionId(): Int = -1
 }
 
 private class FakeAj1OnboardingStore : OnboardingStateStore {

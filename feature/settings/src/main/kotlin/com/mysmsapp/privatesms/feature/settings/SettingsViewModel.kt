@@ -1688,66 +1688,54 @@ class SettingsViewModel private constructor(
     }
 
     fun onRotateWrappingKeyClicked() {
-        val gateway = databaseEncryptionGateway ?: return
-        if (!_uiState.value.databaseEncryptionState.canRotateOrRekey) return
-        _uiState.update { current ->
-            current.copy(
-                databaseEncryptionState =
-                    current.databaseEncryptionState.copy(
-                        operationStatus = DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY,
-                        operationMessage = context.getString(R.string.settings_db_encryption_rotating_progress),
-                    ),
-            )
-        }
-        viewModelScope.launch {
-            val outcome =
-                runCatching { gateway.rotateWrappingKey() }.getOrElse {
-                    DatabaseEncryptionOperationOutcome(
-                        success = false,
-                        message = context.getString(R.string.settings_db_encryption_rotate_failed_unexpected),
-                    )
-                }
-            val refreshed = runCatching { gateway.inspectStatus() }.getOrNull()
-            _uiState.update { current ->
-                val base = refreshed ?: current.databaseEncryptionState
-                current.copy(
-                    databaseEncryptionState =
-                        base.copy(
-                            operationStatus =
-                                if (outcome.success) {
-                                    DatabaseKeyOperationStatus.SUCCESS
-                                } else {
-                                    DatabaseKeyOperationStatus.ERROR
-                                },
-                            operationMessage = outcome.message,
-                        ),
-                    snackbarEvent = newSnackbarEvent(outcome.message),
-                )
-            }
-        }
+        runDatabaseEncryptionMaintenance(
+            inProgressStatus = DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY,
+            progressMessageRes = R.string.settings_db_encryption_rotating_progress,
+            unexpectedFailureMessageRes = R.string.settings_db_encryption_rotate_failed_unexpected,
+            operation = SettingsDatabaseEncryptionGateway::rotateWrappingKey,
+        )
     }
 
     fun onRekeySqlCipherDatabaseClicked() {
+        runDatabaseEncryptionMaintenance(
+            inProgressStatus = DatabaseKeyOperationStatus.REKEYING_DATABASE,
+            progressMessageRes = R.string.settings_db_encryption_rekeying_progress,
+            unexpectedFailureMessageRes = R.string.settings_db_encryption_rekey_failed_unexpected,
+            operation = SettingsDatabaseEncryptionGateway::rekeyDatabase,
+        )
+    }
+
+    private fun runDatabaseEncryptionMaintenance(
+        inProgressStatus: DatabaseKeyOperationStatus,
+        @StringRes progressMessageRes: Int,
+        @StringRes unexpectedFailureMessageRes: Int,
+        operation: suspend SettingsDatabaseEncryptionGateway.() -> DatabaseEncryptionOperationOutcome,
+    ) {
         val gateway = databaseEncryptionGateway ?: return
         if (!_uiState.value.databaseEncryptionState.canRotateOrRekey) return
         _uiState.update { current ->
             current.copy(
                 databaseEncryptionState =
                     current.databaseEncryptionState.copy(
-                        operationStatus = DatabaseKeyOperationStatus.REKEYING_DATABASE,
-                        operationMessage = context.getString(R.string.settings_db_encryption_rekeying_progress),
+                        operationStatus = inProgressStatus,
+                        operationMessage = context.getString(progressMessageRes),
                     ),
             )
         }
         viewModelScope.launch {
             val outcome =
-                runCatching { gateway.rekeyDatabase() }.getOrElse {
+                runCatching { gateway.operation() }.getOrElse { throwable ->
+                    if (throwable is CancellationException) throw throwable
                     DatabaseEncryptionOperationOutcome(
                         success = false,
-                        message = context.getString(R.string.settings_db_encryption_rekey_failed_unexpected),
+                        message = context.getString(unexpectedFailureMessageRes),
                     )
                 }
-            val refreshed = runCatching { gateway.inspectStatus() }.getOrNull()
+            val refreshed =
+                runCatching { gateway.inspectStatus() }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrNull()
             _uiState.update { current ->
                 val base = refreshed ?: current.databaseEncryptionState
                 current.copy(
