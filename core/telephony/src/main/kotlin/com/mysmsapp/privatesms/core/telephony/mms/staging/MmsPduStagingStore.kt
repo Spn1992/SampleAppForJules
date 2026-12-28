@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.notifications.NotificationThumbnailFileSupport
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecoderLimits
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -409,21 +410,38 @@ class MmsPduStagingStore(
     }
 
     /**
-     * Sweeps orphaned staged `.mms` PDU files in `cacheDir/mms_pdu_staging` and exported
-     * media files in `cacheDir/mms_media_export` older than [maxAgeMillis].
+     * Sweeps orphaned staged `.mms` PDU files in `cacheDir/mms_pdu_staging`, exported
+     * media files in `cacheDir/mms_media_export`, transcript exports, and unreferenced
+     * notification thumbnails in `cacheDir/mms_notification_thumbs` older than [maxAgeMillis].
+     * Any thumbnail file referenced by [activeThumbnailUris] is preserved.
      * Returns the total count of deleted files.
      */
     fun pruneOrphanedFiles(
         maxAgeMillis: Long = DEFAULT_ORPHAN_MAX_AGE_MS,
         nowEpochMs: Long = clockEpochMs(),
+        activeThumbnailUris: Set<Uri> = emptySet(),
     ): Int {
         require(maxAgeMillis >= 0L) { "maxAgeMillis must be non-negative" }
         val stagingPruned = pruneConfinedDirectory(File(context.cacheDir, STAGING_SUBDIR), maxAgeMillis, nowEpochMs)
         val exportPruned = pruneConfinedDirectory(File(context.cacheDir, MEDIA_EXPORT_SUBDIR), maxAgeMillis, nowEpochMs)
         val transcriptPruned =
             pruneConfinedDirectory(File(context.cacheDir, TRANSCRIPT_EXPORT_SUBDIR), maxAgeMillis, nowEpochMs)
+        val protectedThumbnails =
+            if (activeThumbnailUris.isEmpty()) {
+                emptySet()
+            } else {
+                activeThumbnailUris
+                    .mapNotNull { uri ->
+                        NotificationThumbnailFileSupport.resolveConfinedThumbnailFile(context, uri)
+                    }.toSet()
+            }
         val thumbnailPruned =
-            pruneConfinedDirectory(File(context.cacheDir, NOTIFICATION_THUMBNAIL_SUBDIR), maxAgeMillis, nowEpochMs)
+            pruneConfinedDirectory(
+                root = File(context.cacheDir, NOTIFICATION_THUMBNAIL_SUBDIR),
+                maxAgeMillis = maxAgeMillis,
+                nowEpochMs = nowEpochMs,
+                protectedCanonicalFiles = protectedThumbnails,
+            )
         return stagingPruned + exportPruned + transcriptPruned + thumbnailPruned
     }
 
@@ -599,6 +617,7 @@ private fun pruneConfinedDirectory(
     root: File,
     maxAgeMillis: Long,
     nowEpochMs: Long,
+    protectedCanonicalFiles: Set<File> = emptySet(),
 ): Int {
     if (!root.exists() || !root.isDirectory) return 0
     val canonicalRoot = root.canonicalFile
@@ -607,6 +626,9 @@ private fun pruneConfinedDirectory(
     for (child in children) {
         val canonicalChild = runCatching { child.canonicalFile }.getOrNull() ?: continue
         if (canonicalChild.parentFile != canonicalRoot || !canonicalChild.isFile) {
+            continue
+        }
+        if (canonicalChild in protectedCanonicalFiles) {
             continue
         }
         val ageMs = nowEpochMs - canonicalChild.lastModified()

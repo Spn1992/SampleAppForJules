@@ -388,6 +388,8 @@ interface SmsNotificationDispatcher {
 
     fun cancelAllActiveNotifications() = Unit
 
+    fun activeStagedThumbnailUris(): Set<Uri> = emptySet()
+
     fun cancelActiveBudgetAlertNotifications() = Unit
 
     @Suppress("LongParameterList")
@@ -1193,7 +1195,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         dispatchContext: ResolvedIncomingDispatchContext,
     ) {
         val notificationId = dispatchContext.notificationId
-        threadStates.remove(notificationId)
+        removeAndReleaseThreadState(notificationId)
         val notification =
             buildRedactedLockedNotification(
                 notificationId = notificationId,
@@ -1342,8 +1344,10 @@ class AndroidSmsNotificationDispatcher private constructor(
         previewPrivacyMode: NotificationPreviewPrivacyMode,
     ): Boolean =
         attachment != null &&
+            !isWholeAppLocked() &&
             previewPrivacyMode != NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT &&
-            isAttachableImagePreview(attachment)
+            isAttachableImagePreview(attachment) &&
+            NotificationThumbnailFileSupport.thumbnailFileExists(context, attachment.contentUri)
 
     private fun grantSystemUiReadPermission(contentUri: Uri) {
         if (contentUri.scheme != "content") return
@@ -1354,6 +1358,46 @@ class AndroidSmsNotificationDispatcher private constructor(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
         }
+    }
+
+    private fun revokeSystemUiReadPermission(contentUri: Uri) {
+        if (contentUri.scheme != "content") return
+        runCatching {
+            context.revokeUriPermission(
+                SYSTEM_UI_PACKAGE_NAME,
+                contentUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+    }
+
+    private fun removeAndReleaseThreadState(notificationId: Int): ThreadNotificationState? {
+        val removed = threadStates.remove(notificationId) ?: return null
+        releaseThumbnailsForMessages(removed.messages)
+        return removed
+    }
+
+    private fun releaseThumbnailsForMessages(messages: Collection<ThreadMessageEntry>) {
+        if (messages.isEmpty()) return
+        val candidateUris =
+            messages
+                .mapNotNull { it.mediaAttachment?.contentUri }
+                .distinct()
+        for (uri in candidateUris) {
+            if (!isThumbnailUriStillReferenced(uri)) {
+                releaseStagedThumbnail(uri)
+            }
+        }
+    }
+
+    private fun isThumbnailUriStillReferenced(contentUri: Uri): Boolean =
+        threadStates.values.any { state ->
+            state.messages.any { entry -> entry.mediaAttachment?.contentUri == contentUri }
+        }
+
+    private fun releaseStagedThumbnail(contentUri: Uri) {
+        revokeSystemUiReadPermission(contentUri)
+        NotificationThumbnailFileSupport.deleteConfinedThumbnailFile(context, contentUri)
     }
 
     private suspend fun resolveConfiguredClipboardDelaySecondsSuspend(
@@ -1503,8 +1547,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         val existing = threadStates[notificationId]
         val channelId = existing?.channelId ?: NotificationChannelRouter.CHANNEL_PERSONAL
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
-        if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
-            threadStates.remove(notificationId)
+        if (isWholeAppLocked() || previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
+            removeAndReleaseThreadState(notificationId)
             postSafely(
                 notificationId,
                 buildRedactedLockedNotification(notificationId, channelId, redactedNewMessage, silentOverride = true),
@@ -1562,7 +1606,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     }
 
     override fun cancelThreadNotification(notificationId: Int) {
-        threadStates.remove(notificationId)
+        removeAndReleaseThreadState(notificationId)
         redactedRepeatContexts.remove(notificationId)
         runCatching { resolveRepeatAlertScheduler().cancelRepeat(notificationId) }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -1586,7 +1630,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val manager = context.getSystemService(NotificationManager::class.java)
         val idsToCancel = collectConversationNotificationIdsBatch(keys = keys, manager = manager)
         for (id in idsToCancel) {
-            threadStates.remove(id)
+            removeAndReleaseThreadState(id)
             redactedRepeatContexts.remove(id)
             runCatching { resolveRepeatAlertScheduler().cancelRepeat(id) }
             if (id > 0 && manager != null) {
@@ -1722,7 +1766,16 @@ class AndroidSmsNotificationDispatcher private constructor(
 
     override fun cancelAllActiveNotifications() {
         val trackedIds = threadStates.keys.toList()
-        threadStates.clear()
+        val removedStates = ArrayList<ThreadNotificationState>(trackedIds.size)
+        for (id in trackedIds) {
+            threadStates.remove(id)?.let(removedStates::add)
+        }
+        for (remainingId in threadStates.keys.toList()) {
+            threadStates.remove(remainingId)?.let(removedStates::add)
+        }
+        for (state in removedStates) {
+            releaseThumbnailsForMessages(state.messages)
+        }
         redactedRepeatContexts.clear()
         resolveRepeatAlertScheduler().cancelAllRepeats()
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -1749,6 +1802,20 @@ class AndroidSmsNotificationDispatcher private constructor(
         for (id in idsToCancel) {
             manager.cancel(id)
         }
+    }
+
+    override fun activeStagedThumbnailUris(): Set<Uri> {
+        pruneInactiveThreadStates()
+        val activeUris = LinkedHashSet<Uri>()
+        for (state in threadStates.values) {
+            for (entry in state.messages) {
+                val uri = entry.mediaAttachment?.contentUri ?: continue
+                if (NotificationThumbnailFileSupport.thumbnailFileExists(context, uri)) {
+                    activeUris.add(uri)
+                }
+            }
+        }
+        return activeUris
     }
 
     override fun cancelActiveBudgetAlertNotifications() {
@@ -1915,6 +1982,20 @@ class AndroidSmsNotificationDispatcher private constructor(
             }
         val notification =
             if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT || trackedState == null) {
+                if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT && trackedState != null) {
+                    redactedRepeatContexts.putIfAbsent(
+                        notificationId,
+                        RedactedRepeatContext(
+                            channelId = effectiveChannelId,
+                            baseChannelId = effectiveBaseChannelId,
+                            threadId = effectiveThreadId,
+                            sender = effectiveSender,
+                            isMms = isMms,
+                            silentOverride = trackedState.silentOverride,
+                        ),
+                    )
+                    removeAndReleaseThreadState(notificationId)
+                }
                 buildRedactedLockedNotification(
                     notificationId = notificationId,
                     channelId = effectiveChannelId,
@@ -2047,7 +2128,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             cancelFailedMessageNotification(failedMessageUri)
             return
         }
-        val existing = if (notificationId > 0) threadStates.remove(notificationId) else null
+        val existing = if (notificationId > 0) removeAndReleaseThreadState(notificationId) else null
         if (notificationId > 0) {
             redactedRepeatContexts.remove(notificationId)
             resolveRepeatAlertScheduler().cancelRepeat(notificationId)
@@ -2532,6 +2613,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             sender = sender.takeIf { it.isNotBlank() },
             threadId = threadId,
         )?.let { builder.setContentIntent(it) }
+        builder.setDeleteIntent(buildDismissNotificationPendingIntent(notificationId))
 
         attachConversationBubbleIfEligible(
             builder = builder,
@@ -3181,6 +3263,24 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    private fun buildDismissNotificationPendingIntent(notificationId: Int): PendingIntent {
+        val dismissIntent =
+            Intent(NotificationActionContract.ACTION_DISMISS_NOTIFICATION).apply {
+                component =
+                    ComponentName(
+                        context.packageName,
+                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                    )
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+        return PendingIntent.getBroadcast(
+            context,
+            NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_DISMISS_NOTIFICATION),
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun pruneInactiveThreadStates() {
         if (threadStates.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -3188,7 +3288,11 @@ class AndroidSmsNotificationDispatcher private constructor(
             runCatching {
                 manager.activeNotifications.mapTo(HashSet()) { it.id }
             }.getOrNull() ?: return
-        threadStates.keys.retainAll(activeIds)
+        for (id in threadStates.keys.toList()) {
+            if (id !in activeIds) {
+                removeAndReleaseThreadState(id)
+            }
+        }
     }
 
     @Suppress("LongParameterList")
@@ -3207,11 +3311,17 @@ class AndroidSmsNotificationDispatcher private constructor(
         silentOverride: Boolean = false,
     ): List<ThreadMessageEntry> {
         pruneInactiveThreadStates()
+        var evictedMessages: List<ThreadMessageEntry> = emptyList()
         val state =
             threadStates.compute(notificationId) { _, existing ->
-                val updatedMessages =
-                    (existing?.messages.orEmpty() + entry)
-                        .takeLast(MAX_THREAD_HISTORY_MESSAGES)
+                val combined = existing?.messages.orEmpty() + entry
+                evictedMessages =
+                    if (combined.size > MAX_THREAD_HISTORY_MESSAGES) {
+                        combined.dropLast(MAX_THREAD_HISTORY_MESSAGES)
+                    } else {
+                        emptyList()
+                    }
+                val updatedMessages = combined.takeLast(MAX_THREAD_HISTORY_MESSAGES)
                 existing?.copy(
                     channelId = channelId,
                     baseChannelId = baseChannelId,
@@ -3238,6 +3348,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     silentOverride = silentOverride,
                 )
             }
+        releaseThumbnailsForMessages(evictedMessages)
         return state?.messages ?: listOf(entry)
     }
 
@@ -3487,6 +3598,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         private const val ACTION_SALT_DELETE = 6
         private const val ACTION_SALT_MUTE_CONVERSATION = 7
         private const val ACTION_SALT_ARCHIVE_CONVERSATION = 8
+        private const val ACTION_SALT_DISMISS_NOTIFICATION = 9
         private val NOTIFICATION_ACTION_SLOT_KEYS =
             listOf(
                 NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1,

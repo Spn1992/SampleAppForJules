@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
@@ -205,6 +206,8 @@ interface TelephonyReceiverEntryPoint {
     fun mmsProviderPersistenceAdapter(): MmsProviderPersistenceAdapter
 
     fun mmsTransferLifecycleHooks(): MmsTransferLifecycleHooks
+
+    fun smsNotificationDispatcher(): SmsNotificationDispatcher
 }
 
 /**
