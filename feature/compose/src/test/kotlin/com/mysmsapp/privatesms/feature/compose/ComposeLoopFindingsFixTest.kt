@@ -33,7 +33,6 @@ import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
@@ -371,7 +370,6 @@ class ComposeLoopFindingsFixTest {
                                 title = "MMSC HTTP Error",
                                 userMessage = "MMSC HTTP 502 PDU transport error",
                                 canRetry = true,
-                                recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
                             ),
                     )
 

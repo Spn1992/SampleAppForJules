@@ -40,7 +40,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfi
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
 import com.mysmsapp.privatesms.core.telephony.mms.codec.AcknowledgeIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.DeliveryIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
@@ -444,7 +443,6 @@ class MmsTransportAndProviderRobolectricTest {
         assertFalse("Staged file must be deleted even on MMS_ERROR failure", stagingStore.exists(sub.slotId))
         val failedState = coordinator.transferStates.value[sub.transferId] as MmsTransferState.Failed
         assertEquals(MmsErrorCode.NO_CELLULAR_DATA_ON_SIM, failedState.error.code)
-        assertEquals(MmsRecoveryAction.ENABLE_SIM_MOBILE_DATA, failedState.error.recommendedAction)
         assertTrue(failedState.error.canRetry)
         assertEquals(Telephony.Mms.MESSAGE_BOX_FAILED, persistenceAdapter.readPersistedMessage(sub.mmsId)!!.messageBox)
 
@@ -483,20 +481,20 @@ class MmsTransportAndProviderRobolectricTest {
 
         // 5. Verify comprehensive MMS_ERROR_* mapping matrix
         assertEquals(
-            MmsRecoveryAction.CHECK_APN_SETTINGS,
-            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_INVALID_APN).recommendedAction,
+            MmsErrorCode.INVALID_OR_MISSING_APN,
+            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_INVALID_APN).code,
         )
         assertEquals(
-            MmsRecoveryAction.CHECK_APN_SETTINGS,
-            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_CONFIGURATION_ERROR).recommendedAction,
+            MmsErrorCode.INVALID_OR_MISSING_APN,
+            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_CONFIGURATION_ERROR).code,
         )
         assertEquals(
-            MmsRecoveryAction.ENABLE_SIM_MOBILE_DATA,
-            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_DATA_DISABLED).recommendedAction,
+            MmsErrorCode.MOBILE_DATA_DISABLED,
+            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_DATA_DISABLED).code,
         )
         assertEquals(
-            MmsRecoveryAction.SELECT_ACTIVE_SIM,
-            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_INACTIVE_SUBSCRIPTION).recommendedAction,
+            MmsErrorCode.SIM_SUBSCRIPTION_INACTIVE,
+            MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_INACTIVE_SUBSCRIPTION).code,
         )
         assertFalse(MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_MMS_DISABLED_BY_CARRIER).canRetry)
         assertEquals(MmsErrorCode.PAYLOAD_TOO_LARGE, MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_HTTP_FAILURE, 413).code)
@@ -748,7 +746,6 @@ class MmsTransportAndProviderRobolectricTest {
         val rejected = result as MmsSubmissionResult.Rejected
         assertEquals(MmsErrorMapper.simSubscriptionInactive(), rejected.error)
         assertEquals(MmsErrorCode.SIM_SUBSCRIPTION_INACTIVE, rejected.error.code)
-        assertEquals(MmsRecoveryAction.SELECT_ACTIVE_SIM, rejected.error.recommendedAction)
         assertTrue("Expected zero download gateway calls", smsGateway.downloadCalls.isEmpty())
         assertEquals(0, pruneScheduler.scheduleCalls)
         assertTrue(

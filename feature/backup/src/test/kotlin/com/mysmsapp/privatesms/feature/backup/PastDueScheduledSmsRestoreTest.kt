@@ -24,7 +24,6 @@ import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
@@ -542,7 +541,6 @@ class PastDueScheduledSmsRestoreTest {
                 title = "Unused",
                 userMessage = "unused",
                 canRetry = false,
-                recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
             )
     }
 }
