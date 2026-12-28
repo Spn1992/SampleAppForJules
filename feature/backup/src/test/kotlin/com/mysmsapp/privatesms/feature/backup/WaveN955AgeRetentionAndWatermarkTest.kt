@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -53,6 +55,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -209,6 +213,12 @@ class WaveN955AgeRetentionAndWatermarkTest {
     @Test
     fun orchestrator_skipsScheduledWhenUnchanged_butRunsOnManualAndDataChange() =
         runBlocking {
+            val cm = context.getSystemService(ConnectivityManager::class.java)
+            val caps = ShadowNetworkCapabilities.newInstance()
+            shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
+
             val treeUri = "content://tree/n955-skip"
             val gateway = createGateway("n955_skip", treeUri)
             val storage = SafBackupStorage(gateway = gateway, logger = PrivacySafeLogger())
