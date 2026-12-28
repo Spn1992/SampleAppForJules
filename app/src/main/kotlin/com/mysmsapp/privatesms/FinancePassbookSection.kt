@@ -508,6 +508,31 @@ internal fun FinancePassbookSection(
             onDeleteIouSettlement = { settlementId ->
                 passbookViewModel.deleteIouSettlement(settlementId = settlementId)
             },
+            onSaveTransactionBillSplit = {
+                transactionId,
+                transactionAmountPaise,
+                splitMode,
+                currencyCode,
+                participants,
+                note,
+                allowDeleteSettledIouIds,
+                ->
+                passbookViewModel.saveTransactionBillSplit(
+                    transactionId = transactionId,
+                    transactionAmountPaise = transactionAmountPaise,
+                    splitMode = splitMode,
+                    currencyCode = currencyCode,
+                    participants = participants,
+                    note = note,
+                    allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+                )
+            },
+            onClearTransactionBillSplit = { transactionId, allowDeleteSettledIouIds ->
+                passbookViewModel.clearTransactionBillSplit(
+                    transactionId = transactionId,
+                    allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+                )
+            },
             onCreateManualAccount = { name, side, category, balancePaise, note ->
                 passbookViewModel.createManualAccount(
                     name = name,

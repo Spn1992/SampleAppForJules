@@ -17,6 +17,27 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 import javax.inject.Singleton
 
+data class PassbookSplitBatchParticipant(
+    val existingIouId: String? = null,
+    val counterpartyName: String,
+    val amountPaise: Long,
+)
+
+sealed interface PassbookSplitBatchSaveResult {
+    data class Saved(
+        val splitGroupId: String,
+        val entries: List<PassbookIouEntry>,
+    ) : PassbookSplitBatchSaveResult
+
+    data object Cleared : PassbookSplitBatchSaveResult
+
+    data class BlockedBySettlements(
+        val entriesWithSettlements: List<PassbookIouEntry>,
+    ) : PassbookSplitBatchSaveResult
+
+    data object Invalid : PassbookSplitBatchSaveResult
+}
+
 /**
  * Local-only persistence for Passbook IOU entries and settlement links stored inside
  * SQLCipher (`passbook_iou_entries` and `passbook_iou_settlement_links`).
@@ -60,6 +81,22 @@ interface PassbookIouStore {
     ): PassbookIouSettlementLink?
 
     fun deleteSettlement(settlementId: String): Boolean
+
+    @Suppress("LongParameterList")
+    fun saveSplitBatch(
+        sourceTransactionId: String,
+        splitMode: PassbookSplitMode,
+        currencyCode: String = "INR",
+        participants: List<PassbookSplitBatchParticipant>,
+        note: String? = null,
+        dueDateEpochMillis: Long? = null,
+        allowDeleteSettledIouIds: Set<String> = emptySet(),
+    ): PassbookSplitBatchSaveResult = PassbookSplitBatchSaveResult.Invalid
+
+    fun clearSplitBatch(
+        sourceTransactionId: String,
+        allowDeleteSettledIouIds: Set<String> = emptySet(),
+    ): PassbookSplitBatchSaveResult = PassbookSplitBatchSaveResult.Invalid
 }
 
 class InMemoryPassbookIouStore(
@@ -192,6 +229,54 @@ class InMemoryPassbookIouStore(
             }
         }
         return transition.value
+    }
+
+    override fun saveSplitBatch(
+        sourceTransactionId: String,
+        splitMode: PassbookSplitMode,
+        currencyCode: String,
+        participants: List<PassbookSplitBatchParticipant>,
+        note: String?,
+        dueDateEpochMillis: Long?,
+        allowDeleteSettledIouIds: Set<String>,
+    ): PassbookSplitBatchSaveResult {
+        val transition =
+            PassbookIouStateTransitions.saveSplitBatch(
+                entries = _entries.value,
+                settlementLinks = _settlementLinks.value,
+                clockMillis = clockMillis,
+                idGenerator = idGenerator,
+                sourceTransactionId = sourceTransactionId,
+                splitMode = splitMode,
+                currencyCode = currencyCode,
+                participants = participants,
+                note = note,
+                dueDateEpochMillis = dueDateEpochMillis,
+                allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+            )
+        if (transition.result is PassbookSplitBatchSaveResult.Saved) {
+            _entries.value = transition.entries
+            _settlementLinks.value = transition.settlementLinks
+        }
+        return transition.result
+    }
+
+    override fun clearSplitBatch(
+        sourceTransactionId: String,
+        allowDeleteSettledIouIds: Set<String>,
+    ): PassbookSplitBatchSaveResult {
+        val transition =
+            PassbookIouStateTransitions.clearSplitBatch(
+                entries = _entries.value,
+                settlementLinks = _settlementLinks.value,
+                sourceTransactionId = sourceTransactionId,
+                allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+            )
+        if (transition.result is PassbookSplitBatchSaveResult.Cleared) {
+            _entries.value = transition.entries
+            _settlementLinks.value = transition.settlementLinks
+        }
+        return transition.result
     }
 
     fun clearAllInMemory() {
@@ -400,7 +485,90 @@ class RoomPassbookIouStore(
             transition.value
         }
     }
+
+    override fun saveSplitBatch(
+        sourceTransactionId: String,
+        splitMode: PassbookSplitMode,
+        currencyCode: String,
+        participants: List<PassbookSplitBatchParticipant>,
+        note: String?,
+        dueDateEpochMillis: Long?,
+        allowDeleteSettledIouIds: Set<String>,
+    ): PassbookSplitBatchSaveResult {
+        if (sourceTransactionId.trim().isEmpty() || participants.isEmpty()) {
+            return PassbookSplitBatchSaveResult.Invalid
+        }
+        return coordinator.withLock {
+            val transition =
+                PassbookIouStateTransitions.saveSplitBatch(
+                    entries = _entries.value,
+                    settlementLinks = _settlementLinks.value,
+                    clockMillis = clockMillis,
+                    idGenerator = idGenerator,
+                    sourceTransactionId = sourceTransactionId,
+                    splitMode = splitMode,
+                    currencyCode = currencyCode,
+                    participants = participants,
+                    note = note,
+                    dueDateEpochMillis = dueDateEpochMillis,
+                    allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+                )
+            if (transition.result is PassbookSplitBatchSaveResult.Saved) {
+                _entries.value = transition.entries
+                _settlementLinks.value = transition.settlementLinks
+                val entitiesToUpsert = transition.entriesToUpsert.map { it.toEntity() }
+                val idsToDelete = transition.entryIdsToDelete
+                coordinator.enqueuePersistLocked {
+                    dao.applySplitBatch(
+                        entriesToUpsert = entitiesToUpsert,
+                        entryIdsToDelete = idsToDelete,
+                    )
+                }
+            }
+            transition.result
+        }
+    }
+
+    override fun clearSplitBatch(
+        sourceTransactionId: String,
+        allowDeleteSettledIouIds: Set<String>,
+    ): PassbookSplitBatchSaveResult {
+        if (sourceTransactionId.trim().isEmpty()) {
+            return PassbookSplitBatchSaveResult.Invalid
+        }
+        return coordinator.withLock {
+            val transition =
+                PassbookIouStateTransitions.clearSplitBatch(
+                    entries = _entries.value,
+                    settlementLinks = _settlementLinks.value,
+                    sourceTransactionId = sourceTransactionId,
+                    allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+                )
+            if (transition.result is PassbookSplitBatchSaveResult.Cleared) {
+                _entries.value = transition.entries
+                _settlementLinks.value = transition.settlementLinks
+                val idsToDelete = transition.entryIdsToDelete
+                if (idsToDelete.isNotEmpty()) {
+                    coordinator.enqueuePersistLocked {
+                        dao.applySplitBatch(
+                            entriesToUpsert = emptyList(),
+                            entryIdsToDelete = idsToDelete,
+                        )
+                    }
+                }
+            }
+            transition.result
+        }
+    }
 }
+
+private data class IouBatchTransitionResult(
+    val entries: List<PassbookIouEntry>,
+    val settlementLinks: List<PassbookIouSettlementLink>,
+    val result: PassbookSplitBatchSaveResult,
+    val entriesToUpsert: List<PassbookIouEntry> = emptyList(),
+    val entryIdsToDelete: List<String> = emptyList(),
+)
 
 private data class IouTransitionResult<T>(
     val entries: List<PassbookIouEntry>,
@@ -644,6 +812,162 @@ private object PassbookIouStateTransitions {
             affectedSettlementLink = target,
         )
     }
+
+    @Suppress("LongParameterList", "LongMethod", "ReturnCount")
+    fun saveSplitBatch(
+        entries: List<PassbookIouEntry>,
+        settlementLinks: List<PassbookIouSettlementLink>,
+        clockMillis: () -> Long,
+        idGenerator: () -> String,
+        sourceTransactionId: String,
+        splitMode: PassbookSplitMode,
+        currencyCode: String,
+        participants: List<PassbookSplitBatchParticipant>,
+        note: String?,
+        dueDateEpochMillis: Long?,
+        allowDeleteSettledIouIds: Set<String>,
+    ): IouBatchTransitionResult {
+        val normalizedSourceTxId = sourceTransactionId.trim()
+        if (normalizedSourceTxId.isEmpty() || participants.isEmpty()) {
+            return IouBatchTransitionResult(entries, settlementLinks, PassbookSplitBatchSaveResult.Invalid)
+        }
+        val parsedParticipants =
+            participants.map { participant ->
+                val parsed =
+                    parseCreateCounterparty(participant.counterpartyName, participant.amountPaise)
+                        ?: return IouBatchTransitionResult(entries, settlementLinks, PassbookSplitBatchSaveResult.Invalid)
+                Triple(participant, parsed.first, parsed.second)
+            }
+        val distinctKeys = parsedParticipants.map { it.third }.toSet()
+        if (distinctKeys.size != parsedParticipants.size) {
+            return IouBatchTransitionResult(entries, settlementLinks, PassbookSplitBatchSaveResult.Invalid)
+        }
+
+        val existingForTx = entries.filter { it.sourceTransactionId == normalizedSourceTxId }
+        val existingById = existingForTx.associateBy { it.iouId }
+        val splitGroupId =
+            existingForTx.firstNotNullOfOrNull { it.splitGroupId?.trim()?.takeIf(String::isNotEmpty) }
+                ?: "split_${idGenerator()}"
+        val normalizedCurrency = PassbookIouCalculator.normalizeCurrencyCode(currencyCode)
+        val sanitizedNote = PassbookIouCalculator.sanitizeNote(note)
+        val now = clockMillis()
+
+        val retainedIds = HashSet<String>(parsedParticipants.size)
+        val upsertedEntries =
+            parsedParticipants.map { (participant, sanitizedName, normalizedKey) ->
+                val matchedExisting =
+                    participant.existingIouId?.trim()?.let(existingById::get)
+                if (matchedExisting != null) {
+                    retainedIds += matchedExisting.iouId
+                    val newStatus =
+                        recomputeSettlementStatus(
+                            settlementLinks = settlementLinks,
+                            iouId = matchedExisting.iouId,
+                            principalAmountPaise = participant.amountPaise,
+                        )
+                    matchedExisting.copy(
+                        counterpartyName = sanitizedName,
+                        normalizedCounterpartyKey = normalizedKey,
+                        direction = PassbookIouDirection.LENT,
+                        principalAmountPaise = participant.amountPaise,
+                        currencyCode = normalizedCurrency,
+                        dueDateEpochMillis = dueDateEpochMillis ?: matchedExisting.dueDateEpochMillis,
+                        note = sanitizedNote,
+                        settlementStatus = newStatus,
+                        updatedAtEpochMillis = now,
+                        splitGroupId = splitGroupId,
+                        splitMode = splitMode,
+                    )
+                } else {
+                    val newId = "iou_${idGenerator()}"
+                    retainedIds += newId
+                    PassbookIouEntry(
+                        iouId = newId,
+                        counterpartyName = sanitizedName,
+                        normalizedCounterpartyKey = normalizedKey,
+                        direction = PassbookIouDirection.LENT,
+                        principalAmountPaise = participant.amountPaise,
+                        currencyCode = normalizedCurrency,
+                        sourceTransactionId = normalizedSourceTxId,
+                        dueDateEpochMillis = dueDateEpochMillis,
+                        note = sanitizedNote,
+                        settlementStatus = PassbookIouStatus.OPEN,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                        splitGroupId = splitGroupId,
+                        splitMode = splitMode,
+                    )
+                }
+            }
+
+        val entriesToDelete = existingForTx.filterNot { it.iouId in retainedIds }
+        val blockedBySettlements =
+            entriesToDelete.filter { candidate ->
+                candidate.iouId !in allowDeleteSettledIouIds &&
+                    settlementLinks.any { it.iouId == candidate.iouId }
+            }
+        if (blockedBySettlements.isNotEmpty()) {
+            return IouBatchTransitionResult(
+                entries = entries,
+                settlementLinks = settlementLinks,
+                result = PassbookSplitBatchSaveResult.BlockedBySettlements(blockedBySettlements),
+            )
+        }
+
+        val deleteIds = entriesToDelete.map { it.iouId }
+        val deleteIdSet = deleteIds.toSet()
+        val untouchedEntries = entries.filterNot { it.sourceTransactionId == normalizedSourceTxId }
+        val nextEntries = (untouchedEntries + upsertedEntries).sortedIouEntries()
+        val nextLinks =
+            if (deleteIdSet.isEmpty()) {
+                settlementLinks
+            } else {
+                settlementLinks.filterNot { it.iouId in deleteIdSet }
+            }
+        return IouBatchTransitionResult(
+            entries = nextEntries,
+            settlementLinks = nextLinks,
+            result = PassbookSplitBatchSaveResult.Saved(splitGroupId = splitGroupId, entries = upsertedEntries),
+            entriesToUpsert = upsertedEntries,
+            entryIdsToDelete = deleteIds,
+        )
+    }
+
+    fun clearSplitBatch(
+        entries: List<PassbookIouEntry>,
+        settlementLinks: List<PassbookIouSettlementLink>,
+        sourceTransactionId: String,
+        allowDeleteSettledIouIds: Set<String>,
+    ): IouBatchTransitionResult {
+        val normalizedSourceTxId = sourceTransactionId.trim()
+        if (normalizedSourceTxId.isEmpty()) {
+            return IouBatchTransitionResult(entries, settlementLinks, PassbookSplitBatchSaveResult.Invalid)
+        }
+        val existingForTx = entries.filter { it.sourceTransactionId == normalizedSourceTxId }
+        if (existingForTx.isEmpty()) {
+            return IouBatchTransitionResult(entries, settlementLinks, PassbookSplitBatchSaveResult.Cleared)
+        }
+        val blockedBySettlements =
+            existingForTx.filter { candidate ->
+                candidate.iouId !in allowDeleteSettledIouIds &&
+                    settlementLinks.any { it.iouId == candidate.iouId }
+            }
+        if (blockedBySettlements.isNotEmpty()) {
+            return IouBatchTransitionResult(
+                entries = entries,
+                settlementLinks = settlementLinks,
+                result = PassbookSplitBatchSaveResult.BlockedBySettlements(blockedBySettlements),
+            )
+        }
+        val deleteIds = existingForTx.map { it.iouId }
+        val deleteIdSet = deleteIds.toSet()
+        return IouBatchTransitionResult(
+            entries = entries.filterNot { it.iouId in deleteIdSet },
+            settlementLinks = settlementLinks.filterNot { it.iouId in deleteIdSet },
+            result = PassbookSplitBatchSaveResult.Cleared,
+            entryIdsToDelete = deleteIds,
+        )
+    }
 }
 
 private fun List<PassbookIouEntry>.sortedIouEntries(): List<PassbookIouEntry> =
@@ -680,6 +1004,8 @@ private fun PassbookIouEntryEntity.toDomain(): PassbookIouEntry {
         settlementStatus = PassbookIouStatus.fromStoredValue(settlementStatus),
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
+        splitGroupId = splitGroupId?.trim()?.takeIf { it.isNotEmpty() },
+        splitMode = PassbookSplitMode.fromStoredValue(splitMode),
     )
 }
 
@@ -697,6 +1023,8 @@ private fun PassbookIouEntry.toEntity(): PassbookIouEntryEntity =
         settlementStatus = settlementStatus.name,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
+        splitGroupId = splitGroupId?.trim()?.takeIf { it.isNotEmpty() },
+        splitMode = splitMode?.name,
     )
 
 private fun PassbookIouSettlementLinkEntity.toDomain(): PassbookIouSettlementLink =
