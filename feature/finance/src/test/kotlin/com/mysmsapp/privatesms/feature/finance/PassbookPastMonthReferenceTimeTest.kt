@@ -339,4 +339,178 @@ class PassbookPastMonthReferenceTimeTest {
         assertEquals(YearMonth.of(2026, 12), vm.uiState.value.selectedYearMonth)
         assertEquals(dec24Millis, vm.uiState.value.referenceTimeMillis)
     }
+
+    @Test
+    fun `browsing past month keeps repository-backed cashflow forecast income baseline bills and 30d Safe-to-Spend anchored to today`() {
+        withRepositoryForecastViewModel(buildForecastHistoryCorpus()) { vm ->
+            val initial = vm.uiState.value
+            val initialForecast = initial.forwardCashflowSummary
+            val initialWithIncome30d = requireNotNull(initialForecast.withIncomeByHorizon[PassbookForecastHorizon.DAYS_30])
+            assertEquals(YearMonth.of(2026, 12), initial.selectedYearMonth)
+            assertEquals(8_000_000L, initialForecast.inferredMonthlyIncomePaise)
+            assertEquals(3, initialForecast.inferredIncomeMonthCount)
+            assertTrue(initialWithIncome30d.monthlyPoints.none { it.yearMonth == YearMonth.of(2026, 12) && it.projectedIncomePaise > 0L })
+            assertTrue(
+                initialWithIncome30d.monthlyPoints.any {
+                    it.yearMonth == YearMonth.of(2027, 1) &&
+                        it.projectedIncomePaise == 8_000_000L
+                },
+            )
+            assertEquals(164_800L, initialForecast.billsOnly30d.totalProjectedBillsPaise)
+            assertEquals(164_800L, initial.liquidPositionSummary.upcoming30dObligationsPaise)
+
+            vm.previousMonth()
+            ShadowLooper.idleMainLooper()
+            vm.previousMonth()
+            ShadowLooper.idleMainLooper()
+
+            val past = vm.uiState.value
+            assertEquals(YearMonth.of(2026, 10), past.selectedYearMonth)
+            assertTrue(past.summary.settledActivity.none { it.occurredAtEpochMillis >= istEpoch(2026, 11, 1) })
+            assertEquals(initialForecast, past.forwardCashflowSummary)
+            assertEquals(
+                initial.liquidPositionSummary.upcoming30dObligationsPaise,
+                past.liquidPositionSummary.upcoming30dObligationsPaise,
+            )
+            assertEquals(
+                initial.liquidPositionSummary.safeToSpend30dPaise,
+                past.liquidPositionSummary.safeToSpend30dPaise,
+            )
+        }
+    }
+
+    @Test
+    fun `browsing past quarter year and custom range keeps repository-backed forecast anchored to today`() {
+        val corpus =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "SMS-2025-Q4-SPEND",
+                    senderAddress = "HDFCBK",
+                    body = "Rs.1,500.00 debited from A/c XX4821 on 15-11-25 at Croma. Avl Bal: Rs.40,000.00",
+                    timestampEpochMillis = istEpoch(2025, 11, 15),
+                ),
+            ) + buildForecastHistoryCorpus()
+        withRepositoryForecastViewModel(corpus) { vm ->
+            val initial = vm.uiState.value
+            assertEquals(null, initial.forecastSettledActivity)
+
+            val pastScopes =
+                listOf(
+                    PassbookPeriodScope.Quarter(year = 2025, quarter = 4),
+                    PassbookPeriodScope.Year(year = 2025),
+                    PassbookPeriodScope.CustomRange(LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31)),
+                )
+            pastScopes.forEach { scope ->
+                vm.setPeriodScope(scope)
+                ShadowLooper.idleMainLooper()
+                val scopedState = vm.uiState.value
+                assertNotNull("Expected forecast history for $scope", scopedState.forecastSettledActivity)
+                assertEquals(initial.forwardCashflowSummary, scopedState.forwardCashflowSummary)
+                assertEquals(
+                    initial.liquidPositionSummary.upcoming30dObligationsPaise,
+                    scopedState.liquidPositionSummary.upcoming30dObligationsPaise,
+                )
+            }
+
+            vm.setPeriodScope(PassbookPeriodScope.Month)
+            ShadowLooper.idleMainLooper()
+            assertEquals(null, vm.uiState.value.forecastSettledActivity)
+            assertEquals(initial.forwardCashflowSummary, vm.uiState.value.forwardCashflowSummary)
+        }
+    }
+
+    private fun withRepositoryForecastViewModel(
+        corpus: List<PassbookSmsRecord>,
+        block: (PassbookViewModel) -> Unit,
+    ) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val dispatcher = UnconfinedTestDispatcher()
+            val repo = OfflinePassbookRepository(db.passbookDao())
+            val vm =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = dec20Millis,
+                    engine = PassbookLedgerEngine(),
+                    repository = repo,
+                    financeAuthSessionManager = FinanceAuthSessionManager(),
+                    defaultDispatcher = dispatcher,
+                    ioDispatcher = dispatcher,
+                    ledgerDebounceMillis = 0L,
+                )
+            runBlocking {
+                vm.ingestMessages(corpus, referenceTimeMillis = dec20Millis)
+            }
+            ShadowLooper.idleMainLooper()
+            block(vm)
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun buildForecastHistoryCorpus(): List<PassbookSmsRecord> =
+        listOf(
+            hdfcSms(
+                "SMS-OCT-SAL",
+                "Salary of Rs.70,000.00 credited to A/c XX4821 on 01-10-26. Avl Bal: Rs.90,000.00",
+                istEpoch(2026, 10, 1),
+            ),
+            hdfcSms(
+                "SMS-OCT-NFLX",
+                "Rs.649.00 debited from A/c XX4821 on 05-10-26 at Netflix. Avl Bal: Rs.89,351.00",
+                istEpoch(2026, 10, 5),
+            ),
+            hdfcSms(
+                "SMS-OCT-SWIGGY",
+                "Rs.1,200.00 debited from A/c XX4821 on 15-10-26 at Swiggy. Avl Bal: Rs.88,151.00",
+                istEpoch(2026, 10, 15),
+            ),
+            hdfcSms(
+                "SMS-NOV-SAL",
+                "Salary of Rs.80,000.00 credited to A/c XX4821 on 01-11-26. Avl Bal: Rs.1,20,000.00",
+                istEpoch(2026, 11, 1),
+            ),
+            hdfcSms(
+                "SMS-NOV-NFLX",
+                "Rs.649.00 debited from A/c XX4821 on 05-11-26 at Netflix. Avl Bal: Rs.1,19,351.00",
+                istEpoch(2026, 11, 5),
+            ),
+            hdfcSms(
+                "SMS-NOV-FIBER",
+                "Rs.999.00 debited from A/c XX4821 on 10-11-26 at Airtel Fiber. Avl Bal: Rs.1,18,352.00",
+                istEpoch(2026, 11, 10),
+            ),
+            hdfcSms(
+                "SMS-DEC-SAL",
+                "Salary of Rs.90,000.00 credited to A/c XX4821 on 01-12-26. Avl Bal: Rs.1,50,000.00",
+                istEpoch(2026, 12, 1),
+            ),
+            hdfcSms(
+                "SMS-DEC-REFUND",
+                "Refund of Rs.5,000.00 credited to A/c XX4821 on 03-12-26. Avl Bal: Rs.1,55,000.00",
+                istEpoch(2026, 12, 3),
+            ),
+            hdfcSms(
+                "SMS-DEC-NFLX",
+                "Rs.649.00 debited from A/c XX4821 on 05-12-26 at Netflix. Avl Bal: Rs.1,54,351.00",
+                istEpoch(2026, 12, 5),
+            ),
+            hdfcSms(
+                "SMS-DEC-FIBER",
+                "Rs.999.00 debited from A/c XX4821 on 10-12-26 at Airtel Fiber. Avl Bal: Rs.1,53,352.00",
+                istEpoch(2026, 12, 10),
+            ),
+        )
 }
+
+private fun hdfcSms(
+    smsId: String,
+    body: String,
+    timestampEpochMillis: Long,
+): PassbookSmsRecord =
+    PassbookSmsRecord(
+        smsId = smsId,
+        senderAddress = "HDFCBK",
+        body = body,
+        timestampEpochMillis = timestampEpochMillis,
+    )
