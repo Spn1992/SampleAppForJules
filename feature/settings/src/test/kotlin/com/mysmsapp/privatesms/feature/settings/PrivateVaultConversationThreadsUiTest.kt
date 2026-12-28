@@ -54,6 +54,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,6 +65,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 @Suppress("LargeClass", "TooManyFunctions")
 @RunWith(RobolectricTestRunner::class)
@@ -71,6 +74,11 @@ import org.robolectric.annotation.Config
 class PrivateVaultConversationThreadsUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @After
+    fun tearDown() {
+        onPrivateVaultConversationBubbleComposedForTest = null
+    }
 
     private val inboundAlice =
         MessageMetaRecord(
@@ -919,6 +927,58 @@ class PrivateVaultConversationThreadsUiTest {
         envelopesFlow.tryEmit(listOf(inboundEnvelope, sampleSmsEnvelope(102L, "Resumed outbound 102", Telephony.Sms.MESSAGE_TYPE_SENT)))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Resumed outbound 102").assertIsDisplayed()
+    }
+
+    @Test
+    fun typingInReplyComposer_causesZeroExtraRecompositionsOnVisibleMessageBubbles() {
+        val bubbleCompositions = ConcurrentHashMap<Long, AtomicInteger>()
+        onPrivateVaultConversationBubbleComposedForTest = { id ->
+            bubbleCompositions.computeIfAbsent(id) { AtomicInteger(0) }.incrementAndGet()
+        }
+        val sentPayloads = mutableListOf<String>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = listOf(inboundAlice, outboundAlice),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    isDefaultSmsApp = true,
+                    onSendVaultReply = { _, body, subId ->
+                        sentPayloads += body
+                        OutboundSmsResult.Sent(listOf(Uri.parse("privatevault://sms/999")), resolvedSubId = subId)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_item_102").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_thread_msg_101").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_thread_msg_102").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsNotEnabled()
+
+        val baseline101 = bubbleCompositions[101L]?.get() ?: 0
+        val baseline102 = bubbleCompositions[102L]?.get() ?: 0
+        assertTrue("Expected initial composition for visible bubbles", baseline101 > 0 && baseline102 > 0)
+
+        for (chunk in listOf("Hello", " private", " vault!")) {
+            composeRule.onNodeWithTag("vault_composer_input").performTextInput(chunk)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithTag("vault_composer_char_counter").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsEnabled()
+        assertEquals("Bubble 101 must skip recomposition while typing", baseline101, bubbleCompositions[101L]?.get() ?: 0)
+        assertEquals("Bubble 102 must skip recomposition while typing", baseline102, bubbleCompositions[102L]?.get() ?: 0)
+
+        composeRule.onNodeWithTag("vault_composer_send_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("Hello private vault!"), sentPayloads)
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsNotEnabled()
     }
 
     private class TestLifecycleOwner : LifecycleOwner {

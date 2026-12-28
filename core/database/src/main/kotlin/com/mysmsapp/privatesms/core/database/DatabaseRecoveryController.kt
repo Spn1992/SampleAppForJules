@@ -47,7 +47,6 @@ sealed interface DatabaseResetResult {
     data class Success(
         val removedDatabaseFiles: List<String>,
         val newWrappingKeyVersion: Int,
-        val newWrappingKeyAlias: String,
     ) : DatabaseResetResult
 
     data class Failed(
@@ -185,7 +184,6 @@ class DefaultDatabaseRecoveryController internal constructor(
                             DatabaseResetResult.Success(
                                 removedDatabaseFiles = removedFiles,
                                 newWrappingKeyVersion = keyReset.wrappingKeyVersion,
-                                newWrappingKeyAlias = keyReset.wrappingKeyAlias,
                             )
                         }
                         is DatabaseKeyResult.Failure -> {

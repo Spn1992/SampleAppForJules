@@ -401,7 +401,7 @@ private class ControlledFakeRecurringCommitmentDao(
         }
     }
 
-    override suspend fun clearAll() {
+    suspend fun clearAll() {
         synchronized(lock) {
             rows.clear()
         }

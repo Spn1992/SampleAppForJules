@@ -317,7 +317,7 @@ class PrivateSmsDatabaseMigrationTest {
                         ),
                 )
 
-                val loaded = migratedDb.scheduledMessageLedgerDao().getMessageWithParts(smsUuid)
+                val loaded = migratedDb.scheduledMessageLedgerDao().getWithParts(smsUuid)
                 assertNotNull(loaded)
                 assertEquals(2, loaded!!.orderedParts.size)
                 assertEquals(req0, loaded.orderedParts[0].requestCode)
