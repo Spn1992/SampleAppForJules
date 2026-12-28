@@ -45,7 +45,6 @@ data class SmartCardInput(
 
 data class ExtractedSmartCard(
     val ruleId: String,
-    val ruleVersion: String,
     val category: SmartCardCategory,
     val reminderType: ReminderType,
     val confidence: ExtractionConfidence,

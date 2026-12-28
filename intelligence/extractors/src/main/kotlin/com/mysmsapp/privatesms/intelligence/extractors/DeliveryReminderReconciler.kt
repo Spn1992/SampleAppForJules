@@ -43,8 +43,6 @@ enum class DeliveryReconciliationMatchReason {
 
 data class DeliveryReminderReconciliationMatch(
     val reminderId: String,
-    val matchedSmsId: String,
-    val matchedDeliveryEpochMillis: Long,
     val matchReason: DeliveryReconciliationMatchReason,
 )
 
@@ -105,8 +103,6 @@ class DeliveryReminderReconciler(
             matches +=
                 DeliveryReminderReconciliationMatch(
                     reminderId = matchedReminder.reminderId,
-                    matchedSmsId = confirmation.smsId,
-                    matchedDeliveryEpochMillis = confirmation.timestampEpochMillis,
                     matchReason = reason,
                 )
         }
