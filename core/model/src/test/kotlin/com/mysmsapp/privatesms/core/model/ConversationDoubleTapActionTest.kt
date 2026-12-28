@@ -5,8 +5,8 @@ import org.junit.Test
 
 class ConversationDoubleTapActionTest {
     @Test
-    fun defaultActionIsStar() {
-        assertEquals(ConversationDoubleTapAction.STAR, ConversationDoubleTapAction.DEFAULT)
+    fun defaultActionIsOff() {
+        assertEquals(ConversationDoubleTapAction.OFF, ConversationDoubleTapAction.DEFAULT)
     }
 
     @Test
@@ -19,13 +19,13 @@ class ConversationDoubleTapActionTest {
 
     @Test
     fun fromStorageNameFallsBackToDefaultOnNullBlankOrUnknown() {
-        assertEquals(ConversationDoubleTapAction.STAR, ConversationDoubleTapAction.fromStorageName(null))
-        assertEquals(ConversationDoubleTapAction.STAR, ConversationDoubleTapAction.fromStorageName(""))
-        assertEquals(ConversationDoubleTapAction.STAR, ConversationDoubleTapAction.fromStorageName("   "))
-        assertEquals(ConversationDoubleTapAction.STAR, ConversationDoubleTapAction.fromStorageName("UNKNOWN_ACTION"))
+        assertEquals(ConversationDoubleTapAction.OFF, ConversationDoubleTapAction.fromStorageName(null))
+        assertEquals(ConversationDoubleTapAction.OFF, ConversationDoubleTapAction.fromStorageName(""))
+        assertEquals(ConversationDoubleTapAction.OFF, ConversationDoubleTapAction.fromStorageName("   "))
+        assertEquals(ConversationDoubleTapAction.OFF, ConversationDoubleTapAction.fromStorageName("UNKNOWN_ACTION"))
         assertEquals(
-            ConversationDoubleTapAction.OFF,
-            ConversationDoubleTapAction.fromStorageName("UNKNOWN_ACTION", defaultValue = ConversationDoubleTapAction.OFF),
+            ConversationDoubleTapAction.STAR,
+            ConversationDoubleTapAction.fromStorageName("UNKNOWN_ACTION", defaultValue = ConversationDoubleTapAction.STAR),
         )
     }
 }

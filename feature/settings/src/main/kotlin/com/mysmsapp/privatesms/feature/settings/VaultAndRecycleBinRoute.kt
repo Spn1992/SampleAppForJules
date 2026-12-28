@@ -112,6 +112,7 @@ fun VaultAndRecycleBinStatefulRoute(
     retentionPreferencesStore: RetentionPreferencesStore? = null,
     outboundSmsCustodyHandler: OutboundSmsCustodyHandler? = null,
     activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    enterKeySendsMessage: Boolean = false,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -386,6 +387,7 @@ fun VaultAndRecycleBinStatefulRoute(
             ),
         outboundSmsCustodyHandler = outboundSmsCustodyHandler,
         activeSimProvider = activeSimProvider,
+        enterKeySendsMessage = enterKeySendsMessage,
         modifier = modifier,
     )
 
@@ -663,6 +665,7 @@ private fun VaultDestinationContent(
     onSelectRecycleBinRetention: ((RecycleBinRetentionWindow) -> Unit)? = null,
     outboundSmsCustodyHandler: OutboundSmsCustodyHandler? = null,
     activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    enterKeySendsMessage: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var vaultSearchQuery by remember { mutableStateOf("") }
@@ -1004,6 +1007,7 @@ private fun VaultDestinationContent(
                 isDefaultSmsApp = isDefaultSmsApp,
                 activeSims = activeSims,
                 defaultSmsSubId = defaultSmsSubId,
+                enterKeySendsMessage = enterKeySendsMessage,
                 onObserveThreadSmsEnvelopes = { thread ->
                     dao.observeArchivedSmsForVaultThread(
                         threadId = thread.threadId,

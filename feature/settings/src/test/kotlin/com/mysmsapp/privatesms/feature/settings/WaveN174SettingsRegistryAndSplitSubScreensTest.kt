@@ -298,7 +298,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         assertEquals(entries.size, entries.map { it.itemKey }.distinct().size)
         assertEquals(entries.size, entries.map { it.searchKey }.distinct().size)
         assertEquals(
-            5,
+            6,
             entries.count { it.hostSubScreen == SettingsSubScreen.APPEARANCE_INBOX },
         )
 

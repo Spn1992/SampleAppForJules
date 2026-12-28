@@ -40,14 +40,17 @@ class DoubleTapAndEnterToSendSettingsTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `preferences store defaults double-tap to STAR, enter-to-send to false, and persists updates`() =
+    fun `preferences store defaults double-tap to OFF, enter-to-send to false, and preserves persisted updates`() =
         runTest {
             val dao = FakeExperienceMetadataDao()
             val store = SettingsExperiencePreferencesStore(dao)
 
             val defaults = store.observePreferences().first()
-            assertEquals(ConversationDoubleTapAction.STAR, defaults.doubleTapMessageAction)
+            assertEquals(ConversationDoubleTapAction.OFF, defaults.doubleTapMessageAction)
             assertFalse(defaults.enterKeySendsMessage)
+
+            store.setDoubleTapMessageAction(ConversationDoubleTapAction.STAR, nowMillis = 50L)
+            assertEquals(ConversationDoubleTapAction.STAR, store.observePreferences().first().doubleTapMessageAction)
 
             store.setDoubleTapMessageAction(ConversationDoubleTapAction.QUICK_REACT, nowMillis = 100L)
             store.setEnterKeySendsMessage(true, nowMillis = 200L)
@@ -55,18 +58,18 @@ class DoubleTapAndEnterToSendSettingsTest {
             assertEquals(ConversationDoubleTapAction.QUICK_REACT, updated.doubleTapMessageAction)
             assertTrue(updated.enterKeySendsMessage)
 
-            // Invalid persisted value falls back to DEFAULT (STAR).
+            // Invalid persisted value falls back to DEFAULT (OFF).
             dao.upsertValue(
                 key = SettingsExperiencePreferencesStore.KEY_CONVERSATION_DOUBLE_TAP_ACTION,
                 value = "CORRUPT",
                 nowMillis = 300L,
             )
             val fallback = store.observePreferences().first()
-            assertEquals(ConversationDoubleTapAction.STAR, fallback.doubleTapMessageAction)
+            assertEquals(ConversationDoubleTapAction.OFF, fallback.doubleTapMessageAction)
         }
 
     @Test
-    fun `settings registry search matches double-tap message and enter-to-send entries`() {
+    fun `settings registry search routes double-tap to Conversation Gestures and enter-to-send to its entry`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val uiState = sampleUiState()
         val availability = SettingsCallbackAvailability()
@@ -78,7 +81,8 @@ class DoubleTapAndEnterToSendSettingsTest {
                 callbacks = availability,
                 resolveString = { context.getString(it) },
             )
-        assertTrue(doubleTapMatches.any { it.itemKey == SettingsItemKeys.MSG_SWIPE_GESTURES })
+        assertTrue(doubleTapMatches.any { it.itemKey == SettingsItemKeys.MSG_CONVERSATION_GESTURES })
+        assertFalse(doubleTapMatches.any { it.itemKey == SettingsItemKeys.MSG_SWIPE_GESTURES })
 
         val enterMatches =
             SettingsItemRegistry.matchingEntries(
@@ -91,7 +95,7 @@ class DoubleTapAndEnterToSendSettingsTest {
     }
 
     @Test
-    fun `appearance sub-screen renders double-tap action selector pills and dispatches selection`() {
+    fun `appearance sub-screen renders dedicated conversation gestures card with carrier SMS note`() {
         var selectedAction: ConversationDoubleTapAction? = null
         composeRule.setContent {
             MySmsTheme {
@@ -117,6 +121,11 @@ class DoubleTapAndEnterToSendSettingsTest {
         }
 
         composeRule.onNodeWithTag("appearance_list").performScrollToKey(SettingsItemKeys.MSG_SWIPE_GESTURES)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("appearance_list").performScrollToKey(SettingsItemKeys.MSG_CONVERSATION_GESTURES)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_CONVERSATION_GESTURES_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_DOUBLE_TAP_QUICK_REACT_NOTE).assertIsDisplayed()
         composeRule
             .onNodeWithTag(SettingsTestTags.doubleTapMessageActionOption(ConversationDoubleTapAction.STAR))
             .assertIsDisplayed()

@@ -387,6 +387,7 @@ fun PrivateVaultManagementScreen(
     onSendVaultReply: (suspend (PrivateVaultThreadSummary, String, Int) -> OutboundSmsResult)? = null,
     onRetryVaultReply: (suspend (Long, Int?) -> OutboundSmsResult)? = null,
     onShowTransientMessage: ((String) -> Unit)? = null,
+    enterKeySendsMessage: Boolean = false,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
@@ -772,6 +773,7 @@ fun PrivateVaultManagementScreen(
                 onSelectSim = { selectedSimSubId = it },
                 isSending = isSendingReply,
                 retryingMessageIds = retryingMessageIds,
+                enterKeySendsMessage = enterKeySendsMessage,
                 onSendReply = {
                     val trimmed = composerDraft.trim()
                     val canDispatch =

@@ -528,6 +528,13 @@
         <item quantity="other">Retried %2$d of %3$d messages. %1$d messages still failed to send.</item>
     </plurals>
     <string name="inbox_failed_send_retry_default_role_required">Set this app as your default SMS app to retry failed messages.</string>
+    <string name="inbox_a11y_double_tap_star">Star message</string>
+    <string name="inbox_a11y_double_tap_copy">Copy message</string>
+    <string name="inbox_a11y_double_tap_quick_react">Quick react</string>
+    <string name="inbox_feedback_nothing_to_copy">No text to copy in this message</string>
+    <string name="inbox_feedback_quick_react_default_sms_required">Set as default SMS app to send quick reactions</string>
+    <string name="inbox_feedback_quick_react_send_in_progress">Wait for the current message to finish sending</string>
+    <string name="inbox_feedback_quick_react_unavailable">Quick reactions are unavailable in this conversation</string>
 
     <!-- Promotional SMS opt-out -->
     <string name="inbox_promo_opt_out_banner_message">Promotional messages from this sender</string>

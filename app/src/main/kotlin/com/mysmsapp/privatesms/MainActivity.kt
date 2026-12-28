@@ -3046,6 +3046,16 @@ class MainActivity : FragmentActivity() {
                                     val aliasManager = remember { launcherAliasManager.get() }
                                     val selectedLauncherIconPreset by
                                         aliasManager.selectedPreset.collectAsStateWithLifecycle()
+                                    val vaultExperiencePrefsFlow =
+                                        remember {
+                                            lazyIoFlow {
+                                                settingsExperiencePreferencesStore.get().observePreferences()
+                                            }
+                                        }
+                                    val vaultExperiencePrefs by
+                                        vaultExperiencePrefsFlow.collectAsStateWithLifecycle(
+                                            initialValue = SettingsExperiencePreferences(),
+                                        )
                                     VaultAndRecycleBinStatefulRoute(
                                         stateMachine = vaultTrashStateMachine.get(),
                                         dao = privateSmsDatabase.get().vaultTrashDao(),
@@ -3076,6 +3086,7 @@ class MainActivity : FragmentActivity() {
                                         appName = BuildConfig.BRAND_APP_NAME,
                                         outboundSmsCustodyHandler = outboundSmsCustodyHandler.get(),
                                         activeSimProvider = activeSimProvider.get(),
+                                        enterKeySendsMessage = vaultExperiencePrefs.enterKeySendsMessage,
                                     )
                                 }
 

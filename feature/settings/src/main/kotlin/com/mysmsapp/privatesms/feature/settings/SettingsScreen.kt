@@ -145,6 +145,8 @@ object SettingsTestTags {
     const val SETTINGS_OPEN_APP_LOCK_BUTTON = "settings_open_app_lock_button"
     const val SETTINGS_OPEN_APP_ICON_DISGUISE_BUTTON = "settings_open_app_icon_disguise_button"
     const val SETTINGS_SWIPE_GESTURES_CARD = "settings_swipe_gestures_card"
+    const val SETTINGS_CONVERSATION_GESTURES_CARD = "settings_conversation_gestures_card"
+    const val SETTINGS_DOUBLE_TAP_QUICK_REACT_NOTE = "settings_double_tap_quick_react_note"
     const val SETTINGS_APPEARANCE_CARD = "settings_appearance_card"
     const val SETTINGS_APPEARANCE_CHAT_PREVIEW = "settings_appearance_chat_preview"
     const val SETTINGS_APPEARANCE_PREVIEW_INCOMING_BUBBLE = "settings_appearance_preview_incoming_bubble"

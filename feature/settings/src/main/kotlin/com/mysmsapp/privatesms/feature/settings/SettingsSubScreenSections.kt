@@ -39,6 +39,7 @@ internal enum class SettingsListContentType {
     HUB_CATEGORY_CARD,
     APPEARANCE_CARD,
     SWIPE_GESTURES_CARD,
+    CONVERSATION_GESTURES_CARD,
     DEFAULT_INBOX_TAB_CARD,
     INBOX_EXPERIENCE_CARD,
     TOGGLE_SETTING_CARD,
@@ -118,7 +119,6 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
         summaries = summaries,
         onSelectLeftSwipeOption = onSelectLeftSwipeOption,
         onSelectRightSwipeOption = onSelectRightSwipeOption,
-        onSelectDoubleTapMessageAction = onSelectDoubleTapMessageAction,
         onSelectDefaultInboxTab = onSelectDefaultInboxTab,
         onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
         onSelectInboxSortMode = onSelectInboxSortMode,
@@ -126,6 +126,16 @@ internal fun LazyListScope.appearanceInboxSubScreenItems(
         onToggleUnansweredNudges = onToggleUnansweredNudges,
         onOpenSmartSorting = onOpenSmartSorting,
     )
+    settingsSectionHeaderItem(SettingsSectionGroup.CONVERSATIONS)
+    item(
+        key = SettingsItemKeys.MSG_CONVERSATION_GESTURES,
+        contentType = SettingsListContentType.CONVERSATION_GESTURES_CARD,
+    ) {
+        SettingsConversationGesturesCard(
+            doubleTapMessageAction = uiState.doubleTapMessageAction,
+            onSelectDoubleTapMessageAction = onSelectDoubleTapMessageAction,
+        )
+    }
 }
 
 @Suppress("LongParameterList")
@@ -134,7 +144,6 @@ private fun LazyListScope.appearanceInboxOrganizationItems(
     summaries: SettingsHubSummaryTexts,
     onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit,
     onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit,
-    onSelectDoubleTapMessageAction: (ConversationDoubleTapAction) -> Unit = {},
     onSelectDefaultInboxTab: (InboxFilterTab) -> Unit,
     onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit,
     onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
@@ -149,10 +158,8 @@ private fun LazyListScope.appearanceInboxOrganizationItems(
         SettingsSwipeGesturesCard(
             leftSwipeOption = uiState.leftSwipeOption,
             rightSwipeOption = uiState.rightSwipeOption,
-            doubleTapMessageAction = uiState.doubleTapMessageAction,
             onSelectLeftSwipeOption = onSelectLeftSwipeOption,
             onSelectRightSwipeOption = onSelectRightSwipeOption,
-            onSelectDoubleTapMessageAction = onSelectDoubleTapMessageAction,
         )
     }
     item(
@@ -795,10 +802,8 @@ internal fun LazyListScope.aboutSupportSubScreenItems(
 private fun SettingsSwipeGesturesCard(
     leftSwipeOption: SwipeActionUiOption,
     rightSwipeOption: SwipeActionUiOption,
-    doubleTapMessageAction: ConversationDoubleTapAction,
     onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit,
     onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit,
-    onSelectDoubleTapMessageAction: (ConversationDoubleTapAction) -> Unit,
 ) {
     SettingsCardSurface(
         modifier = Modifier.testTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD),
@@ -830,10 +835,43 @@ private fun SettingsSwipeGesturesCard(
                 onSelectOption = onSelectRightSwipeOption,
                 tagForOption = SettingsTestTags::rightSwipeUiOption,
             )
+        }
+    }
+}
+
+@Composable
+private fun SettingsConversationGesturesCard(
+    doubleTapMessageAction: ConversationDoubleTapAction,
+    onSelectDoubleTapMessageAction: (ConversationDoubleTapAction) -> Unit,
+) {
+    SettingsCardSurface(
+        modifier = Modifier.testTag(SettingsTestTags.SETTINGS_CONVERSATION_GESTURES_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_conversation_gestures_title),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.settings_conversation_gestures_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             DoubleTapActionSelectorRow(
                 title = stringResource(R.string.settings_double_tap_message_title),
                 selectedAction = doubleTapMessageAction,
                 onSelectAction = onSelectDoubleTapMessageAction,
+            )
+            Text(
+                text = stringResource(R.string.settings_double_tap_quick_react_sms_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_DOUBLE_TAP_QUICK_REACT_NOTE),
             )
         }
     }

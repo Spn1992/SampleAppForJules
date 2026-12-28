@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -52,6 +54,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -62,6 +73,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -108,6 +120,7 @@ fun PrivateVaultConversationScreen(
     onUserInteraction: () -> Unit = {},
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null,
+    enterKeySendsMessage: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     FlagSecureScreenEffect(enabled = true)
@@ -181,6 +194,7 @@ fun PrivateVaultConversationScreen(
                     onSelectSim(subId)
                 },
                 isSending = isSending,
+                enterKeySendsMessage = enterKeySendsMessage,
                 onSendReply = {
                     onUserInteraction()
                     pendingScrollToLatestAfterSend = true
@@ -671,6 +685,7 @@ private fun PrivateVaultReplyComposerBar(
     selectedSubId: Int,
     onSelectSim: (Int) -> Unit,
     isSending: Boolean,
+    enterKeySendsMessage: Boolean = false,
     onSendReply: () -> Unit,
 ) {
     val segmentMetrics = remember(draftText) { SmsSegmentCounter.calculate(draftText) }
@@ -750,10 +765,21 @@ private fun PrivateVaultReplyComposerBar(
                     label = stringResource(R.string.private_vault_composer_placeholder),
                     enabled = canCompose,
                     maxLines = 4,
+                    keyboardOptions = vaultComposerKeyboardOptions(enterKeySendsMessage),
+                    keyboardActions =
+                        vaultComposerKeyboardActions(
+                            enterKeySendsMessage = enterKeySendsMessage,
+                            canSend = canSend,
+                            onSendReply = onSendReply,
+                        ),
                     modifier =
                         Modifier
                             .weight(1f)
-                            .testTag("vault_composer_input"),
+                            .vaultEnterToSendKeyEvent(
+                                enabled = enterKeySendsMessage,
+                                canSend = canSend,
+                                onSendClick = onSendReply,
+                            ).testTag("vault_composer_input"),
                 )
                 FilledIconButton(
                     onClick = onSendReply,
@@ -786,3 +812,50 @@ private fun PrivateVaultReplyComposerBar(
         }
     }
 }
+
+private fun vaultComposerKeyboardOptions(enterKeySendsMessage: Boolean): KeyboardOptions =
+    if (enterKeySendsMessage) {
+        KeyboardOptions(imeAction = ImeAction.Send)
+    } else {
+        KeyboardOptions.Default
+    }
+
+private fun vaultComposerKeyboardActions(
+    enterKeySendsMessage: Boolean,
+    canSend: Boolean,
+    onSendReply: () -> Unit,
+): KeyboardActions =
+    if (enterKeySendsMessage) {
+        KeyboardActions(
+            onSend = {
+                if (canSend) {
+                    onSendReply()
+                }
+            },
+        )
+    } else {
+        KeyboardActions.Default
+    }
+
+private fun Modifier.vaultEnterToSendKeyEvent(
+    enabled: Boolean,
+    canSend: Boolean,
+    onSendClick: () -> Unit,
+): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        onPreviewKeyEvent { event ->
+            val isEnterKey = event.key == Key.Enter || event.key == Key.NumPadEnter
+            val hasModifier =
+                event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
+            if (!isEnterKey || hasModifier) {
+                false
+            } else {
+                if (event.type == KeyEventType.KeyUp && canSend) {
+                    onSendClick()
+                }
+                true
+            }
+        }
+    }

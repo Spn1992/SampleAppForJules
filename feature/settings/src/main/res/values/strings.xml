@@ -493,6 +493,7 @@
     <string name="settings_section_about_support">About &amp; Support</string>
     <string name="settings_group_appearance">Appearance</string>
     <string name="settings_group_inbox_organization">Inbox &amp; Organization</string>
+    <string name="settings_group_conversations">Conversations</string>
     <string name="settings_group_default_sms">Default SMS</string>
     <string name="settings_group_delivery_encoding">Delivery &amp; Encoding</string>
     <string name="settings_group_sim_mms">SIM &amp; MMS</string>
@@ -1352,7 +1353,10 @@
     </plurals>
 
     <!-- Double-tap message action -->
+    <string name="settings_conversation_gestures_title">Conversation Gestures</string>
+    <string name="settings_conversation_gestures_subtitle">Customize double-tap shortcuts on message bubbles inside conversations.</string>
     <string name="settings_double_tap_message_title">Double-tap message</string>
+    <string name="settings_double_tap_quick_react_sms_note">Quick react sends a standard carrier SMS reaction.</string>
     <string name="settings_double_tap_action_off">Off</string>
     <string name="settings_double_tap_action_star">Star</string>
     <string name="settings_double_tap_action_copy">Copy</string>
