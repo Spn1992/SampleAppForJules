@@ -339,6 +339,7 @@ jobs:
           - backup-standard
           - backup-offline-and-security
           - settings-and-features
+          - finance-and-design
           - telephony-and-messaging
     steps:
       - name: Checkout repository

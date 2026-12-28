@@ -79,7 +79,8 @@ Options:
                     can also be enabled via SKIP_ROBORAZZI=true).
   --shard NAME      Run only the named unit-test shard during --stage test (can also be set
                     via UNIT_TEST_SHARD). Valid shards: app-and-core, backup-standard,
-                    backup-offline-and-security, settings-and-features, telephony-and-messaging.
+                    backup-offline-and-security, settings-and-features, finance-and-design,
+                    telephony-and-messaging.
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
 to every ./gradlew invocation.
@@ -126,7 +127,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --shard)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --shard (expected app-and-core, backup-standard, backup-offline-and-security, settings-and-features, or telephony-and-messaging)" >&2
+        echo "Missing value for --shard (expected app-and-core, backup-standard, backup-offline-and-security, settings-and-features, finance-and-design, or telephony-and-messaging)" >&2
         exit 2
       fi
       UNIT_TEST_SHARD="$2"
@@ -262,13 +263,14 @@ PR_UNIT_TEST_TASKS=(
 
 # Balanced deterministic unit-test shards partitioning all 25 active modules from settings.gradle.kts.
 # Heavy modules (:app, :feature:backup with bounded fork batching split across standard/offline flavor shards,
-# :feature:settings, :core:telephony) are isolated on distinct runners; :build-logic:convention:check
+# :feature:settings, :feature:finance, :core:telephony) are isolated on distinct runners; :build-logic:convention:check
 # runs only on telephony-and-messaging.
 UNIT_TEST_SHARD_NAMES=(
   app-and-core
   backup-standard
   backup-offline-and-security
   settings-and-features
+  finance-and-design
   telephony-and-messaging
 )
 
@@ -300,10 +302,13 @@ UNIT_TEST_SHARD_BACKUP_OFFLINE_AND_SECURITY_MODULES=(
 
 UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES=(
   :feature:settings
-  :feature:finance
-  :core:designsystem
   :feature:onboarding
   :feature:applock
+)
+
+UNIT_TEST_SHARD_FINANCE_AND_DESIGN_MODULES=(
+  :feature:finance
+  :core:designsystem
 )
 
 UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES=(
@@ -343,6 +348,9 @@ resolve_shard_unit_test_tasks() {
       ;;
     settings-and-features)
       modules=("${UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES[@]}")
+      ;;
+    finance-and-design)
+      modules=("${UNIT_TEST_SHARD_FINANCE_AND_DESIGN_MODULES[@]}")
       ;;
     telephony-and-messaging)
       modules=("${UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES[@]}")

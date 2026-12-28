@@ -957,10 +957,11 @@ class CiVerificationAndSbomGuardrailsTest {
                 "backup-standard",
                 "backup-offline-and-security",
                 "settings-and-features",
+                "finance-and-design",
                 "telephony-and-messaging",
             ),
             shardNames,
-            "UNIT_TEST_SHARD_NAMES must define the 5 balanced unit-test shards",
+            "UNIT_TEST_SHARD_NAMES must define the 6 balanced unit-test shards",
         )
 
         val modulesByShard =
@@ -1308,7 +1309,7 @@ class CiVerificationAndSbomGuardrailsTest {
         assertEquals(activeModules.size, coveredModules.size)
 
         // Heavy modules must not stack on the same shard runner
-        val heavyModules = listOf(":app", ":feature:backup", ":feature:settings", ":core:telephony")
+        val heavyModules = listOf(":app", ":feature:backup", ":feature:settings", ":feature:finance", ":core:telephony")
         val heavyModuleShardSets =
             heavyModules.associateWith { module ->
                 shardsByModule.getValue(module).toSet()
@@ -1330,7 +1331,8 @@ class CiVerificationAndSbomGuardrailsTest {
                 "app-and-core" to 7,
                 "backup-standard" to 3,
                 "backup-offline-and-security" to 7,
-                "settings-and-features" to 5,
+                "settings-and-features" to 3,
+                "finance-and-design" to 2,
                 "telephony-and-messaging" to 5,
             )
 
