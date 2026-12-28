@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -141,6 +142,130 @@ class WaveN45DialogAndGalleryReflowA11yTest {
         composeRule.onNodeWithTag("thread_gallery_file_item_0").assertIsDisplayed().performClick()
         assertEquals(1, fileClicks)
     }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h800dp-xxhdpi")
+    fun threadGallerySelectionTopBar_keepsInlineAtDefaultScaleAndWrapsAt320dpAnd200PercentScale() {
+        var barWidthDp by mutableStateOf(390.dp)
+        var barFontScale by mutableStateOf(1.0f)
+        var exitClicks = 0
+        var selectAllClicks = 0
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = barFontScale)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(barWidthDp)) {
+                        ThreadGallerySelectionTopBar(
+                            selectedCount = 12,
+                            selectedBytes = 14_500_000L,
+                            allVisibleSelected = false,
+                            onExitSelection = { exitClicks += 1 },
+                            onToggleSelectAll = { selectAllClicks += 1 },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val inlineSummary = tagBounds("thread_gallery_selection_summary")
+        val inlineSelectAll = tagBounds("thread_gallery_select_all")
+        assertTrue(
+            "Expected inline Select all at 390.dp/1.0f",
+            inlineSelectAll.left >= inlineSummary.right && inlineSelectAll.top < inlineSummary.bottom,
+        )
+
+        barWidthDp = 320.dp
+        barFontScale = 2.0f
+        composeRule.waitForIdle()
+
+        val wrappedExit = tagBounds("thread_gallery_exit_selection")
+        val wrappedSummary = tagBounds("thread_gallery_selection_summary")
+        val wrappedSelectAll = tagBounds("thread_gallery_select_all")
+        assertTrue("Expected summary beside close button at 320.dp/2.0f", wrappedSummary.left >= wrappedExit.right)
+        assertTrue("Expected Select all wrapped below summary at 320.dp/2.0f", wrappedSelectAll.top >= wrappedSummary.bottom)
+
+        composeRule
+            .onNodeWithTag("thread_gallery_selection_summary")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assert48dpActionClickable("thread_gallery_exit_selection")
+        assertEquals(1, exitClicks)
+        assert48dpActionClickable("thread_gallery_select_all")
+        assertEquals(1, selectAllClicks)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h800dp-xxhdpi")
+    fun threadGalleryBulkActionBar_keepsInlineAtDefaultScaleAndStacksAtNarrowWidthOrLargeFontScale() {
+        var barWidthDp by mutableStateOf(390.dp)
+        var barFontScale by mutableStateOf(1.0f)
+        var exportClicks = 0
+        var deleteClicks = 0
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = barFontScale)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(barWidthDp)) {
+                        ThreadGalleryBulkActionBar(
+                            selectedCount = 3,
+                            isBusy = false,
+                            isSmsRoleHeld = true,
+                            canDelete = true,
+                            onExportSelected = { exportClicks += 1 },
+                            onDeleteSelected = { deleteClicks += 1 },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val inlineExport = tagBounds("thread_gallery_bulk_export")
+        val inlineDelete = tagBounds("thread_gallery_bulk_delete")
+        assertTrue(
+            "Expected side-by-side bulk buttons at 390.dp/1.0f",
+            inlineDelete.left >= inlineExport.right && inlineDelete.top < inlineExport.bottom,
+        )
+
+        barWidthDp = 320.dp
+        composeRule.waitForIdle()
+        assertBulkButtonsStacked("Expected stacked bulk buttons at 320.dp (< 340.dp)")
+
+        barWidthDp = 390.dp
+        barFontScale = 2.0f
+        composeRule.waitForIdle()
+        assertBulkButtonsStacked("Expected stacked bulk buttons at fontScale 2.0f")
+
+        barWidthDp = 320.dp
+        barFontScale = 2.0f
+        composeRule.waitForIdle()
+        assertBulkButtonsStacked("Expected stacked bulk buttons at 320.dp/2.0f")
+
+        assert48dpActionClickable("thread_gallery_bulk_export")
+        assertEquals(1, exportClicks)
+        assert48dpActionClickable("thread_gallery_bulk_delete")
+        assertEquals(1, deleteClicks)
+    }
+
+    private fun assertBulkButtonsStacked(message: String) {
+        val exportBounds = tagBounds("thread_gallery_bulk_export")
+        val deleteBounds = tagBounds("thread_gallery_bulk_delete")
+        assertTrue(message, deleteBounds.top >= exportBounds.bottom)
+    }
+
+    private fun assert48dpActionClickable(tag: String) {
+        composeRule
+            .onNodeWithTag(tag)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertHasClickAction()
+            .performClick()
+    }
+
+    private fun tagBounds(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
     private fun assertScrollable48dpActionClickable(tag: String) {
         composeRule
