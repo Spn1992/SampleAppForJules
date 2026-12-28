@@ -3217,6 +3217,7 @@ class PassbookViewModel(
     private val netWorthStore: PassbookNetWorthStore = InMemoryPassbookNetWorthStore(),
     private val csvImportStore: PassbookCsvImportStore = InMemoryPassbookCsvImportStore(),
     private val manualRecurringStore: PassbookManualRecurringStore = InMemoryPassbookManualRecurringStore(),
+    private val receiptAttachmentRepository: PassbookReceiptAttachmentRepository? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -3235,6 +3236,7 @@ class PassbookViewModel(
         netWorthStore: PassbookNetWorthStore,
         csvImportStore: PassbookCsvImportStore,
         manualRecurringStore: PassbookManualRecurringStore,
+        receiptAttachmentRepository: PassbookReceiptAttachmentRepository,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -3255,6 +3257,7 @@ class PassbookViewModel(
         netWorthStore = netWorthStore,
         csvImportStore = csvImportStore,
         manualRecurringStore = manualRecurringStore,
+        receiptAttachmentRepository = receiptAttachmentRepository,
     )
 
     private data class LedgerTimeConfig(
@@ -6230,9 +6233,22 @@ class PassbookViewModel(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun deleteManualCashExpense(expenseId: String) {
         categoryOverrideStore.setCategoryKeyOverride(expenseId, null)
         localMetadataStore.deleteManualCashExpense(expenseId)
+        val receiptRepo = receiptAttachmentRepository
+        if (receiptRepo != null && expenseId.isNotBlank()) {
+            viewModelScope.launch {
+                try {
+                    receiptRepo.deleteAttachmentsForTransaction(expenseId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Receipt cleanup is idempotent and best-effort so cash deletion never fails.
+                }
+            }
+        }
     }
 
     @Suppress("LongParameterList")
@@ -7495,6 +7511,7 @@ class PassbookViewModel(
                         csvImportStore.undoImportBatch(batchId)
                     }
                 cleanupUndoneBatchMetadata(batchRecords)
+                cleanupUndoneBatchReceipts(batchRecords)
                 _uiState.update { current ->
                     val clearedResult =
                         if (current.csvImportState.lastCommitResult
@@ -7653,6 +7670,19 @@ class PassbookViewModel(
             localMetadataStore.clearAnnotations(annotationIdsToClear)
         }
         categoryOverrideStore.applyCategoryKeyOverrides(clearedCategories)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun cleanupUndoneBatchReceipts(records: List<ImportedCsvTransactionRecord>) {
+        val receiptRepo = receiptAttachmentRepository ?: return
+        if (records.isEmpty()) return
+        try {
+            receiptRepo.deleteAttachmentsForTransactions(records.map { it.transaction.id })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Receipt cleanup is idempotent and best-effort so batch undo never fails.
+        }
     }
 
     private fun resolveImportedCategoryKey(
