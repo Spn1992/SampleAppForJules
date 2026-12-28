@@ -972,6 +972,52 @@ fun PrivateVaultManagementScreen(
                     conversationItems
                 }
 
+            fun reportVaultSendFailure(
+                details: SmsSendFailureDetails?,
+                fallbackReason: String?,
+            ) {
+                failureRefreshNonce += 1
+                val failureMessage =
+                    resolveVaultSmsFailureMessage(
+                        context = context,
+                        details = details,
+                        fallbackReason = fallbackReason,
+                        defaultMessage = replySendFailedMsg,
+                    )
+                onShowTransientMessage?.invoke(failureMessage)
+            }
+
+            suspend fun executeVaultOutboundSend(
+                onSent: () -> Unit = {},
+                onFailedWithUris: () -> Unit = {},
+                sendAction: suspend () -> OutboundSmsResult?,
+            ) {
+                try {
+                    when (val result = sendAction()) {
+                        is OutboundSmsResult.Sent -> onSent()
+                        is OutboundSmsResult.Failed -> {
+                            if (result.failedUris.isNotEmpty()) {
+                                onFailedWithUris()
+                            }
+                            reportVaultSendFailure(
+                                details = result.failureDetails,
+                                fallbackReason = result.reason,
+                            )
+                        }
+                        null -> Unit
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") error: Throwable,
+                ) {
+                    reportVaultSendFailure(
+                        details = SmsSendFailureMapper.fromDispatchException(error),
+                        fallbackReason = null,
+                    )
+                }
+            }
+
             PrivateVaultConversationScreen(
                 thread = activeThread,
                 messages = displayedConversationItems,
@@ -1049,60 +1095,40 @@ fun PrivateVaultManagementScreen(
                                 val chosenSubId = selectedSimSubId
                                 scope.launch {
                                     try {
-                                        val loadResult =
-                                            withContext(Dispatchers.IO) {
-                                                loadDraftMmsAttachmentsStrict(stagedAttachments, latestAttachmentUriLoader)
-                                            }
-                                        when (loadResult) {
-                                            is StrictMmsAttachmentBatchResult.Failed -> {
-                                                attachmentErrorMessage = loadResult.formatErrorMessage()
-                                            }
-                                            is StrictMmsAttachmentBatchResult.Loaded -> {
-                                                val result =
+                                        executeVaultOutboundSend(
+                                            onSent = {
+                                                composerDraft = ""
+                                                pendingAttachments = emptyList()
+                                                attachmentErrorMessage = null
+                                            },
+                                            onFailedWithUris = {
+                                                composerDraft = ""
+                                                pendingAttachments = emptyList()
+                                            },
+                                        ) {
+                                            when (
+                                                val loadResult =
+                                                    withContext(Dispatchers.IO) {
+                                                        loadDraftMmsAttachmentsStrict(
+                                                            stagedAttachments,
+                                                            latestAttachmentUriLoader,
+                                                        )
+                                                    }
+                                            ) {
+                                                is StrictMmsAttachmentBatchResult.Failed -> {
+                                                    attachmentErrorMessage = loadResult.formatErrorMessage()
+                                                    null
+                                                }
+                                                is StrictMmsAttachmentBatchResult.Loaded -> {
                                                     mmsSender(
                                                         targetThread,
                                                         trimmed.ifEmpty { null },
                                                         loadResult.inputs,
                                                         chosenSubId,
                                                     )
-                                                when (result) {
-                                                    is OutboundSmsResult.Sent -> {
-                                                        composerDraft = ""
-                                                        pendingAttachments = emptyList()
-                                                        attachmentErrorMessage = null
-                                                    }
-                                                    is OutboundSmsResult.Failed -> {
-                                                        if (result.failedUris.isNotEmpty()) {
-                                                            composerDraft = ""
-                                                            pendingAttachments = emptyList()
-                                                        }
-                                                        failureRefreshNonce += 1
-                                                        val failureMessage =
-                                                            resolveVaultSmsFailureMessage(
-                                                                context = context,
-                                                                details = result.failureDetails,
-                                                                fallbackReason = result.reason,
-                                                                defaultMessage = replySendFailedMsg,
-                                                            )
-                                                        onShowTransientMessage?.invoke(failureMessage)
-                                                    }
                                                 }
                                             }
                                         }
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (
-                                        @Suppress("TooGenericExceptionCaught") error: Throwable,
-                                    ) {
-                                        failureRefreshNonce += 1
-                                        val failureMessage =
-                                            resolveVaultSmsFailureMessage(
-                                                context = context,
-                                                details = SmsSendFailureMapper.fromDispatchException(error),
-                                                fallbackReason = null,
-                                                defaultMessage = replySendFailedMsg,
-                                            )
-                                        onShowTransientMessage?.invoke(failureMessage)
                                     } finally {
                                         isSendingReply = false
                                     }
@@ -1118,40 +1144,12 @@ fun PrivateVaultManagementScreen(
                                 val chosenSubId = selectedSimSubId
                                 scope.launch {
                                     try {
-                                        val result = sender(targetThread, trimmed, chosenSubId)
-                                        when (result) {
-                                            is OutboundSmsResult.Sent -> {
-                                                composerDraft = ""
-                                            }
-                                            is OutboundSmsResult.Failed -> {
-                                                if (result.failedUris.isNotEmpty()) {
-                                                    composerDraft = ""
-                                                }
-                                                failureRefreshNonce += 1
-                                                val failureMessage =
-                                                    resolveVaultSmsFailureMessage(
-                                                        context = context,
-                                                        details = result.failureDetails,
-                                                        fallbackReason = result.reason,
-                                                        defaultMessage = replySendFailedMsg,
-                                                    )
-                                                onShowTransientMessage?.invoke(failureMessage)
-                                            }
+                                        executeVaultOutboundSend(
+                                            onSent = { composerDraft = "" },
+                                            onFailedWithUris = { composerDraft = "" },
+                                        ) {
+                                            sender(targetThread, trimmed, chosenSubId)
                                         }
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (
-                                        @Suppress("TooGenericExceptionCaught") error: Throwable,
-                                    ) {
-                                        failureRefreshNonce += 1
-                                        val failureMessage =
-                                            resolveVaultSmsFailureMessage(
-                                                context = context,
-                                                details = SmsSendFailureMapper.fromDispatchException(error),
-                                                fallbackReason = null,
-                                                defaultMessage = replySendFailedMsg,
-                                            )
-                                        onShowTransientMessage?.invoke(failureMessage)
                                     } finally {
                                         isSendingReply = false
                                     }
@@ -1169,33 +1167,8 @@ fun PrivateVaultManagementScreen(
                             val chosenSubId =
                                 selectedSimSubId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
                             scope.launch {
-                                try {
-                                    val result = retrier(messageMetaId, chosenSubId)
-                                    if (result is OutboundSmsResult.Failed) {
-                                        failureRefreshNonce += 1
-                                        val failureMessage =
-                                            resolveVaultSmsFailureMessage(
-                                                context = context,
-                                                details = result.failureDetails,
-                                                fallbackReason = result.reason,
-                                                defaultMessage = replySendFailedMsg,
-                                            )
-                                        onShowTransientMessage?.invoke(failureMessage)
-                                    }
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (
-                                    @Suppress("TooGenericExceptionCaught") error: Throwable,
-                                ) {
-                                    failureRefreshNonce += 1
-                                    val failureMessage =
-                                        resolveVaultSmsFailureMessage(
-                                            context = context,
-                                            details = SmsSendFailureMapper.fromDispatchException(error),
-                                            fallbackReason = null,
-                                            defaultMessage = replySendFailedMsg,
-                                        )
-                                    onShowTransientMessage?.invoke(failureMessage)
+                                executeVaultOutboundSend {
+                                    retrier(messageMetaId, chosenSubId)
                                 }
                             }
                         }

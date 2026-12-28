@@ -222,6 +222,61 @@ class PrivateVaultSendDiagnosticsAndSimRefreshUiTest {
     }
 
     @Test
+    fun failedWithUris_clearsDraftForSmsReply_preservesDraftForRetry_andRefreshesFailureDetails() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val inactiveSimDetails = SmsSendFailureMapper.inactiveSimFailure()
+        val expectedReasonText = inactiveSimDetails.resolveMessage(context)
+        val transientMessages = mutableListOf<String>()
+        var failureDetailsLoads = 0
+        val failedEnvelope = createFailedEnvelope(subId = 2, errorCode = inactiveSimDetails.resultCode)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = listOf(inboundAlice, failedOutboundAlice),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    isDefaultSmsApp = true,
+                    onObserveThreadSmsEnvelopes = { flowOf(listOf(failedEnvelope)) },
+                    onLoadSendFailureDetails = { id ->
+                        if (id == 102L) inactiveSimDetails.also { failureDetailsLoads += 1 } else null
+                    },
+                    onSendVaultReply = { _, _, _ ->
+                        OutboundSmsResult.Failed(listOf(Uri.parse("privatevault://sms/502")), "Persisted failed SMS", inactiveSimDetails)
+                    },
+                    onRetryVaultReply = { id, _ ->
+                        OutboundSmsResult.Failed(listOf(Uri.parse("privatevault://sms/$id")), "Persisted failed retry", inactiveSimDetails)
+                    },
+                    onShowTransientMessage = { transientMessages += it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_item_102").performClick()
+        composeRule.waitForIdle()
+        val initialLoads = failureDetailsLoads
+        assertTrue(initialLoads >= 1)
+
+        // Retry with non-empty failedUris preserves active draft while refreshing diagnostics
+        composeRule.onNodeWithTag("vault_composer_input").performTextInput("Draft kept during retry")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_retry_btn_102").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Draft kept during retry").assertIsDisplayed()
+        assertEquals(initialLoads + 1, failureDetailsLoads)
+
+        // SMS reply with non-empty failedUris clears draft and refreshes diagnostics
+        composeRule.onNodeWithTag("vault_composer_send_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Draft kept during retry").assertDoesNotExist()
+        assertEquals(initialLoads + 2, failureDetailsLoads)
+        assertEquals(listOf(expectedReasonText, expectedReasonText), transientMessages)
+    }
+
+    @Test
     fun onResume_refreshesActiveSimsAndDefaultSmsSubId_andReconcilesSelectedSimWhenInactive() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = PrivateSmsDatabase.buildInMemoryForTest(context)
