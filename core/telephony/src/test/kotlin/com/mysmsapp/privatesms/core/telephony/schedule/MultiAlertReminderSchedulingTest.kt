@@ -60,6 +60,7 @@ class MultiAlertReminderSchedulingTest {
     private lateinit var exactAlarmCapability: MutableExactAlarmCapability
     private lateinit var userUnlockedChecker: MutableUserUnlockedChecker
     private lateinit var fallbackWorkScheduler: RecordingFallbackWorkScheduler
+    private var reminderDaoGetCount: Int = 0
 
     @Before
     fun setUp() {
@@ -92,6 +93,7 @@ class MultiAlertReminderSchedulingTest {
         exactAlarmCapability = MutableExactAlarmCapability(allowed = true)
         userUnlockedChecker = MutableUserUnlockedChecker(unlocked = true)
         fallbackWorkScheduler = RecordingFallbackWorkScheduler()
+        reminderDaoGetCount = 0
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
     }
 
@@ -323,6 +325,48 @@ class MultiAlertReminderSchedulingTest {
             )
         }
 
+    @Test
+    fun `scheduleReminder validates scheduleId before exact-alarm refresh and skips DAO on empty triggers`() =
+        runTest {
+            val utc = ZoneId.of("UTC")
+            val coordinator = createCoordinator(UnconfinedTestDispatcher(testScheduler), zoneId = utc)
+            val now = ZonedDateTime.of(2026, 6, 1, 9, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val pastEventTime = now - ONE_HOUR_MILLIS
+            val reminderId = "66666666-6666-4666-8666-666666666666"
+            val exactChecksBefore = exactAlarmCapability.checkCount
+
+            // Empty/past-only trigger list returns early with zero DAO or exact-alarm capability lookups
+            coordinator.scheduleReminder(
+                reminderId = reminderId,
+                reminderType = ReminderType.BILL,
+                title = "Past Bill",
+                eventEpochMillis = pastEventTime,
+                triggerEpochMillisList = listOf(pastEventTime - ONE_HOUR_MILLIS, pastEventTime),
+                nowEpochMillis = now,
+            )
+            assertEquals(0, reminderDaoGetCount)
+            assertEquals(exactChecksBefore, exactAlarmCapability.checkCount)
+
+            // Single-trigger overload validates scheduleId UUID before refreshing exact-alarm capability
+            var thrown: Throwable? = null
+            try {
+                coordinator.scheduleReminder(
+                    reminderId = reminderId,
+                    scheduleId = "not-a-valid-uuid",
+                    reminderType = ReminderType.BILL,
+                    title = "Invalid Schedule ID Bill",
+                    eventEpochMillis = now + ONE_DAY_MILLIS,
+                    triggerEpochMillis = now + ONE_HOUR_MILLIS,
+                    nowEpochMillis = now,
+                )
+            } catch (e: IllegalArgumentException) {
+                thrown = e
+            }
+            assertTrue(thrown is IllegalArgumentException)
+            assertEquals(1, reminderDaoGetCount)
+            assertEquals(exactChecksBefore, exactAlarmCapability.checkCount)
+        }
+
     private fun expectedScheduleId(
         reminderId: String,
         triggerEpochMillis: Long,
@@ -387,7 +431,11 @@ class MultiAlertReminderSchedulingTest {
                 exactAlarmCapability = exactAlarmCapability,
                 userUnlockedChecker = userUnlockedChecker,
                 fallbackWorkScheduler = fallbackWorkScheduler,
-                reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
+                reminderDaoProvider =
+                    Provider<ReminderScheduleDao> {
+                        reminderDaoGetCount += 1
+                        database.reminderScheduleDao()
+                    },
                 ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
                 radioDispatcherProvider = Provider { radioDispatcher },
                 ioDispatcher = ioDispatcher,
@@ -399,7 +447,13 @@ class MultiAlertReminderSchedulingTest {
     private class MutableExactAlarmCapability(
         var allowed: Boolean,
     ) : ExactAlarmCapability {
-        override fun canScheduleExactAlarms(): Boolean = allowed
+        var checkCount: Int = 0
+            private set
+
+        override fun canScheduleExactAlarms(): Boolean {
+            checkCount += 1
+            return allowed
+        }
 
         override fun createRequestExactAlarmIntent(): Intent = Intent()
     }
