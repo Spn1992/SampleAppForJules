@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
+import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportedTransactionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceBackupRecord
@@ -615,132 +616,74 @@ class BackupOrchestrator
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.Trai1909Report(report))
                                     }
                                 }
-                                for (starred in starredMessages) {
-                                    val parsed = CanonicalMessageIdCodec.parse(starred.messageId)
-                                    if (!scopeFilter.isUnfiltered &&
-                                        !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
-                                    ) {
-                                        continue
-                                    }
-                                    val enriched =
-                                        if (isCanonicalFingerprint(starred.messageFingerprint)) {
-                                            starred
-                                        } else {
-                                            val resolvedFingerprint =
-                                                when (parsed?.protocol) {
-                                                    CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
-                                                    CanonicalMessageIdCodec.PROTOCOL_SMS ->
-                                                        smsFingerprintsByProviderId[parsed.providerId]
-                                                            ?: mmsFingerprintsByProviderId[parsed.providerId]
-                                                    else -> null
-                                                }
-                                            val resolvedProtocol =
-                                                when {
-                                                    parsed?.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS ->
-                                                        CanonicalMessageIdCodec.PROTOCOL_MMS
-                                                    parsed != null && smsFingerprintsByProviderId.containsKey(parsed.providerId) ->
-                                                        CanonicalMessageIdCodec.PROTOCOL_SMS
-                                                    parsed != null && mmsFingerprintsByProviderId.containsKey(parsed.providerId) ->
-                                                        CanonicalMessageIdCodec.PROTOCOL_MMS
-                                                    else -> starred.protocol ?: parsed?.protocol
-                                                }
-                                            starred.copy(
-                                                messageFingerprint = resolvedFingerprint,
-                                                protocol = resolvedProtocol,
-                                            )
-                                        }
-                                    if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enriched.messageFingerprint)) {
-                                        continue
-                                    }
-                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.StarredMessage(enriched))
-                                }
-                                for (pinned in pinnedMessages) {
-                                    val parsed = CanonicalMessageIdCodec.parse(pinned.messageId)
-                                    if (!scopeFilter.isUnfiltered &&
-                                        !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
-                                    ) {
-                                        continue
-                                    }
-                                    val enrichedWithFingerprint =
-                                        if (isCanonicalFingerprint(pinned.messageFingerprint)) {
-                                            pinned
-                                        } else {
-                                            val resolvedFingerprint =
-                                                when (parsed?.protocol) {
-                                                    CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
-                                                    CanonicalMessageIdCodec.PROTOCOL_SMS ->
-                                                        smsFingerprintsByProviderId[parsed.providerId]
-                                                            ?: mmsFingerprintsByProviderId[parsed.providerId]
-                                                    else -> null
-                                                }
-                                            val resolvedProtocol =
-                                                when {
-                                                    parsed?.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS ->
-                                                        CanonicalMessageIdCodec.PROTOCOL_MMS
-                                                    parsed != null && smsFingerprintsByProviderId.containsKey(parsed.providerId) ->
-                                                        CanonicalMessageIdCodec.PROTOCOL_SMS
-                                                    parsed != null && mmsFingerprintsByProviderId.containsKey(parsed.providerId) ->
-                                                        CanonicalMessageIdCodec.PROTOCOL_MMS
-                                                    else -> pinned.protocol ?: parsed?.protocol
-                                                }
-                                            pinned.copy(
-                                                messageFingerprint = resolvedFingerprint,
-                                                protocol = resolvedProtocol,
-                                            )
-                                        }
-                                    if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enrichedWithFingerprint.messageFingerprint)) {
-                                        continue
-                                    }
-                                    val resolvedAddressKey =
-                                        enrichedWithFingerprint.normalizedAddressKey
-                                            ?: dataSource.resolveThreadNormalizedAddressKey(enrichedWithFingerprint.threadId)
-                                    val enriched =
-                                        if (resolvedAddressKey != enrichedWithFingerprint.normalizedAddressKey) {
-                                            enrichedWithFingerprint.copy(normalizedAddressKey = resolvedAddressKey)
-                                        } else {
-                                            enrichedWithFingerprint
-                                        }
-                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.PinnedMessage(enriched))
-                                }
-                                for (overrideRecord in singleMessageOverrides) {
-                                    val parsed = CanonicalMessageIdCodec.parse(overrideRecord.messageId)
-                                    if (!scopeFilter.isUnfiltered &&
-                                        !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
-                                    ) {
-                                        continue
-                                    }
-                                    val enriched =
-                                        if (isCanonicalFingerprint(overrideRecord.messageFingerprint)) {
-                                            overrideRecord
-                                        } else {
-                                            val resolvedFingerprint =
-                                                when (parsed?.protocol) {
-                                                    CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
-                                                    CanonicalMessageIdCodec.PROTOCOL_SMS ->
-                                                        smsFingerprintsByProviderId[parsed.providerId]
-                                                            ?: mmsFingerprintsByProviderId[parsed.providerId]
-                                                    else -> null
-                                                }
-                                            val resolvedProtocol =
-                                                when {
-                                                    parsed?.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS ->
-                                                        CanonicalMessageIdCodec.PROTOCOL_MMS
-                                                    parsed != null && smsFingerprintsByProviderId.containsKey(parsed.providerId) ->
-                                                        CanonicalMessageIdCodec.PROTOCOL_SMS
-                                                    parsed != null && mmsFingerprintsByProviderId.containsKey(parsed.providerId) ->
-                                                        CanonicalMessageIdCodec.PROTOCOL_MMS
-                                                    else -> overrideRecord.protocol ?: parsed?.protocol
-                                                }
-                                            overrideRecord.copy(
-                                                messageFingerprint = resolvedFingerprint,
-                                                protocol = resolvedProtocol,
-                                            )
-                                        }
-                                    if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enriched.messageFingerprint)) {
-                                        continue
-                                    }
-                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.SingleMessageOverride(enriched))
-                                }
+                                emitEnrichedMessageRecords(
+                                    records = starredMessages,
+                                    ndjsonWriter = ndjsonWriter,
+                                    scopeFilter = scopeFilter,
+                                    exportedSmsProviderIds = exportedSmsProviderIds,
+                                    exportedMmsProviderIds = exportedMmsProviderIds,
+                                    smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                    mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                    messageId = { it.messageId },
+                                    messageFingerprint = { it.messageFingerprint },
+                                    protocol = { it.protocol },
+                                    withEnrichment = { record, resolvedFingerprint, resolvedProtocol ->
+                                        record.copy(
+                                            messageFingerprint = resolvedFingerprint,
+                                            protocol = resolvedProtocol,
+                                        )
+                                    },
+                                    wrapRecord = { NdjsonArchiveRecord.StarredMessage(it) },
+                                )
+                                emitEnrichedMessageRecords(
+                                    records = pinnedMessages,
+                                    ndjsonWriter = ndjsonWriter,
+                                    scopeFilter = scopeFilter,
+                                    exportedSmsProviderIds = exportedSmsProviderIds,
+                                    exportedMmsProviderIds = exportedMmsProviderIds,
+                                    smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                    mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                    messageId = { it.messageId },
+                                    messageFingerprint = { it.messageFingerprint },
+                                    protocol = { it.protocol },
+                                    withEnrichment = { record, resolvedFingerprint, resolvedProtocol ->
+                                        record.copy(
+                                            messageFingerprint = resolvedFingerprint,
+                                            protocol = resolvedProtocol,
+                                        )
+                                    },
+                                    wrapRecord = { enrichedWithFingerprint ->
+                                        val resolvedAddressKey =
+                                            enrichedWithFingerprint.normalizedAddressKey
+                                                ?: dataSource.resolveThreadNormalizedAddressKey(enrichedWithFingerprint.threadId)
+                                        val enriched =
+                                            if (resolvedAddressKey != enrichedWithFingerprint.normalizedAddressKey) {
+                                                enrichedWithFingerprint.copy(normalizedAddressKey = resolvedAddressKey)
+                                            } else {
+                                                enrichedWithFingerprint
+                                            }
+                                        NdjsonArchiveRecord.PinnedMessage(enriched)
+                                    },
+                                )
+                                emitEnrichedMessageRecords(
+                                    records = singleMessageOverrides,
+                                    ndjsonWriter = ndjsonWriter,
+                                    scopeFilter = scopeFilter,
+                                    exportedSmsProviderIds = exportedSmsProviderIds,
+                                    exportedMmsProviderIds = exportedMmsProviderIds,
+                                    smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                    mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                    messageId = { it.messageId },
+                                    messageFingerprint = { it.messageFingerprint },
+                                    protocol = { it.protocol },
+                                    withEnrichment = { record, resolvedFingerprint, resolvedProtocol ->
+                                        record.copy(
+                                            messageFingerprint = resolvedFingerprint,
+                                            protocol = resolvedProtocol,
+                                        )
+                                    },
+                                    wrapRecord = { NdjsonArchiveRecord.SingleMessageOverride(it) },
+                                )
                                 dataSource.threadTriageStates().collect { triageState ->
                                     if (!matchesScopedThreadMetadata(
                                             threadId = parseThreadIdFromKey(triageState.threadKey),
@@ -1375,6 +1318,76 @@ class BackupOrchestrator
                     failureCategory = failureCategory,
                 ),
             )
+        }
+
+        @Suppress("LongParameterList")
+        private inline fun <T> emitEnrichedMessageRecords(
+            records: List<T>,
+            ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+            scopeFilter: BackupScopeFilter,
+            exportedSmsProviderIds: Set<Long>,
+            exportedMmsProviderIds: Set<Long>,
+            smsFingerprintsByProviderId: Map<Long, String>,
+            mmsFingerprintsByProviderId: Map<Long, String>,
+            messageId: (T) -> String,
+            messageFingerprint: (T) -> String?,
+            protocol: (T) -> String?,
+            withEnrichment: (T, String?, String?) -> T,
+            wrapRecord: (T) -> NdjsonArchiveRecord,
+        ) {
+            for (record in records) {
+                val parsed = CanonicalMessageIdCodec.parse(messageId(record))
+                if (!scopeFilter.isUnfiltered &&
+                    !isParsedMessageExported(parsed, exportedSmsProviderIds, exportedMmsProviderIds)
+                ) {
+                    continue
+                }
+                val enriched =
+                    if (isCanonicalFingerprint(messageFingerprint(record))) {
+                        record
+                    } else {
+                        val (resolvedFingerprint, resolvedProtocol) =
+                            resolveEnrichedMessageFingerprintAndProtocol(
+                                parsed = parsed,
+                                existingProtocol = protocol(record),
+                                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                            )
+                        withEnrichment(record, resolvedFingerprint, resolvedProtocol)
+                    }
+                if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(messageFingerprint(enriched))) {
+                    continue
+                }
+                ndjsonWriter.writeRecord(wrapRecord(enriched))
+            }
+        }
+
+        private fun resolveEnrichedMessageFingerprintAndProtocol(
+            parsed: ParsedCanonicalMessageId?,
+            existingProtocol: String?,
+            smsFingerprintsByProviderId: Map<Long, String>,
+            mmsFingerprintsByProviderId: Map<Long, String>,
+        ): Pair<String?, String?> {
+            if (parsed == null) return null to existingProtocol
+            val resolvedFingerprint =
+                when (parsed.protocol) {
+                    CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
+                    CanonicalMessageIdCodec.PROTOCOL_SMS ->
+                        smsFingerprintsByProviderId[parsed.providerId]
+                            ?: mmsFingerprintsByProviderId[parsed.providerId]
+                    else -> null
+                }
+            val resolvedProtocol =
+                when {
+                    parsed.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS ->
+                        CanonicalMessageIdCodec.PROTOCOL_MMS
+                    smsFingerprintsByProviderId.containsKey(parsed.providerId) ->
+                        CanonicalMessageIdCodec.PROTOCOL_SMS
+                    mmsFingerprintsByProviderId.containsKey(parsed.providerId) ->
+                        CanonicalMessageIdCodec.PROTOCOL_MMS
+                    else -> existingProtocol ?: parsed.protocol
+                }
+            return resolvedFingerprint to resolvedProtocol
         }
 
         companion object {
