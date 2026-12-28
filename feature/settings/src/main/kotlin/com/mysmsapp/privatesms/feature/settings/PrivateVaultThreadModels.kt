@@ -120,33 +120,47 @@ internal fun resolveVaultSmsFailureMessage(
         ?: fallbackReason?.trim()?.takeIf { it.isNotBlank() }
         ?: defaultMessage
 
+@Volatile
+internal var onGroupVaultMessagesByThreadInvokedForTest: ((List<MessageMetaRecord>) -> Unit)? = null
+
 /**
  * Groups flat vaulted [MessageMetaRecord] rows into conversation threads ordered by latest
  * message timestamp descending, while preserving chronological order within each thread.
  */
 fun groupVaultMessagesByThread(messages: List<MessageMetaRecord>): List<PrivateVaultThreadSummary> {
+    onGroupVaultMessagesByThreadInvokedForTest?.invoke(messages)
     if (messages.isEmpty()) return emptyList()
 
-    val canonicalThreadIdByAddress = buildCanonicalThreadIdMap(messages)
+    val normalizedAddressCache = HashMap<String, String>()
+    val normalizeAddress: (String) -> String = { rawAddress ->
+        normalizedAddressCache.getOrPut(rawAddress) {
+            SenderAddressNormalizer.DEFAULT.normalize(rawAddress)
+        }
+    }
+
+    val canonicalThreadIdByAddress = buildCanonicalThreadIdMap(messages, normalizeAddress)
     val grouped = LinkedHashMap<String, MutableList<MessageMetaRecord>>()
     for (msg in messages) {
-        val key = resolveVaultThreadKey(msg, canonicalThreadIdByAddress)
+        val key = resolveVaultThreadKey(msg, canonicalThreadIdByAddress, normalizeAddress)
         grouped.getOrPut(key) { ArrayList() }.add(msg)
     }
 
     return grouped.entries
-        .map { (key, threadMessages) -> buildPrivateVaultThreadSummary(key, threadMessages) }
+        .map { (key, threadMessages) -> buildPrivateVaultThreadSummary(key, threadMessages, normalizeAddress) }
         .sortedWith(
             compareByDescending<PrivateVaultThreadSummary> { it.latestTimestampMillis }
                 .thenByDescending { it.latestMessage?.messageMetaId ?: 0L },
         )
 }
 
-private fun buildCanonicalThreadIdMap(messages: List<MessageMetaRecord>): Map<String, Long> {
+private fun buildCanonicalThreadIdMap(
+    messages: List<MessageMetaRecord>,
+    normalizeAddress: (String) -> String,
+): Map<String, Long> {
     val map = HashMap<String, Long>()
     for (msg in messages) {
         if (msg.threadId <= 0L) continue
-        val normalized = SenderAddressNormalizer.DEFAULT.normalize(msg.address)
+        val normalized = normalizeAddress(msg.address)
         if (normalized.isNotEmpty() && !map.containsKey(normalized)) {
             map[normalized] = msg.threadId
         }
@@ -157,8 +171,9 @@ private fun buildCanonicalThreadIdMap(messages: List<MessageMetaRecord>): Map<St
 private fun resolveVaultThreadKey(
     msg: MessageMetaRecord,
     canonicalThreadIdByAddress: Map<String, Long>,
+    normalizeAddress: (String) -> String,
 ): String {
-    val normalized = SenderAddressNormalizer.DEFAULT.normalize(msg.address)
+    val normalized = normalizeAddress(msg.address)
     val effectiveThreadId =
         when {
             msg.threadId > 0L -> msg.threadId
@@ -175,6 +190,7 @@ private fun resolveVaultThreadKey(
 private fun buildPrivateVaultThreadSummary(
     key: String,
     threadMessages: List<MessageMetaRecord>,
+    normalizeAddress: (String) -> String,
 ): PrivateVaultThreadSummary {
     val chronological =
         threadMessages.sortedWith(
@@ -185,8 +201,8 @@ private fun buildPrivateVaultThreadSummary(
         chronological.lastOrNull { it.threadId > 0L }?.threadId ?: latest.threadId
     val resolvedAddress =
         chronological.lastOrNull { it.address.isNotBlank() }?.address ?: latest.address
-    val resolvedReplyAddress = resolveVaultThreadReplyAddress(chronological)
-    val normalized = SenderAddressNormalizer.DEFAULT.normalize(resolvedAddress)
+    val resolvedReplyAddress = resolveVaultThreadReplyAddress(chronological, normalizeAddress)
+    val normalized = normalizeAddress(resolvedAddress)
     val resolvedTitle =
         chronological
             .lastOrNull { it.displayTitle.isNotBlank() && it.displayTitle != it.address }
@@ -214,10 +230,27 @@ internal fun resolveSingleSmsReplyAddress(rawAddress: String): String? {
     return trimmed
 }
 
-private fun resolveVaultThreadReplyAddress(chronological: List<MessageMetaRecord>): String? =
-    chronological
-        .lastOrNull { it.protocol == MessageProtocol.SMS && resolveSingleSmsReplyAddress(it.address) != null }
-        ?.let { resolveSingleSmsReplyAddress(it.address) }
-        ?: chronological
-            .lastOrNull { resolveSingleSmsReplyAddress(it.address) != null }
-            ?.let { resolveSingleSmsReplyAddress(it.address) }
+private fun resolveVaultThreadReplyAddress(
+    chronological: List<MessageMetaRecord>,
+    normalizeAddress: (String) -> String,
+): String? {
+    var fallbackReplyAddress: String? = null
+    for (index in chronological.lastIndex downTo 0) {
+        val message = chronological[index]
+        val trimmed = message.address.trim()
+        val isSingleAddress =
+            trimmed.isNotEmpty() &&
+                ',' !in trimmed &&
+                ';' !in trimmed &&
+                !trimmed.contains(GROUP_MMS_FALLBACK_ADDRESS, ignoreCase = true) &&
+                normalizeAddress(message.address).isNotEmpty()
+        if (!isSingleAddress) continue
+        if (message.protocol == MessageProtocol.SMS) {
+            return trimmed
+        }
+        if (fallbackReplyAddress == null) {
+            fallbackReplyAddress = trimmed
+        }
+    }
+    return fallbackReplyAddress
+}
