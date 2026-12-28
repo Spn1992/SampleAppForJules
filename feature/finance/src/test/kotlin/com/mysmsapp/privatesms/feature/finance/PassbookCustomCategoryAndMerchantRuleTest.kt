@@ -51,6 +51,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
@@ -636,6 +637,454 @@ class PassbookCustomCategoryAndMerchantRuleTest {
         assertEquals(PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategory.OTHER), resolve(deletedCustomTxn))
         assertEquals(PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategory.FOOD_AND_DINING), resolve(builtInTxn))
         assertEquals(1, cache.categoryCacheRebuildCount.get())
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun codec_v1BackwardCompatibilityAndV2MultiActionRoundTrip() {
+        // Legacy v1 payload (plain category strings + category-only pattern rules)
+        val v1Json =
+            """
+            {
+              "version": 1,
+              "rules": {
+                "swiggy": "FOOD_AND_DINING"
+              },
+              "patternRules": [
+                {
+                  "pattern": "uber",
+                  "categoryKey": "TRAVEL",
+                  "label": "Uber"
+                }
+              ],
+              "ruleLabels": {
+                "swiggy": "Swiggy"
+              }
+            }
+            """.trimIndent()
+        val decodedV1 =
+            PassbookCustomCategoryCodec.decodeFromValues(
+                valuesByKey = mapOf(PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES to v1Json),
+            )
+        assertEquals(
+            PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+            decodedV1.merchantRules["swiggy"],
+        )
+        assertTrue(decodedV1.exactMerchantRuleActions.isEmpty())
+        assertEquals(1, decodedV1.merchantPatternRules.size)
+        assertEquals(
+            PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL),
+            decodedV1.merchantPatternRules.single().categoryKey,
+        )
+        assertNull(decodedV1.merchantPatternRules.single().renameMerchantTo)
+        assertTrue(
+            decodedV1.merchantPatternRules
+                .single()
+                .tagsToAdd
+                .isEmpty(),
+        )
+        assertFalse(decodedV1.merchantPatternRules.single().excludeFromSpend)
+
+        // V2 multi-action payload with category-less exact rule + multi-action contains rule
+        val exactActions =
+            mapOf(
+                "uber *trip" to
+                    PassbookMerchantRuleActions(
+                        categoryKey = null,
+                        renameMerchantTo = "Uber",
+                        tagsToAdd = listOf("Commute", "Work"),
+                        excludeFromSpend = true,
+                    ),
+                "swiggy" to
+                    PassbookMerchantRuleActions(
+                        categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+                        renameMerchantTo = "Swiggy",
+                        tagsToAdd = listOf("Delivery"),
+                        excludeFromSpend = false,
+                    ),
+            )
+        val patternRules =
+            listOf(
+                PassbookMerchantPatternRule(
+                    pattern = "amzn",
+                    categoryKey = PassbookCategoryKey.KEEP_CURRENT,
+                    renameMerchantTo = "Amazon",
+                    tagsToAdd = listOf("Online"),
+                    excludeFromSpend = true,
+                ),
+            )
+        val encodedV2 =
+            PassbookCustomCategoryCodec.encodeMerchantRules(
+                rules = mapOf("swiggy" to PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)),
+                patternRules = patternRules,
+                ruleLabels = mapOf("uber *trip" to "UBER *TRIP", "swiggy" to "Swiggy"),
+                exactRuleActions = exactActions,
+            )
+        val decodedV2 =
+            PassbookCustomCategoryCodec.decodeFromValues(
+                valuesByKey = mapOf(PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES to encodedV2),
+            )
+        // Legacy exact map only includes rules with an explicit category
+        assertEquals(1, decodedV2.merchantRules.size)
+        assertEquals(
+            PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+            decodedV2.merchantRules["swiggy"],
+        )
+        // Multi-action map preserves both category-less and categorized exact rules
+        val decodedUberExact = decodedV2.exactMerchantRuleActions[normalizeExactMerchantRuleKey("uber *trip")]
+        assertNull(decodedUberExact?.categoryKey)
+        assertEquals("Uber", decodedUberExact?.renameMerchantTo)
+        assertEquals(listOf("Commute", "Work"), decodedUberExact?.tagsToAdd)
+        assertEquals(true, decodedUberExact?.excludeFromSpend)
+
+        val decodedAmznPattern = decodedV2.merchantPatternRules.single()
+        assertEquals(PassbookCategoryKey.KEEP_CURRENT, decodedAmznPattern.categoryKey)
+        assertEquals("Amazon", decodedAmznPattern.renameMerchantTo)
+        assertEquals(listOf("Online"), decodedAmznPattern.tagsToAdd)
+        assertTrue(decodedAmznPattern.excludeFromSpend)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun merchantRuleEngine_exactOverLongestContainsPrecedence_andReadTimeOverlay() {
+        val exactActions =
+            mapOf(
+                "uber *eats" to
+                    PassbookMerchantRuleActions(
+                        categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+                        renameMerchantTo = "Uber Eats",
+                        tagsToAdd = listOf("Food"),
+                        excludeFromSpend = false,
+                    ),
+            )
+        val patternRules =
+            listOf(
+                PassbookMerchantPatternRule(
+                    pattern = "uber",
+                    categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL),
+                    renameMerchantTo = "Uber",
+                    tagsToAdd = listOf("Commute", "work"),
+                    excludeFromSpend = true,
+                ),
+                PassbookMerchantPatternRule(
+                    pattern = "uber airport",
+                    categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL),
+                    renameMerchantTo = "Uber Airport",
+                    tagsToAdd = listOf("Airport"),
+                    excludeFromSpend = false,
+                ),
+            )
+        val index =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = mapOf("uber *eats" to PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)),
+                patternRules = patternRules,
+                exactRuleActions = exactActions,
+            )
+
+        val eatsTxn = sampleTxn(id = "t-eats", merchant = "UBER *EATS")
+        val airportTxn = sampleTxn(id = "t-airport", merchant = "UBER AIRPORT DROP")
+        val tripTxn = sampleTxn(id = "t-trip", merchant = "UBER TRIP 9182")
+
+        // Exact wins over contains
+        assertEquals("Uber Eats", index.resolveActions(eatsTxn)?.renameMerchantTo)
+        assertEquals(false, index.resolveActions(eatsTxn)?.excludeFromSpend)
+
+        // Longer contains wins over shorter contains
+        assertEquals("Uber Airport", index.resolveActions(airportTxn)?.renameMerchantTo)
+        assertEquals(false, index.resolveActions(airportTxn)?.excludeFromSpend)
+
+        // Shorter contains applies with additive deduplicated tags & exclusion, preserving Golden Message fields
+        val manualAnnotation =
+            TransactionAnnotation(
+                transactionId = tripTxn.id,
+                note = "Client visit",
+                tags = listOf("Work", "Receipt"),
+                updatedAtEpochMillis = 1_000L,
+            )
+        val overlay = resolveEffectiveTransactionOverlay(tripTxn, manualAnnotation, index)
+        assertEquals("Uber", overlay.displayMerchantName)
+        assertEquals("UBER TRIP 9182", tripTxn.merchantRaw)
+        assertEquals("uber trip 9182", tripTxn.merchantNormalized)
+        assertEquals(listOf("Work", "Receipt", "Commute"), overlay.effectiveTags)
+        assertEquals(listOf("Commute"), overlay.ruleTagsAdded)
+        assertTrue(overlay.effectiveExcludedFromSpend)
+        assertTrue(overlay.isExcludedByRule)
+
+        // Per-transaction excludeFromSpendOverride == false opts out of rule exclusion
+        val optOutOverlay =
+            resolveEffectiveTransactionOverlay(
+                tripTxn,
+                manualAnnotation.copy(excludeFromSpendOverride = false),
+                index,
+            )
+        assertFalse(optOutOverlay.effectiveExcludedFromSpend)
+        assertFalse(optOutOverlay.isExcludedByRule)
+        assertTrue(optOutOverlay.hasManualExclusionOptOut)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun viewModel_multiActionRule_categoryLessRenameTagsExclude_andLiveUpdateAndDelete() {
+        val nov14 = 1_794_652_800_000L
+        val smsRecords =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "sms-uber-1",
+                    senderAddress = "AD-HDFCBK",
+                    body = "Spent Rs.500.00 on HDFC Bank A/c XX4821 at UBER TRIP 9812 on 14-11-2026 via UPI Ref 444444.",
+                    timestampEpochMillis = nov14,
+                    category = "TRANSACTIONS",
+                ),
+                PassbookSmsRecord(
+                    smsId = "sms-swiggy-1",
+                    senderAddress = "AD-HDFCBK",
+                    body = "Spent Rs.350.00 on HDFC Bank A/c XX4821 at Swiggy on 14-11-2026 via UPI Ref 555555.",
+                    timestampEpochMillis = nov14 + 3_600_000L,
+                    category = "TRANSACTIONS",
+                ),
+            )
+        val vm = createSeededViewModel(smsRecords, nov14 + 86_400_000L)
+        val uberTxn =
+            vm.uiState.value.summary.settledActivity.first {
+                it.merchantNormalized.contains("uber")
+            }
+
+        // Validation rejects empty actions bundle
+        assertEquals(
+            PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.NO_ACTIONS_CONFIGURED),
+            vm.saveMerchantRule(
+                pattern = "uber",
+                matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                actions = PassbookMerchantRuleActions(),
+            ),
+        )
+
+        // Save manual note + tag before adding rule to verify they are preserved across rule edits/deletes
+        vm.setTransactionAnnotation(uberTxn.id, note = "Airport ride", tags = listOf("Receipt"))
+
+        // Save category-less multi-action contains rule (rename + tags + exclude from spend)
+        val saved =
+            vm.saveMerchantRule(
+                pattern = "uber",
+                matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                actions =
+                    PassbookMerchantRuleActions(
+                        categoryKey = null,
+                        renameMerchantTo = "Uber",
+                        tagsToAdd = listOf("Commute", "Work"),
+                        excludeFromSpend = true,
+                    ),
+            )
+        assertTrue(saved is PassbookMerchantRuleSaveResult.Saved)
+
+        val afterRule = vm.uiState.value
+        val ruleIndex =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = afterRule.merchantCategoryRules,
+                patternRules = afterRule.merchantPatternRules,
+                exactRuleActions = afterRule.exactMerchantRuleActions,
+            )
+        val overlay = resolveEffectiveTransactionOverlay(uberTxn, afterRule.transactionAnnotations[uberTxn.id], ruleIndex)
+        assertEquals("Uber", overlay.displayMerchantName)
+        assertEquals(listOf("Receipt", "Commute", "Work"), overlay.effectiveTags)
+        assertTrue(overlay.effectiveExcludedFromSpend)
+        // Golden Message Safety: raw & normalized merchant untouched
+        val rawUber = afterRule.summary.settledActivity.first { it.id == uberTxn.id }
+        assertTrue(rawUber.merchantRaw.contains("UBER", ignoreCase = true))
+
+        // Spend totals exclude Rs.500 Uber debit, counting only Rs.350 Swiggy
+        assertEquals(35_000L, afterRule.activePeriodNetSpendPaise)
+
+        // availableTags and tag filtering include rule-added tags
+        assertTrue(afterRule.availableTags.containsAll(listOf("Receipt", "Commute", "Work")))
+        vm.toggleTagFilter("Commute")
+        assertEquals(
+            listOf(uberTxn.id),
+            vm.uiState.value.filteredSettledActivity
+                .map { it.id },
+        )
+        vm.toggleTagFilter("Commute")
+
+        // Search matches renamed merchant and rule-added tags
+        vm.setSearchQuery("Commute")
+        assertEquals(
+            listOf(uberTxn.id),
+            vm.uiState.value.filteredSettledActivity
+                .map { it.id },
+        )
+        vm.setSearchQuery("")
+
+        // Per-transaction opt-out restores Uber into spend totals while preserving manual note & tag
+        vm.setTransactionAnnotation(
+            transactionId = uberTxn.id,
+            note = "Airport ride",
+            tags = listOf("Receipt"),
+            excludedFromSpend = false,
+        )
+        assertEquals(
+            false,
+            vm.uiState.value.transactionAnnotations[uberTxn.id]
+                ?.excludeFromSpendOverride,
+        )
+        assertEquals(85_000L, vm.uiState.value.activePeriodNetSpendPaise)
+
+        // Retroactive apply clears conflicting exclusion opt-out and re-excludes Uber
+        val cleared =
+            vm.applyMerchantRuleRetroactively(
+                pattern = "uber",
+                matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                actions =
+                    PassbookMerchantRuleActions(
+                        categoryKey = null,
+                        renameMerchantTo = "Uber",
+                        tagsToAdd = listOf("Commute", "Work"),
+                        excludeFromSpend = true,
+                    ),
+            )
+        assertEquals(1, cleared)
+        assertNull(
+            vm.uiState.value.transactionAnnotations[uberTxn.id]
+                ?.excludeFromSpendOverride,
+        )
+        assertEquals(35_000L, vm.uiState.value.activePeriodNetSpendPaise)
+
+        // Deleting the rule immediately reverts rename/tags/exclusion while preserving manual note & tag
+        assertTrue(vm.deleteMerchantRule("uber", PassbookMerchantRuleMatchMode.CONTAINS))
+        val afterDelete = vm.uiState.value
+        assertEquals(85_000L, afterDelete.activePeriodNetSpendPaise)
+        assertEquals("Airport ride", afterDelete.transactionAnnotations[uberTxn.id]?.note)
+        assertEquals(listOf("Receipt"), afterDelete.transactionAnnotations[uberTxn.id]?.tags)
+        val afterDeleteIndex =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = afterDelete.merchantCategoryRules,
+                patternRules = afterDelete.merchantPatternRules,
+                exactRuleActions = afterDelete.exactMerchantRuleActions,
+            )
+        assertFalse(
+            resolveEffectiveTransactionOverlay(
+                uberTxn,
+                afterDelete.transactionAnnotations[uberTxn.id],
+                afterDeleteIndex,
+            ).effectiveExcludedFromSpend,
+        )
+    }
+
+    @Test
+    fun exporters_multiActionRule_redactsRenamedMerchantMergesTagsAndRespectsExclusion() {
+        val txn = sampleTxn(id = "t-export-1", merchant = "UBER TRIP 99")
+        val patternRules =
+            listOf(
+                PassbookMerchantPatternRule(
+                    pattern = "uber",
+                    categoryKey = PassbookCategoryKey.KEEP_CURRENT,
+                    renameMerchantTo = "Uber 123456789012",
+                    tagsToAdd = listOf("Commute"),
+                    excludeFromSpend = true,
+                ),
+            )
+        val annotations =
+            mapOf(
+                txn.id to
+                    TransactionAnnotation(
+                        transactionId = txn.id,
+                        note = "Receipt kept",
+                        tags = listOf("Work"),
+                        updatedAtEpochMillis = 1_000L,
+                    ),
+            )
+        val csvOut = ByteArrayOutputStream()
+        PassbookCsvExporter.writeTransactionsToStream(
+            transactions = listOf(txn),
+            outputStream = csvOut,
+            annotations = annotations,
+            merchantPatternRules = patternRules,
+        )
+        val csv = csvOut.toString(StandardCharsets.UTF_8.name())
+        assertFalse("Account-like run in renamed merchant must be redacted:\n$csv", csv.contains("123456789012"))
+        assertTrue("Expected merged manual + rule tags in CSV:\n$csv", csv.contains("Work|Commute"))
+        assertTrue("Expected zero net spend when excluded by rule:\n$csv", csv.contains(",500.00,0.00,0.00,"))
+        assertTrue("Expected Uber prefix in CSV:\n$csv", csv.contains("Uber"))
+
+        val pdfOut = ByteArrayOutputStream()
+        val pdfCount =
+            PassbookPdfStatementExporter.writeStatementToStream(
+                transactions = listOf(txn),
+                outputStream = pdfOut,
+                options =
+                    PassbookPdfStatementOptions(
+                        periodLabel = "Nov 2026",
+                        scope = PassbookCsvExportScope.ACTIVE_FILTERED,
+                        annotations = annotations,
+                        merchantPatternRules = patternRules,
+                    ),
+            )
+        assertEquals(1, pdfCount)
+        assertTrue("Expected non-empty PDF bytes", pdfOut.size() > 0)
+    }
+
+    @Test
+    fun composeUi_merchantRulesSheet_createMultiActionRuleAndVerifyActionBadges() {
+        val nov14 = 1_794_652_800_000L
+        val smsRecords =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "sms-sheet-uber",
+                    senderAddress = "AD-HDFCBK",
+                    body = "Spent Rs.450.00 on HDFC Bank A/c XX4821 at UBER TRIP 77 on 14-11-2026 via UPI Ref 666666.",
+                    timestampEpochMillis = nov14,
+                    category = "TRANSACTIONS",
+                ),
+            )
+        val vm = createSeededViewModel(smsRecords, nov14 + 86_400_000L)
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookMerchantRulesSheet(
+                    exactRules = state.merchantCategoryRules,
+                    patternRules = state.merchantPatternRules,
+                    customCategories = state.customCategories,
+                    allTransactions = state.summary.allTransactions,
+                    categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+                    exactRuleLabels = state.merchantRuleLabels,
+                    exactRuleActions = state.exactMerchantRuleActions,
+                    transactionAnnotations = state.transactionAnnotations,
+                    onSaveRule = vm::saveMerchantRule,
+                    onSaveMultiActionRule = vm::saveMerchantRule,
+                    onDeleteRule = vm::deleteMerchantRule,
+                    onApplyRuleRetroactively = vm::applyMerchantRuleRetroactively,
+                    onApplyMultiActionRuleRetroactively = vm::applyMerchantRuleRetroactively,
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.ADD_RULE_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.PATTERN_INPUT).performScrollTo().performTextInput("uber")
+        // Selecting "Keep current" auto-expands the rename/tags/exclude controls
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.KEEP_CURRENT_CATEGORY_CHIP).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.RENAME_INPUT).performScrollTo().performTextInput("Uber")
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.TAGS_INPUT).performScrollTo().performTextInput("Commute, Work")
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.EXCLUDE_FROM_SPEND_SWITCH).performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val savedRule =
+            vm.uiState.value.merchantPatternRules
+                .single()
+        assertEquals("uber", savedRule.pattern)
+        assertEquals(PassbookCategoryKey.KEEP_CURRENT, savedRule.categoryKey)
+        assertEquals("Uber", savedRule.renameMerchantTo)
+        assertEquals(listOf("Commute", "Work"), savedRule.tagsToAdd)
+        assertTrue(savedRule.excludeFromSpend)
+
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.ACTION_SUMMARY)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Uber", substring = true)
+            .assertTextContains("Commute", substring = true)
+            .assertTextContains("Exclude", substring = true)
     }
 
     private fun createSeededViewModel(

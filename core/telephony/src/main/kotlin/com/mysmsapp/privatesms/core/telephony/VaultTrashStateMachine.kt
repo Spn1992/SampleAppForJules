@@ -583,12 +583,9 @@ class VaultTrashStateMachine(
      */
     suspend fun restoreHiddenThreadsForOffboarding(selectedHiddenKeys: Set<HiddenThreadSelectionKey>): OffboardingRestoreOutcome {
         if (selectedHiddenKeys.isEmpty()) {
-            val remaining = countHiddenMessagesBounded()
             return OffboardingRestoreOutcome(
                 restoredMessageCount = 0,
-                restoredThreadCount = 0,
                 restoredMmsAttachmentCount = 0,
-                remainingHiddenMessageCount = remaining,
             )
         }
 
@@ -608,7 +605,6 @@ class VaultTrashStateMachine(
 
         var restoredMessages = 0
         var restoredAttachments = 0
-        val restoredThreads = mutableSetOf<Long>()
         val orderedIds =
             matchingProjections
                 .sortedWith(compareBy<MessageIdTimestampProjection>({ it.timestampMillis }, { it.messageMetaId }))
@@ -619,15 +615,12 @@ class VaultTrashStateMachine(
             for (restoredMeta in restoredMetas) {
                 restoredMessages += 1
                 restoredAttachments += restoredMeta.attachmentCount
-                restoredThreads += restoredMeta.threadId
             }
         }
 
         return OffboardingRestoreOutcome(
             restoredMessageCount = restoredMessages,
-            restoredThreadCount = restoredThreads.size,
             restoredMmsAttachmentCount = restoredAttachments,
-            remainingHiddenMessageCount = countHiddenMessagesBounded(),
         )
     }
 
@@ -732,8 +725,6 @@ class VaultTrashStateMachine(
         dao.observeNonVaultTrashedMessages().distinctUntilChanged().flowOnIoIfConfigured()
 
     private fun <T> Flow<T>.flowOnIoIfConfigured(): Flow<T> = ioDispatcher?.let { dispatcher -> flowOn(dispatcher) } ?: this
-
-    private suspend fun countHiddenMessagesBounded(): Int = dao.getHiddenMessageSummaryCounts().totalHiddenCount
 
     // --- Internal Transition Helpers ---
 
@@ -2251,7 +2242,6 @@ class VaultTrashStateMachine(
                         HiddenThreadSummary(
                             threadId = threadId,
                             displayTitle = latest.displayTitle,
-                            addressSummary = latest.address,
                             storageState = MessageStorageState.VAULT_OWNED,
                             messageIds = msgs.map { it.messageMetaId },
                             messageCount = msgs.size,
@@ -2267,7 +2257,6 @@ class VaultTrashStateMachine(
                         HiddenThreadSummary(
                             threadId = threadId,
                             displayTitle = latest.displayTitle,
-                            addressSummary = latest.address,
                             storageState = MessageStorageState.TRASH_OWNED,
                             messageIds = msgs.map { it.messageMetaId },
                             messageCount = msgs.size,

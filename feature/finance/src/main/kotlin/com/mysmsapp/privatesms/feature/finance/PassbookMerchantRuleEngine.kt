@@ -13,32 +13,44 @@ internal data class CompiledContainsRule(
 
 internal class CompiledMerchantRuleIndex private constructor(
     internal val rawExactRules: Map<String, PassbookCategoryKey>,
+    internal val exactRuleActions: Map<String, PassbookMerchantRuleActions>,
     internal val canonicalExactKeys: Set<String>,
     internal val containsRules: List<CompiledContainsRule>,
 ) {
-    fun isEmpty(): Boolean = rawExactRules.isEmpty() && containsRules.isEmpty()
+    fun isEmpty(): Boolean = exactRuleActions.isEmpty() && containsRules.isEmpty()
 
-    internal fun lookupExact(
+    internal fun lookupExactActions(
         canonicalKey: String,
         normalizedMerchant: String,
-    ): PassbookCategoryKey? {
-        if (rawExactRules.isEmpty()) return null
+    ): PassbookMerchantRuleActions? {
+        if (exactRuleActions.isEmpty()) return null
         if (canonicalKey.isNotEmpty()) {
-            rawExactRules[canonicalKey]?.let { return it }
+            exactRuleActions[canonicalKey]?.let { return it }
         }
         return if (normalizedMerchant.isNotEmpty() && normalizedMerchant != canonicalKey) {
-            rawExactRules[normalizedMerchant]
+            exactRuleActions[normalizedMerchant]
         } else {
             null
         }
     }
 
-    internal fun resolveCategoryKey(txn: FinancialTransaction): PassbookCategoryKey? {
+    internal fun lookupExact(
+        canonicalKey: String,
+        normalizedMerchant: String,
+    ): PassbookCategoryKey? = lookupExactActions(canonicalKey, normalizedMerchant)?.effectiveCategoryKey
+
+    /**
+     * Resolves the winning multi-action bundle for [txn] anchored to original parsed statement text
+     * (`merchantNormalized`, `merchantRaw`, `merchantDisplayName`).
+     *
+     * Precedence: exact rule match > longest-pattern contains rule (lexicographical tie-break).
+     */
+    internal fun resolveActions(txn: FinancialTransaction): PassbookMerchantRuleActions? {
         if (isEmpty()) return null
         val canonicalKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(txn)
         val normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized)
         if (canonicalKey.isNotEmpty() || normalizedMerchant.isNotEmpty()) {
-            lookupExact(canonicalKey, normalizedMerchant)?.let { return it }
+            lookupExactActions(canonicalKey, normalizedMerchant)?.let { return it }
         }
         if (containsRules.isEmpty()) return null
         val normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName)
@@ -47,10 +59,24 @@ internal class CompiledMerchantRuleIndex private constructor(
             normalizedDisplay = normalizedDisplay,
             canonicalKey = canonicalKey,
             containsRules = containsRules,
-        )?.categoryKey
+        )?.actions
     }
 
+    internal fun resolveCategoryKey(txn: FinancialTransaction): PassbookCategoryKey? = resolveActions(txn)?.effectiveCategoryKey
+
     internal fun findMatchingPatternRule(txn: FinancialTransaction): PassbookMerchantPatternRule? {
+        if (containsRules.isEmpty()) return null
+        val matched =
+            findMatchingContainsRule(
+                normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized),
+                normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName),
+                canonicalKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(txn),
+                containsRules = containsRules,
+            )
+        return matched?.takeIf { it.effectiveCategoryKey != null }
+    }
+
+    internal fun findMatchingActionPatternRule(txn: FinancialTransaction): PassbookMerchantPatternRule? {
         if (containsRules.isEmpty()) return null
         return findMatchingContainsRule(
             normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized),
@@ -64,6 +90,7 @@ internal class CompiledMerchantRuleIndex private constructor(
         val EMPTY: CompiledMerchantRuleIndex =
             CompiledMerchantRuleIndex(
                 rawExactRules = emptyMap(),
+                exactRuleActions = emptyMap(),
                 canonicalExactKeys = emptySet(),
                 containsRules = emptyList(),
             )
@@ -75,19 +102,49 @@ internal class CompiledMerchantRuleIndex private constructor(
         fun compile(
             exactRules: Map<String, PassbookCategoryKey> = emptyMap(),
             patternRules: List<PassbookMerchantPatternRule> = emptyList(),
+            exactRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
         ): CompiledMerchantRuleIndex {
-            if (exactRules.isEmpty() && patternRules.isEmpty()) return EMPTY
+            if (exactRules.isEmpty() && patternRules.isEmpty() && exactRuleActions.isEmpty()) return EMPTY
+            val mergedExactActions = mergeExactRuleActions(exactRules, exactRuleActions)
+            val compiledContains = compileContainsRules(patternRules)
+            if (mergedExactActions.isEmpty() && compiledContains.isEmpty()) return EMPTY
             return CompiledMerchantRuleIndex(
                 rawExactRules = exactRules,
-                canonicalExactKeys = compileCanonicalExactKeys(exactRules),
-                containsRules = compileContainsRules(patternRules),
+                exactRuleActions = mergedExactActions,
+                canonicalExactKeys = compileCanonicalExactKeys(mergedExactActions.keys),
+                containsRules = compiledContains,
             )
         }
 
-        private fun compileCanonicalExactKeys(exactRules: Map<String, PassbookCategoryKey>): Set<String> {
-            if (exactRules.isEmpty()) return emptySet()
-            return HashSet<String>(exactRules.size).apply {
-                for (rawKey in exactRules.keys) {
+        private fun mergeExactRuleActions(
+            exactRules: Map<String, PassbookCategoryKey>,
+            exactRuleActions: Map<String, PassbookMerchantRuleActions>,
+        ): Map<String, PassbookMerchantRuleActions> {
+            if (exactRules.isEmpty() && exactRuleActions.isEmpty()) return emptyMap()
+            val merged = LinkedHashMap<String, PassbookMerchantRuleActions>(exactRules.size + exactRuleActions.size)
+            for ((rawKey, categoryKey) in exactRules) {
+                val effectiveCat = categoryKey.targetOrNull ?: continue
+                merged[rawKey] = PassbookMerchantRuleActions(categoryKey = effectiveCat)
+            }
+            for ((rawKey, rawActions) in exactRuleActions) {
+                val normalized = rawActions.normalized()
+                if (!normalized.hasAnyAction) continue
+                val existing = merged[rawKey]
+                val combined =
+                    if (existing != null && normalized.effectiveCategoryKey == null) {
+                        normalized.copy(categoryKey = existing.effectiveCategoryKey)
+                    } else {
+                        normalized
+                    }
+                merged[rawKey] = combined
+            }
+            return merged
+        }
+
+        private fun compileCanonicalExactKeys(exactKeys: Set<String>): Set<String> {
+            if (exactKeys.isEmpty()) return emptySet()
+            return HashSet<String>(exactKeys.size).apply {
+                for (rawKey in exactKeys) {
                     val canonical = normalizeExactMerchantRuleKey(rawKey)
                     if (canonical.isNotEmpty()) {
                         add(canonical)
@@ -108,6 +165,7 @@ internal class CompiledMerchantRuleIndex private constructor(
 
         private fun compileSingleContainsRule(rule: PassbookMerchantPatternRule): CompiledContainsRule? {
             if (rule.matchMode != PassbookMerchantRuleMatchMode.CONTAINS) return null
+            if (!rule.hasAnyAction) return null
             val normalized = normalizeMerchantRuleKey(rule.pattern)
             if (normalized.isEmpty()) return null
             val alnum = extractMerchantRuleAlphanumericKey(normalized)
@@ -203,14 +261,16 @@ internal object PassbookMerchantRuleEngine {
         preparedTransactions: PreparedMerchantRuleTransactions,
         categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         compiledRuleIndex: CompiledMerchantRuleIndex,
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
     ): PassbookMerchantRuleBatchPreviews {
         if (preparedTransactions.isEmpty() || compiledRuleIndex.isEmpty()) {
             return PassbookMerchantRuleBatchPreviews.EMPTY
         }
-        val exactAccumulators = LinkedHashMap<String, MutableRulePreviewAccumulator>(compiledRuleIndex.rawExactRules.size)
+        val exactAccumulators =
+            LinkedHashMap<String, MutableRulePreviewAccumulator>(compiledRuleIndex.exactRuleActions.size)
         val exactSlotsByCanonicalKey = HashMap<String, MutableList<MutableRulePreviewAccumulator>>()
-        for ((rawKey, categoryKey) in compiledRuleIndex.rawExactRules) {
-            val acc = MutableRulePreviewAccumulator(targetCategoryKey = categoryKey)
+        for ((rawKey, actions) in compiledRuleIndex.exactRuleActions) {
+            val acc = MutableRulePreviewAccumulator(targetActions = actions)
             exactAccumulators[rawKey] = acc
             val canonicalKey = normalizeExactMerchantRuleKey(rawKey)
             if (canonicalKey.isNotEmpty()) {
@@ -219,12 +279,13 @@ internal object PassbookMerchantRuleEngine {
         }
         val containsAccumulators =
             Array(compiledRuleIndex.containsRules.size) { idx ->
-                MutableRulePreviewAccumulator(targetCategoryKey = compiledRuleIndex.containsRules[idx].rule.categoryKey)
+                MutableRulePreviewAccumulator(targetActions = compiledRuleIndex.containsRules[idx].rule.actions)
             }
 
         accumulateBatchPreviewMatches(
             preparedTransactions = preparedTransactions,
             categoryKeyOverrides = categoryKeyOverrides,
+            annotations = annotations,
             compiledRuleIndex = compiledRuleIndex,
             exactSlotsByCanonicalKey = exactSlotsByCanonicalKey,
             containsAccumulators = containsAccumulators,
@@ -258,30 +319,37 @@ internal object PassbookMerchantRuleEngine {
         compiledRuleIndex: CompiledMerchantRuleIndex,
         pattern: String,
         matchMode: PassbookMerchantRuleMatchMode,
-        targetCategoryKey: PassbookCategoryKey,
+        targetCategoryKey: PassbookCategoryKey = PassbookCategoryKey.KEEP_CURRENT,
         replacingPattern: String? = null,
         replacingMatchMode: PassbookMerchantRuleMatchMode? = null,
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        targetActions: PassbookMerchantRuleActions? = null,
     ): PassbookMerchantRuleMatchPreview {
         val candidatePattern = normalizePreviewCandidatePattern(pattern, matchMode)
         if (candidatePattern.isEmpty() || preparedTransactions.isEmpty()) {
             return PassbookMerchantRuleMatchPreview()
         }
+        val resolvedActions =
+            targetActions?.normalized()
+                ?: PassbookMerchantRuleActions(categoryKey = targetCategoryKey.targetOrNull)
         return when (matchMode) {
             PassbookMerchantRuleMatchMode.EXACT ->
                 computeExactRulePreview(
                     preparedTransactions = preparedTransactions,
                     categoryKeyOverrides = categoryKeyOverrides,
+                    annotations = annotations,
                     canonicalPattern = candidatePattern,
-                    targetCategoryKey = targetCategoryKey,
+                    targetActions = resolvedActions,
                 )
 
             PassbookMerchantRuleMatchMode.CONTAINS ->
                 computeContainsRulePreview(
                     preparedTransactions = preparedTransactions,
                     categoryKeyOverrides = categoryKeyOverrides,
+                    annotations = annotations,
                     compiledRuleIndex = compiledRuleIndex,
                     candidatePattern = candidatePattern,
-                    targetCategoryKey = targetCategoryKey,
+                    targetActions = resolvedActions,
                     replacingPattern = replacingPattern,
                     replacingMatchMode = replacingMatchMode,
                 )
@@ -290,18 +358,36 @@ internal object PassbookMerchantRuleEngine {
 }
 
 private class MutableRulePreviewAccumulator(
-    val targetCategoryKey: PassbookCategoryKey,
+    val targetActions: PassbookMerchantRuleActions,
 ) {
     var totalMatchedCount: Int = 0
-    val conflictingIds: LinkedHashSet<String> = LinkedHashSet()
+    val conflictingCategoryIds: LinkedHashSet<String> = LinkedHashSet()
+    val conflictingExclusionIds: LinkedHashSet<String> = LinkedHashSet()
+    var renameAffectedCount: Int = 0
+    var tagAffectedCount: Int = 0
+    var exclusionAffectedCount: Int = 0
 
     fun recordMatch(
         txnId: String,
         existingOverride: PassbookCategoryKey?,
+        annotation: TransactionAnnotation?,
     ) {
         totalMatchedCount += 1
-        if (existingOverride != null && existingOverride != targetCategoryKey) {
-            conflictingIds.add(txnId)
+        val targetCategory = targetActions.effectiveCategoryKey
+        if (targetCategory != null && existingOverride != null && existingOverride != targetCategory) {
+            conflictingCategoryIds.add(txnId)
+        }
+        if (targetActions.normalizedRenameMerchantTo != null) {
+            renameAffectedCount += 1
+        }
+        if (targetActions.normalizedTagsToAdd.isNotEmpty()) {
+            tagAffectedCount += 1
+        }
+        if (targetActions.excludeFromSpend) {
+            exclusionAffectedCount += 1
+            if (annotation?.excludedFromSpend != true && annotation?.excludeFromSpendOverride == false) {
+                conflictingExclusionIds.add(txnId)
+            }
         }
     }
 
@@ -309,10 +395,22 @@ private class MutableRulePreviewAccumulator(
         if (totalMatchedCount == 0) {
             PassbookMerchantRuleMatchPreview()
         } else {
+            val combinedConflictCount =
+                if (conflictingExclusionIds.isEmpty()) {
+                    conflictingCategoryIds.size
+                } else if (conflictingCategoryIds.isEmpty()) {
+                    conflictingExclusionIds.size
+                } else {
+                    (conflictingCategoryIds + conflictingExclusionIds).size
+                }
             PassbookMerchantRuleMatchPreview(
                 totalMatchedCount = totalMatchedCount,
-                conflictingOverrideCount = conflictingIds.size,
-                conflictingTransactionIds = conflictingIds,
+                conflictingOverrideCount = combinedConflictCount,
+                conflictingTransactionIds = conflictingCategoryIds,
+                conflictingExclusionTransactionIds = conflictingExclusionIds,
+                renameAffectedCount = renameAffectedCount,
+                tagAffectedCount = tagAffectedCount,
+                exclusionAffectedCount = exclusionAffectedCount,
             )
         }
 }
@@ -340,9 +438,11 @@ private fun findMatchingContainsRule(
     return null
 }
 
+@Suppress("LongParameterList")
 private fun accumulateBatchPreviewMatches(
     preparedTransactions: PreparedMerchantRuleTransactions,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    annotations: Map<String, TransactionAnnotation>,
     compiledRuleIndex: CompiledMerchantRuleIndex,
     exactSlotsByCanonicalKey: Map<String, List<MutableRulePreviewAccumulator>>,
     containsAccumulators: Array<MutableRulePreviewAccumulator>,
@@ -351,13 +451,15 @@ private fun accumulateBatchPreviewMatches(
     val containsCount = containsRules.size
     for (txn in preparedTransactions.items) {
         val existingOverride = categoryKeyOverrides[txn.id]
-        if (recordExactMatchIfPresent(txn, existingOverride, exactSlotsByCanonicalKey)) {
+        val annotation = annotations[txn.id]
+        if (recordExactMatchIfPresent(txn, existingOverride, annotation, exactSlotsByCanonicalKey)) {
             continue
         }
         if (containsCount == 0) continue
         accumulateWinningContainsMatch(
             txn = txn,
             existingOverride = existingOverride,
+            annotation = annotation,
             containsRules = containsRules,
             containsAccumulators = containsAccumulators,
         )
@@ -367,13 +469,14 @@ private fun accumulateBatchPreviewMatches(
 private fun recordExactMatchIfPresent(
     txn: PreparedMerchantRuleTransaction,
     existingOverride: PassbookCategoryKey?,
+    annotation: TransactionAnnotation?,
     exactSlotsByCanonicalKey: Map<String, List<MutableRulePreviewAccumulator>>,
 ): Boolean {
     val canonicalKey = txn.canonicalKey
     if (canonicalKey.isEmpty()) return false
     val exactSlots = exactSlotsByCanonicalKey[canonicalKey] ?: return false
     for (slot in exactSlots) {
-        slot.recordMatch(txn.id, existingOverride)
+        slot.recordMatch(txn.id, existingOverride, annotation)
     }
     return true
 }
@@ -381,6 +484,7 @@ private fun recordExactMatchIfPresent(
 private fun accumulateWinningContainsMatch(
     txn: PreparedMerchantRuleTransaction,
     existingOverride: PassbookCategoryKey?,
+    annotation: TransactionAnnotation?,
     containsRules: List<CompiledContainsRule>,
     containsAccumulators: Array<MutableRulePreviewAccumulator>,
 ) {
@@ -402,7 +506,7 @@ private fun accumulateWinningContainsMatch(
         var idx = i
         while (idx < containsCount && containsRules[idx].normalizedPattern == winningPattern) {
             if (containsRules[idx].meetsPreviewMinLength) {
-                containsAccumulators[idx].recordMatch(txn.id, existingOverride)
+                containsAccumulators[idx].recordMatch(txn.id, existingOverride, annotation)
             }
             idx += 1
         }
@@ -413,13 +517,14 @@ private fun accumulateWinningContainsMatch(
 private fun computeExactRulePreview(
     preparedTransactions: PreparedMerchantRuleTransactions,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    annotations: Map<String, TransactionAnnotation>,
     canonicalPattern: String,
-    targetCategoryKey: PassbookCategoryKey,
+    targetActions: PassbookMerchantRuleActions,
 ): PassbookMerchantRuleMatchPreview {
-    val accumulator = MutableRulePreviewAccumulator(targetCategoryKey)
+    val accumulator = MutableRulePreviewAccumulator(targetActions)
     for (txn in preparedTransactions.items) {
         if (txn.canonicalKey == canonicalPattern) {
-            accumulator.recordMatch(txn.id, categoryKeyOverrides[txn.id])
+            accumulator.recordMatch(txn.id, categoryKeyOverrides[txn.id], annotations[txn.id])
         }
     }
     return accumulator.toPreview()
@@ -429,9 +534,10 @@ private fun computeExactRulePreview(
 private fun computeContainsRulePreview(
     preparedTransactions: PreparedMerchantRuleTransactions,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    annotations: Map<String, TransactionAnnotation>,
     compiledRuleIndex: CompiledMerchantRuleIndex,
     candidatePattern: String,
-    targetCategoryKey: PassbookCategoryKey,
+    targetActions: PassbookMerchantRuleActions,
     replacingPattern: String?,
     replacingMatchMode: PassbookMerchantRuleMatchMode?,
 ): PassbookMerchantRuleMatchPreview {
@@ -456,7 +562,7 @@ private fun computeContainsRulePreview(
             replacingContainsPattern = replacingContainsPattern,
         )
     val exactKeys = compiledRuleIndex.canonicalExactKeys
-    val accumulator = MutableRulePreviewAccumulator(targetCategoryKey)
+    val accumulator = MutableRulePreviewAccumulator(targetActions)
     for (txn in preparedTransactions.items) {
         val canonicalKey = txn.canonicalKey
         if (canonicalKey.isNotEmpty() && canonicalKey != replacingExactKey && canonicalKey in exactKeys) {
@@ -476,7 +582,7 @@ private fun computeContainsRulePreview(
         if (matchesAnyCompiledContainsRule(txn, higherPriorityContains)) {
             continue
         }
-        accumulator.recordMatch(txn.id, categoryKeyOverrides[txn.id])
+        accumulator.recordMatch(txn.id, categoryKeyOverrides[txn.id], annotations[txn.id])
     }
     return accumulator.toPreview()
 }

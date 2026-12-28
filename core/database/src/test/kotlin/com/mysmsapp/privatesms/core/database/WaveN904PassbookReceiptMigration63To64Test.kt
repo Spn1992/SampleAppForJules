@@ -103,17 +103,20 @@ class WaveN904PassbookReceiptMigration63To64Test {
                 assertEquals(42_000L, receiptDao.totalPlaintextBytesByTransactionId("SMS-6301"))
                 assertEquals(listOf(pdfReceipt), receiptDao.observeByTransactionId("manual_cash_101").first())
 
+                // Verify expected indices exist after upgrading through allMigrations (v63 -> v66)
+                val indices = readIndexNames(migratedDb, "passbook_receipt_attachments")
+                assertTrue(
+                    "index_passbook_receipt_attachments_transaction_id_created_at_epoch_millis_attachment_id" in indices,
+                )
+                assertTrue(
+                    "index_passbook_receipt_attachments_created_at_epoch_millis_attachment_id" in indices,
+                )
+                assertTrue("index_passbook_receipt_attachments_sha256_hex" in indices)
+
                 // Re-running MIGRATION_63_64 must be idempotent and preserve all rows
                 DatabaseMigrations.MIGRATION_63_64.migrate(migratedDb.openHelper.writableDatabase)
                 assertEquals(2, receiptDao.getAllSnapshot().size)
                 assertEquals(1, migratedDb.passbookIouDao().getAllEntriesSnapshot().size)
-
-                // Verify expected indices exist
-                val indices = readIndexNames(migratedDb, "passbook_receipt_attachments")
-                assertTrue(
-                    "index_passbook_receipt_attachments_transaction_id_created_at_epoch_millis" in indices,
-                )
-                assertTrue("index_passbook_receipt_attachments_sha256_hex" in indices)
 
                 // Deleting a single attachment removes only that row
                 assertEquals(1, receiptDao.deleteById("rcpt-photo-1"))

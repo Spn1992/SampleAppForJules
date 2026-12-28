@@ -63,7 +63,6 @@ data class VaultTrashInventory(
 data class HiddenThreadSummary(
     val threadId: Long,
     val displayTitle: String,
-    val addressSummary: String,
     val storageState: MessageStorageState,
     val messageIds: List<Long>,
     val messageCount: Int,
@@ -74,7 +73,5 @@ data class HiddenThreadSummary(
 
 data class OffboardingRestoreOutcome(
     val restoredMessageCount: Int,
-    val restoredThreadCount: Int,
     val restoredMmsAttachmentCount: Int,
-    val remainingHiddenMessageCount: Int,
 )

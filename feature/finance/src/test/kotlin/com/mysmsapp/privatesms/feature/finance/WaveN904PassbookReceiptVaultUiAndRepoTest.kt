@@ -110,8 +110,6 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
         }
     }
 
-    private fun createTinyPngBytes(): ByteArray = tinyPngBytes
-
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()

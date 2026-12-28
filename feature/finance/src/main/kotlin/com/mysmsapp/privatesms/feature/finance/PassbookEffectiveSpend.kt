@@ -1,7 +1,125 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import java.math.BigInteger
+import java.util.Locale
+
+/**
+ * Pure read-time overlay merging resolved merchant rule actions with per-transaction
+ * [TransactionAnnotation] without mutating [FinancialTransaction.merchantRaw] or
+ * [FinancialTransaction.merchantNormalized] (Golden Message Safety).
+ */
+data class EffectiveTransactionOverlay(
+    val displayMerchantName: String,
+    val effectiveTags: List<String>,
+    val effectiveExcludedFromSpend: Boolean,
+    val ruleCategoryKey: PassbookCategoryKey? = null,
+    val isRenamedByRule: Boolean = false,
+    val ruleTagsAdded: List<String> = emptyList(),
+    val isExcludedByRule: Boolean = false,
+    val hasManualExclusionOptOut: Boolean = false,
+) {
+    /**
+     * Produces a read-time [TransactionAnnotation] reflecting merged tags and effective spend
+     * exclusion without modifying persisted manual annotations.
+     */
+    fun toEffectiveAnnotation(
+        transactionId: String,
+        manualAnnotation: TransactionAnnotation?,
+    ): TransactionAnnotation? {
+        val manualTags = manualAnnotation?.tags.orEmpty()
+        val manualExcluded = manualAnnotation?.excludedFromSpend == true
+        val tagsChanged = effectiveTags != manualTags
+        val exclusionChanged = effectiveExcludedFromSpend != manualExcluded
+        if (!tagsChanged && !exclusionChanged) {
+            return manualAnnotation
+        }
+        return TransactionAnnotation(
+            transactionId = transactionId,
+            note = manualAnnotation?.note.orEmpty(),
+            tags = effectiveTags,
+            updatedAtEpochMillis = manualAnnotation?.updatedAtEpochMillis ?: 0L,
+            excludedFromSpend = effectiveExcludedFromSpend,
+            personalSharePaise = if (effectiveExcludedFromSpend) null else manualAnnotation?.personalSharePaise,
+            categorySplits = if (effectiveExcludedFromSpend) emptyList() else manualAnnotation?.categorySplits.orEmpty(),
+            billedInrOverridePaise = manualAnnotation?.billedInrOverridePaise,
+            excludeFromSpendOverride = manualAnnotation?.excludeFromSpendOverride,
+        )
+    }
+}
+
+/**
+ * Merges [ruleActions] with [annotation] at read time for [transaction].
+ *
+ * - `renameMerchantTo` overlays the displayed merchant name while preserving original statement text.
+ * - `tagsToAdd` merges additively with manual [TransactionAnnotation.tags] using case-insensitive deduplication.
+ * - `excludeFromSpend` excludes the transaction from spend unless [TransactionAnnotation.excludeFromSpendOverride]
+ *   explicitly opts out (`false`).
+ */
+fun resolveEffectiveTransactionOverlay(
+    transaction: FinancialTransaction,
+    annotation: TransactionAnnotation?,
+    ruleActions: PassbookMerchantRuleActions?,
+): EffectiveTransactionOverlay {
+    val renameTarget = ruleActions?.normalizedRenameMerchantTo
+    val displayMerchantName = renameTarget ?: transaction.merchantDisplayName
+    val manualTags = annotation?.tags.orEmpty()
+    val ruleTags = ruleActions?.normalizedTagsToAdd.orEmpty()
+    val (mergedTags, addedByRule) = mergeTransactionTagsCaseInsensitive(manualTags, ruleTags)
+    val manualExcluded = annotation?.excludedFromSpend == true
+    val manualOptOut = !manualExcluded && annotation?.excludeFromSpendOverride == false
+    val ruleExcluded = ruleActions?.excludeFromSpend == true
+    val effectiveExcluded = manualExcluded || (ruleExcluded && !manualOptOut)
+    return EffectiveTransactionOverlay(
+        displayMerchantName = displayMerchantName,
+        effectiveTags = mergedTags,
+        effectiveExcludedFromSpend = effectiveExcluded,
+        ruleCategoryKey = ruleActions?.effectiveCategoryKey,
+        isRenamedByRule = renameTarget != null,
+        ruleTagsAdded = addedByRule,
+        isExcludedByRule = ruleExcluded && !manualOptOut,
+        hasManualExclusionOptOut = manualOptOut && ruleExcluded,
+    )
+}
+
+internal fun resolveEffectiveTransactionOverlay(
+    transaction: FinancialTransaction,
+    annotation: TransactionAnnotation?,
+    compiledRuleIndex: CompiledMerchantRuleIndex?,
+): EffectiveTransactionOverlay =
+    resolveEffectiveTransactionOverlay(
+        transaction = transaction,
+        annotation = annotation,
+        ruleActions = compiledRuleIndex?.resolveActions(transaction),
+    )
+
+internal fun mergeTransactionTagsCaseInsensitive(
+    manualTags: List<String>,
+    ruleTags: List<String>,
+): Pair<List<String>, List<String>> {
+    if (ruleTags.isEmpty()) {
+        return manualTags to emptyList()
+    }
+    val seen = HashSet<String>(manualTags.size + ruleTags.size)
+    val merged = ArrayList<String>(manualTags.size + ruleTags.size)
+    val addedByRule = ArrayList<String>(ruleTags.size)
+    for (raw in manualTags) {
+        val cleaned = raw.trim().removePrefix("#").trim()
+        if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase(Locale.ROOT))) {
+            merged.add(cleaned)
+        }
+    }
+    for (raw in ruleTags) {
+        val cleaned = raw.trim().removePrefix("#").trim()
+        if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase(Locale.ROOT))) {
+            merged.add(cleaned)
+            addedByRule.add(cleaned)
+        }
+    }
+    return merged to addedByRule
+}
 
 /**
  * Resolved per-category spend allocation for a single Passbook transaction.
@@ -27,9 +145,13 @@ fun effectiveSpendPaise(
     transaction: FinancialTransaction,
     annotation: TransactionAnnotation?,
     linkedRefundPaise: Long = 0L,
+    ruleExcludedFromSpend: Boolean = false,
 ): Long {
     if (!transaction.countsTowardMonthlySpend || transaction.amountPaise <= 0L) return 0L
-    if (annotation?.excludedFromSpend == true) return 0L
+    val isEffectivelyExcluded =
+        annotation?.excludedFromSpend == true ||
+            (ruleExcludedFromSpend && annotation?.excludeFromSpendOverride != false)
+    if (isEffectivelyExcluded) return 0L
     val personalShare = annotation?.personalSharePaise
     val baseSpend =
         if (personalShare != null && personalShare > 0L) {
@@ -55,8 +177,15 @@ fun effectiveSpendInrPaise(
     annotation: TransactionAnnotation?,
     linkedRefundPaise: Long = 0L,
     offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    ruleExcludedFromSpend: Boolean = false,
 ): Long {
-    val rawEffectiveSpend = effectiveSpendPaise(transaction, annotation, linkedRefundPaise)
+    val rawEffectiveSpend =
+        effectiveSpendPaise(
+            transaction = transaction,
+            annotation = annotation,
+            linkedRefundPaise = linkedRefundPaise,
+            ruleExcludedFromSpend = ruleExcludedFromSpend,
+        )
     if (rawEffectiveSpend <= 0L) return 0L
     if (transaction.isInr) return rawEffectiveSpend
     val resolvedInrPaise =
@@ -86,15 +215,23 @@ fun effectiveSpendInrPaise(
  * - Merges legs that resolve to the same [PassbookCategoryKey] in insertion order without losing
  *   any paise.
  */
+@Suppress("LongParameterList")
 fun resolveCategoryAllocationsPaise(
     transaction: FinancialTransaction,
     annotation: TransactionAnnotation?,
     fallbackCategory: PassbookResolvedCategory,
     customCategoriesById: Map<String, PassbookCustomCategory> = emptyMap(),
     linkedRefundPaise: Long = 0L,
+    ruleExcludedFromSpend: Boolean = false,
 ): List<PassbookCategoryAllocation> =
     allocateCategorySplitsToTargetPaise(
-        targetPaise = effectiveSpendPaise(transaction, annotation, linkedRefundPaise),
+        targetPaise =
+            effectiveSpendPaise(
+                transaction = transaction,
+                annotation = annotation,
+                linkedRefundPaise = linkedRefundPaise,
+                ruleExcludedFromSpend = ruleExcludedFromSpend,
+            ),
         annotation = annotation,
         fallbackCategory = fallbackCategory,
         customCategoriesById = customCategoriesById,
@@ -113,9 +250,17 @@ fun resolveCategoryAllocationsInrPaise(
     customCategoriesById: Map<String, PassbookCustomCategory> = emptyMap(),
     linkedRefundPaise: Long = 0L,
     offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    ruleExcludedFromSpend: Boolean = false,
 ): List<PassbookCategoryAllocation> =
     allocateCategorySplitsToTargetPaise(
-        targetPaise = effectiveSpendInrPaise(transaction, annotation, linkedRefundPaise, offlineFxRates),
+        targetPaise =
+            effectiveSpendInrPaise(
+                transaction = transaction,
+                annotation = annotation,
+                linkedRefundPaise = linkedRefundPaise,
+                offlineFxRates = offlineFxRates,
+                ruleExcludedFromSpend = ruleExcludedFromSpend,
+            ),
         annotation = annotation,
         fallbackCategory = fallbackCategory,
         customCategoriesById = customCategoriesById,

@@ -38,6 +38,7 @@ object PassbookCsvExporter {
         refundLinks: List<RefundLink> = emptyList(),
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+        exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
     ): Int {
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(refundLinks)
         val refundLinkByCreditId = refundLinks.associateBy { it.refundTransactionId }
@@ -46,6 +47,7 @@ object PassbookCsvExporter {
             CompiledMerchantRuleIndex.compile(
                 exactRules = merchantCategoryRules,
                 patternRules = merchantPatternRules,
+                exactRuleActions = exactMerchantRuleActions,
             )
         outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.write(CSV_HEADER)
@@ -65,6 +67,7 @@ object PassbookCsvExporter {
                         annotations = annotations,
                         merchantPatternRules = merchantPatternRules,
                         compiledRuleIndex = compiledRuleIndex,
+                        exactMerchantRuleActions = exactMerchantRuleActions,
                     ),
                 )
                 writer.write("\r\n")
@@ -74,7 +77,7 @@ object PassbookCsvExporter {
         return transactions.size
     }
 
-    @Suppress("LongParameterList")
+    @Suppress("LongParameterList", "LongMethod")
     internal fun formatTransactionRow(
         txn: FinancialTransaction,
         categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
@@ -88,30 +91,30 @@ object PassbookCsvExporter {
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
         compiledRuleIndex: CompiledMerchantRuleIndex? = null,
+        exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
     ): String {
         val occurredAtUtc = Instant.ofEpochMilli(txn.occurredAtEpochMillis).toString()
-        val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName)
+        val resolvedRuleIndex =
+            compiledRuleIndex
+                ?: CompiledMerchantRuleIndex.compile(
+                    exactRules = merchantCategoryRules,
+                    patternRules = merchantPatternRules,
+                    exactRuleActions = exactMerchantRuleActions,
+                )
+        val annotation = annotations[txn.id]
+        val overlay = resolveEffectiveTransactionOverlay(txn, annotation, resolvedRuleIndex)
+        val merchant = AccountMaskValidator.redactAccountRuns(overlay.displayMerchantName)
         val effectiveOverrideKey =
             categoryKeyOverrides[txn.id]
                 ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
                 ?: manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
         val resolvedKey =
-            if (compiledRuleIndex != null) {
-                PassbookExpenseCategorizer.categorizeKey(
-                    txn = txn,
-                    categoryOverrideKey = effectiveOverrideKey,
-                    compiledRuleIndex = compiledRuleIndex,
-                    validCustomCategoryIds = customCategoriesById.keys,
-                )
-            } else {
-                PassbookExpenseCategorizer.categorizeKey(
-                    txn = txn,
-                    categoryOverrideKey = effectiveOverrideKey,
-                    merchantRules = merchantCategoryRules,
-                    validCustomCategoryIds = customCategoriesById.keys,
-                    merchantPatternRules = merchantPatternRules,
-                )
-            }
+            PassbookExpenseCategorizer.categorizeKey(
+                txn = txn,
+                categoryOverrideKey = effectiveOverrideKey,
+                compiledRuleIndex = resolvedRuleIndex,
+                validCustomCategoryIds = customCategoriesById.keys,
+            )
         val fallbackResolved = resolvePassbookCategory(resolvedKey, customCategoriesById)
         val currency = InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode)
         val rawDebitRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L
@@ -121,10 +124,23 @@ object PassbookCsvExporter {
             } else {
                 refundLinkByCreditId[txn.id]?.appliedAmountPaise ?: 0L
             }
-        val annotation = annotations[txn.id]
-        val netSpendPaise = effectiveSpendPaise(txn, annotation, rawDebitRefundPaise)
+        val netSpendPaise =
+            effectiveSpendPaise(
+                transaction = txn,
+                annotation = annotation,
+                linkedRefundPaise = rawDebitRefundPaise,
+                ruleExcludedFromSpend = overlay.isExcludedByRule,
+            )
         val category =
-            formatCategoryForCsv(txn, annotation, fallbackResolved, customCategoriesById, rawDebitRefundPaise, currency)
+            formatCategoryForCsv(
+                txn = txn,
+                annotation = annotation,
+                fallbackResolved = fallbackResolved,
+                customCategoriesById = customCategoriesById,
+                rawDebitRefundPaise = rawDebitRefundPaise,
+                currency = currency,
+                ruleExcludedFromSpend = overlay.isExcludedByRule,
+            )
         return CsvSanitizer.escapeCsvRow(
             occurredAtUtc,
             merchant,
@@ -140,7 +156,7 @@ object PassbookCsvExporter {
             txn.paymentRail.name,
             txn.state.name,
             txn.rrn.orEmpty(),
-            formatTagsForCsv(txn, annotation),
+            formatTagsForCsv(txn, overlay.effectiveTags),
             AccountMaskValidator.redactAccountRuns(annotation?.note.orEmpty()),
         )
     }
@@ -153,6 +169,7 @@ object PassbookCsvExporter {
         customCategoriesById: Map<String, PassbookCustomCategory>,
         rawDebitRefundPaise: Long,
         currency: String,
+        ruleExcludedFromSpend: Boolean = false,
     ): String {
         val rawSplits = annotation?.categorySplits.orEmpty().filter { it.amountPaise > 0L }
         if (rawSplits.isEmpty()) {
@@ -165,6 +182,7 @@ object PassbookCsvExporter {
                 fallbackCategory = fallbackResolved,
                 customCategoriesById = customCategoriesById,
                 linkedRefundPaise = rawDebitRefundPaise,
+                ruleExcludedFromSpend = ruleExcludedFromSpend,
             )
         if (allocations.isEmpty()) {
             return fallbackResolved.label
@@ -181,12 +199,10 @@ object PassbookCsvExporter {
 
     private fun formatTagsForCsv(
         txn: FinancialTransaction,
-        annotation: TransactionAnnotation?,
+        effectiveTags: List<String>,
     ): String {
         val baseTags =
-            annotation
-                ?.tags
-                .orEmpty()
+            effectiveTags
                 .map { AccountMaskValidator.redactAccountRuns(it.trim()) }
                 .filter { it.isNotEmpty() }
         val tags =

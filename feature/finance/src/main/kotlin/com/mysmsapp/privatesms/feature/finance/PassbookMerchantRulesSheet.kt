@@ -21,6 +21,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,6 +85,13 @@ internal object PassbookMerchantRulesTestTags {
     const val APPLY_DIALOG = "merchant_rules_apply_confirm_dialog"
     const val APPLY_CONFIRM_BUTTON = "merchant_rules_apply_confirm_button"
     const val APPLY_CANCEL_BUTTON = "merchant_rules_apply_cancel_button"
+    const val KEEP_CURRENT_CATEGORY_CHIP = "merchant_rules_keep_current_category_chip"
+    const val RENAME_INPUT = "merchant_rules_rename_input"
+    const val TAGS_INPUT = "merchant_rules_tags_input"
+    const val EXCLUDE_FROM_SPEND_SWITCH = "merchant_rules_exclude_from_spend_switch"
+    const val ACTION_SUMMARY = "merchant_rules_action_summary"
+
+    fun renameSuggestionChip(merchantName: String): String = "merchant_rules_rename_suggestion_$merchantName"
 
     fun ruleRow(
         matchMode: PassbookMerchantRuleMatchMode,
@@ -106,6 +114,8 @@ internal object PassbookMerchantRulesTestTags {
     ): String = "merchant_rule_apply_${matchMode.name.lowercase(Locale.ROOT)}_$pattern"
 
     fun categoryChip(rawKey: String): String = "merchant_rule_category_chip_$rawKey"
+
+    const val MORE_ACTIONS_TOGGLE = "merchant_rule_more_actions_toggle"
 }
 
 private const val DRAFT_PREVIEW_DEBOUNCE_MS: Long = 100L
@@ -136,6 +146,7 @@ private data class MerchantRulesAsyncPreviewState(
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookMerchantRulesSheet(
     exactRules: Map<String, PassbookCategoryKey>,
@@ -145,6 +156,8 @@ internal fun PassbookMerchantRulesSheet(
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
     initialDraftPattern: String = "",
     exactRuleLabels: Map<String, String> = emptyMap(),
+    exactRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
+    transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     onSaveRule: (
         pattern: String,
         matchMode: PassbookMerchantRuleMatchMode,
@@ -159,9 +172,33 @@ internal fun PassbookMerchantRulesSheet(
         categoryKey: PassbookCategoryKey,
     ) -> Int,
     onDismiss: () -> Unit,
+    onSaveMultiActionRule: (
+        (
+            pattern: String,
+            matchMode: PassbookMerchantRuleMatchMode,
+            actions: PassbookMerchantRuleActions,
+            replacingPattern: String?,
+            replacingMatchMode: PassbookMerchantRuleMatchMode?,
+        ) -> PassbookMerchantRuleSaveResult
+    )? = null,
+    onApplyMultiActionRuleRetroactively: (
+        (
+            pattern: String,
+            matchMode: PassbookMerchantRuleMatchMode,
+            actions: PassbookMerchantRuleActions,
+        ) -> Int
+    )? = null,
 ) {
     val resources = LocalResources.current
     val customCategoriesById = remember(customCategories) { customCategories.associateBy { it.id } }
+    val knownMerchantNames =
+        remember(allTransactions, exactRuleActions, patternRules) {
+            collectKnownMerchantNames(
+                allTransactions = allTransactions,
+                exactRuleActions = exactRuleActions,
+                patternRules = patternRules,
+            )
+        }
 
     var searchQuery by remember { mutableStateOf("") }
     var modeFilter by remember { mutableStateOf(RuleModeFilter.ALL) }
@@ -170,22 +207,67 @@ internal fun PassbookMerchantRulesSheet(
     var draftPattern by remember(initialDraftPattern) { mutableStateOf(initialDraftPattern) }
     var draftMode by remember { mutableStateOf(PassbookMerchantRuleMatchMode.CONTAINS) }
     var draftCategoryKey by remember { mutableStateOf(PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)) }
+    var draftRenameTo by remember { mutableStateOf("") }
+    var draftTagsInput by remember { mutableStateOf("") }
+    var draftExcludeFromSpend by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<PassbookMerchantRuleValidationError?>(null) }
     var pendingDeleteRule by remember { mutableStateOf<PassbookMerchantRuleEntry?>(null) }
     var pendingRetroactiveApply by remember { mutableStateOf<PendingRetroactiveApply?>(null) }
     var appliedFeedbackCount by remember { mutableStateOf<Int?>(null) }
 
+    val draftActions =
+        remember(draftCategoryKey, draftRenameTo, draftTagsInput, draftExcludeFromSpend) {
+            PassbookMerchantRuleActions(
+                categoryKey = draftCategoryKey.targetOrNull,
+                renameMerchantTo = normalizeMerchantRenameTarget(draftRenameTo),
+                tagsToAdd = parseTransactionTags(draftTagsInput),
+                excludeFromSpend = draftExcludeFromSpend,
+            )
+        }
+
+    fun dispatchSaveDraft(): PassbookMerchantRuleSaveResult {
+        val original = editingOriginal
+        if (!draftActions.hasAnyAction) {
+            return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.NO_ACTIONS_CONFIGURED)
+        }
+        return if (onSaveMultiActionRule != null) {
+            onSaveMultiActionRule(
+                draftPattern,
+                draftMode,
+                draftActions,
+                original?.pattern,
+                original?.matchMode,
+            )
+        } else {
+            val targetCategory = draftActions.effectiveCategoryKey
+            if (targetCategory == null) {
+                PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.NO_ACTIONS_CONFIGURED)
+            } else {
+                onSaveRule(
+                    draftPattern,
+                    draftMode,
+                    targetCategory,
+                    original?.pattern,
+                    original?.matchMode,
+                )
+            }
+        }
+    }
+
     val previewState =
         rememberMerchantRulesAsyncPreviewState(
             exactRules = exactRules,
             exactRuleLabels = exactRuleLabels,
+            exactRuleActions = exactRuleActions,
             patternRules = patternRules,
             customCategoriesById = customCategoriesById,
             allTransactions = allTransactions,
             categoryKeyOverrides = categoryKeyOverrides,
+            transactionAnnotations = transactionAnnotations,
             draftPattern = draftPattern,
             draftMode = draftMode,
             draftCategoryKey = draftCategoryKey,
+            draftActions = draftActions,
             editingOriginal = editingOriginal,
             resources = resources,
         )
@@ -215,6 +297,9 @@ internal fun PassbookMerchantRulesSheet(
                         draftPattern = ""
                         draftMode = PassbookMerchantRuleMatchMode.CONTAINS
                         draftCategoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+                        draftRenameTo = ""
+                        draftTagsInput = ""
+                        draftExcludeFromSpend = false
                         validationError = null
                         isEditorOpen = true
                     },
@@ -230,10 +315,15 @@ internal fun PassbookMerchantRulesSheet(
             if (isEditorOpen) {
                 item(key = "merchant_rules_editor_card", contentType = "editor_card") {
                     MerchantRuleEditorCard(
+                        editorKey = editingOriginal?.let { "${it.matchMode.name}:${it.pattern}" } ?: "new",
                         isEditing = editingOriginal != null,
                         draftPattern = draftPattern,
                         draftMode = draftMode,
                         draftCategoryKey = draftCategoryKey,
+                        draftRenameTo = draftRenameTo,
+                        draftTagsInput = draftTagsInput,
+                        draftExcludeFromSpend = draftExcludeFromSpend,
+                        knownMerchantNames = knownMerchantNames,
                         customCategories = customCategories,
                         validationError = validationError,
                         preview = previewState.draftPreview,
@@ -249,22 +339,27 @@ internal fun PassbookMerchantRulesSheet(
                             draftCategoryKey = it
                             validationError = null
                         },
+                        onRenameToChange = {
+                            draftRenameTo = it
+                            validationError = null
+                        },
+                        onTagsInputChange = {
+                            draftTagsInput = it
+                            validationError = null
+                        },
+                        onExcludeFromSpendChange = {
+                            draftExcludeFromSpend = it
+                            validationError = null
+                        },
                         onSave = {
-                            val original = editingOriginal
-                            when (
-                                val result =
-                                    onSaveRule(
-                                        draftPattern,
-                                        draftMode,
-                                        draftCategoryKey,
-                                        original?.pattern,
-                                        original?.matchMode,
-                                    )
-                            ) {
+                            when (val result = dispatchSaveDraft()) {
                                 is PassbookMerchantRuleSaveResult.Saved -> {
                                     validationError = null
                                     editingOriginal = null
                                     draftPattern = ""
+                                    draftRenameTo = ""
+                                    draftTagsInput = ""
+                                    draftExcludeFromSpend = false
                                     isEditorOpen = false
                                 }
 
@@ -275,20 +370,14 @@ internal fun PassbookMerchantRulesSheet(
                         },
                         onSaveAndApplyRetroactively = {
                             val original = editingOriginal
-                            when (
-                                val result =
-                                    onSaveRule(
-                                        draftPattern,
-                                        draftMode,
-                                        draftCategoryKey,
-                                        original?.pattern,
-                                        original?.matchMode,
-                                    )
-                            ) {
+                            when (val result = dispatchSaveDraft()) {
                                 is PassbookMerchantRuleSaveResult.Saved -> {
                                     validationError = null
                                     editingOriginal = null
                                     draftPattern = ""
+                                    draftRenameTo = ""
+                                    draftTagsInput = ""
+                                    draftExcludeFromSpend = false
                                     isEditorOpen = false
                                     val savedEntry = result.rule
                                     val conflictCount =
@@ -297,8 +386,10 @@ internal fun PassbookMerchantRulesSheet(
                                             compiledRuleIndex = previewState.compiledRuleIndex,
                                             allTransactions = allTransactions,
                                             exactRules = exactRules,
+                                            exactRuleActions = exactRuleActions,
                                             patternRules = patternRules,
                                             categoryKeyOverrides = categoryKeyOverrides,
+                                            transactionAnnotations = transactionAnnotations,
                                             savedEntry = savedEntry,
                                             replacingOriginal = original,
                                         )
@@ -361,6 +452,9 @@ internal fun PassbookMerchantRulesSheet(
                             draftPattern = row.entry.displayLabel
                             draftMode = row.entry.matchMode
                             draftCategoryKey = row.entry.categoryKey
+                            draftRenameTo = row.entry.renameMerchantTo.orEmpty()
+                            draftTagsInput = formatTransactionTags(row.entry.tagsToAdd)
+                            draftExcludeFromSpend = row.entry.excludeFromSpend
                             validationError = null
                             isEditorOpen = true
                         },
@@ -369,7 +463,7 @@ internal fun PassbookMerchantRulesSheet(
                                 PendingRetroactiveApply(
                                     entry = row.entry,
                                     categoryLabel = row.categoryLabel,
-                                    conflictCount = row.preview.conflictingOverrideCount,
+                                    conflictCount = row.preview.allConflictingTransactionIds.size,
                                 )
                         },
                         onDelete = {
@@ -405,11 +499,19 @@ internal fun PassbookMerchantRulesSheet(
         onConfirmApply = { pending ->
             pendingRetroactiveApply = null
             val cleared =
-                onApplyRuleRetroactively(
-                    pending.entry.pattern,
-                    pending.entry.matchMode,
-                    pending.entry.categoryKey,
-                )
+                if (onApplyMultiActionRuleRetroactively != null) {
+                    onApplyMultiActionRuleRetroactively(
+                        pending.entry.pattern,
+                        pending.entry.matchMode,
+                        pending.entry.actions,
+                    )
+                } else {
+                    onApplyRuleRetroactively(
+                        pending.entry.pattern,
+                        pending.entry.matchMode,
+                        pending.entry.categoryKey,
+                    )
+                }
             if (cleared > 0) {
                 appliedFeedbackCount = cleared
             }
@@ -423,13 +525,16 @@ internal fun PassbookMerchantRulesSheet(
 private fun rememberMerchantRulesAsyncPreviewState(
     exactRules: Map<String, PassbookCategoryKey>,
     exactRuleLabels: Map<String, String>,
+    exactRuleActions: Map<String, PassbookMerchantRuleActions>,
     patternRules: List<PassbookMerchantPatternRule>,
     customCategoriesById: Map<String, PassbookCustomCategory>,
     allTransactions: List<FinancialTransaction>,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    transactionAnnotations: Map<String, TransactionAnnotation>,
     draftPattern: String,
     draftMode: PassbookMerchantRuleMatchMode,
     draftCategoryKey: PassbookCategoryKey,
+    draftActions: PassbookMerchantRuleActions,
     editingOriginal: PassbookMerchantRuleEntry?,
     resources: android.content.res.Resources,
 ): MerchantRulesAsyncPreviewState {
@@ -447,27 +552,35 @@ private fun rememberMerchantRulesAsyncPreviewState(
             }
     }
     val compiledRuleIndex by produceState<CompiledMerchantRuleIndex?>(
-        initialValue = if (exactRules.isEmpty() && patternRules.isEmpty()) CompiledMerchantRuleIndex.EMPTY else null,
+        initialValue =
+            if (exactRules.isEmpty() && exactRuleActions.isEmpty() && patternRules.isEmpty()) {
+                CompiledMerchantRuleIndex.EMPTY
+            } else {
+                null
+            },
         key1 = exactRules,
-        key2 = patternRules,
+        key2 = exactRuleActions,
+        key3 = patternRules,
     ) {
         value =
-            if (exactRules.isEmpty() && patternRules.isEmpty()) {
+            if (exactRules.isEmpty() && exactRuleActions.isEmpty() && patternRules.isEmpty()) {
                 CompiledMerchantRuleIndex.EMPTY
             } else {
                 withContext(Dispatchers.Default) {
                     CompiledMerchantRuleIndex.compile(
                         exactRules = exactRules,
                         patternRules = patternRules,
+                        exactRuleActions = exactRuleActions,
                     )
                 }
             }
     }
     val baseRows =
-        remember(exactRules, exactRuleLabels, patternRules, customCategoriesById, resources) {
+        remember(exactRules, exactRuleLabels, exactRuleActions, patternRules, customCategoriesById, resources) {
             buildMerchantRuleDisplayRows(
                 exactRules = exactRules,
                 exactRuleLabels = exactRuleLabels,
+                exactRuleActions = exactRuleActions,
                 patternRules = patternRules,
                 merchantDisplayByCanonicalKey = emptyMap(),
                 batchPreviews = PassbookMerchantRuleBatchPreviews.EMPTY,
@@ -480,9 +593,11 @@ private fun rememberMerchantRulesAsyncPreviewState(
             arrayOf(
                 exactRules,
                 exactRuleLabels,
+                exactRuleActions,
                 patternRules,
                 customCategoriesById,
                 categoryKeyOverrides,
+                transactionAnnotations,
                 resources,
                 preparedTransactions,
                 compiledRuleIndex,
@@ -504,12 +619,14 @@ private fun rememberMerchantRulesAsyncPreviewState(
                     preparedTransactions = prepared,
                     categoryKeyOverrides = categoryKeyOverrides,
                     compiledRuleIndex = compiled,
+                    annotations = transactionAnnotations,
                 )
             }
         value =
             buildMerchantRuleDisplayRows(
                 exactRules = exactRules,
                 exactRuleLabels = exactRuleLabels,
+                exactRuleActions = exactRuleActions,
                 patternRules = patternRules,
                 merchantDisplayByCanonicalKey = prepared.merchantDisplayByCanonicalKey,
                 batchPreviews = batchPreviews,
@@ -521,7 +638,9 @@ private fun rememberMerchantRulesAsyncPreviewState(
             draftPattern = draftPattern,
             draftMode = draftMode,
             draftCategoryKey = draftCategoryKey,
+            draftActions = draftActions,
             categoryKeyOverrides = categoryKeyOverrides,
+            transactionAnnotations = transactionAnnotations,
             editingOriginal = editingOriginal,
             preparedTransactions = preparedTransactions,
             compiledRuleIndex = compiledRuleIndex,
@@ -540,7 +659,9 @@ private fun rememberDraftRuleMatchPreview(
     draftPattern: String,
     draftMode: PassbookMerchantRuleMatchMode,
     draftCategoryKey: PassbookCategoryKey,
+    draftActions: PassbookMerchantRuleActions,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    transactionAnnotations: Map<String, TransactionAnnotation>,
     editingOriginal: PassbookMerchantRuleEntry?,
     preparedTransactions: PreparedMerchantRuleTransactions?,
     compiledRuleIndex: CompiledMerchantRuleIndex?,
@@ -559,7 +680,9 @@ private fun rememberDraftRuleMatchPreview(
                 debouncedDraftPattern,
                 draftMode,
                 draftCategoryKey,
+                draftActions,
                 categoryKeyOverrides,
+                transactionAnnotations,
                 editingOriginal,
                 preparedTransactions,
                 compiledRuleIndex,
@@ -586,6 +709,8 @@ private fun rememberDraftRuleMatchPreview(
                     targetCategoryKey = draftCategoryKey,
                     replacingPattern = editingOriginal?.pattern,
                     replacingMatchMode = editingOriginal?.matchMode,
+                    annotations = transactionAnnotations,
+                    targetActions = draftActions,
                 )
             }
     }
@@ -598,8 +723,10 @@ private fun computeSavedRuleConflictCount(
     compiledRuleIndex: CompiledMerchantRuleIndex?,
     allTransactions: List<FinancialTransaction>,
     exactRules: Map<String, PassbookCategoryKey>,
+    exactRuleActions: Map<String, PassbookMerchantRuleActions>,
     patternRules: List<PassbookMerchantPatternRule>,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    transactionAnnotations: Map<String, TransactionAnnotation>,
     savedEntry: PassbookMerchantRuleEntry,
     replacingOriginal: PassbookMerchantRuleEntry?,
 ): Int {
@@ -608,6 +735,7 @@ private fun computeSavedRuleConflictCount(
         compiledRuleIndex ?: CompiledMerchantRuleIndex.compile(
             exactRules = exactRules,
             patternRules = patternRules,
+            exactRuleActions = exactRuleActions,
         )
     return PassbookMerchantRuleEngine
         .computeMatchPreview(
@@ -619,7 +747,10 @@ private fun computeSavedRuleConflictCount(
             targetCategoryKey = savedEntry.categoryKey,
             replacingPattern = replacingOriginal?.pattern,
             replacingMatchMode = replacingOriginal?.matchMode,
-        ).conflictingOverrideCount
+            annotations = transactionAnnotations,
+            targetActions = savedEntry.actions,
+        ).allConflictingTransactionIds
+        .size
 }
 
 @Composable
@@ -822,18 +953,27 @@ private fun MerchantRulesFilterBar(
     }
 }
 
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 private fun MerchantRuleEditorCard(
+    editorKey: String,
     isEditing: Boolean,
     draftPattern: String,
     draftMode: PassbookMerchantRuleMatchMode,
     draftCategoryKey: PassbookCategoryKey,
+    draftRenameTo: String,
+    draftTagsInput: String,
+    draftExcludeFromSpend: Boolean,
+    knownMerchantNames: List<String>,
     customCategories: List<PassbookCustomCategory>,
     validationError: PassbookMerchantRuleValidationError?,
     preview: PassbookMerchantRuleMatchPreview,
     onPatternChange: (String) -> Unit,
     onModeChange: (PassbookMerchantRuleMatchMode) -> Unit,
     onCategoryChange: (PassbookCategoryKey) -> Unit,
+    onRenameToChange: (String) -> Unit,
+    onTagsInputChange: (String) -> Unit,
+    onExcludeFromSpendChange: (Boolean) -> Unit,
     onSave: () -> Unit,
     onSaveAndApplyRetroactively: () -> Unit,
     onCancel: () -> Unit,
@@ -842,6 +982,30 @@ private fun MerchantRuleEditorCard(
     val effectiveValidationError =
         validationError ?: if (isContainsPatternTooShort) PassbookMerchantRuleValidationError.PATTERN_TOO_SHORT else null
     val errorText = merchantRuleValidationErrorText(effectiveValidationError)
+    var isExtraActionsExpanded by remember(editorKey) {
+        mutableStateOf(
+            draftRenameTo.isNotBlank() ||
+                draftTagsInput.isNotBlank() ||
+                draftExcludeFromSpend ||
+                draftCategoryKey.isKeepCurrent,
+        )
+    }
+    val extraActionsCount =
+        (if (draftRenameTo.isNotBlank()) 1 else 0) +
+            (if (parseTransactionTags(draftTagsInput).isNotEmpty()) 1 else 0) +
+            (if (draftExcludeFromSpend) 1 else 0)
+    val renameSuggestions =
+        remember(draftRenameTo, knownMerchantNames) {
+            val query = draftRenameTo.trim()
+            if (query.isEmpty()) {
+                emptyList()
+            } else {
+                knownMerchantNames
+                    .filter { name ->
+                        name.contains(query, ignoreCase = true) && !name.equals(query, ignoreCase = true)
+                    }.take(5)
+            }
+        }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -913,8 +1077,100 @@ private fun MerchantRuleEditorCard(
             MerchantRuleCategorySelector(
                 selectedCategoryKey = draftCategoryKey,
                 customCategories = customCategories,
-                onSelectCategoryKey = onCategoryChange,
+                onSelectCategoryKey = { key ->
+                    onCategoryChange(key)
+                    if (key.isKeepCurrent) {
+                        isExtraActionsExpanded = true
+                    }
+                },
             )
+            TextButton(
+                onClick = { isExtraActionsExpanded = !isExtraActionsExpanded },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookMerchantRulesTestTags.MORE_ACTIONS_TOGGLE),
+            ) {
+                val toggleLabel =
+                    if (isExtraActionsExpanded) {
+                        "Hide rename, tags & spend exclusion"
+                    } else if (extraActionsCount > 0) {
+                        "More actions ($extraActionsCount active): Rename, tags & exclude"
+                    } else {
+                        "More actions: Rename, tags & exclude from spend"
+                    }
+                Text(toggleLabel, style = MaterialTheme.typography.labelLarge)
+            }
+            if (isExtraActionsExpanded) {
+                PrivateSmsLabeledTextField(
+                    value = draftRenameTo,
+                    onValueChange = onRenameToChange,
+                    label = "Rename merchant (optional)",
+                    placeholder = "e.g. Uber",
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(PassbookMerchantRulesTestTags.RENAME_INPUT),
+                )
+                if (renameSuggestions.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        renameSuggestions.forEach { suggestion ->
+                            OutlinedButton(
+                                onClick = { onRenameToChange(suggestion) },
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(PassbookMerchantRulesTestTags.renameSuggestionChip(suggestion)),
+                            ) {
+                                Text(suggestion, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+                PrivateSmsLabeledTextField(
+                    value = draftTagsInput,
+                    onValueChange = onTagsInputChange,
+                    label = "Tags to add (optional)",
+                    placeholder = "e.g. Work, Travel",
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(PassbookMerchantRulesTestTags.TAGS_INPUT),
+                )
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Exclude from spend",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Omit matching transactions from spend totals and budgets",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = draftExcludeFromSpend,
+                        onCheckedChange = onExcludeFromSpendChange,
+                        modifier = Modifier.testTag(PassbookMerchantRulesTestTags.EXCLUDE_FROM_SPEND_SWITCH),
+                    )
+                }
+            }
             val hasPreviewablePattern = hasPreviewableMerchantRulePattern(draftPattern, draftMode, isContainsPatternTooShort)
             if (hasPreviewablePattern) {
                 MerchantRuleLivePreviewCard(preview = preview)
@@ -934,7 +1190,7 @@ private fun MerchantRuleEditorCard(
                 ) {
                     Text(stringResource(R.string.passbook_merchant_rules_save_action))
                 }
-                if (hasPreviewablePattern && preview.conflictingOverrideCount > 0) {
+                if (hasPreviewablePattern && preview.allConflictingTransactionIds.isNotEmpty()) {
                     OutlinedButton(
                         onClick = onSaveAndApplyRetroactively,
                         enabled = !isContainsPatternTooShort,
@@ -972,6 +1228,12 @@ private fun MerchantRuleCategorySelector(
         horizontalSpacing = 6.dp,
         verticalSpacing = 6.dp,
     ) {
+        RadioChip(
+            selected = selectedCategoryKey.isKeepCurrent,
+            onClick = { onSelectCategoryKey(PassbookCategoryKey.KEEP_CURRENT) },
+            label = { Text("Keep current") },
+            modifier = Modifier.testTag(PassbookMerchantRulesTestTags.KEEP_CURRENT_CATEGORY_CHIP),
+        )
         PassbookExpenseCategory.entries.forEach { category ->
             val key = PassbookCategoryKey.of(category)
             RadioChip(
@@ -994,6 +1256,13 @@ private fun MerchantRuleCategorySelector(
 
 @Composable
 private fun MerchantRuleLivePreviewCard(preview: PassbookMerchantRuleMatchPreview) {
+    val totalConflicts = preview.allConflictingTransactionIds.size
+    val actionImpactParts =
+        buildList {
+            if (preview.renameAffectedCount > 0) add("Renames ${preview.renameAffectedCount}")
+            if (preview.tagAffectedCount > 0) add("Tags ${preview.tagAffectedCount}")
+            if (preview.exclusionAffectedCount > 0) add("Excludes ${preview.exclusionAffectedCount}")
+        }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1021,19 +1290,27 @@ private fun MerchantRuleLivePreviewCard(preview: PassbookMerchantRuleMatchPrevie
                         .semantics { liveRegion = LiveRegionMode.Polite }
                         .testTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES),
             )
+            if (actionImpactParts.isNotEmpty()) {
+                Text(
+                    text = actionImpactParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
             Text(
                 text =
-                    if (preview.conflictingOverrideCount > 0) {
+                    if (totalConflicts > 0) {
                         stringResource(
                             R.string.passbook_merchant_rules_preview_conflicts,
-                            preview.conflictingOverrideCount,
+                            totalConflicts,
                         )
                     } else {
                         stringResource(R.string.passbook_merchant_rules_preview_no_conflicts)
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color =
-                    if (preview.conflictingOverrideCount > 0) {
+                    if (totalConflicts > 0) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -1098,6 +1375,8 @@ private fun MerchantRuleListItemCard(
                     )
                 }
             }
+            val totalConflicts = row.preview.allConflictingTransactionIds.size
+            val extraActionSummary = formatExtraRuleActionsSummary(row.entry)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1113,17 +1392,25 @@ private fun MerchantRuleListItemCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (row.preview.conflictingOverrideCount > 0) {
+                if (totalConflicts > 0) {
                     Text(
                         text =
                             stringResource(
                                 R.string.passbook_merchant_rules_row_conflicts,
-                                row.preview.conflictingOverrideCount,
+                                totalConflicts,
                             ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+            }
+            if (extraActionSummary.isNotEmpty()) {
+                Text(
+                    text = extraActionSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag(PassbookMerchantRulesTestTags.ACTION_SUMMARY),
+                )
             }
             val editCd = stringResource(R.string.passbook_merchant_rules_edit_cd, row.entry.pattern)
             val deleteCd = stringResource(R.string.passbook_merchant_rules_delete_cd, row.entry.pattern)
@@ -1141,7 +1428,7 @@ private fun MerchantRuleListItemCard(
                 ) {
                     Text(stringResource(R.string.passbook_merchant_rules_edit_action))
                 }
-                if (row.preview.conflictingOverrideCount > 0) {
+                if (totalConflicts > 0) {
                     val applyRetroactiveCd =
                         stringResource(
                             R.string.passbook_merchant_rules_apply_retroactive_cd,
@@ -1191,6 +1478,7 @@ private fun resolveLocalizedCategoryLabel(
     customCategoriesById: Map<String, PassbookCustomCategory>,
     resources: android.content.res.Resources,
 ): String {
+    if (key.isKeepCurrent) return "Keep current category"
     val resolved = resolvePassbookCategory(key, customCategoriesById)
     return resolved.builtIn?.let { resources.getString(it.labelResId) } ?: resolved.label
 }
@@ -1208,8 +1496,38 @@ private fun merchantRuleValidationErrorText(error: PassbookMerchantRuleValidatio
             stringResource(R.string.passbook_merchant_rules_error_limit, MAX_MERCHANT_CATEGORY_RULES)
         PassbookMerchantRuleValidationError.INVALID_CATEGORY ->
             stringResource(R.string.passbook_merchant_rules_error_invalid_category)
+        PassbookMerchantRuleValidationError.NO_ACTIONS_CONFIGURED ->
+            "Configure at least one action (category, rename, tag, or exclude)."
         null -> null
     }
+
+private fun formatExtraRuleActionsSummary(entry: PassbookMerchantRuleEntry): String =
+    buildList {
+        entry.renameMerchantTo?.let { add("Rename to $it") }
+        if (entry.tagsToAdd.isNotEmpty()) add("Tags: ${entry.tagsToAdd.joinToString(", ")}")
+        if (entry.excludeFromSpend) add("Exclude from spend")
+    }.joinToString(" · ")
+
+private fun collectKnownMerchantNames(
+    allTransactions: List<FinancialTransaction>,
+    exactRuleActions: Map<String, PassbookMerchantRuleActions>,
+    patternRules: List<PassbookMerchantPatternRule>,
+): List<String> {
+    val byLower = LinkedHashMap<String, String>()
+    allTransactions.forEach { txn ->
+        val candidate = normalizeMerchantRenameTarget(txn.merchantDisplayName) ?: return@forEach
+        byLower.putIfAbsent(candidate.lowercase(Locale.ROOT), candidate)
+    }
+    exactRuleActions.values.forEach { action ->
+        val candidate = action.normalizedRenameMerchantTo ?: return@forEach
+        byLower.putIfAbsent(candidate.lowercase(Locale.ROOT), candidate)
+    }
+    patternRules.forEach { rule ->
+        val candidate = normalizeMerchantRenameTarget(rule.renameMerchantTo) ?: return@forEach
+        byLower.putIfAbsent(candidate.lowercase(Locale.ROOT), candidate)
+    }
+    return byLower.values.sortedBy { it.lowercase(Locale.ROOT) }
+}
 
 private fun isContainsRulePatternTooShort(
     draftPattern: String,
@@ -1234,16 +1552,22 @@ private fun hasPreviewableMerchantRulePattern(
 private fun buildMerchantRuleDisplayRows(
     exactRules: Map<String, PassbookCategoryKey>,
     exactRuleLabels: Map<String, String>,
+    exactRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
     patternRules: List<PassbookMerchantPatternRule>,
     merchantDisplayByCanonicalKey: Map<String, String>,
     batchPreviews: PassbookMerchantRuleBatchPreviews,
     resolveCategoryLabel: (PassbookCategoryKey) -> String,
 ): List<MerchantRuleDisplayRow> {
+    val exactKeys = LinkedHashSet<String>(exactRules.size + exactRuleActions.size)
+    exactKeys.addAll(exactRules.keys)
+    exactKeys.addAll(exactRuleActions.keys)
     val entries =
-        buildList(exactRules.size + patternRules.size) {
-            exactRules.entries
-                .sortedBy { it.key }
-                .forEach { (pattern, key) ->
+        buildList(exactKeys.size + patternRules.size) {
+            exactKeys
+                .sorted()
+                .forEach { pattern ->
+                    val action = exactRuleActions[pattern]
+                    val key = action?.effectiveCategoryKey ?: exactRules[pattern] ?: PassbookCategoryKey.KEEP_CURRENT
                     val label =
                         exactRuleLabels[pattern]?.takeIf { it.isNotBlank() }
                             ?: merchantDisplayByCanonicalKey[pattern]
@@ -1254,6 +1578,9 @@ private fun buildMerchantRuleDisplayRows(
                             matchMode = PassbookMerchantRuleMatchMode.EXACT,
                             categoryKey = key,
                             displayLabel = label,
+                            renameMerchantTo = action?.normalizedRenameMerchantTo,
+                            tagsToAdd = action?.normalizedTagsToAdd.orEmpty(),
+                            excludeFromSpend = action?.excludeFromSpend == true,
                         ),
                     )
                 }
@@ -1265,6 +1592,9 @@ private fun buildMerchantRuleDisplayRows(
                             pattern = rule.pattern,
                             matchMode = rule.matchMode,
                             categoryKey = rule.categoryKey,
+                            renameMerchantTo = normalizeMerchantRenameTarget(rule.renameMerchantTo),
+                            tagsToAdd = normalizeMerchantRuleTags(rule.tagsToAdd),
+                            excludeFromSpend = rule.excludeFromSpend,
                         ),
                     )
                 }
@@ -1295,7 +1625,9 @@ private fun filterMerchantRuleRows(
             trimmed.isEmpty() ||
                 row.entry.displayLabel.contains(trimmed, ignoreCase = true) ||
                 row.entry.pattern.contains(trimmed, ignoreCase = true) ||
-                row.categoryLabel.contains(trimmed, ignoreCase = true)
+                row.categoryLabel.contains(trimmed, ignoreCase = true) ||
+                row.entry.renameMerchantTo?.contains(trimmed, ignoreCase = true) == true ||
+                row.entry.tagsToAdd.any { it.contains(trimmed, ignoreCase = true) }
         matchesMode && matchesQuery
     }
 }

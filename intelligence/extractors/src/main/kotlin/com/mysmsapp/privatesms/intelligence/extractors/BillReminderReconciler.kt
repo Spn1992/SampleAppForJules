@@ -75,21 +75,19 @@ class BillReminderReconciler(
     ): List<BillReminderReconciliationMatch> {
         if (openReminders.isEmpty() || transactions.isEmpty()) return emptyList()
 
-        val preparedBills = prepareEligibleBills(openReminders)
+        val normalizedProviderCache = HashMap<String, String?>()
+        val preparedBills = prepareEligibleBills(openReminders, normalizedProviderCache)
         if (preparedBills.isEmpty()) return emptyList()
 
-        val maxRemainingPaise = preparedBills.maxOf { it.remainingPaise }
-        val settledPayments =
-            transactions
-                .filter { transaction ->
-                    isEligibleSettledPayment(transaction) && transaction.amountPaise <= maxRemainingPaise
-                }.sortedWith(compareBy<FinancialTransaction> { it.occurredAtEpochMillis }.thenBy { it.id })
+        val settledPayments = filterAndSortEligiblePayments(transactions, preparedBills)
         if (settledPayments.isEmpty()) return emptyList()
 
+        val index = ReconciliationIndex(preparedBills, normalizedProviderCache)
         val matches = mutableListOf<BillReminderReconciliationMatch>()
+        var openBillCount = preparedBills.size
 
         for (payment in settledPayments) {
-            val (matchedPrepared, reason) = findUniqueMatch(preparedBills, payment) ?: continue
+            val (matchedPrepared, reason) = index.findUniqueMatch(payment) ?: continue
             if (isBlockedByUserOverride(matchedPrepared.bill, payment.occurredAtEpochMillis)) {
                 continue
             }
@@ -105,53 +103,61 @@ class BillReminderReconciler(
                     matchedAmountPaise = payment.amountPaise,
                     isPartialPayment = isPartial,
                 )
+            if (matchedPrepared.remainingPaise == 0L) {
+                openBillCount -= 1
+                if (openBillCount == 0) break
+            }
         }
         return matches
     }
 
-    private fun prepareEligibleBills(openReminders: List<OpenBillReminderCandidate>): List<PreparedBill> {
+    private fun filterAndSortEligiblePayments(
+        transactions: List<FinancialTransaction>,
+        preparedBills: List<PreparedBill>,
+    ): List<FinancialTransaction> {
+        val maxRemainingPaise = preparedBills.maxOf { it.remainingPaise }
+        val minBillStartMillis = preparedBills.minOf { it.dueWindow.first }
+        val maxBillEndMillis = preparedBills.maxOf { it.dueWindow.last }
+        return transactions
+            .filter { transaction ->
+                isEligibleSettledPayment(transaction) &&
+                    transaction.amountPaise <= maxRemainingPaise &&
+                    transaction.occurredAtEpochMillis in minBillStartMillis..maxBillEndMillis
+            }.sortedWith(compareBy<FinancialTransaction> { it.occurredAtEpochMillis }.thenBy { it.id })
+    }
+
+    private fun prepareEligibleBills(
+        openReminders: List<OpenBillReminderCandidate>,
+        normalizedProviderCache: HashMap<String, String?>,
+    ): List<PreparedBill> {
         val prepared = mutableListOf<PreparedBill>()
         for (bill in openReminders) {
             if (!isEligibleOpenBill(bill)) continue
             val remainingPaise = bill.remainingAmountPaise ?: continue
             if (remainingPaise <= 0L) continue
+            val dueWindow =
+                maxOf(
+                    bill.billSmsTimestampEpochMillis,
+                    bill.eventEpochMillis - preDueWindowMillis,
+                )..(bill.eventEpochMillis + postDueGraceWindowMillis)
+            if (dueWindow.isEmpty()) continue
+            val cardLast4 = extractValidatedCardLast4(bill.referenceCode)
+            val normalizedProvider = normalizeProviderIdentityCached(bill.providerName, normalizedProviderCache)
+            if (cardLast4 == null && normalizedProvider == null) continue
             val seenIds = LinkedHashSet<String>(bill.reconciledTransactionIds.size + 1)
             seenIds.addAll(bill.reconciledTransactionIds)
             bill.lastReconciledTransactionId?.takeIf { it.isNotBlank() }?.let(seenIds::add)
             prepared +=
                 PreparedBill(
                     bill = bill,
-                    cardLast4 = extractValidatedCardLast4(bill.referenceCode),
-                    normalizedProvider = normalizeProviderIdentity(bill.providerName),
+                    cardLast4 = cardLast4,
+                    normalizedProvider = normalizedProvider,
+                    dueWindow = dueWindow,
                     remainingPaise = remainingPaise,
                     seenTransactionIds = seenIds,
                 )
         }
         return prepared
-    }
-
-    private fun findUniqueMatch(
-        preparedBills: List<PreparedBill>,
-        payment: FinancialTransaction,
-    ): Pair<PreparedBill, BillReconciliationMatchReason>? {
-        val paymentKeys = PreparedPaymentKeys(payment)
-        var matchedPrepared: PreparedBill? = null
-        var matchedReason: BillReconciliationMatchReason? = null
-
-        for (preparedBill in preparedBills) {
-            if (!isCandidateEligibleForPayment(preparedBill, payment)) continue
-            val reason = evaluateMatchReason(preparedBill, payment.occurredAtEpochMillis, paymentKeys) ?: continue
-            if (matchedPrepared != null) {
-                // Skip ambiguous multi-bill ties with early exit.
-                return null
-            }
-            matchedPrepared = preparedBill
-            matchedReason = reason
-        }
-
-        val uniquePrepared = matchedPrepared ?: return null
-        val uniqueReason = matchedReason ?: return null
-        return uniquePrepared to uniqueReason
     }
 
     private fun isCandidateEligibleForPayment(
@@ -186,31 +192,10 @@ class BillReminderReconciler(
         }
     }
 
-    private fun evaluateMatchReason(
+    private fun isWithinBillDueWindow(
         preparedBill: PreparedBill,
         paymentEpochMillis: Long,
-        paymentKeys: PreparedPaymentKeys,
-    ): BillReconciliationMatchReason? {
-        if (!isWithinBillDueWindow(preparedBill.bill, paymentEpochMillis)) return null
-
-        if (paymentKeys.matchesCardLast4(preparedBill.cardLast4)) {
-            return BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT
-        }
-        if (paymentKeys.matchesNormalizedProvider(preparedBill.normalizedProvider)) {
-            return BillReconciliationMatchReason.PROVIDER_AND_AMOUNT
-        }
-        return null
-    }
-
-    private fun isWithinBillDueWindow(
-        bill: OpenBillReminderCandidate,
-        paymentEpochMillis: Long,
-    ): Boolean {
-        if (paymentEpochMillis < bill.billSmsTimestampEpochMillis) return false
-        val earliestAllowed = bill.eventEpochMillis - preDueWindowMillis
-        val latestAllowed = bill.eventEpochMillis + postDueGraceWindowMillis
-        return paymentEpochMillis in earliestAllowed..latestAllowed
-    }
+    ): Boolean = paymentEpochMillis in preparedBill.dueWindow
 
     private fun isBlockedByUserOverride(
         bill: OpenBillReminderCandidate,
@@ -239,50 +224,109 @@ class BillReminderReconciler(
         val bill: OpenBillReminderCandidate,
         val cardLast4: String?,
         val normalizedProvider: String?,
+        val dueWindow: LongRange,
         var remainingPaise: Long,
         val seenTransactionIds: MutableSet<String>,
     )
 
-    private class PreparedPaymentKeys(
-        private val payment: FinancialTransaction,
+    private class CandidateLookupResult(
+        val matchedBill: PreparedBill?,
+        val isAmbiguous: Boolean,
+    )
+
+    private inner class ReconciliationIndex(
+        preparedBills: List<PreparedBill>,
+        private val normalizedProviderCache: HashMap<String, String?>,
     ) {
-        private var cardLast4Computed = false
-        private var validatedCounterpartyLast4: String? = null
-        private var validatedCreditCardAccountLast4: String? = null
-        private var providerKeys: List<String>? = null
+        private val billsByCardLast4: Map<String, List<PreparedBill>> =
+            preparedBills.filter { it.cardLast4 != null }.groupBy { requireNotNull(it.cardLast4) }
+        private val billsByProvider: Map<String, List<PreparedBill>> =
+            preparedBills.filter { it.normalizedProvider != null }.groupBy { requireNotNull(it.normalizedProvider) }
+        private val providerCandidatesCache = HashMap<String, List<PreparedBill>>()
 
-        fun matchesCardLast4(billCardLast4: String?): Boolean {
-            if (billCardLast4 == null) return false
-            ensureCardLast4Computed()
-            return validatedCounterpartyLast4 == billCardLast4 || validatedCreditCardAccountLast4 == billCardLast4
-        }
+        fun findUniqueMatch(payment: FinancialTransaction): Pair<PreparedBill, BillReconciliationMatchReason>? {
+            val cardLookup = findCardMatch(payment)
+            if (cardLookup.isAmbiguous) return null
 
-        fun matchesNormalizedProvider(billProviderKey: String?): Boolean {
-            if (billProviderKey == null) return false
-            val keys = providerKeys ?: collectPaymentProviderKeys(payment).also { providerKeys = it }
-            return keys.any { paymentKey -> areProviderIdentitiesEquivalent(billProviderKey, paymentKey) }
-        }
+            var matchedPrepared = cardLookup.matchedBill
+            var matchedReason =
+                if (matchedPrepared != null) BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT else null
 
-        private fun ensureCardLast4Computed() {
-            if (cardLast4Computed) return
-            cardLast4Computed = true
-            validatedCounterpartyLast4 = payment.counterpartyLast4?.let(::safeValidateLast4)
-            validatedCreditCardAccountLast4 =
-                if (
-                    payment.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-                    payment.accountKind.isCreditCard
-                ) {
-                    safeValidateLast4(payment.last4)
-                } else {
-                    null
+            if (billsByProvider.isNotEmpty()) {
+                val providerLookup = findProviderMatch(payment, matchedPrepared)
+                if (providerLookup.isAmbiguous) return null
+                if (matchedPrepared == null && providerLookup.matchedBill != null) {
+                    matchedPrepared = providerLookup.matchedBill
+                    matchedReason = BillReconciliationMatchReason.PROVIDER_AND_AMOUNT
                 }
+            }
+
+            val uniquePrepared = matchedPrepared ?: return null
+            val uniqueReason = matchedReason ?: return null
+            return uniquePrepared to uniqueReason
         }
+
+        private fun findCardMatch(payment: FinancialTransaction): CandidateLookupResult {
+            val counterpartyLast4 = payment.counterpartyLast4?.let(::safeValidateLast4)
+            val creditCardAccountLast4 = extractCreditCardAccountLast4(payment)
+            var matched: PreparedBill? = null
+
+            for (candidate in counterpartyLast4?.let(billsByCardLast4::get).orEmpty()) {
+                if (!isEligibleAndInWindow(candidate, payment)) continue
+                if (matched != null) return AMBIGUOUS_MATCH
+                matched = candidate
+            }
+            if (creditCardAccountLast4 != null && creditCardAccountLast4 != counterpartyLast4) {
+                for (candidate in billsByCardLast4[creditCardAccountLast4].orEmpty()) {
+                    if (!isEligibleAndInWindow(candidate, payment)) continue
+                    if (matched != null) return AMBIGUOUS_MATCH
+                    matched = candidate
+                }
+            }
+            return matched?.let { CandidateLookupResult(it, isAmbiguous = false) } ?: NO_MATCH
+        }
+
+        private fun findProviderMatch(
+            payment: FinancialTransaction,
+            existingMatch: PreparedBill?,
+        ): CandidateLookupResult {
+            var matched = existingMatch
+            val providerKeys = collectPaymentProviderKeys(payment, normalizedProviderCache)
+            for (paymentKey in providerKeys) {
+                for (candidate in resolveBillsForProviderKey(paymentKey)) {
+                    if (candidate === matched || !isEligibleAndInWindow(candidate, payment)) continue
+                    if (matched != null) return AMBIGUOUS_MATCH
+                    matched = candidate
+                }
+            }
+            return matched?.let { CandidateLookupResult(it, isAmbiguous = false) } ?: NO_MATCH
+        }
+
+        private fun resolveBillsForProviderKey(paymentKey: String): List<PreparedBill> =
+            providerCandidatesCache.getOrPut(paymentKey) {
+                buildList {
+                    for ((billProvider, candidates) in billsByProvider) {
+                        if (areProviderIdentitiesEquivalent(billProvider, paymentKey)) {
+                            addAll(candidates)
+                        }
+                    }
+                }
+            }
+
+        private fun isEligibleAndInWindow(
+            preparedBill: PreparedBill,
+            payment: FinancialTransaction,
+        ): Boolean =
+            isCandidateEligibleForPayment(preparedBill, payment) &&
+                isWithinBillDueWindow(preparedBill, payment.occurredAtEpochMillis)
     }
 
     companion object {
         private const val MILLIS_PER_DAY: Long = 24L * 60L * 60L * 1000L
         const val DEFAULT_PRE_DUE_WINDOW_MILLIS: Long = 45L * MILLIS_PER_DAY
         const val DEFAULT_POST_DUE_GRACE_WINDOW_MILLIS: Long = 14L * MILLIS_PER_DAY
+        private val NO_MATCH = CandidateLookupResult(matchedBill = null, isAmbiguous = false)
+        private val AMBIGUOUS_MATCH = CandidateLookupResult(matchedBill = null, isAmbiguous = true)
     }
 }
 
@@ -342,18 +386,42 @@ private val GENERIC_PROVIDER_TOKENS =
         "unknown",
     )
 
-private fun collectPaymentProviderKeys(payment: FinancialTransaction): List<String> =
+private fun collectPaymentProviderKeys(
+    payment: FinancialTransaction,
+    normalizedProviderCache: HashMap<String, String?>,
+): List<String> =
     buildList {
-        normalizeProviderIdentity(payment.merchantNormalized)?.let(::add)
-        normalizeProviderIdentity(payment.merchantDisplayName)?.let(::add)
-        normalizeProviderIdentity(payment.merchantRaw)?.let(::add)
+        normalizeProviderIdentityCached(payment.merchantNormalized, normalizedProviderCache)?.let(::add)
+        normalizeProviderIdentityCached(payment.merchantDisplayName, normalizedProviderCache)?.let(::add)
+        normalizeProviderIdentityCached(payment.merchantRaw, normalizedProviderCache)?.let(::add)
         if (
             payment.state == FinancialTransactionState.INTERNAL_TRANSFER &&
             payment.accountKind.isCreditCard
         ) {
-            normalizeProviderIdentity(payment.institution)?.let(::add)
+            normalizeProviderIdentityCached(payment.institution, normalizedProviderCache)?.let(::add)
         }
     }.distinct()
+
+private fun extractCreditCardAccountLast4(payment: FinancialTransaction): String? =
+    if (
+        payment.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+        payment.accountKind.isCreditCard
+    ) {
+        safeValidateLast4(payment.last4)
+    } else {
+        null
+    }
+
+private fun normalizeProviderIdentityCached(
+    raw: String?,
+    cache: HashMap<String, String?>,
+): String? {
+    if (raw.isNullOrBlank()) return null
+    if (cache.containsKey(raw)) return cache[raw]
+    val normalized = normalizeProviderIdentity(raw)
+    cache[raw] = normalized
+    return normalized
+}
 
 private fun areProviderIdentitiesEquivalent(
     billProvider: String,

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.os.Build
+import android.os.Looper
 import android.provider.Telephony
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -35,7 +36,11 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -44,7 +49,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w411dp-h891dp-xxhdpi")
@@ -118,6 +126,8 @@ class PrivateVaultDateHeadersAndSearchUiTest {
     private fun setVaultConversationContent(
         messages: List<PrivateVaultConversationItem>,
         onUserInteraction: () -> Unit = {},
+        searchDebounceMs: Long = VAULT_SEARCH_DEBOUNCE_MS,
+        searchDispatcher: CoroutineDispatcher = Dispatchers.Default,
     ) {
         composeRule.setContent {
             MySmsTheme {
@@ -137,9 +147,22 @@ class PrivateVaultDateHeadersAndSearchUiTest {
                     onOpenMessageDetails = {},
                     onNavigateBack = {},
                     onUserInteraction = onUserInteraction,
+                    searchDebounceMs = searchDebounceMs,
+                    searchDispatcher = searchDispatcher,
                 )
             }
         }
+    }
+
+    private fun awaitDebouncedSearchCounter(expectedText: String) {
+        composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_thread_search_counter").assertTextEquals(expectedText)
+                true
+            }.getOrDefault(false)
+        }
+        composeRule.onNodeWithTag("vault_thread_search_counter").assertIsDisplayed().assertTextEquals(expectedText)
     }
 
     private fun buildLockedVaultFixture(timestampMillis: Long): Pair<MessageMetaRecord, ArchivedSmsEnvelopeEntity> {
@@ -282,8 +305,8 @@ class PrivateVaultDateHeadersAndSearchUiTest {
         val afterType = interactionCount.get()
         assertTrue(afterType > afterOpen)
 
+        awaitDebouncedSearchCounter("3 / 3")
         val counter = composeRule.onNodeWithTag("vault_thread_search_counter")
-        counter.assertIsDisplayed().assertTextEquals("3 / 3")
         counter.assert(
             SemanticsMatcher("LiveRegionMode.Polite") { node ->
                 node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite
@@ -305,8 +328,7 @@ class PrivateVaultDateHeadersAndSearchUiTest {
 
         composeRule.onNodeWithTag("vault_thread_search_input").performTextClearance()
         composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("nomatchxyz")
-        composeRule.waitForIdle()
-        counter.assertTextEquals("0 / 0")
+        awaitDebouncedSearchCounter("0 / 0")
         composeRule.onNodeWithTag("vault_thread_search_prev").assertIsNotEnabled()
         composeRule.onNodeWithTag("vault_thread_search_next").assertIsNotEnabled()
 
@@ -348,8 +370,7 @@ class PrivateVaultDateHeadersAndSearchUiTest {
 
         composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
         composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("alpha")
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vault_thread_search_counter").assertTextEquals("1 / 1")
+        awaitDebouncedSearchCounter("1 / 1")
 
         // First Back clears query while keeping search bar open
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
@@ -389,8 +410,7 @@ class PrivateVaultDateHeadersAndSearchUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
         composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("Classified")
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vault_thread_search_counter").assertTextEquals("1 / 1")
+        awaitDebouncedSearchCounter("1 / 1")
 
         composeRule.runOnIdle { isUnlocked = false }
         composeRule.waitForIdle()
@@ -434,12 +454,187 @@ class PrivateVaultDateHeadersAndSearchUiTest {
         composeRule.onNodeWithContentDescription("Search in conversation").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("match")
-        composeRule.waitForIdle()
+        awaitDebouncedSearchCounter("1 / 1")
 
         composeRule.onNodeWithContentDescription("Close search").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithContentDescription("Clear search").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithContentDescription("Previous match").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithContentDescription("Next match").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithTag("vault_thread_search_counter").assertIsDisplayed().assertTextEquals("1 / 1")
+    }
+
+    @Test
+    fun rapidKeystrokes_coalesceIntoSingleOffMainThreadScan_andAvoidFalseZeroFlash() {
+        val today = LocalDate.now(ZoneId.systemDefault())
+        val messages =
+            listOf(
+                itemAt(1L, epochAt(today, 9), "First secret code"),
+                itemAt(2L, epochAt(today, 10), "Regular note"),
+                itemAt(3L, epochAt(today, 11), "Latest secret code"),
+            )
+        val dispatchCount = AtomicInteger(0)
+        val ranOffMainThread = AtomicBoolean(false)
+        val executor = Executors.newSingleThreadExecutor()
+        val trackingDispatcher =
+            object : CoroutineDispatcher() {
+                override fun dispatch(
+                    context: CoroutineContext,
+                    block: Runnable,
+                ) {
+                    dispatchCount.incrementAndGet()
+                    executor.execute {
+                        if (Thread.currentThread() !== Looper.getMainLooper().thread) {
+                            ranOffMainThread.set(true)
+                        }
+                        block.run()
+                    }
+                }
+            }
+
+        try {
+            setVaultConversationContent(
+                messages = messages,
+                searchDebounceMs = VAULT_SEARCH_DEBOUNCE_MS,
+                searchDispatcher = trackingDispatcher,
+            )
+
+            composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.mainClock.autoAdvance = false
+            val input = composeRule.onNodeWithTag("vault_thread_search_input")
+            input.performTextInput("s")
+            composeRule.mainClock.advanceTimeBy(60L)
+            input.performTextInput("e")
+            composeRule.mainClock.advanceTimeBy(60L)
+            input.performTextInput("c")
+            composeRule.mainClock.advanceTimeBy(60L)
+            input.performTextInput("ret")
+            composeRule.mainClock.advanceTimeByFrame()
+
+            // Before debounce settles: no background scan has fired and no false "0 / 0" counter flashes.
+            assertEquals(0, dispatchCount.get())
+            composeRule.onNodeWithTag("vault_thread_search_counter").assertDoesNotExist()
+
+            composeRule.mainClock.autoAdvance = true
+            awaitDebouncedSearchCounter("2 / 2")
+            assertEquals(1, dispatchCount.get())
+            assertTrue(ranOffMainThread.get())
+            assertActiveMatchState("vault_thread_msg_3")
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun closingOrClearingSearch_cancelsPendingDebouncedWork() {
+        val today = LocalDate.now(ZoneId.systemDefault())
+        val messages = listOf(itemAt(1L, epochAt(today, 9), "Vault secret payload"))
+        val dispatchCount = AtomicInteger(0)
+        val executor = Executors.newSingleThreadExecutor()
+        val trackingDispatcher =
+            object : CoroutineDispatcher() {
+                override fun dispatch(
+                    context: CoroutineContext,
+                    block: Runnable,
+                ) {
+                    dispatchCount.incrementAndGet()
+                    executor.execute(block)
+                }
+            }
+
+        try {
+            setVaultConversationContent(
+                messages = messages,
+                searchDebounceMs = VAULT_SEARCH_DEBOUNCE_MS,
+                searchDispatcher = trackingDispatcher,
+            )
+
+            composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.mainClock.autoAdvance = false
+            composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("secret")
+            composeRule.mainClock.advanceTimeBy(50L)
+            composeRule.onNodeWithTag("vault_thread_search_clear").performClick()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 100L)
+            composeRule.waitForIdle()
+            assertEquals(0, dispatchCount.get())
+            composeRule.onNodeWithTag("vault_thread_search_counter").assertDoesNotExist()
+
+            composeRule.mainClock.autoAdvance = false
+            composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("secret")
+            composeRule.mainClock.advanceTimeBy(50L)
+            composeRule.onNodeWithTag("vault_thread_search_close").performClick()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.mainClock.autoAdvance = true
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 100L)
+            composeRule.waitForIdle()
+            assertEquals(0, dispatchCount.get())
+            composeRule.onNodeWithTag("vault_thread_search_bar").assertDoesNotExist()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun messagesUpdate_whileSearchOpen_preservesAndClampsActiveMatchIndex() {
+        val today = LocalDate.now(ZoneId.systemDefault())
+        var currentMessages by mutableStateOf(
+            listOf(
+                itemAt(1L, epochAt(today, 9), "First secret"),
+                itemAt(2L, epochAt(today, 10), "Second secret"),
+                itemAt(3L, epochAt(today, 11), "Third secret"),
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultConversationScreen(
+                    thread = testThread(),
+                    messages = currentMessages,
+                    isLoading = false,
+                    onDraftChange = {},
+                    isDefaultSmsApp = true,
+                    activeSims = emptyList(),
+                    selectedSubId = -1,
+                    onSelectSim = {},
+                    isSending = false,
+                    retryingMessageIds = emptySet(),
+                    onSendReply = {},
+                    onRetryFailedMessage = {},
+                    onOpenMessageDetails = {},
+                    onNavigateBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
+        composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("secret")
+        awaitDebouncedSearchCounter("3 / 3")
+
+        composeRule.onNodeWithTag("vault_thread_search_prev").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_thread_search_counter").assertTextEquals("2 / 3")
+        assertActiveMatchState("vault_thread_msg_2")
+
+        // Appending an unrelated message preserves the user's active match index without jumping.
+        composeRule.runOnIdle {
+            currentMessages = currentMessages + itemAt(4L, epochAt(today, 12), "Unrelated update")
+        }
+        awaitDebouncedSearchCounter("2 / 3")
+        assertActiveMatchState("vault_thread_msg_2")
+
+        // Shrinking matches below the active index clamps cleanly to the last remaining match.
+        composeRule.runOnIdle {
+            currentMessages = listOf(itemAt(1L, epochAt(today, 9), "First secret"))
+        }
+        awaitDebouncedSearchCounter("1 / 1")
+        assertActiveMatchState("vault_thread_msg_1")
     }
 }

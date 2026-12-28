@@ -46,7 +46,6 @@ import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChec
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsEncodedText
@@ -399,7 +398,6 @@ class WaveN833DeferMmsAutoVaultTest {
                             title = "Download failed",
                             userMessage = "Expired",
                             canRetry = false,
-                            recommendedAction = MmsRecoveryAction.DISMISS_CORRUPT_PAYLOAD,
                         ),
                     occurredAtEpochMs = now + 1_000L,
                 ),

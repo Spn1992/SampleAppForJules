@@ -29,6 +29,7 @@
     <string name="backup_drive_scope_hidden_title">Hidden app storage</string>
     <string name="backup_drive_scope_hidden_subtitle">Private app-only storage hidden from your Drive file list</string>
     <string name="backup_retention_keep_last">Keep last %1$d encrypted backups</string>
+    <string name="backup_retention_keep_days" tools:ignore="PluralsCandidate">Keep backups for %1$d days</string>
     <string name="backup_set_passphrase_row">Set backup passphrase</string>
     <string name="backup_view_recovery_key_row">View printable recovery key</string>
     <string name="backup_restoring_archive">Restoring backup…</string>
@@ -57,6 +58,10 @@
     <string name="backup_schedule_wifi_only_title">Wi-Fi only for Drive sync</string>
     <string name="backup_schedule_wifi_only_subtitle">Wait for Wi-Fi before uploading cloud backups</string>
     <string name="backup_retention_dialog_title">Backup retention</string>
+    <string name="backup_retention_section_count">Keep by backup count</string>
+    <string name="backup_retention_section_age">Keep by age (days)</string>
+    <string name="backup_retention_safety_note_with_drive">Always keeps at least 1 newest verified backup across local storage and Google Drive.</string>
+    <string name="backup_retention_safety_note_local">Always keeps at least 1 newest verified backup in local storage.</string>
     <string name="backup_restore_conflict_title">Existing messages found</string>
     <string name="backup_restore_conflict_body">%1$d of %2$d messages in this verified backup differ from existing messages on this phone. Existing SMS messages are never overwritten unless you confirm.</string>
     <string name="backup_restore_conflict_overwrite">Overwrite conflicts</string>

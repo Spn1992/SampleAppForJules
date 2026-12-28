@@ -200,7 +200,6 @@ class WaveN492VaultTrashFlowDeduplicationTest {
                     HiddenMessageInventoryProjection(
                         messageMetaId = 1L,
                         threadId = 10L,
-                        address = "+15551234567",
                         protocol = MessageProtocol.SMS,
                         storageState = MessageStorageState.VAULT_OWNED,
                         originBeforeTrash = null,

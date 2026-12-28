@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.ImportedFinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.ImportedStatementBatchEntity
+import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentDao
 import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
@@ -40,6 +41,8 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingBackupSourceProvider
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
+import io.mockk.every
+import io.mockk.spyk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -59,6 +62,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.inject.Provider
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
@@ -66,7 +70,7 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBacku
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-@Suppress("LongMethod")
+@Suppress("LongMethod", "LargeClass")
 class WaveN904PassbookReceiptBackupRoundTripTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -592,4 +596,237 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
                 byId.getValue("rcpt_active_sms").sha256Hex,
             )
         }
+
+    @Test
+    fun `restore batches DAO reads and writes and reuses one vault crypto instance across chunks`() =
+        runBlocking {
+            val spyDao = SpyPassbookReceiptAttachmentDao(targetDb.passbookReceiptAttachmentDao())
+            val spiedDb = spyk(targetDb)
+            every { spiedDb.passbookReceiptAttachmentDao() } returns spyDao
+
+            val providerInvocations = AtomicInteger(0)
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { spiedDb },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    scheduleCoordinatorProvider = null,
+                    dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher()),
+                    providerGateway = null,
+                    attachmentCrypto = null,
+                    externalPreferencesContributors = emptySet(),
+                    receiptVaultCryptoProvider = {
+                        providerInvocations.incrementAndGet()
+                        targetVaultCrypto
+                    },
+                )
+
+            fun makeRecord(
+                id: String,
+                txnId: String,
+                updatedAt: Long,
+            ): PassbookReceiptAttachmentBackupRecord {
+                val payload = "%PDF-1.4\n$id\n%%EOF".encodeToByteArray()
+                return PassbookReceiptAttachmentBackupRecord(
+                    attachmentId = id,
+                    transactionId = txnId,
+                    displayName = "$id.pdf",
+                    mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                    plaintextByteSize = payload.size.toLong(),
+                    sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(payload),
+                    createdAtEpochMillis = baseNowMs,
+                    updatedAtEpochMillis = updatedAt,
+                    payloadBase64 = Base64.encodeToString(payload, Base64.NO_WRAP),
+                )
+            }
+
+            val firstChunk = (1..4).map { idx -> makeRecord("rcpt_batch_$idx", "manual_$idx", baseNowMs + idx) }
+            val secondChunk = (5..8).map { idx -> makeRecord("rcpt_batch_$idx", "manual_$idx", baseNowMs + idx) }
+
+            assertEquals(4, restoreStore.restorePassbookReceiptAttachmentsBatch(firstChunk))
+            assertEquals(4, restoreStore.restorePassbookReceiptAttachmentsBatch(secondChunk))
+
+            // Single vault crypto instance lazily reused across multiple restore chunks
+            assertEquals(1, providerInvocations.get())
+
+            // Zero per-item getById or upsert calls during normal batched restore
+            assertEquals(0, spyDao.getByIdCalls.get())
+            assertEquals(0, spyDao.upsertCalls.get())
+            assertEquals(2, spyDao.getByIdsCalls.get())
+            assertEquals(2, spyDao.upsertAllCalls.get())
+            assertEquals(8, targetDb.passbookReceiptAttachmentDao().getAllSnapshot().size)
+        }
+
+    @Test
+    fun `restore resolves duplicate attachmentIds in one batch by updatedAtEpochMillis`() =
+        runBlocking {
+            val restoreStore = createRestoreStore(targetDb, targetVaultCrypto)
+            val v1Bytes = "%PDF-1.4\nversion-1\n%%EOF".encodeToByteArray()
+            val v2Bytes = "%PDF-1.4\nversion-2\n%%EOF".encodeToByteArray()
+            val staleBytes = "%PDF-1.4\nstale-0\n%%EOF".encodeToByteArray()
+
+            fun record(
+                id: String,
+                displayName: String,
+                updatedAt: Long,
+                bytes: ByteArray,
+            ) = PassbookReceiptAttachmentBackupRecord(
+                attachmentId = id,
+                transactionId = "manual_dup_1",
+                displayName = displayName,
+                mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                plaintextByteSize = bytes.size.toLong(),
+                sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(bytes),
+                createdAtEpochMillis = baseNowMs,
+                updatedAtEpochMillis = updatedAt,
+                payloadBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+            )
+
+            // v1 (t+100) accepted, v2 (t+200) overwrites v1, stale (t+50) rejected in-loop
+            val restored =
+                restoreStore.restorePassbookReceiptAttachmentsBatch(
+                    listOf(
+                        record("rcpt_dup", "v1.pdf", baseNowMs + 100L, v1Bytes),
+                        record("rcpt_dup", "v2.pdf", baseNowMs + 200L, v2Bytes),
+                        record("rcpt_dup", "stale.pdf", baseNowMs + 50L, staleBytes),
+                    ),
+                )
+
+            assertEquals(2, restored)
+            val row = targetDb.passbookReceiptAttachmentDao().getById("rcpt_dup")
+            assertNotNull(row)
+            assertEquals("v2.pdf", row!!.displayName)
+            assertEquals(baseNowMs + 200L, row.updatedAtEpochMillis)
+            val decrypted =
+                targetVaultCrypto.decryptReceipt(
+                    relativeFilePath = row.relativeFilePath,
+                    attachmentId = row.attachmentId,
+                    mimeType = row.mimeType,
+                    expectedSha256Hex = row.sha256Hex,
+                )
+            assertArrayEquals(v2Bytes, decrypted)
+        }
+
+    @Test
+    fun `restore falls back to per-entity upsert on batch failure and cleans up only newly created failed files`() =
+        runBlocking {
+            // Seed a pre-existing receipt row and file
+            val existingBytes = "%PDF-1.4\nexisting\n%%EOF".encodeToByteArray()
+            val existingStored =
+                targetVaultCrypto.encryptAndStore(
+                    attachmentId = "rcpt_existing",
+                    mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                    plaintextBytes = existingBytes,
+                )
+            targetDb.passbookReceiptAttachmentDao().upsert(
+                PassbookReceiptAttachmentEntity(
+                    attachmentId = "rcpt_existing",
+                    transactionId = "manual_existing",
+                    displayName = "existing.pdf",
+                    mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                    relativeFilePath = existingStored.relativeFilePath,
+                    plaintextByteSize = existingStored.plaintextByteSize,
+                    encryptedByteSize = existingStored.encryptedByteSize,
+                    sha256Hex = existingStored.sha256Hex,
+                    createdAtEpochMillis = baseNowMs,
+                    updatedAtEpochMillis = baseNowMs,
+                ),
+            )
+
+            val spyDao =
+                SpyPassbookReceiptAttachmentDao(
+                    delegate = targetDb.passbookReceiptAttachmentDao(),
+                    failUpsertAll = true,
+                    failingUpsertIds = setOf("rcpt_new_fail", "rcpt_existing"),
+                )
+            val spiedDb = spyk(targetDb)
+            every { spiedDb.passbookReceiptAttachmentDao() } returns spyDao
+
+            val restoreStore = createRestoreStore(spiedDb, targetVaultCrypto)
+
+            fun record(
+                id: String,
+                updatedAt: Long,
+            ): PassbookReceiptAttachmentBackupRecord {
+                val payload = "%PDF-1.4\n$id-$updatedAt\n%%EOF".encodeToByteArray()
+                return PassbookReceiptAttachmentBackupRecord(
+                    attachmentId = id,
+                    transactionId = "manual_fallback",
+                    displayName = "$id.pdf",
+                    mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                    plaintextByteSize = payload.size.toLong(),
+                    sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(payload),
+                    createdAtEpochMillis = baseNowMs,
+                    updatedAtEpochMillis = updatedAt,
+                    payloadBase64 = Base64.encodeToString(payload, Base64.NO_WRAP),
+                )
+            }
+
+            val restored =
+                restoreStore.restorePassbookReceiptAttachmentsBatch(
+                    listOf(
+                        record("rcpt_new_ok", baseNowMs + 100L),
+                        record("rcpt_new_fail", baseNowMs + 100L),
+                        record("rcpt_existing", baseNowMs + 200L),
+                    ),
+                )
+
+            assertEquals(1, restored)
+            assertEquals(1, spyDao.upsertAllCalls.get())
+            assertEquals(3, spyDao.upsertCalls.get())
+
+            // Valid new row persisted with its encrypted file
+            val okRow = targetDb.passbookReceiptAttachmentDao().getById("rcpt_new_ok")
+            assertNotNull(okRow)
+            assertTrue(targetVaultCrypto.resolveSafeReceiptFile(okRow!!.relativeFilePath).exists())
+
+            // Failed newly created row was NOT persisted and its newly written file was deleted
+            assertEquals(null, targetDb.passbookReceiptAttachmentDao().getById("rcpt_new_fail"))
+            assertFalse(
+                targetVaultCrypto
+                    .resolveSafeReceiptFile("passbook_receipts/rcpt_new_fail.enc")
+                    .exists(),
+            )
+
+            // Failed update to pre-existing row did NOT delete its pre-existing file
+            assertTrue(targetVaultCrypto.resolveSafeReceiptFile(existingStored.relativeFilePath).exists())
+        }
+}
+
+private class SpyPassbookReceiptAttachmentDao(
+    private val delegate: PassbookReceiptAttachmentDao,
+    private val failUpsertAll: Boolean = false,
+    private val failingUpsertIds: Set<String> = emptySet(),
+) : PassbookReceiptAttachmentDao by delegate {
+    val getByIdCalls = AtomicInteger(0)
+    val getByIdsCalls = AtomicInteger(0)
+    val upsertCalls = AtomicInteger(0)
+    val upsertAllCalls = AtomicInteger(0)
+
+    override suspend fun getById(attachmentId: String): PassbookReceiptAttachmentEntity? {
+        getByIdCalls.incrementAndGet()
+        return delegate.getById(attachmentId)
+    }
+
+    override suspend fun getByIds(attachmentIds: List<String>): List<PassbookReceiptAttachmentEntity> {
+        getByIdsCalls.incrementAndGet()
+        return delegate.getByIds(attachmentIds)
+    }
+
+    override suspend fun upsert(entity: PassbookReceiptAttachmentEntity) {
+        upsertCalls.incrementAndGet()
+        if (entity.attachmentId in failingUpsertIds) {
+            throw IllegalStateException("Simulated single upsert failure for ${entity.attachmentId}")
+        }
+        delegate.upsert(entity)
+    }
+
+    override suspend fun upsertAll(entities: List<PassbookReceiptAttachmentEntity>) {
+        upsertAllCalls.incrementAndGet()
+        if (failUpsertAll) {
+            throw IllegalStateException("Simulated batch upsertAll failure")
+        }
+        delegate.upsertAll(entities)
+    }
 }
