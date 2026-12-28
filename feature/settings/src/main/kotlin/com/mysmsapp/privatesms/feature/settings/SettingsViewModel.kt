@@ -110,6 +110,41 @@ data class AwayModePickedExclusionEvent(
     val phoneNumber: String,
 )
 
+enum class AwayModeExclusionAddOutcome {
+    ADDED,
+    DUPLICATE,
+    INVALID,
+}
+
+internal data class AwayModeExclusionValidation(
+    val outcome: AwayModeExclusionAddOutcome,
+    val normalizedEntry: String? = null,
+)
+
+internal fun validateAwayModeExclusionInput(
+    rawAddress: String,
+    existingExclusions: List<String>,
+): AwayModeExclusionValidation {
+    val normalized =
+        AwayModePreferencesStore.normalizeExclusionEntry(rawAddress)
+            ?: return AwayModeExclusionValidation(AwayModeExclusionAddOutcome.INVALID)
+    val isDuplicate =
+        existingExclusions.any { existing ->
+            existing == normalized || AwayModePreferencesStore.normalizeExclusionEntry(existing) == normalized
+        }
+    return if (isDuplicate) {
+        AwayModeExclusionValidation(
+            outcome = AwayModeExclusionAddOutcome.DUPLICATE,
+            normalizedEntry = normalized,
+        )
+    } else {
+        AwayModeExclusionValidation(
+            outcome = AwayModeExclusionAddOutcome.ADDED,
+            normalizedEntry = normalized,
+        )
+    }
+}
+
 data class SettingsUiState(
     val appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     val packageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
@@ -564,7 +599,6 @@ class SettingsViewModel private constructor(
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     private val nextSnackbarEventId = AtomicLong(1L)
-    private val nextAwayModePickedExclusionEventId = AtomicLong(1L)
 
     @Volatile
     private var pendingAwayModeContactUriAfterPermission: Uri? = null
@@ -3756,10 +3790,14 @@ class SettingsViewModel private constructor(
         }
     }
 
-    fun onAddAwayModeDoNotReplyExclusion(rawAddress: String) {
-        val normalized = AwayModePreferencesStore.normalizeExclusionEntry(rawAddress) ?: return
-        val updatedList = (_uiState.value.awayModeSettings.doNotReplyExclusions + normalized).distinct()
-        val updated = _uiState.value.awayModeSettings.copy(doNotReplyExclusions = updatedList)
+    fun onAddAwayModeDoNotReplyExclusion(rawAddress: String): AwayModeExclusionAddOutcome {
+        val current = _uiState.value.awayModeSettings
+        val validation = validateAwayModeExclusionInput(rawAddress, current.doNotReplyExclusions)
+        if (validation.outcome != AwayModeExclusionAddOutcome.ADDED || validation.normalizedEntry == null) {
+            return validation.outcome
+        }
+        val updatedList = current.doNotReplyExclusions + validation.normalizedEntry
+        val updated = current.copy(doNotReplyExclusions = updatedList)
         _uiState.update {
             it.copy(
                 awayModeSettings = updated,
@@ -3768,8 +3806,9 @@ class SettingsViewModel private constructor(
             )
         }
         viewModelScope.launch(ioDispatcher) {
-            awayModePreferencesStore?.addDoNotReplyExclusion(rawAddress)
+            awayModePreferencesStore?.addDoNotReplyExclusion(validation.normalizedEntry)
         }
+        return AwayModeExclusionAddOutcome.ADDED
     }
 
     fun onRemoveAwayModeDoNotReplyExclusion(entry: String) {
@@ -3818,17 +3857,7 @@ class SettingsViewModel private constructor(
 
                 matches.size == 1 -> {
                     pendingAwayModeContactUriAfterPermission = null
-                    val chosen = matches.first()
-                    _uiState.update {
-                        it.copy(
-                            awayModeMultiNumberChoices = emptyList(),
-                            awayModePickedExclusionEvent =
-                                AwayModePickedExclusionEvent(
-                                    id = nextAwayModePickedExclusionEventId.getAndIncrement(),
-                                    phoneNumber = chosen.phoneNumber,
-                                ),
-                        )
-                    }
+                    addPickedAwayModeExclusion(matches.first().phoneNumber)
                 }
 
                 else -> {
@@ -3840,15 +3869,33 @@ class SettingsViewModel private constructor(
     }
 
     fun onSelectAwayModeMultiNumberContact(contact: ContactSummary) {
-        _uiState.update {
-            it.copy(
-                awayModeMultiNumberChoices = emptyList(),
-                awayModePickedExclusionEvent =
-                    AwayModePickedExclusionEvent(
-                        id = nextAwayModePickedExclusionEventId.getAndIncrement(),
-                        phoneNumber = contact.phoneNumber,
-                    ),
-            )
+        addPickedAwayModeExclusion(contact.phoneNumber)
+    }
+
+    private fun addPickedAwayModeExclusion(phoneNumber: String) {
+        _uiState.update { it.copy(awayModeMultiNumberChoices = emptyList()) }
+        when (onAddAwayModeDoNotReplyExclusion(phoneNumber)) {
+            AwayModeExclusionAddOutcome.ADDED -> Unit
+            AwayModeExclusionAddOutcome.DUPLICATE -> {
+                _uiState.update {
+                    it.copy(
+                        snackbarEvent =
+                            newSnackbarEvent(
+                                context.getString(R.string.settings_status_auto_reply_exclusion_duplicate),
+                            ),
+                    )
+                }
+            }
+            AwayModeExclusionAddOutcome.INVALID -> {
+                _uiState.update {
+                    it.copy(
+                        snackbarEvent =
+                            newSnackbarEvent(
+                                context.getString(R.string.settings_auto_reply_contact_no_phone_number),
+                            ),
+                    )
+                }
+            }
         }
     }
 
@@ -4008,14 +4055,25 @@ class SettingsViewModel private constructor(
 
     fun onDeleteAwayModeScheduleRule(ruleId: String) {
         val current = _uiState.value.awayModeSettings
-        if (current.scheduleRules.none { it.id == ruleId }) return
+        val removedIndex = current.scheduleRules.indexOfFirst { it.id == ruleId }
+        if (removedIndex < 0) return
+        val removedRule = current.scheduleRules[removedIndex]
         val updatedRules = current.scheduleRules.filterNot { it.id == ruleId }
         val updated = current.copy(scheduleRules = updatedRules)
         _uiState.update {
             it.copy(
                 awayModeSettings = updated,
                 snackbarEvent =
-                    newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_schedule_deleted)),
+                    newSnackbarEvent(
+                        message = context.getString(R.string.settings_status_auto_reply_schedule_deleted),
+                        actionLabel = context.getString(R.string.vault_action_undo),
+                        onAction = {
+                            restoreDeletedAwayModeScheduleRule(
+                                rule = removedRule,
+                                originalIndex = removedIndex,
+                            )
+                        },
+                    ),
             )
         }
         syncAwayModeStatusAndExpiration(updated, awayModeClockMillis())
@@ -4024,16 +4082,56 @@ class SettingsViewModel private constructor(
         }
     }
 
+    private fun restoreDeletedAwayModeScheduleRule(
+        rule: AwayModeScheduleRule,
+        originalIndex: Int,
+    ) {
+        val current = _uiState.value.awayModeSettings
+        val withoutExisting = current.scheduleRules.filterNot { it.id == rule.id }
+        if (withoutExisting.size >= AwayModeSettings.MAX_SCHEDULE_RULES) return
+        val targetIndex = originalIndex.coerceIn(0, withoutExisting.size)
+        val restoredRules =
+            withoutExisting.toMutableList().apply {
+                add(targetIndex, rule)
+            }
+        val restored = current.copy(scheduleRules = restoredRules)
+        _uiState.update { it.copy(awayModeSettings = restored) }
+        syncAwayModeStatusAndExpiration(restored, awayModeClockMillis())
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.restoreScheduleRule(rule = rule, index = originalIndex)
+        }
+    }
+
     fun onClearAwayModeReplyLog() {
+        val previousLog = _uiState.value.awayModeReplyLog
+        if (previousLog.isEmpty()) return
         _uiState.update {
             it.copy(
                 awayModeReplyLog = emptyList(),
                 snackbarEvent =
-                    newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_log_cleared)),
+                    newSnackbarEvent(
+                        message = context.getString(R.string.settings_status_auto_reply_log_cleared),
+                        actionLabel = context.getString(R.string.vault_action_undo),
+                        onAction = { restoreClearedAwayModeReplyLog(previousLog) },
+                    ),
             )
         }
         viewModelScope.launch(ioDispatcher) {
             awayModePreferencesStore?.clearReplyLog()
+        }
+    }
+
+    private fun restoreClearedAwayModeReplyLog(previousEntries: List<AwayModeReplyLogEntry>) {
+        if (previousEntries.isEmpty()) return
+        _uiState.update { state ->
+            val merged =
+                (state.awayModeReplyLog + previousEntries)
+                    .distinct()
+                    .take(AwayModeSettings.MAX_REPLY_LOG_ENTRIES)
+            state.copy(awayModeReplyLog = merged)
+        }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.restoreReplyLog(previousEntries)
         }
     }
 

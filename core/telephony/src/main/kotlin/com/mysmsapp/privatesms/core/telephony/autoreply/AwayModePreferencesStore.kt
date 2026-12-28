@@ -201,6 +201,25 @@ class AwayModePreferencesStore private constructor(
         return updated
     }
 
+    suspend fun restoreScheduleRule(
+        rule: AwayModeScheduleRule,
+        index: Int = Int.MAX_VALUE,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<AwayModeScheduleRule> {
+        if (!isUserUnlockedSafely()) return emptyList()
+        val sanitizedRule = sanitizeScheduleRule(rule) ?: return loadSettings().scheduleRules
+        val current = loadSettings().scheduleRules
+        val withoutExisting = current.filterNot { it.id == sanitizedRule.id }
+        if (withoutExisting.size >= AwayModeSettings.MAX_SCHEDULE_RULES) return current
+        val targetIndex = index.coerceIn(0, withoutExisting.size)
+        val updated =
+            withoutExisting.toMutableList().apply {
+                add(targetIndex, sanitizedRule)
+            }
+        setScheduleRules(updated, nowMillis)
+        return updated
+    }
+
     suspend fun setScheduleRuleEnabled(
         ruleId: String,
         enabled: Boolean,
@@ -513,6 +532,44 @@ class AwayModePreferencesStore private constructor(
         }
     }
 
+    suspend fun restoreReplyLog(
+        entries: List<AwayModeReplyLogEntry>,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<AwayModeReplyLogEntry> {
+        if (!isUserUnlockedSafely()) return emptyList()
+        val sanitized =
+            entries
+                .mapNotNull { entry ->
+                    val sender = entry.normalizedSender.trim()
+                    if (entry.sentAtEpochMillis <= 0L || sender.isEmpty()) {
+                        null
+                    } else {
+                        entry.copy(
+                            normalizedSender = sender,
+                            ruleLabel =
+                                entry.ruleLabel
+                                    ?.trim()
+                                    ?.take(AwayModeSettings.MAX_SCHEDULE_RULE_LABEL_LENGTH)
+                                    ?.takeIf { it.isNotEmpty() },
+                        )
+                    }
+                }.take(AwayModeSettings.MAX_REPLY_LOG_ENTRIES)
+        return replyLogMutex.withLock {
+            val existing = loadReplyLog()
+            val merged = (existing + sanitized).distinct().take(AwayModeSettings.MAX_REPLY_LOG_ENTRIES)
+            if (merged.isEmpty()) {
+                appMetadataDao.deleteByKey(AwayModeMetadataKeys.KEY_REPLY_LOG)
+            } else {
+                appMetadataDao.upsertValue(
+                    key = AwayModeMetadataKeys.KEY_REPLY_LOG,
+                    value = encodeReplyLog(merged),
+                    nowMillis = nowMillis,
+                )
+            }
+            merged
+        }
+    }
+
     private fun isUserUnlockedSafely(): Boolean = runCatching { isUserUnlocked() }.getOrDefault(false)
 
     companion object {
@@ -719,11 +776,20 @@ class AwayModePreferencesStore private constructor(
         private const val JSON_KEY_SUB_ID = "subscriptionId"
         private const val JSON_KEY_OUTCOME = "outcome"
 
+        private const val MIN_EXCLUSION_PHONE_DIGITS = 7
+        private const val MAX_EXCLUSION_PHONE_DIGITS = 15
+
         fun normalizeExclusionEntry(rawAddress: String): String? {
             val trimmed = rawAddress.trim()
             if (trimmed.isEmpty()) return null
+            if ('@' in trimmed || trimmed.any { it.isLetter() }) return null
             val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
-            return normalized.ifBlank { trimmed }
+            if (normalized.isBlank()) return null
+            val digits = if (normalized.startsWith('+')) normalized.substring(1) else normalized
+            if (digits.length !in MIN_EXCLUSION_PHONE_DIGITS..MAX_EXCLUSION_PHONE_DIGITS || !digits.all { it in '0'..'9' }) {
+                return null
+            }
+            return normalized
         }
 
         private fun sanitizeExclusionList(entries: List<String>): List<String> =
